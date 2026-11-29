@@ -752,7 +752,23 @@ export function AgentSection() {
           </span>
           {selected && (
             <span className="agent-create-workspace">
-              创建到：<b>{selected.name}</b>
+              创建到：
+              {workspaces.length > 1 ? (
+                <select
+                  className="agent-workspace"
+                  value={selected.id}
+                  onChange={(event) => setWorkspaceId(event.target.value)}
+                  aria-label="创建到的工作区"
+                >
+                  {workspaces.map((workspace) => (
+                    <option key={workspace.id} value={workspace.id}>
+                      {workspace.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <b>{selected.name}</b>
+              )}
             </span>
           )}
         </div>
