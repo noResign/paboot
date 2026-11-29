@@ -12,10 +12,11 @@ const MCP_PREFIX = 'mcp__';
 /**
  * Servers whose tools must be granted one by one. `paboot_tasks` is
  * privileged (it can create recurring unattended runs); memory is self-gated
- * and `forget` must always be re-confirmed. "Allow all" must not leak to
- * tools added to these servers later.
+ * and `forget` must always be re-confirmed; `paboot_todos` has an irreversible
+ * `delete_todo`, so "allow all" must not silently grant deletion along with
+ * adding a todo. Grants must not leak to tools added to these servers later.
  */
-const EXACT_GRANT_SERVERS = new Set(['paboot_tasks', 'paboot_memory']);
+const EXACT_GRANT_SERVERS = new Set(['paboot_tasks', 'paboot_memory', 'paboot_todos']);
 
 function mcpServer(toolName: string): string | undefined {
   if (!toolName.startsWith(MCP_PREFIX)) return undefined;

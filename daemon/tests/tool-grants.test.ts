@@ -34,6 +34,14 @@ describe('toGrantKey', () => {
       'mcp__paboot_tasks__schedule_task',
     ]);
   });
+
+  it('keeps paboot todo tools exact (delete_todo is irreversible)', () => {
+    expect(toGrantKey('mcp__paboot_todos__add_todo')).toBe('mcp__paboot_todos__add_todo');
+    expect(toGrantKey('mcp__paboot_todos__delete_todo')).toBe('mcp__paboot_todos__delete_todo');
+    expect(grantKeyCandidates('mcp__paboot_todos__add_todo')).toEqual([
+      'mcp__paboot_todos__add_todo',
+    ]);
+  });
 });
 
 describe('grantKeyCandidates', () => {

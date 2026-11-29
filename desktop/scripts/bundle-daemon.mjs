@@ -11,7 +11,7 @@
  * pure-JS tree) so the copy we ship has no bare imports at all, and the app keeps
  * needing no `node_modules`.
  *
- * **Four entries, not one**: `permission-hook.js` and the
+ * **Every spawned entry, not one**: `permission-hook.js` and the
  * `mcp/servers/<name>/server.js` entries are spawned *by path* by the running daemon
  * (`ctx.hookPath` / `ctx.mcpServerPath` / `ctx.capabilityMcpServerPath`), so
  * they have to exist as their own files in the bundle. A missing entry makes
@@ -40,6 +40,7 @@ const entries = [
   'index.js',
   'permission-hook.js',
   'mcp/servers/paboot_tasks/server.js',
+  'mcp/servers/paboot_todos/server.js',
   'mcp/servers/paboot_memory/server.js',
 ];
 for (const entry of entries) {
