@@ -87,6 +87,9 @@ export function ChatView({
   const [quote, setQuote] = useState<{ author: string | null; text: string } | null>(null);
   const [tab, setTab] = useState<ChatTab>('chat');
   const [traceRunId, setTraceRunId] = useState<string | null>(null);
+  /** Whether the live strip reopens the run trace on jump. Off once the user
+   *  explicitly closes a trace, back on when they open one themselves. */
+  const [traceAutoOpen, setTraceAutoOpen] = useState<boolean>(readTraceAutoOpen);
   /** 名册用来把消息上的 agentId 翻成显示名；只有一个成员时不标注。 */
   const [sessionAgents, setSessionAgents] = useState<SessionAgentDto[]>([]);
   /** Room capacity from the daemon, so "add" can be disabled instead of failing. */
@@ -284,6 +287,15 @@ export function ChatView({
           ? `${queuedName ?? '助手'} 正在排队…`
           : '回答已就绪，稍后显示…';
 
+  /** Open a run trace by hand; doing so re-enables auto-open on the live strip. */
+  function openTrace(runId: string): void {
+    setTraceRunId(runId);
+    if (!traceAutoOpen) {
+      setTraceAutoOpen(true);
+      writeTraceAutoOpen(true);
+    }
+  }
+
   /** Secondary session actions, so the header keeps two or three visible controls. */
   function overflowMenu(current: ChatSessionState): MenuItem[] {
     const items: MenuItem[] = [];
@@ -391,7 +403,7 @@ export function ChatView({
             }
             leaderAgentId={leaderAgentId}
             onOpenTrace={(runId) => {
-              setTraceRunId(runId);
+              openTrace(runId);
               setTab('assistants');
             }}
             onQuote={(author, text) => setQuote({ author, text })}
@@ -431,7 +443,7 @@ export function ChatView({
           capacity={roomCapacity}
           workspaceAgents={workspaceAgents}
           chat={chat}
-          onOpenTrace={(runId) => setTraceRunId(runId)}
+          onOpenTrace={openTrace}
           onChanged={refreshAgents}
         />
       </div>
@@ -448,7 +460,11 @@ export function ChatView({
           agents={sessionAgents}
           agentId={traceAgentId}
           active={tab === 'assistants'}
-          onClose={() => setTraceRunId(null)}
+          onClose={() => {
+            setTraceRunId(null);
+            setTraceAutoOpen(false);
+            writeTraceAutoOpen(false);
+          }}
         />
       )}
     </div>
@@ -629,11 +645,14 @@ export function ChatView({
               );
               return;
             }
-            // An open trace follows the jump when the target is unambiguous
-            // (one agent running); with several, close it so the live cards
-            // below — one per agent — are what the user picks from. A pane the
-            // user never opened (or already closed) stays closed.
-            setTraceRunId((open) => traceTargetOnJump(chat, open));
+            // Default to showing the run the strip is describing. If the user
+            // has explicitly closed a trace before, honor that: keep the pane
+            // closed and let them pick from the tab's live cards instead.
+            if (traceAutoOpen) {
+              setTraceRunId(activity?.runId ?? null);
+            } else {
+              setTraceRunId((open) => traceTargetOnJump(chat, open));
+            }
             setTab('assistants');
           }}
         >
@@ -820,6 +839,29 @@ function shortCwd(path: string): string {
   const parts = path.split('/').filter(Boolean);
   if (parts.length <= 3) return path;
   return `…/${parts.slice(-3).join('/')}`;
+}
+
+const TRACE_AUTO_OPEN_KEY = 'paboot.trace.auto-open';
+
+/**
+ * Whether the live strip should reopen the run trace when the user jumps to
+ * the assistant tab. Default on; the user turns it off by explicitly closing a
+ * trace pane, and back on by opening one themselves.
+ */
+function readTraceAutoOpen(): boolean {
+  try {
+    return localStorage.getItem(TRACE_AUTO_OPEN_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function writeTraceAutoOpen(value: boolean): void {
+  try {
+    localStorage.setItem(TRACE_AUTO_OPEN_KEY, value ? 'true' : 'false');
+  } catch {
+    // Storage unavailable (e.g. privacy mode): keep the in-memory state only.
+  }
 }
 
 /** The status strip's live-activity copy, per agent state. */
