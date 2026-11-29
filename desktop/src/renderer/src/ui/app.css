@@ -1232,14 +1232,14 @@ kbd {
   width: 100%;
   max-width: 720px;
   margin: 10px auto 0;
-  background: color-mix(in srgb, var(--warning) 3%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--warning) 40%, var(--border));
-  border-left: 3px solid var(--warning);
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-left: 3px solid color-mix(in srgb, var(--warning) 75%, transparent);
   border-radius: var(--r-card);
-  padding: 11px 13px;
+  padding: 12px 14px;
   max-height: 45%;
   overflow: auto;
-  box-shadow: var(--elevation-1);
+  box-shadow: var(--elevation-2);
 }
 .perm-body {
   padding: 14px 16px;
@@ -1250,26 +1250,42 @@ kbd {
 .perm-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: 7px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
 }
 .perm-warn {
+  display: inline-flex;
+  flex: none;
   color: var(--warning);
+}
+.perm-eyebrow {
+  flex: none;
+  color: var(--warning);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
 }
 .perm-title {
   display: flex;
   align-items: center;
-  gap: 5px;
-  font-size: 14px;
-  font-weight: 600;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
 }
 .perm-title code {
-  font-size: 12.5px;
-  font-weight: 500;
-  padding: 1px 5px;
-  border-radius: 6px;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 1px 6px;
   border: 1px solid var(--hairline);
+  border-radius: 6px;
   background: var(--code-bg);
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .perm-queue {
   margin-left: auto;
@@ -1366,6 +1382,11 @@ kbd {
   gap: 8px;
   margin-top: 12px;
   flex-wrap: wrap;
+}
+.perm-inline .perm-actions {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
 }
 .perm-scope {
   margin-top: 12px;

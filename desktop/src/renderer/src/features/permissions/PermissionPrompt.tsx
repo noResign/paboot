@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { PermissionDetail } from './PermissionDetail';
 import { UserInputPrompt } from './UserInputPrompt';
 import { RuntimeIcon } from '../../ui/RuntimeIcon';
+import { Icon } from '../../ui/Icon';
 import { modLabel } from '../../shortcuts/shortcuts';
 import { IS_MAC } from '../../ui/platform';
 import type { PendingPermission } from '../../store/chat/types';
@@ -80,9 +81,13 @@ function ToolApprovalPrompt({ permission, queueLabel, submitting, inputError, ru
   return (
     <div className="perm-body">
       <div className="perm-head">
-        <span className="perm-warn">⚠</span>
+        <span className="perm-warn">
+          <Icon name="alert" size={15} />
+        </span>
+        <span className="perm-eyebrow">需要审批</span>
         <span className="perm-title">
-          <RuntimeIcon id={runtime ?? 'claude'} /> 请求执行 <code className="mono">{permission.toolName}</code>
+          <RuntimeIcon id={runtime ?? 'claude'} />
+          <code className="mono perm-tool">{permission.toolName}</code>
         </span>
         {queueLabel && <span className="perm-queue">{queueLabel}</span>}
       </div>
