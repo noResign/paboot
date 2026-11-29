@@ -460,17 +460,20 @@ export function AgentSection() {
       <div className="section-head">
         <h3>助手</h3>
         {workspaces.length > 1 && (
-          <select
-            className="model-select agent-workspace"
-            value={selected?.id ?? ''}
-            onChange={(event) => setWorkspaceId(event.target.value)}
-          >
-            {workspaces.map((workspace) => (
-              <option key={workspace.id} value={workspace.id}>
-                {workspace.name}
-              </option>
-            ))}
-          </select>
+          <label className="agent-workspace-picker">
+            <span>工作区</span>
+            <select
+              className="agent-workspace"
+              value={selected?.id ?? ''}
+              onChange={(event) => setWorkspaceId(event.target.value)}
+            >
+              {workspaces.map((workspace) => (
+                <option key={workspace.id} value={workspace.id}>
+                  {workspace.name}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
       </div>
       <p className="agent-lead">
@@ -747,6 +750,11 @@ export function AgentSection() {
           <span className="hint">
             简介会展示给用户，也会进入其他 agent 的房间名册——写「能做什么」而不是「很强大」。
           </span>
+          {selected && (
+            <span className="agent-create-workspace">
+              创建到：<b>{selected.name}</b>
+            </span>
+          )}
         </div>
         <div className="agent-idea">
           <textarea
