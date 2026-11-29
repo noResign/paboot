@@ -274,6 +274,16 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
     setBusy(false);
   }
 
+  /** Abandon the in-progress create form: clear the AI draft and collapse it. */
+  function cancelCreate(): void {
+    setDraft(EMPTY_DRAFT);
+    setIdea('');
+    setUseWorkspaceContext(false);
+    setManualOpen(false);
+    setError(null);
+    setNotice(null);
+  }
+
   async function startEdit(agent: AgentProfileDto): Promise<void> {
     // `instructions` only exists on the detail endpoint. Details are loaded for
     // the whole list, but fetch on demand so opening the editor can never save
@@ -878,6 +888,9 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
           只读（可以读代码、给建议，但不修改文件）
         </label>
         <div className="agent-create-actions">
+          <button className="btn" disabled={busy} onClick={cancelCreate}>
+            取消
+          </button>
           <button
             className="btn primary"
             disabled={busy || !draft.name.trim() || !draft.runtime}
