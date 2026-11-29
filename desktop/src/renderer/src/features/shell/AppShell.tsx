@@ -860,7 +860,11 @@ export function AppShell() {
             onOpenSession={openSessionIn}
           />
         ) : page === 'todos' ? (
-          <TodosPage connectionId={connectionId} workspaces={scope.workspaces} />
+          <TodosPage
+            connectionId={connectionId}
+            workspaces={scope.workspaces}
+            currentWorkspaceId={workspaceId || null}
+          />
         ) : (
           <div className="chat-row">
             {chatVisible ? (

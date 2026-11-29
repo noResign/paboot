@@ -1,25 +1,34 @@
 package com.noresign.paboot.ui
 
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,14 +49,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -59,9 +75,11 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val PRIORITY_ORDER = listOf("none", "low", "medium", "high")
 private val PRIORITY_LABELS = mapOf("none" to "无", "low" to "低", "medium" to "中", "high" to "高")
@@ -96,6 +114,12 @@ fun TodosSection(
     var statusFilter by remember { mutableStateOf("open") }
     var showCreate by remember { mutableStateOf(false) }
     var selectedId by remember { mutableStateOf<String?>(null) }
+    // 同时只允许一张卡滑开；列表一滚就收起，免得半开的卡片跟着跑。
+    var openedId by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) openedId = null
+    }
 
     LifecycleResumeEffect(Unit) {
         viewModel.refreshSilently()
@@ -169,6 +193,7 @@ fun TodosSection(
                         }
                     } else {
                         LazyColumn(
+                            state = listState,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(
                                 start = 16.dp,
@@ -179,12 +204,24 @@ fun TodosSection(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             items(visible, key = { it.id }) { todo ->
-                                TodoCard(
-                                    todo = todo,
-                                    workspaceName = todo.workspaceId?.let { workspaceNames[it] ?: "已删除工作区" } ?: "个人",
-                                    onOpen = { selectedId = todo.id },
-                                    onToggle = { viewModel.setStatus(todo, todo.status != "done") },
-                                )
+                                val revealed = openedId == todo.id
+                                SwipeRevealCard(
+                                    revealed = revealed,
+                                    onRevealChange = { openedId = if (it) todo.id else null },
+                                    onDelete = {
+                                        openedId = null
+                                        viewModel.delete(todo.id)
+                                    },
+                                ) {
+                                    TodoCard(
+                                        todo = todo,
+                                        workspaceName = todo.workspaceId?.let { workspaceNames[it] ?: "已删除工作区" }
+                                            ?: "个人",
+                                        // 滑开时点卡片是「收起」，不是进详情。
+                                        onOpen = { if (revealed) openedId = null else selectedId = todo.id },
+                                        onToggle = { viewModel.setStatus(todo, todo.status != "done") },
+                                    )
+                                }
                             }
                         }
                     }
@@ -199,23 +236,19 @@ fun TodosSection(
             todo = todo,
             workspaceName = todo.workspaceId?.let { workspaceNames[it] ?: "已删除工作区" } ?: "个人",
             onDismiss = { selectedId = null },
-            onToggle = { viewModel.setStatus(todo, todo.status != "done") },
             onSetPriority = { priority ->
                 viewModel.update(todo.id, buildJsonObject { put("priority", priority) })
             },
-            onSaveTags = { tags ->
+            onSaveTags = { tags, onResult ->
                 viewModel.update(
                     todo.id,
                     buildJsonObject { putJsonArray("tags") { tags.forEach { add(it) } } },
+                    onResult,
                 )
             },
             onAddSubtask = { title -> viewModel.addSubtask(todo.id, title) },
             onToggleSubtask = { subtaskId, done -> viewModel.toggleSubtask(todo.id, subtaskId, done) },
             onDeleteSubtask = { subtaskId -> viewModel.deleteSubtask(todo.id, subtaskId) },
-            onDelete = {
-                viewModel.delete(todo.id)
-                selectedId = null
-            },
         )
     }
 
@@ -313,6 +346,69 @@ private fun TodoCard(
     }
 }
 
+/**
+ * 左滑卡片露出「删除」并**停在滑开位置**，再点露出的按钮才删除；点卡片本身收起。
+ * 同一时刻只允许一张滑开、列表滚动时收起，由调用方持有的 [revealed] 决定。
+ *
+ * 没用 M3 的 `SwipeToDismissBox`：那个松手即触发动作、停不在中间，而这里要的是「滑开 → 再点」。
+ */
+@Composable
+private fun SwipeRevealCard(
+    revealed: Boolean,
+    onRevealChange: (Boolean) -> Unit,
+    onDelete: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val actionWidth = 88.dp
+    val actionPx = with(LocalDensity.current) { actionWidth.toPx() }
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    // 每次拖拽结束 +1：即使滑开状态没变（滑一点点又放开），也要补间回锚点。
+    var settle by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(revealed, settle, actionPx) {
+        animate(
+            initialValue = offsetX,
+            targetValue = if (revealed) -actionPx else 0f,
+            animationSpec = tween(180),
+        ) { value, _ -> offsetX = value }
+    }
+
+    Box {
+        // 底下的删除动作：卡片被推开后露出来，形状跟着卡片（12dp 圆角）。
+        Box(modifier = Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
+            Box(
+                modifier = Modifier
+                    .width(actionWidth)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.error)
+                    .clickable(onClick = onDelete),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "删除",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onError,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(offsetX.roundToInt(), 0) }
+                .draggable(
+                    orientation = Orientation.Horizontal,
+                    state = rememberDraggableState { delta ->
+                        offsetX = (offsetX + delta).coerceIn(-actionPx, 0f)
+                    },
+                    onDragStopped = { velocity ->
+                        onRevealChange(offsetX < -actionPx / 2f || velocity < -800f)
+                        settle += 1
+                    },
+                ),
+        ) { content() }
+    }
+}
+
 /** 「添加待办」弹窗：标题 3 行输入 + 优先级。 */
 @Composable
 private fun AddTodoDialog(
@@ -366,20 +462,33 @@ private fun TodoDetailSheet(
     todo: TodoDto,
     workspaceName: String,
     onDismiss: () -> Unit,
-    onToggle: () -> Unit,
     onSetPriority: (String) -> Unit,
-    onSaveTags: (List<String>) -> Unit,
+    onSaveTags: (List<String>, (Boolean) -> Unit) -> Unit,
     onAddSubtask: (String) -> Unit,
     onToggleSubtask: (String, Boolean) -> Unit,
     onDeleteSubtask: (String) -> Unit,
-    onDelete: () -> Unit,
 ) {
     var tagText by remember(todo.id) { mutableStateOf(todo.tags.joinToString(", ")) }
     var newSubtask by remember(todo.id) { mutableStateOf("") }
+    var tagSaved by remember(todo.id) { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+
+    // 「已保存」只停留一小会儿；再点保存会重新计时。
+    LaunchedEffect(tagSaved) {
+        if (tagSaved) {
+            delay(1600)
+            tagSaved = false
+        }
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                // 点空白处收起输入法；按钮/输入框自己的点击不受影响。
+                .pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(todo.title, style = MaterialTheme.typography.titleMedium)
@@ -415,16 +524,36 @@ private fun TodoDetailSheet(
 
             OutlinedTextField(
                 value = tagText,
-                onValueChange = { tagText = it },
+                onValueChange = {
+                    tagText = it
+                    tagSaved = false
+                },
                 label = { Text("标签（逗号分隔）") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            TextButton(
-                onClick = {
-                    onSaveTags(tagText.split(',').map { it.trim() }.filter { it.isNotEmpty() })
-                },
-            ) { Text("保存标签") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = {
+                        onSaveTags(
+                            tagText.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+                        ) { saved ->
+                            if (saved) {
+                                focusManager.clearFocus()
+                                tagSaved = true
+                            }
+                        }
+                    },
+                ) { Text("保存标签") }
+                if (tagSaved) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "已保存",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
 
             HorizontalDivider()
 
@@ -469,14 +598,6 @@ private fun TodoDetailSheet(
                         }
                     },
                 ) { Icon(Icons.Rounded.Add, contentDescription = "添加子任务") }
-            }
-
-            HorizontalDivider()
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = onToggle) {
-                    Text(if (todo.status == "done") "标为未完成" else "标记完成")
-                }
-                OutlinedButton(onClick = onDelete) { Text("删除") }
             }
         }
     }

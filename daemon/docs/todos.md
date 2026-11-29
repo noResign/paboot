@@ -31,7 +31,10 @@ todo_subtasks(id, todo_id, title, done, sort_order)  -- 清单项，不继承优
 
 关键决策：
 
-- **全局、不归属工作区**。`workspace_id` 只是来源标签；用户从客户端新建默认不带（个人）。
+- **全局、不归属工作区**。`workspace_id` 只是来源标签：客户端（Android / iOS / 桌面）
+  新建时提交本机**当前选中的工作区**，且只提交 daemon 已确认存在的 id（本地选择过期则不传）；
+  没有选中工作区时才留空，UI 显示「个人」。daemon 对不存在的 `workspaceId` 返回
+  `workspace_not_found`。
 - **工作区被删不级联删待办**（与定时任务相反）：全局物件要留存，UI 显示「已删除工作区」。
 - **`source` 创建时定死**：AI 编辑用户待办后仍标 `user`；`ai` 表示 AI 创建。
 - **子任务是 checklist**（title + done），不是嵌套 todo；父项不会因子任务全完成自动完成。

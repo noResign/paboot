@@ -11,6 +11,8 @@ interface WorkspaceBrief {
 interface Props {
   connectionId: string | null;
   workspaces: WorkspaceBrief[];
+  /** Stamped onto new todos as their origin; null falls back to 「个人」. */
+  currentWorkspaceId: string | null;
 }
 
 const PRIORITIES: TodoPriority[] = ['none', 'low', 'medium', 'high'];
@@ -61,7 +63,7 @@ function subtaskProgress(todo: TodoDto): string | null {
 }
 
 /** A global todo list: one shared list, each row shows where it came from. */
-export function TodosPage({ connectionId, workspaces }: Props) {
+export function TodosPage({ connectionId, workspaces, currentWorkspaceId }: Props) {
   const scope = useTodos((state) => (connectionId ? state.byConnection[connectionId] : undefined));
   const load = useTodos((state) => state.load);
   const create = useTodos((state) => state.create);
@@ -131,6 +133,7 @@ export function TodosPage({ connectionId, workspaces }: Props) {
       title,
       priority: input.priority,
       dueAt: input.dueAt,
+      workspaceId: currentWorkspaceId,
     });
     if (result.ok) {
       setComposing(false);

@@ -2,6 +2,7 @@ package com.noresign.paboot.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.noresign.paboot.data.WorkspaceSelection
 import com.noresign.paboot.data.repository.TodoRepository
 import com.noresign.paboot.data.repository.WorkspaceRepository
 import com.noresign.paboot.network.daemon.dto.TodoDto
@@ -70,8 +71,12 @@ class TodosViewModel(
     fun create(title: String, priority: String) {
         val trimmed = title.trim()
         if (trimmed.isEmpty()) return
+        // Stamp the todo with this device's selected workspace so its source
+        // reads the workspace name instead of 「个人」. Only send ids the daemon
+        // has confirmed — a stale local selection must not make creation fail.
+        val workspaceId = WorkspaceSelection.current()?.takeIf { _workspaceNames.value.containsKey(it) }
         viewModelScope.launch {
-            when (val r = repository.create(title = trimmed, priority = priority)) {
+            when (val r = repository.create(title = trimmed, priority = priority, workspaceId = workspaceId)) {
                 is NetworkResult.Success -> upsert(r.data)
                 is NetworkResult.Error -> _message.value = friendlyError(r)
             }
@@ -87,11 +92,17 @@ class TodosViewModel(
         }
     }
 
-    fun update(id: String, body: JsonObject) {
+    fun update(id: String, body: JsonObject, onResult: ((Boolean) -> Unit)? = null) {
         viewModelScope.launch {
             when (val r = repository.update(id, body)) {
-                is NetworkResult.Success -> upsert(r.data)
-                is NetworkResult.Error -> _message.value = friendlyError(r)
+                is NetworkResult.Success -> {
+                    upsert(r.data)
+                    onResult?.invoke(true)
+                }
+                is NetworkResult.Error -> {
+                    _message.value = friendlyError(r)
+                    onResult?.invoke(false)
+                }
             }
         }
     }
