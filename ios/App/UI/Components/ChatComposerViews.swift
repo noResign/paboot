@@ -95,7 +95,8 @@ final class ChatInputBar: UIView {
         attachmentsScroll.isHidden = true
         attachmentsScroll.addSubview(attachmentsStack)
 
-        let row = UIStackView(arrangedSubviews: [attachButton, micButton, fieldContainer, actionButton])
+        // Field first: attach/mic hug the right edge and give way to send on input.
+        let row = UIStackView(arrangedSubviews: [fieldContainer, attachButton, micButton, actionButton])
         row.axis = .horizontal
         row.alignment = .center
         row.spacing = Spacing.xs
@@ -358,7 +359,13 @@ final class ChatInputBar: UIView {
 
     private func updateEnabled() {
         let hasText = !(textField.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        actionButton.isEnabled = isStreaming || ((hasText || hasUploadedAttachment) && !isUploadingAttachment)
+        let sendable = hasText || hasUploadedAttachment
+        // Attach + mic sit at the right edge; typing swaps them for the send button,
+        // which keeps the text area uncluttered.
+        attachButton.isHidden = isStreaming || hasText
+        micButton.isHidden = isStreaming || hasText
+        actionButton.isHidden = !isStreaming && !sendable
+        actionButton.isEnabled = isStreaming || (sendable && !isUploadingAttachment)
         actionButton.alpha = actionButton.isEnabled ? 1 : 0.4
     }
 }

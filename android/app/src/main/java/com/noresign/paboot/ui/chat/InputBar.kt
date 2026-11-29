@@ -72,6 +72,7 @@ internal fun InputBar(
     onMicCancelArmed: (Boolean) -> Unit,
 ) {
     val sendable = input.text.isNotBlank() || attachments.any { it.remoteId != null }
+    val hasText = input.text.isNotBlank()
     val density = LocalDensity.current
     var preview by remember { mutableStateOf<AttachmentDraft?>(null) }
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -96,63 +97,13 @@ internal fun InputBar(
             )
         }
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-                onClick = onPickImages,
-                enabled = canAttach && !uploading && !streaming && attachments.size < 8,
-            ) {
-                Icon(
-                    Icons.Rounded.Add,
-                    contentDescription = "添加图片",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            // 按住说话：录音期间浮层盖住输入区，这里只负责手势与图标状态。
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .pointerInput(transcribing, uploading) {
-                        if (transcribing || uploading) return@pointerInput
-                        val cancelThreshold = with(density) { 56.dp.toPx() }
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            onMicPress()
-                            var cancelled = false
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                val draggedUp = down.position.y - change.position.y
-                                if (!cancelled && draggedUp > cancelThreshold) {
-                                    cancelled = true
-                                    onMicCancelArmed(true)
-                                } else if (cancelled && draggedUp <= cancelThreshold) {
-                                    cancelled = false
-                                    onMicCancelArmed(false)
-                                }
-                                if (change.changedToUpIgnoreConsumed()) break
-                            }
-                            if (cancelled) onMicCancel() else onMicRelease()
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.Mic,
-                    contentDescription = if (recording) "松开结束" else "按住说话",
-                    tint = if (recording) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-            }
             BasicTextField(
                 value = input,
                 onValueChange = onInputChange,
                 modifier = Modifier
                     .weight(1f)
                     .background(Color.Transparent)
-                    .padding(horizontal = 4.dp, vertical = 12.dp),
+                    .padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
@@ -177,24 +128,96 @@ internal fun InputBar(
                     }
                 },
             )
-            FilledIconButton(
-                onClick = if (streaming) onStop else onSend,
-                enabled = streaming || (sendable && !uploading),
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = lerp(
-                        MaterialTheme.colorScheme.surface,
-                        MaterialTheme.colorScheme.primary,
-                        0.6f,
+            if (streaming) {
+                FilledIconButton(
+                    onClick = onStop,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = lerp(
+                            MaterialTheme.colorScheme.surface,
+                            MaterialTheme.colorScheme.primary,
+                            0.6f,
+                        ),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                     ),
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                modifier = Modifier.size(40.dp),
-            ) {
-                Icon(
-                    if (streaming) Icons.Rounded.Stop else Icons.AutoMirrored.Filled.Send,
-                    contentDescription = if (streaming) "停止" else "发送",
-                    modifier = Modifier.size(19.dp),
-                )
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(Icons.Rounded.Stop, contentDescription = "停止", modifier = Modifier.size(19.dp))
+                }
+            } else {
+                // 「+ / 语音」贴着输入框最右；一旦有文字就换成发送按钮，减少拥挤。
+                if (!hasText) {
+                    IconButton(
+                        onClick = onPickImages,
+                        enabled = canAttach && !uploading && attachments.size < 8,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = "添加图片",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    // 按住说话：录音期间浮层盖住输入区，这里只负责手势与图标状态。
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .pointerInput(transcribing, uploading) {
+                                if (transcribing || uploading) return@pointerInput
+                                val cancelThreshold = with(density) { 56.dp.toPx() }
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    onMicPress()
+                                    var cancelled = false
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        val draggedUp = down.position.y - change.position.y
+                                        if (!cancelled && draggedUp > cancelThreshold) {
+                                            cancelled = true
+                                            onMicCancelArmed(true)
+                                        } else if (cancelled && draggedUp <= cancelThreshold) {
+                                            cancelled = false
+                                            onMicCancelArmed(false)
+                                        }
+                                        if (change.changedToUpIgnoreConsumed()) break
+                                    }
+                                    if (cancelled) onMicCancel() else onMicRelease()
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Mic,
+                            contentDescription = if (recording) "松开结束" else "按住说话",
+                            tint = if (recording) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+                if (sendable) {
+                    FilledIconButton(
+                        onClick = onSend,
+                        enabled = !uploading,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = lerp(
+                                MaterialTheme.colorScheme.surface,
+                                MaterialTheme.colorScheme.primary,
+                                0.6f,
+                            ),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "发送",
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
             }
         }
     }
