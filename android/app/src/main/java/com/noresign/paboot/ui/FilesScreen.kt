@@ -94,6 +94,7 @@ import com.noresign.paboot.model.diff.parseSplitDiff
 import com.noresign.paboot.network.daemon.dto.ChangedFileDto
 import com.noresign.paboot.network.daemon.dto.FileEntryDto
 import com.noresign.paboot.ui.component.PullToRefreshContainer
+import com.noresign.paboot.ui.component.SegmentedTabs
 import com.noresign.paboot.ui.component.TopBarActionButton
 import com.noresign.paboot.ui.markdown.rememberSourceOrderedListHandler
 import com.noresign.paboot.ui.theme.CodeBody
@@ -220,7 +221,14 @@ fun FilesScreen(
                     .fillMaxSize()
                     .padding(innerPadding),
             ) {
-                SegmentedTabs(mode = mode, onSelect = viewModel::selectMode)
+                SegmentedTabs(
+                    labels = listOf("改动", "全部文件"),
+                    selectedIndex = if (mode == FilesMode.Changes) 0 else 1,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    onSelect = { index ->
+                        viewModel.selectMode(if (index == 0) FilesMode.Changes else FilesMode.All)
+                    },
+                )
                 RootBar(
                     root = currentRoot,
                     knownRoots = knownRoots,
@@ -417,60 +425,6 @@ private fun RootChip(
 }
 
 private fun rootLabel(path: String): String = path.substringAfterLast('/').ifBlank { path }
-
-/** iOS 风格分段控件：灰色轨道 + 白色选中 thumb。 */
-@Composable
-private fun SegmentedTabs(mode: FilesMode, onSelect: (FilesMode) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        SegmentTab(
-            label = "改动",
-            selected = mode == FilesMode.Changes,
-            modifier = Modifier.weight(1f),
-            onClick = { onSelect(FilesMode.Changes) },
-        )
-        SegmentTab(
-            label = "全部文件",
-            selected = mode == FilesMode.All,
-            modifier = Modifier.weight(1f),
-            onClick = { onSelect(FilesMode.All) },
-        )
-    }
-}
-
-@Composable
-private fun RowScope.SegmentTab(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(8.dp)
-    Box(
-        modifier = modifier
-            .height(30.dp)
-            .then(if (selected) Modifier.shadow(1.dp, shape) else Modifier)
-            .clip(shape)
-            .background(if (selected) MaterialTheme.colorScheme.surface else Color.Transparent)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
 
 @Composable
 private fun ChangesContent(

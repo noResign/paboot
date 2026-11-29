@@ -242,6 +242,7 @@
 | 6.9 | ⑧⑨⑩ 工作区 / 目录选择器 / 会话权限 | [pages/settings.md](pages/settings.md) | `pages/settings.md` | M2 |
 | 6.10 | ⑪ 定时任务 | [pages/tasks.md](pages/tasks.md) | `pages/tasks.md` | M3 |
 | 6.11 | ⑬ 记忆（Memory） | [pages/memory.md](pages/memory.md) | `pages/memory.md` | M0 |
+| 6.12 | ⑭ 待办（全局） | [pages/todos.md](pages/todos.md) | `pages/todos.md` | M3 |
 
 **与移动端的分页差异**（有意为之，不是遗漏）：
 

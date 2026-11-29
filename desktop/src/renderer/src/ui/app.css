@@ -6890,3 +6890,418 @@ a.btn {
   top: 1px;
   right: 0;
 }
+
+/* ── Global todos ─────────────────────────────────────────────────────── */
+.todo-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.todo-tag-filters {
+  padding: 6px 8px 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+.todo-chip {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.todo-chip:hover {
+  background: var(--surface-2);
+}
+.todo-chip.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.todo-composer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border-bottom: 1px solid var(--hairline);
+}
+.todo-input,
+.todo-select {
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  color: var(--text-primary);
+  padding: 0 8px;
+  font-size: 12.5px;
+  font-family: var(--font-ui);
+}
+.todo-input {
+  flex: 1;
+  min-width: 0;
+}
+.todo-select {
+  flex: none;
+}
+.todo-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  border-radius: var(--r-control);
+  cursor: pointer;
+}
+.todo-row:hover {
+  background: var(--surface-2);
+}
+.todo-row.selected {
+  background: var(--surface-2);
+}
+.todo-row.done .todo-row-title {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+.todo-check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--on-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.todo-check.checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.todo-row-main {
+  min-width: 0;
+  flex: 1;
+}
+.todo-row-title {
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.todo-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.todo-priority {
+  padding: 0 5px;
+  border-radius: 4px;
+  font-weight: 600;
+  background: var(--surface-2);
+}
+.todo-priority.p-high {
+  color: var(--error);
+}
+.todo-priority.p-medium {
+  color: var(--warning);
+}
+.todo-due.overdue {
+  color: var(--error);
+  font-weight: 600;
+}
+.todo-tag {
+  color: var(--accent);
+}
+.todo-origin {
+  color: var(--text-muted);
+}
+.todo-empty {
+  padding: 24px 14px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.todo-hint {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.tasks-detail-empty {
+  padding: 24px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.todo-detail {
+  padding: 18px;
+  overflow: auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.todo-title-input {
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 18px;
+  font-weight: 600;
+  padding: 4px 0;
+  font-family: var(--font-ui);
+}
+.todo-title-input:focus {
+  outline: none;
+  border-bottom-color: var(--accent);
+}
+.todo-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.todo-detail-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.todo-detail-grid input,
+.todo-detail-grid select {
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  color: var(--text-primary);
+  padding: 0 8px;
+  font-size: 12.5px;
+  font-family: var(--font-ui);
+}
+.todo-detail-meta {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.todo-subtasks {
+  border-top: 1px solid var(--hairline);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.todo-subtasks-head {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.todo-subtask {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.todo-subtask.done span {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+.todo-subtask span {
+  flex: 1;
+}
+.todo-subtask-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.todo-detail-actions {
+  display: flex;
+  gap: 8px;
+  border-top: 1px solid var(--hairline);
+  padding-top: 12px;
+}
+
+/* New-todo composer card (deliberately a form, not a search bar). */
+.todo-composer-card {
+  margin: 6px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.todo-composer-title {
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 500;
+  padding: 4px 0 6px;
+  font-family: var(--font-ui);
+}
+.todo-composer-title:focus {
+  outline: none;
+  border-bottom-color: var(--accent);
+}
+.todo-composer-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.todo-composer-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+.todo-due-input {
+  flex: none;
+  width: 170px;
+}
+.todo-composer-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* New-todo composer, v2: a compact form card, not a search bar. */
+.todo-composer-card {
+  margin: 6px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  box-shadow: var(--elevation-1);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.todo-composer-title {
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 500;
+  padding: 4px 2px 8px;
+  font-family: var(--font-ui);
+}
+.todo-composer-title:focus {
+  outline: none;
+  border-bottom-color: var(--border-strong);
+}
+.todo-composer-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.todo-pri-group {
+  display: inline-flex;
+  gap: 4px;
+}
+.todo-pri {
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.todo-pri:hover {
+  background: var(--surface-2);
+}
+.todo-pri.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.todo-due-input {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-family: var(--font-ui);
+}
+.todo-composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Full-width "new todo" affordance above the list. */
+.todo-new-btn {
+  width: 100%;
+  height: 34px;
+  margin: 2px 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+  font-family: var(--font-ui);
+}
+.todo-new-btn:hover {
+  background: var(--surface-2);
+  color: var(--text-primary);
+  border-color: var(--accent);
+}
+
+/* New-todo modal. */
+.todo-dialog {
+  width: 480px;
+  max-width: 100%;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.todo-dialog-input {
+  width: 100%;
+  min-height: 76px;
+  resize: vertical;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  color: var(--text-primary);
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  font-family: var(--font-ui);
+}
+.todo-dialog-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.todo-dialog-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}

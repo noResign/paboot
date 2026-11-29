@@ -13,6 +13,7 @@ function ctx(overrides: Partial<AppContext> = {}): AppContext {
       serverToken: 'server-token',
     },
     mcpServerPath: '/opt/paboot/mcp/servers/paboot_tasks/server.js',
+    todoMcpServerPath: '/opt/paboot/mcp/servers/paboot_todos/server.js',
     memoryMcpServerPath: '/opt/paboot/mcp/servers/paboot_memory/server.js',
     ...overrides,
   } as unknown as AppContext;
@@ -29,10 +30,10 @@ describe('taskToolServer', () => {
 });
 
 describe('perRunToolServers', () => {
-  it('mounts tasks and memory', () => {
+  it('mounts tasks, todos, and memory', () => {
     const specs = perRunToolServers(ctx(), 'run-1', 'builtin', 'session-1');
-    expect(specs.map((spec) => spec.name)).toEqual(['paboot_tasks', 'paboot_memory']);
-    expect(specs[1]?.env).toMatchObject({
+    expect(specs.map((spec) => spec.name)).toEqual(['paboot_tasks', 'paboot_todos', 'paboot_memory']);
+    expect(specs[2]?.env).toMatchObject({
       PABOOT_SESSION_ID: 'session-1',
       PABOOT_TOKEN: 'server-token',
       PABOOT_RUNTIME: 'builtin',
@@ -41,7 +42,7 @@ describe('perRunToolServers', () => {
 
   it('omits entries whose path is not wired (partial test contexts)', () => {
     const specs = perRunToolServers(
-      ctx({ mcpServerPath: '', memoryMcpServerPath: '' }),
+      ctx({ mcpServerPath: '', todoMcpServerPath: '', memoryMcpServerPath: '' }),
       'run-1',
       'claude',
       'session-1',

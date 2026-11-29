@@ -65,6 +65,7 @@ import com.noresign.paboot.network.daemon.dto.ScheduledTaskDetailResponse
 import com.noresign.paboot.network.daemon.dto.ScheduledTaskDto
 import com.noresign.paboot.network.daemon.dto.SessionDto
 import com.noresign.paboot.ui.component.PullToRefreshContainer
+import com.noresign.paboot.ui.component.SegmentedTabs
 import com.noresign.paboot.util.relativeTime
 import com.noresign.paboot.viewmodel.ScheduledTasksViewModel
 import com.noresign.paboot.viewmodel.SessionTasksViewModel
@@ -101,6 +102,8 @@ fun TasksScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var editingTask by remember { mutableStateOf<ScheduledTaskDto?>(null) }
     var confirmConfig by remember { mutableStateOf(false) }
+    // The 任务 tab hosts two global destinations: the todo list and scheduled tasks.
+    var section by remember { mutableStateOf("todos") }
 
     LifecycleResumeEffect(Unit) {
         viewModel.refreshSilently()
@@ -144,24 +147,39 @@ fun TasksScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { confirmConfig = true },
-                modifier = Modifier.padding(bottom = bottomOverlayPadding),
-            ) {
-                if (startingConfig) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Rounded.Add, contentDescription = "AI 新建定时任务")
+            if (section == "tasks") {
+                FloatingActionButton(
+                    onClick = { confirmConfig = true },
+                    modifier = Modifier.padding(bottom = bottomOverlayPadding),
+                ) {
+                    if (startingConfig) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Rounded.Add, contentDescription = "AI 新建定时任务")
+                    }
                 }
             }
         },
     ) { innerPadding ->
-        PullToRefreshContainer(
-            isRefreshing = refreshing,
-            onRefresh = viewModel::pullRefresh,
-            modifier = Modifier.fillMaxSize().padding(innerPadding),
-        ) {
-            when (val state = uiState) {
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            SegmentedTabs(
+                labels = listOf("待办", "定时任务"),
+                selectedIndex = if (section == "todos") 0 else 1,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                onSelect = { section = if (it == 0) "todos" else "tasks" },
+            )
+            if (section == "todos") {
+                TodosSection(
+                    bottomOverlayPadding = bottomOverlayPadding,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
+            } else {
+                PullToRefreshContainer(
+                    isRefreshing = refreshing,
+                    onRefresh = viewModel::pullRefresh,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) {
+                    when (val state = uiState) {
                 is TasksUiState.Loading -> {
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                 }
@@ -208,6 +226,8 @@ fun TasksScreen(
                                 )
                             }
                         }
+                    }
+                }
                     }
                 }
             }

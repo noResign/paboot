@@ -264,6 +264,13 @@ async function main(): Promise<void> {
       'paboot_memory',
       'server.js',
     ),
+    todoMcpServerPath: path.join(
+      path.dirname(fileURLToPath(import.meta.url)),
+      'mcp',
+      'servers',
+      'paboot_todos',
+      'server.js',
+    ),
     debug,
   };
   // Only a workspace created by this boot gets the universal docs; existing

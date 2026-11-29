@@ -791,6 +791,73 @@ public final class PabootAPI {
         )
     }
 
+    // MARK: - Global todos
+
+    public func todos(status: String? = "all") async throws -> TodosResponse {
+        var query: [URLQueryItem] = []
+        if let status {
+            query.append(URLQueryItem(name: "status", value: status))
+        }
+        return try await get("api/todos", query: query, authenticated: true, as: TodosResponse.self)
+    }
+
+    public func todoTags() async throws -> TodoTagsResponse {
+        try await get("api/todos/tags", authenticated: true, as: TodoTagsResponse.self)
+    }
+
+    public func createTodo(_ body: CreateTodoRequest) async throws -> TodoResponse {
+        try await request(
+            "POST",
+            path: "api/todos",
+            body: try encode(body),
+            authenticated: true,
+            as: TodoResponse.self
+        )
+    }
+
+    public func updateTodo(id: String, body: UpdateTodoRequest) async throws -> TodoResponse {
+        try await request(
+            "PATCH",
+            path: "api/todos/\(id)",
+            body: try encode(body),
+            authenticated: true,
+            as: TodoResponse.self
+        )
+    }
+
+    public func deleteTodo(id: String) async throws -> OkResponse {
+        try await request("DELETE", path: "api/todos/\(id)", authenticated: true, as: OkResponse.self)
+    }
+
+    public func addTodoSubtask(id: String, title: String) async throws -> TodoResponse {
+        try await request(
+            "POST",
+            path: "api/todos/\(id)/subtasks",
+            body: try encode(TodoSubtaskBody(title: title)),
+            authenticated: true,
+            as: TodoResponse.self
+        )
+    }
+
+    public func updateTodoSubtask(id: String, subtaskId: String, done: Bool) async throws -> TodoResponse {
+        try await request(
+            "PATCH",
+            path: "api/todos/\(id)/subtasks/\(subtaskId)",
+            body: try encode(TodoSubtaskBody(done: done)),
+            authenticated: true,
+            as: TodoResponse.self
+        )
+    }
+
+    public func deleteTodoSubtask(id: String, subtaskId: String) async throws -> TodoResponse {
+        try await request(
+            "DELETE",
+            path: "api/todos/\(id)/subtasks/\(subtaskId)",
+            authenticated: true,
+            as: TodoResponse.self
+        )
+    }
+
     // MARK: - Plumbing
 
     private func get<T: Decodable>(

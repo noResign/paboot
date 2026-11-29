@@ -10,6 +10,7 @@ import type { ToolServerSpec } from '../runtimes/types.js';
  */
 export const TASK_TOOL_SERVER = 'paboot_tasks';
 export const MEMORY_TOOL_SERVER = 'paboot_memory';
+export const TODO_TOOL_SERVER = 'paboot_todos';
 
 export function daemonUrlFor(config: AppContext['config']): string {
   const host = ['0.0.0.0', '::'].includes(config.host) ? '127.0.0.1' : config.host;
@@ -36,6 +37,20 @@ export function taskToolServer(ctx: AppContext, runId: string): ToolServerSpec {
     name: TASK_TOOL_SERVER,
     command: process.execPath,
     args: [ctx.mcpServerPath],
+    env: mcpServerEnv(ctx, runId),
+  };
+}
+
+/**
+ * Global todo tools. Like the task tools they only ever send the run id; the
+ * daemon resolves the origin workspace server-side. Todos are low-risk writes,
+ * so they rely on the runtime's normal MCP approval rather than self-gating.
+ */
+export function todoToolServer(ctx: AppContext, runId: string): ToolServerSpec {
+  return {
+    name: TODO_TOOL_SERVER,
+    command: process.execPath,
+    args: [ctx.todoMcpServerPath ?? ''],
     env: mcpServerEnv(ctx, runId),
   };
 }
@@ -78,6 +93,7 @@ export function perRunToolServers(
 ): ToolServerSpec[] {
   const servers: ToolServerSpec[] = [];
   if (ctx.mcpServerPath) servers.push(taskToolServer(ctx, runId));
+  if (ctx.todoMcpServerPath) servers.push(todoToolServer(ctx, runId));
   if (ctx.memoryMcpServerPath) servers.push(memoryToolServer(ctx, runId, sessionId, runtime));
   return servers;
 }

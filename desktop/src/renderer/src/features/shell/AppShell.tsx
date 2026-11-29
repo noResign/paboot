@@ -20,6 +20,7 @@ import { ChatView } from '../chat/ChatView';
 import { NewSessionDialog } from '../new-session/NewSessionDialog';
 import { SettingsPage, type SettingsSection } from '../settings/SettingsPage';
 import { TasksPage } from '../tasks/TasksPage';
+import { TodosPage } from '../todos/TodosPage';
 import { WorkspaceOverview } from '../workspaces/WorkspaceOverview';
 import { ChatAside } from '../files/ChatAside';
 import { CommandPalette } from '../palette/CommandPalette';
@@ -566,6 +567,7 @@ export function AppShell() {
       setTaskFilter(null);
       setPage('tasks');
     },
+    'go-todos': () => setPage('todos'),
     'go-settings': () => openSettings(),
     back: goBack,
     refresh,
@@ -657,6 +659,13 @@ export function AppShell() {
           setPage('tasks');
         },
       },
+      {
+        id: 'action:todos',
+        section: '动作',
+        label: '待办',
+        keywords: 'todo 待办 任务清单',
+        run: () => setPage('todos'),
+      },
       { id: 'action:refresh', section: '动作', label: '刷新会话列表', keywords: 'reload refresh', run: refresh },
       { id: 'action:stop', section: '动作', label: '停止当前运行', keywords: 'cancel abort', run: stopRun },
       theme('light', '主题：浅色'),
@@ -712,6 +721,7 @@ export function AppShell() {
           setTaskFilter(null);
           setPage('tasks');
         }}
+        onGoTodos={() => setPage('todos')}
         onGoSettings={() => openSettings()}
       />
       {page === 'chat' && (!railVisible || railStarved) && (
@@ -849,6 +859,8 @@ export function AppShell() {
             onClearTaskFilter={() => setTaskFilter(null)}
             onOpenSession={openSessionIn}
           />
+        ) : page === 'todos' ? (
+          <TodosPage connectionId={connectionId} workspaces={scope.workspaces} />
         ) : (
           <div className="chat-row">
             {chatVisible ? (

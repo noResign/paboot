@@ -21,6 +21,7 @@ export type IconName =
   | 'message'
   | 'search'
   | 'settings'
+  | 'sliders'
   | 'clock'
   | 'refresh'
   | 'panel-left'
@@ -72,13 +73,21 @@ const GLYPHS: Record<IconName, ReactNode> = {
       <path d="m20 20-3.6-3.6" />
     </>
   ),
-  // Two sliders: unambiguous at 15px, where a real cog turns into a smudge.
-  settings: (
+  // Todo list: two sliders — legible at activity-bar size.
+  sliders: (
     <>
       <path d="M4 7h16" />
       <path d="M4 17h16" />
       <circle cx="9" cy="7" r="2.4" />
       <circle cx="15" cy="17" r="2.4" />
+    </>
+  ),
+  // Settings: a cog, matching the usual convention. Kept compact so it stays
+  // readable at small sizes.
+  settings: (
+    <>
+      <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z" />
+      <circle cx="12" cy="12" r="3" />
     </>
   ),
   clock: (

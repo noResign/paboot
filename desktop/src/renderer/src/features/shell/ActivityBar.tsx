@@ -3,12 +3,13 @@ import { comboLabel } from '../../shortcuts/shortcuts';
 import { IS_MAC } from '../../ui/platform';
 import { Icon, type IconName } from '../../ui/Icon';
 
-export type ShellPage = 'chat' | 'settings' | 'tasks';
+export type ShellPage = 'chat' | 'settings' | 'tasks' | 'todos';
 
 interface Props {
   page: ShellPage;
   onGoChat(): void;
   onGoTasks(): void;
+  onGoTodos(): void;
   onGoSettings(): void;
 }
 
@@ -25,10 +26,12 @@ interface Item {
   run(): void;
 }
 
-export function ActivityBar({ page, onGoChat, onGoTasks, onGoSettings }: Props) {
+export function ActivityBar({ page, onGoChat, onGoTasks, onGoTodos, onGoSettings }: Props) {
   const top: Item[] = [
     { id: 'chat', label: '会话', icon: 'message', combo: 'go-sessions', run: onGoChat },
+    // Todos sit directly under scheduled tasks, as separate global destinations.
     { id: 'tasks', label: '定时任务', icon: 'clock', combo: 'go-tasks', run: onGoTasks },
+    { id: 'todos', label: '待办', icon: 'sliders', combo: 'go-todos', run: onGoTodos },
   ];
   // Settings is an occasional destination: pinned to the bottom-left corner.
   const bottom: Item = {

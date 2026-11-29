@@ -123,4 +123,10 @@ export const ROUTES = {
   scheduledTask: (id: string) => `/api/scheduled-tasks/${encodeURIComponent(id)}`,
   scheduledTaskRunNow: (id: string) => `/api/scheduled-tasks/${encodeURIComponent(id)}/run-now`,
   taskConfigSession: '/api/scheduled-tasks/config-session',
+  todos: '/api/todos',
+  todo: (id: string) => `/api/todos/${encodeURIComponent(id)}`,
+  todoTags: '/api/todos/tags',
+  todoSubtasks: (id: string) => `/api/todos/${encodeURIComponent(id)}/subtasks`,
+  todoSubtask: (id: string, subtaskId: string) =>
+    `/api/todos/${encodeURIComponent(id)}/subtasks/${encodeURIComponent(subtaskId)}`,
 } as const;

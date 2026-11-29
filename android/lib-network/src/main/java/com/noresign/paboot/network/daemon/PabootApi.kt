@@ -55,6 +55,9 @@ import com.noresign.paboot.network.daemon.dto.SessionPermissionsResponse
 import com.noresign.paboot.network.daemon.dto.SessionResponse
 import com.noresign.paboot.network.daemon.dto.SessionsResponse
 import com.noresign.paboot.network.daemon.dto.TaskConfigSessionResponse
+import com.noresign.paboot.network.daemon.dto.TodoResponse
+import com.noresign.paboot.network.daemon.dto.TodoTagsResponse
+import com.noresign.paboot.network.daemon.dto.TodosResponse
 import com.noresign.paboot.network.daemon.dto.UpdateSessionModelRequest
 import com.noresign.paboot.network.daemon.dto.UpdateConfigRequest
 import com.noresign.paboot.network.daemon.dto.UpdateSessionPermissionsRequest
@@ -326,6 +329,45 @@ interface PabootApi {
 
     @POST("api/scheduled-tasks/config-session")
     suspend fun startTaskConfigSession(@Body body: JsonObject): TaskConfigSessionResponse
+
+    // ---- Global todos ----
+
+    @GET("api/todos")
+    suspend fun todos(
+        @Query("status") status: String? = null,
+        @Query("workspaceId") workspaceId: String? = null,
+        @Query("source") source: String? = null,
+        @Query("tag") tag: String? = null,
+        @Query("priority") priority: String? = null,
+    ): TodosResponse
+
+    @GET("api/todos/tags")
+    suspend fun todoTags(): TodoTagsResponse
+
+    @POST("api/todos")
+    suspend fun createTodo(@Body body: JsonObject): TodoResponse
+
+    @PATCH("api/todos/{id}")
+    suspend fun updateTodo(@Path("id") id: String, @Body body: JsonObject): TodoResponse
+
+    @DELETE("api/todos/{id}")
+    suspend fun deleteTodo(@Path("id") id: String): OkResponse
+
+    @POST("api/todos/{id}/subtasks")
+    suspend fun addTodoSubtask(@Path("id") id: String, @Body body: JsonObject): TodoResponse
+
+    @PATCH("api/todos/{id}/subtasks/{subtaskId}")
+    suspend fun updateTodoSubtask(
+        @Path("id") id: String,
+        @Path("subtaskId") subtaskId: String,
+        @Body body: JsonObject,
+    ): TodoResponse
+
+    @DELETE("api/todos/{id}/subtasks/{subtaskId}")
+    suspend fun deleteTodoSubtask(
+        @Path("id") id: String,
+        @Path("subtaskId") subtaskId: String,
+    ): TodoResponse
 
     // ---- Knowledge (K0) ----
 

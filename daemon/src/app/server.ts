@@ -25,6 +25,8 @@ import { registerSessionRoutes } from '../routes/sessions.js';
 import { registerScheduledTaskRoutes } from '../routes/scheduled-tasks.js';
 import { registerEndRoutes } from '../routes/ends.js';
 import { registerMcpTaskRoutes } from '../routes/mcp-tasks.js';
+import { registerMcpTodoRoutes } from '../routes/mcp-todos.js';
+import { registerTodoRoutes } from '../routes/todos.js';
 import { registerSystemRoutes, type SystemRouteHooks } from '../routes/system.js';
 import { registerAgentsRoutes } from '../routes/agents.js';
 import { registerRoomRoutes } from '../routes/room.js';
@@ -77,6 +79,8 @@ export function createApp(ctx: AppContext, hooks: ServerHooks = {}): Express {
   registerSessionRoutes(app, ctx);
   registerScheduledTaskRoutes(app, ctx);
   registerMcpTaskRoutes(app, ctx);
+  registerTodoRoutes(app, ctx);
+  registerMcpTodoRoutes(app, ctx);
   registerEndRoutes(app, ctx);
   registerPermissionRoutes(app, ctx);
   // [debug] live debug page + operator-only snapshot API (see docs/debug.md)

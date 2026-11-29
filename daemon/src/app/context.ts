@@ -28,6 +28,8 @@ export interface AppContext {
   knowledgeIndex?: MemoryKnowledgeIndexer;
   /** `paboot_memory` MCP entry; set by the composition root. */
   memoryMcpServerPath?: string;
+  /** `paboot_todos` MCP entry; set by the composition root. */
+  todoMcpServerPath?: string;
   /**
    * Long-term memory (`<dataDir>/memory/memory.db`). Optional in partial test
    * contexts; production always wires it and run capture degrades to a no-op.

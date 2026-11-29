@@ -40,6 +40,7 @@ F20000000000000000000003 /* ProviderManagementViewController.swift in Sources */
 		E10000000000000000000001 /* ScheduledTaskRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000011 /* ScheduledTaskRepository.swift */; };
 		E10000000000000000000002 /* ScheduledTasksViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000012 /* ScheduledTasksViewModel.swift */; };
 		E10000000000000000000003 /* TasksViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000013 /* TasksViewController.swift */; };
+		E10000000000000000000004 /* TodosViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000014 /* TodosViewController.swift */; };
 		AAAA00000000000000000095 /* AgentBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA00000000000000000085 /* AgentBadgeView.swift */; };
 		AAAA00000000000000000096 /* RunningDotView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA00000000000000000086 /* RunningDotView.swift */; };
 		AAAA00000000000000000097 /* SessionCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA00000000000000000087 /* SessionCell.swift */; };
@@ -125,6 +126,7 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 		E10000000000000000000011 /* ScheduledTaskRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduledTaskRepository.swift; sourceTree = "<group>"; };
 		E10000000000000000000012 /* ScheduledTasksViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduledTasksViewModel.swift; sourceTree = "<group>"; };
 		E10000000000000000000013 /* TasksViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksViewController.swift; sourceTree = "<group>"; };
+		E10000000000000000000014 /* TodosViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodosViewController.swift; sourceTree = "<group>"; };
 		AAAA00000000000000000085 /* AgentBadgeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentBadgeView.swift; sourceTree = "<group>"; };
 		AAAA00000000000000000086 /* RunningDotView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunningDotView.swift; sourceTree = "<group>"; };
 		AAAA00000000000000000087 /* SessionCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionCell.swift; sourceTree = "<group>"; };
@@ -281,6 +283,7 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 			isa = PBXGroup;
 			children = (
 				E10000000000000000000013 /* TasksViewController.swift */,
+				E10000000000000000000014 /* TodosViewController.swift */,
 			);
 			path = Tasks;
 			sourceTree = "<group>";
@@ -581,6 +584,7 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 				E10000000000000000000001 /* ScheduledTaskRepository.swift in Sources */,
 				E10000000000000000000002 /* ScheduledTasksViewModel.swift in Sources */,
 				E10000000000000000000003 /* TasksViewController.swift in Sources */,
+				E10000000000000000000004 /* TodosViewController.swift in Sources */,
 				AAAA00000000000000000095 /* AgentBadgeView.swift in Sources */,
 				AAAA00000000000000000096 /* RunningDotView.swift in Sources */,
 				AAAA00000000000000000097 /* SessionCell.swift in Sources */,

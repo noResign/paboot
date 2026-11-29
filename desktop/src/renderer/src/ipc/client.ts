@@ -77,6 +77,13 @@ import type {
   CreateScheduledTaskRequest,
   UpdateScheduledTaskRequest,
   TaskConfigSessionResponse,
+  TodoDto,
+  TodosResponse,
+  TodoTagsResponse,
+  CreateTodoRequest,
+  UpdateTodoRequest,
+  CreateTodoSubtaskRequest,
+  UpdateTodoSubtaskRequest,
   PeerConnectionDto,
   PeerExposedAgentDto,
   PeerInviteDto,
@@ -471,6 +478,28 @@ export const api = {
     request<RunNowResponse>({ method: 'POST', path: ROUTES.scheduledTaskRunNow(id) }),
   startTaskConfigSession: (body: { workspaceId?: string; runtime?: string }) =>
     request<TaskConfigSessionResponse>({ method: 'POST', path: ROUTES.taskConfigSession, body }),
+  todos: (params?: { status?: string; workspaceId?: string; source?: string; tag?: string; priority?: string }) =>
+    request<TodosResponse>({ method: 'GET', path: ROUTES.todos, query: { ...params } }),
+  todoTags: () => request<TodoTagsResponse>({ method: 'GET', path: ROUTES.todoTags }),
+  createTodo: (body: CreateTodoRequest) =>
+    request<{ ok: boolean; todo: TodoDto }>({ method: 'POST', path: ROUTES.todos, body }),
+  updateTodo: (id: string, patch: UpdateTodoRequest) =>
+    request<{ ok: boolean; todo: TodoDto }>({ method: 'PATCH', path: ROUTES.todo(id), body: patch }),
+  deleteTodo: (id: string) =>
+    request<{ ok: boolean; id: string }>({ method: 'DELETE', path: ROUTES.todo(id) }),
+  addTodoSubtask: (id: string, body: CreateTodoSubtaskRequest) =>
+    request<{ ok: boolean; todo: TodoDto }>({ method: 'POST', path: ROUTES.todoSubtasks(id), body }),
+  updateTodoSubtask: (id: string, subtaskId: string, body: UpdateTodoSubtaskRequest) =>
+    request<{ ok: boolean; todo: TodoDto }>({
+      method: 'PATCH',
+      path: ROUTES.todoSubtask(id, subtaskId),
+      body,
+    }),
+  deleteTodoSubtask: (id: string, subtaskId: string) =>
+    request<{ ok: boolean; todo: TodoDto }>({
+      method: 'DELETE',
+      path: ROUTES.todoSubtask(id, subtaskId),
+    }),
   knowledge: (
     workspaceId: string,
     filter?: { endId?: string; kind?: string; status?: string; verified?: boolean; q?: string },
