@@ -346,8 +346,11 @@ function summonSupplements(
 ): void {
   const text = input.replyText.trim();
   if (!text) return;
-  // A remote leader never summons local agents; its `@` stays text.
-  if (input.agent.kind === 'peer') return;
+  // A remote agent only speaks as a member: a peer leader must not summon
+  // local agents, and an explicitly addressed peer is a terminal answer. A
+  // peer summoned by the leader may still reply once — the local leader's run
+  // stays local, so this cannot make the remote machine drive our room.
+  if (input.agent.kind === 'peer' && input.task.source !== 'summon') return;
   if (input.task.source === 'summon') {
     replyToLeader(ctx, deps, input, text);
     return;
@@ -387,7 +390,8 @@ function summonSupplements(
       source: 'summon',
       parentTaskId: input.task.id,
       prompt: '请根据房间上下文中主答者的请求补充你负责的部分。',
-      needsWrite: !target.readOnly,
+      // A peer writes on its own machine; it never takes this room's write slot.
+      needsWrite: target.kind === 'peer' ? false : !target.readOnly,
       snapshotSeq,
       now,
     });
@@ -478,7 +482,20 @@ function replyToLeader(
 
 /** Whether a member can actually take a run right now (same rule routing uses). */
 function canRunAgent(ctx: AppContext, agent: Agent): boolean {
-  if (!agent.enabled || agent.kind === 'peer') return false;
+  if (!agent.enabled) return false;
+  if (agent.kind === 'peer') {
+    // A peer has no local driver; it is runnable while its outbound connection
+    // is fresh. This is the same 5-minute window the roster uses, so the leader
+    // cannot summon a peer the `@` picker would already show as offline.
+    const peer = agent.peerId ? ctx.db.getPeer(agent.peerId) : undefined;
+    return Boolean(
+      peer &&
+        peer.direction === 'out' &&
+        peer.token_cipher &&
+        peer.last_seen_at !== null &&
+        Date.now() - peer.last_seen_at < 5 * 60 * 1000,
+    );
+  }
   const backend = backendFor(agent);
   const driver = ctx.registry.driver(backend);
   if (!driver || driver.internal) return false;

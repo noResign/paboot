@@ -5,7 +5,7 @@ import path from 'node:path';
 import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../src/app/context';
-import { addToSession, createAgent, getLeader, updateAgent } from '../src/agents/index';
+import { addToSession, createAgent, createTurn, getLeader, runTask, updateAgent } from '../src/agents/index';
 import { AttachmentStore } from '../src/attachments/store';
 import { Db } from '../src/db/db';
 import { PermissionManager } from '../src/permissions/permissions';
@@ -66,6 +66,7 @@ afterEach(async () => {
 
 interface Harness {
   db: Db;
+  ctx: AppContext;
   attachments: AttachmentStore;
   starts: RuntimeDriverRequest[];
   base: string;
@@ -182,6 +183,7 @@ async function startApi(): Promise<Harness> {
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     db,
+    ctx,
     attachments,
     starts,
     base,
@@ -978,6 +980,89 @@ describe('leader summon', () => {
     expect(start.prompt).toContain('[默认] 我怀疑是连接池太小');
     expect(summon.prompt).not.toContain('我怀疑是连接池太小');
     expect(turn.status).toBe('done');
+  });
+
+  it('lets the leader summon an online peer member', async () => {
+    const h = await startApi();
+    const sessionId = seedRoom(h, []);
+    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const leader = getLeader(h.db, sessionId)!;
+
+    h.db.upsertPeer({
+      id: 'peer_test',
+      direction: 'out',
+      server_id: 'server_test',
+      remote_agent_id: 'remote-agent',
+      label: '远端',
+      base_url: 'http://127.0.0.1:1',
+      fingerprint: null,
+      token_cipher: 'test-token',
+      last_seen_at: Date.now(),
+      created_at: Date.now(),
+    });
+    const peer = createAgent(h.db, workspace, {
+      workspaceId: h.workspaceId,
+      name: '远端助手',
+      kind: 'peer',
+      peerId: 'peer_test',
+      remoteAgentId: 'remote-agent',
+      readOnly: true,
+    });
+    addToSession(h.db, { id: sessionId, workspaceId: h.workspaceId }, peer.id);
+
+    const session = h.db.getSession(sessionId)!;
+    const created = createTurn(h.db, {
+      session,
+      workspace,
+      prompt: '看看这个问题',
+      mentionIds: [],
+    });
+    const leaderTask = created.tasks.find((task) => task.agent_id === leader.id)!;
+    expect(leaderTask.source).toBe('leader_default');
+
+    h.replies.set('claude', `我先给结论。\n@${peer.name} 补充一下`);
+    let peerCalls = 0;
+    const deps: Parameters<typeof runTask>[1] = {
+      publish() {},
+      runPeerTask(_ctx, input) {
+        peerCalls += 1;
+        expect(input.task.source).toBe('summon');
+        return {
+          runId: 'peer-run-1',
+          done: Promise.resolve({
+            status: 'succeeded' as const,
+            exitCode: 0,
+            error: null,
+            replyText: `@${leader.name} 远端补充完成`,
+          }),
+        };
+      },
+    };
+
+    await runTask(h.ctx, deps, { session, workspace, task: leaderTask });
+    await waitFor(() => peerCalls === 1);
+
+    const summon = h.db
+      .listTasksByTurn(created.turn.id)
+      .find((task) => task.agent_id === peer.id)!;
+    expect(summon.source).toBe('summon');
+    expect(summon.parent_task_id).toBe(leaderTask.id);
+    // A peer writes on its own machine; it must not take this room's write slot.
+    expect(summon.needs_write).toBe(0);
+    await waitFor(() => h.db.getTask(summon.id)?.status === 'done');
+
+    // The summoned peer may reply to the leader once; that reply is a local
+    // leader run and cannot start another remote run.
+    await waitFor(() =>
+      h.db.listTasksByTurn(created.turn.id).some((task) => task.source === 'reply'),
+    );
+    const reply = h.db
+      .listTasksByTurn(created.turn.id)
+      .find((task) => task.source === 'reply')!;
+    expect(reply.agent_id).toBe(leader.id);
+    expect(reply.parent_task_id).toBe(summon.id);
+    await waitFor(() => h.db.getTask(reply.id)?.status === 'done');
+    expect(h.starts.filter((start) => start.agent?.id === peer.id)).toHaveLength(0);
   });
 
   it('lets a summoned agent reply to the leader exactly once', async () => {

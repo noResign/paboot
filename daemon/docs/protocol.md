@@ -272,13 +272,14 @@ agent」，**创建后不可更换**，也没有换 leader 的端点；要换主
   执行者。老数据由启动 backfill 按 leader 补齐。
 - **权限**：生效模式 = `min(会话模式, agent.permissionCeiling)`，只会收紧。implicit agent
   （老 daemon 的替身）与 peer agent 不参与收紧。
-- **路由**：显式 `@名字` → 恰好这些成员（`heavy` 也允许，@ 就是它的显式请求）；`@all` →
-  所有 enabled 且非 heavy、非 peer 的成员；无 @ → leader。disabled / peer / 未知 id 进入
+- **路由**：显式 `@名字` → 恰好这些成员（`heavy` / `peer` 也允许，@ 就是它们的显式请求）；
+  `@all` → 所有 enabled 且非 heavy、非 peer 的成员；无 @ → leader。disabled / 未知 id 进入
   `dropped`，**不会**回落给 leader——静默换人回答比不回答更糟。
 - **并发**：同一 turn 的 tasks 同时开跑（turn 不是屏障），但同一 `(session, agent)` 的 run
   串行排队：同一个 agent 的两轮若并发，会同时 `--resume` 同一个 provider 会话。
-- **有限接力**：leader 可在回答最后用行首 `@成员` 召唤最多 3 个助手（task source=`summon`）；
-  被召唤的助手完成后可以行首 `@leader` / `@主答` 回报一次，最多生成 3 个 `reply` task。
+- **有限接力**：leader 可在回答最后用行首 `@成员` 召唤最多 3 个助手（task source=`summon`），
+  包括在线 peer；peer 的 summon 任务固定 `needsWrite=false`，不占本房间写槽。被召唤的助手
+  完成后可以行首 `@leader` / `@主答` 回报一次，最多生成 3 个 `reply` task。
   `reply` 是链路终点，不能再召唤别人，因此 `leader → summon → reply` 之后一定停止，避免
   来回 @ 形成循环。
 - **上下文投影**：每个成员只看到其他成员的 committed 消息，默认保留最近 6 条、总预算
