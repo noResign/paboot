@@ -1,7 +1,3 @@
-<p align="center">
-  <a href="README.en.md">English</a> | <a href="README.md">中文</a> | <a href="README.ja.md">日本語</a> | 한국어
-</p>
-
 <h1 align="center">paboot</h1>
 
 <h4 align="center">코딩, 소통, 일상을 위한 퍼스널 에이전트</h4>
@@ -40,6 +36,10 @@
 <p align="center"><em>데스크톱: 활동 표시줄 · 세션 목록 · 대화 · 파일 패널</em></p>
 
 <br/>
+
+<p align="center">
+  <a href="README.md">English</a> | <a href="README.zh-CN.md">中文</a> | <a href="README.ja.md">日本語</a> | 한국어
+</p>
 
 ## 🌟 하이라이트
 

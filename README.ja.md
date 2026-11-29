@@ -1,7 +1,3 @@
-<p align="center">
-  <a href="README.en.md">English</a> | <a href="README.md">中文</a> | 日本語 | <a href="README.ko.md">한국어</a>
-</p>
-
 <h1 align="center">paboot</h1>
 
 <h4 align="center">コーディング、交流、日常生活のためのパーソナルエージェント</h4>
@@ -40,6 +36,10 @@
 <p align="center"><em>デスクトップ：アクティビティバー · セッション一覧 · 会話 · ファイルパネル</em></p>
 
 <br/>
+
+<p align="center">
+  <a href="README.md">English</a> | <a href="README.zh-CN.md">中文</a> | 日本語 | <a href="README.ko.md">한국어</a>
+</p>
 
 ## 🌟 ハイライト
 
