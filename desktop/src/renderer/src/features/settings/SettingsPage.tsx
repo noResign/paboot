@@ -61,9 +61,11 @@ const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
 export function SettingsPage({
   section,
   onSectionChange,
+  currentWorkspaceId,
 }: {
   section: SettingsSection;
   onSectionChange(next: SettingsSection): void;
+  currentWorkspaceId: string | null;
 }) {
   const view = useConnection((state) => state.views.find((item) => item.id === state.activeId) ?? null);
   const probe = useConnection((state) => state.probe);
@@ -459,7 +461,7 @@ export function SettingsPage({
             )}
 
             {section === 'workspaces' && <WorkspaceSection />}
-            {section === 'agents' && <AgentSection />}
+            {section === 'agents' && <AgentSection currentWorkspaceId={currentWorkspaceId} />}
 
             {section === 'providers' && <ProviderSection />}
             {section === 'preferences' && <PreferencesSection />}

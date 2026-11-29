@@ -835,7 +835,11 @@ export function AppShell() {
 
       <main className="main">
         {page === 'settings' ? (
-          <SettingsPage section={settingsSection} onSectionChange={setSettingsSection} />
+          <SettingsPage
+            section={settingsSection}
+            onSectionChange={setSettingsSection}
+            currentWorkspaceId={workspaceId || null}
+          />
         ) : page === 'tasks' ? (
           <TasksPage
             connectionId={connectionId}

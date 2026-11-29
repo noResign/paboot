@@ -52,7 +52,7 @@ function canShare(agent: AgentProfileDto): boolean {
  * across sessions, so it cannot belong to one room. A session's roster only
  * decides who takes part in that room and lets the user @ them.
  */
-export function AgentSection() {
+export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: string | null }) {
   const connectionId = useConnection((state) => state.activeId);
   const scope = useScope(connectionId);
   const workspaces = useMemo(() => scope.workspaces, [scope.workspaces]);
@@ -97,9 +97,14 @@ export function AgentSection() {
     workspaces.find((workspace) => workspace.id === workspaceId) ?? workspaces[0];
 
   useEffect(() => {
-    if (workspaceId || workspaces.length === 0) return;
-    setWorkspaceId(workspaces[0]!.id);
-  }, [workspaceId, workspaces]);
+    if (workspaces.length === 0) return;
+    if (workspaceId && workspaces.some((workspace) => workspace.id === workspaceId)) return;
+    const initial =
+      currentWorkspaceId && workspaces.some((workspace) => workspace.id === currentWorkspaceId)
+        ? currentWorkspaceId
+        : workspaces[0]!.id;
+    setWorkspaceId(initial);
+  }, [workspaceId, workspaces, currentWorkspaceId]);
 
   useEffect(() => {
     if (!connectionId) return;
@@ -594,14 +599,14 @@ export function AgentSection() {
                       <div className="agent-field-head-actions">
                         <label
                           className="agent-toggle"
-                          title="会把工作区的名称、端、知识标题、顶层目录名发给模型（不含文件内容）"
+                          title="会把「创建到」工作区的名称、端、知识标题、顶层目录名发给模型（不含文件内容）"
                         >
                           <input
                             type="checkbox"
                             checked={useWorkspaceContext}
                             onChange={(event) => setUseWorkspaceContext(event.target.checked)}
                           />
-                          参考当前工作区
+                          参考所选工作区
                         </label>
                         <button
                           className="btn ghost"
@@ -783,14 +788,14 @@ export function AgentSection() {
           <div className="agent-idea-actions">
             <label
               className="agent-toggle"
-              title="会把工作区的名称、端、知识标题、顶层目录名发给模型（不含文件内容）"
+              title="会把「创建到」工作区的名称、端、知识标题、顶层目录名发给模型（不含文件内容）"
             >
               <input
                 type="checkbox"
                 checked={useWorkspaceContext}
                 onChange={(event) => setUseWorkspaceContext(event.target.checked)}
               />
-              参考当前工作区
+              参考所选工作区
             </label>
             <button
               className="btn primary"
