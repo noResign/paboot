@@ -57,7 +57,7 @@ describe('single-task cancel', () => {
     expect(useChat.getState().byKey[key]!.dispatchedTasks).toHaveLength(0);
   });
 
-  it('keeps the row and reports the error when the daemon refuses', async () => {
+  it('treats an already-finished task as benign and drops the stale row', async () => {
     const chat = useChat.getState().byKey[key]!;
     useChat.setState({
       byKey: {
@@ -69,6 +69,27 @@ describe('single-task cancel', () => {
       ok: false,
       status: 404,
       data: { code: 'task_not_found', error: 'task is no longer running' },
+    } as never);
+
+    // The daemon returns 404 on purpose for a task that already settled; the
+    // caller should refresh, not surface an error.
+    await expect(useChat.getState().cancelTask('task-1')).resolves.toBe(true);
+    expect(useChat.getState().byKey[key]!.dispatchedTasks).toHaveLength(0);
+    expect(useChat.getState().byKey[key]!.error).toBeFalsy();
+  });
+
+  it('keeps the row and reports the error on a genuine failure', async () => {
+    const chat = useChat.getState().byKey[key]!;
+    useChat.setState({
+      byKey: {
+        ...useChat.getState().byKey,
+        [key]: { ...chat, dispatchedTasks: [{ taskId: 'task-1', agentId: 'a1' }] },
+      },
+    });
+    vi.mocked(api.cancelTask).mockResolvedValue({
+      ok: false,
+      status: 500,
+      data: { code: 'internal_error', error: 'boom' },
     } as never);
 
     await expect(useChat.getState().cancelTask('task-1')).resolves.toBe(false);

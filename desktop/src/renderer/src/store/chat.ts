@@ -656,13 +656,19 @@ export const useChat = create<ChatStore>((set, get) => ({
     const res = await api.cancelTask(taskId);
     if (!res.ok) {
       const { apiCode, message } = apiErrorOf(res.data);
-      set((state) => ({
-        byKey: patch(state, key, (current) => ({
-          ...current,
-          error: friendlyMessage(apiCode, res.status, message, '停止任务失败'),
-        })),
-      }));
-      return false;
+      // Stopping a task that already finished is a no-op, not an error: the
+      // daemon returns 404 for a stale row on purpose. Drop it locally and let
+      // the caller refresh rather than surfacing "停止任务失败".
+      const alreadyGone = res.status === 404 || apiCode === 'task_not_found';
+      if (!alreadyGone) {
+        set((state) => ({
+          byKey: patch(state, key, (current) => ({
+            ...current,
+            error: friendlyMessage(apiCode, res.status, message, '停止任务失败'),
+          })),
+        }));
+        return false;
+      }
     }
     // A queued task has no run to produce a frame, so drop its row here. A
     // running one finalizes through the terminal frame the room stream sends.
