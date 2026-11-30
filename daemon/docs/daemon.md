@@ -13,6 +13,8 @@
 | [knowledge.md](knowledge.md) | K0 curated 知识：磁盘布局 / `.meta.json` 治理 / 扫描 / API / 指针注入 / 附加目录 |
 | [memory.md](memory.md) | Memory M0 – M2：捕获 / 抽取 / 观察与摘要 / 去重与冲突 / 实体 / brief 与召回 / API / 配置与边界 |
 | [todos.md](todos.md) | 全局待办：数据模型 / REST / MCP `paboot_todos` / 与定时任务的区别 |
+| [mcp.md](mcp.md) | 用户自定义 MCP server：stdio / 远程、注入矩阵、安全、测试 |
+| [skills.md](skills.md) | 技能：全局 + 工作区、链接到 .claude/.codex/.dsh、builtin 白名单 |
 | [permissions.md](permissions.md) | 权限审批 · 安全模型 |
 | [configuration.md](configuration.md) | 配置参数参考 |
 | [docker.md](docker.md) | Docker 部署（镜像只含 daemon；默认工作区隔离，可选挂宿主机项目） |

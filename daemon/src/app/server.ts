@@ -16,7 +16,9 @@ import { registerDeployRoutes } from '../routes/deploy.js';
 import { registerFileRoutes } from '../routes/files.js';
 import { registerFsRoutes } from '../routes/fs.js';
 import { registerKnowledgeRoutes } from '../routes/knowledge.js';
+import { registerMcpServerRoutes } from '../routes/mcp-servers.js';
 import { registerMemoryRoutes } from '../routes/memory.js';
+import { registerSkillRoutes } from '../routes/skills.js';
 import { registerPermissionRoutes } from '../routes/permissions.js';
 import { registerProviderRoutes } from '../routes/providers.js';
 import { registerRunRoutes } from '../routes/runs.js';
@@ -72,6 +74,8 @@ export function createApp(ctx: AppContext, hooks: ServerHooks = {}): Express {
   registerPeerRoutes(app, ctx);
   registerWorkspaceRoutes(app, ctx);
   registerKnowledgeRoutes(app, ctx);
+  registerMcpServerRoutes(app, ctx);
+  registerSkillRoutes(app, ctx);
   registerMemoryRoutes(app, ctx);
   registerChatRoutes(app, ctx);
   registerRunRoutes(app, ctx);

@@ -2,24 +2,14 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import type { SkillManifest } from '../types.js';
-
-export interface SkillRoot {
-  source: 'workspace' | 'user';
-  /** Directory containing one `<skill-id>/SKILL.md` per skill. */
-  path: string;
-}
+import type { LoadedSkill, SkillManifest, SkillRoot } from './types.js';
 
 export interface SkillRegistryOptions {
   maxFileBytes?: number;
 }
 
-export interface LoadedSkill extends SkillManifest {
-  body: string;
-}
-
 const DEFAULT_MAX_FILE_BYTES = 256 * 1024;
-const SKILL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+export const SKILL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /**
  * File-backed skill catalog. Workspace roots listed before user roots override
@@ -113,7 +103,7 @@ function parseSkillAt(root: SkillRoot, id: string, maxFileBytes: number): Loaded
   };
 }
 
-interface ParsedSkillDocument {
+export interface ParsedSkillDocument {
   name: string;
   description: string;
   whenToUse?: string;
@@ -121,7 +111,7 @@ interface ParsedSkillDocument {
   body: string;
 }
 
-function parseSkillDocument(raw: string): ParsedSkillDocument | null {
+export function parseSkillDocument(raw: string): ParsedSkillDocument | null {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
   if (!match) return null;
   const fields = new Map<string, string>();
@@ -162,7 +152,7 @@ function unquote(value: string): string {
   return value;
 }
 
-function isInside(root: string, candidate: string): boolean {
+export function isInside(root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }

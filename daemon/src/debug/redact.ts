@@ -34,12 +34,22 @@ export function createRedactor(secrets: readonly string[]): Redactor {
       }));
     },
     toolServers(servers: readonly ToolServerLike[]): ToolServerSnapshot[] {
-      return servers.map((server) => ({
-        name: server.name,
-        command: text(server.command),
-        args: server.args.map(text),
-        envKeys: Object.keys(server.env).sort(),
-      }));
+      return servers.map((server) =>
+        server.transport === 'stdio'
+          ? {
+              name: server.name,
+              transport: 'stdio',
+              command: text(server.command),
+              args: server.args.map(text),
+              envKeys: Object.keys(server.env).sort(),
+            }
+          : {
+              name: server.name,
+              transport: server.transport,
+              url: redactUrl(server.url),
+              headerKeys: Object.keys(server.headers).sort(),
+            },
+      );
     },
   };
 }
@@ -94,4 +104,17 @@ function redactValue(value: unknown, text: (value: string) => string): unknown {
     return out;
   }
   return value;
+}
+
+/**
+ * Remote MCP URLs often carry credentials in userinfo or query params. The
+ * debug snapshot keeps only origin + pathname; header values are already keys-only.
+ */
+function redactUrl(value: string): string {
+  try {
+    const url = new URL(value);
+    return `${url.origin}${url.pathname}`;
+  } catch {
+    return '[redacted url]';
+  }
 }

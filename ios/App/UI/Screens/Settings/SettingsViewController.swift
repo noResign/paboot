@@ -31,6 +31,7 @@ final class SettingsViewController: UIViewController {
     private let currentWorkspaceRow = SettingsInfoRow(title: "当前工作区", monospaced: true)
     private let manageWorkspacesButton = UIButton(type: .system)
     private let manageProvidersButton = UIButton(type: .system)
+    private let manageMcpSkillsButton = UIButton(type: .system)
 
     private let permissionErrorLabel = UILabel()
     private var permissionRows: [PermissionModeRow] = []
@@ -109,6 +110,7 @@ final class SettingsViewController: UIViewController {
         configureStatusSection()
         configureWorkspaceSection()
         configureProviderSection()
+        configureMcpSkillSection()
         configureVoiceSection()
         configurePermissionSection()
         configureNotificationSection()
@@ -254,6 +256,30 @@ final class SettingsViewController: UIViewController {
         hint.numberOfLines = 0
         contentStack.addArrangedSubview(hint)
         contentStack.addArrangedSubview(manageProvidersButton)
+    }
+
+    private func configureMcpSkillSection() {
+        configureOutlinedActionButton(manageMcpSkillsButton, title: "管理 MCP 与技能")
+        manageMcpSkillsButton.addAction(
+            UIAction { [weak self] _ in
+                guard let self else { return }
+                self.navigationController?.pushViewController(
+                    McpSkillViewController(workspaceId: self.viewModel.state.selectedWorkspaceId),
+                    animated: true
+                )
+            },
+            for: .touchUpInside
+        )
+
+        contentStack.addArrangedSubview(SettingsSectionTitle("MCP & 技能"))
+
+        let hint = UILabel()
+        hint.text = "自定义 MCP server（stdio 或远程）与技能；对所有 runtime 自动生效。"
+        hint.font = Typography.caption
+        hint.textColor = Theme.Colors.textSecondary
+        hint.numberOfLines = 0
+        contentStack.addArrangedSubview(hint)
+        contentStack.addArrangedSubview(manageMcpSkillsButton)
     }
 
     /// 语音识别的 Key 在「模型 Provider」页填写：配模型时它属于同一件事，

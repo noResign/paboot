@@ -75,6 +75,7 @@ fun SettingsScreen(
     onReconnect: () -> Unit,
     onManageWorkspaces: () -> Unit,
     onManageProviders: () -> Unit,
+    onManageMcpSkills: (String?) -> Unit,
     bottomOverlayPadding: Dp = 0.dp,
     viewModel: SettingsViewModel = viewModel(),
     updateViewModel: UpdateViewModel = viewModel(),
@@ -222,6 +223,17 @@ fun SettingsScreen(
                         onClick = onManageProviders,
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("管理模型 Provider") }
+
+                    SectionTitle("MCP & 技能")
+                    Text(
+                        "自定义 MCP server（stdio 或远程）与技能；对所有 runtime 自动生效。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = { onManageMcpSkills(selectedWorkspaceId) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("管理 MCP 与技能") }
 
                     // 语音识别的 Key 移到「模型 Provider」页（配模型时一起配），
                     // 这里只留一句指路，避免同一个 key 在两处各配一次。

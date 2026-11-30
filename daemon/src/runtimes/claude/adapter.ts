@@ -53,7 +53,9 @@ export const claudeAdapter: RuntimeAdapter = {
       const mcpServers = Object.fromEntries(
         ctx.toolServers.map((server) => [
           server.name,
-          { command: server.command, args: server.args, env: server.env },
+          server.transport === 'stdio'
+            ? { command: server.command, args: server.args, env: server.env }
+            : { type: server.transport, url: server.url, headers: server.headers },
         ]),
       );
       args.push('--mcp-config', JSON.stringify({ mcpServers }));

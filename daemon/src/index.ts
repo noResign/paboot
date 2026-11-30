@@ -6,6 +6,7 @@ import { loadConfig, type Config } from './app/config.js';
 import type { AppContext } from './app/context.js';
 import { acquireDataDirLock, lockPath } from './app/data-dir-lock.js';
 import { log } from './platform/log.js';
+import { syncAllSkills } from './skills/apply.js';
 import { listLocalAddresses } from './platform/network.js';
 import { KnowledgeStore } from './knowledge/store.js';
 import { scaffoldWorkspaceKnowledge } from './knowledge/scaffold.js';
@@ -293,6 +294,17 @@ async function main(): Promise<void> {
     } catch (err) {
       log.warn(`knowledge index sync failed for workspace ${workspace.id}`, err);
     }
+  }
+  // Re-link every managed skill into the runtimes' own skill roots, and drop
+  // links whose paboot source was removed while the daemon was stopped.
+  try {
+    syncAllSkills({
+      dataDir: config.dataDir,
+      workspacePaths: db.listWorkspaces().map((workspace) => workspace.path),
+      homes: config.runtimeHomes,
+    });
+  } catch (err) {
+    log.warn('skill sync to runtimes failed', err);
   }
 
   const memoryWorker = new MemoryWorker({

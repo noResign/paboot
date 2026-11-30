@@ -141,16 +141,31 @@ export interface SpawnContext {
 }
 
 /**
- * A stdio MCP server the daemon wants the agent runtime to launch. The daemon
- * builds one spec per run (the env carries that run's id) and each driver
+ * An MCP server the daemon wants the agent runtime to use. The daemon builds
+ * one spec per run (stdio env carries that run's id) and each driver
  * translates it into its runtime's own configuration mechanism.
  */
-export interface ToolServerSpec {
+export interface StdioToolServerSpec {
   name: string;
+  transport: 'stdio';
   command: string;
   args: string[];
   env: Record<string, string>;
 }
+
+/**
+ * A remote MCP server. `http` is Streamable HTTP; `sse` is the legacy
+ * HTTP+SSE transport. Codex only speaks Streamable HTTP, so `sse` entries are
+ * skipped there.
+ */
+export interface RemoteToolServerSpec {
+  name: string;
+  transport: 'http' | 'sse';
+  url: string;
+  headers: Record<string, string>;
+}
+
+export type ToolServerSpec = StdioToolServerSpec | RemoteToolServerSpec;
 
 /**
  * The pluggable-runtime boundary. Adding a new agent (Codex, OpenCode,

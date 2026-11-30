@@ -43,6 +43,7 @@ import { startDeepSeekRun } from '../src/runtimes/deepseek/session';
 
 const toolServer = {
   name: 'paboot_tasks',
+  transport: 'stdio' as const,
   command: '/usr/bin/node',
   args: ['/opt/paboot/mcp/servers/paboot_tasks/server.js'],
   env: { PABOOT_DAEMON_URL: 'http://127.0.0.1:4780', PABOOT_TOKEN: 'secret', PABOOT_RUN_ID: 'run-1' },

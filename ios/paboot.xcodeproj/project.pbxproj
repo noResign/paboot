@@ -10,6 +10,10 @@
 F20000000000000000000001 /* ProviderRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000011 /* ProviderRepository.swift */; };
 F20000000000000000000002 /* ProviderViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000012 /* ProviderViewModel.swift */; };
 F20000000000000000000003 /* ProviderManagementViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000013 /* ProviderManagementViewController.swift */; };
+		F50000000000000000000001 /* McpServerRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F50000000000000000000011 /* McpServerRepository.swift */; };
+		F50000000000000000000002 /* SkillRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F50000000000000000000012 /* SkillRepository.swift */; };
+		F50000000000000000000003 /* McpSkillViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F50000000000000000000013 /* McpSkillViewModel.swift */; };
+		F50000000000000000000004 /* McpSkillViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F50000000000000000000014 /* McpSkillViewController.swift */; };
 		F10000000000000000000012 /* RunNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002; };
 		F10000000000000000000011 /* RunWatchCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001; };
 		D10000000000000000000001 /* UserInputViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000002 /* UserInputViewController.swift */; };
@@ -96,6 +100,10 @@ F20000000000000000000003 /* ProviderManagementViewController.swift in Sources */
 F20000000000000000000011 /* ProviderRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderRepository.swift; sourceTree = "<group>"; };
 F20000000000000000000012 /* ProviderViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderViewModel.swift; sourceTree = "<group>"; };
 F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderManagementViewController.swift; sourceTree = "<group>"; };
+		F50000000000000000000011 /* McpServerRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpServerRepository.swift; sourceTree = "<group>"; };
+		F50000000000000000000012 /* SkillRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkillRepository.swift; sourceTree = "<group>"; };
+		F50000000000000000000013 /* McpSkillViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpSkillViewModel.swift; sourceTree = "<group>"; };
+		F50000000000000000000014 /* McpSkillViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpSkillViewController.swift; sourceTree = "<group>"; };
 		F10000000000000000000002 /* RunNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunNotifications.swift; sourceTree = "<group>"; };
 		F10000000000000000000001 /* RunWatchCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunWatchCenter.swift; sourceTree = "<group>"; };
 		D10000000000000000000002 /* UserInputViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserInputViewController.swift; sourceTree = "<group>"; };
@@ -309,6 +317,7 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 				C00000000000000000000007 /* WorkspaceManagementViewController.swift */,
 				C00000000000000000000008 /* DirectoryPickerViewController.swift */,
 				F20000000000000000000013 /* ProviderManagementViewController.swift */,
+				F50000000000000000000014 /* McpSkillViewController.swift */,
 			);
 			path = Settings;
 			sourceTree = "<group>";
@@ -381,6 +390,8 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 				F30000000000000000000002 /* DeepSeekAsrClient.swift */,
 				F30000000000000000000003 /* AsrRepository.swift */,
 				C00000000000000000000037 /* AgentRepository.swift */,
+				F50000000000000000000011 /* McpServerRepository.swift */,
+				F50000000000000000000012 /* SkillRepository.swift */,
 			);
 			path = Repositories;
 			sourceTree = "<group>";
@@ -412,6 +423,7 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 				D00000000000000000000005 /* DiffViewModel.swift */,
 				D00000000000000000000006 /* FileContentViewModel.swift */,
 				F20000000000000000000012 /* ProviderViewModel.swift */,
+				F50000000000000000000013 /* McpSkillViewModel.swift */,
 			);
 			path = ViewModels;
 			sourceTree = "<group>";
@@ -637,6 +649,10 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 				F40000000000000000000003 /* AsrRepository.swift in Sources */,
 				F40000000000000000000004 /* VoiceRecorder.swift in Sources */,
 				F40000000000000000000005 /* VoiceInputOverlay.swift in Sources */,
+				F50000000000000000000001 /* McpServerRepository.swift in Sources */,
+				F50000000000000000000002 /* SkillRepository.swift in Sources */,
+				F50000000000000000000003 /* McpSkillViewModel.swift in Sources */,
+				F50000000000000000000004 /* McpSkillViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

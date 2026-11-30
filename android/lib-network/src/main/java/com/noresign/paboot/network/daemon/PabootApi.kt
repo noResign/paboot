@@ -22,6 +22,14 @@ import com.noresign.paboot.network.daemon.dto.KnowledgeDocsResponse
 import com.noresign.paboot.network.daemon.dto.KnowledgeVerifyRequest
 import com.noresign.paboot.network.daemon.dto.KnowledgeVerifyResponse
 import com.noresign.paboot.network.daemon.dto.EndsResponse
+import com.noresign.paboot.network.daemon.dto.McpServerRequest
+import com.noresign.paboot.network.daemon.dto.McpServerResponse
+import com.noresign.paboot.network.daemon.dto.McpServersResponse
+import com.noresign.paboot.network.daemon.dto.McpServerTestResponse
+import com.noresign.paboot.network.daemon.dto.RuntimeSkillsResponse
+import com.noresign.paboot.network.daemon.dto.SkillResponse
+import com.noresign.paboot.network.daemon.dto.SkillsResponse
+import com.noresign.paboot.network.daemon.dto.UpsertSkillRequest
 import com.noresign.paboot.network.daemon.dto.MemoryBriefDto
 import com.noresign.paboot.network.daemon.dto.MemoryClaimResponse
 import com.noresign.paboot.network.daemon.dto.MemoryClaimsResponse
@@ -77,6 +85,7 @@ import retrofit2.http.HTTP
 import retrofit2.http.Header
 import retrofit2.http.PATCH
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.http.Streaming
@@ -173,6 +182,91 @@ interface PabootApi {
 
     @POST("api/providers/{id}/models/refresh")
     suspend fun refreshProviderModels(@Path("id") id: String): ProviderResponse
+
+    // ── MCP server（用户自定义，stdio 或远程）──────────────────────
+
+    @GET("api/mcp-servers")
+    suspend fun mcpServers(): McpServersResponse
+
+    @GET("api/mcp-servers/{id}")
+    suspend fun mcpServer(@Path("id") id: String): McpServerResponse
+
+    @POST("api/mcp-servers")
+    suspend fun createMcpServer(@Body body: McpServerRequest): McpServerResponse
+
+    @PATCH("api/mcp-servers/{id}")
+    suspend fun updateMcpServer(@Path("id") id: String, @Body body: McpServerRequest): McpServerResponse
+
+    @DELETE("api/mcp-servers/{id}")
+    suspend fun deleteMcpServer(@Path("id") id: String): OkResponse
+
+    @POST("api/mcp-servers/{id}/test")
+    suspend fun testMcpServer(@Path("id") id: String): McpServerTestResponse
+
+    // ── 技能（全局 + 按工作区）─────────────────────────────────────
+
+    @GET("api/skills")
+    suspend fun skills(): SkillsResponse
+
+    @GET("api/skills/{id}")
+    suspend fun skill(@Path("id") id: String): SkillResponse
+
+    @PUT("api/skills/{id}")
+    suspend fun upsertSkill(@Path("id") id: String, @Body body: UpsertSkillRequest): SkillResponse
+
+    @DELETE("api/skills/{id}")
+    suspend fun deleteSkill(@Path("id") id: String): OkResponse
+
+    @GET("api/workspaces/{id}/skills")
+    suspend fun workspaceSkills(@Path("id") workspaceId: String): SkillsResponse
+
+    @GET("api/workspaces/{id}/skills/{sid}")
+    suspend fun workspaceSkill(@Path("id") workspaceId: String, @Path("sid") id: String): SkillResponse
+
+    @PUT("api/workspaces/{id}/skills/{sid}")
+    suspend fun upsertWorkspaceSkill(
+        @Path("id") workspaceId: String,
+        @Path("sid") id: String,
+        @Body body: UpsertSkillRequest,
+    ): SkillResponse
+
+    @DELETE("api/workspaces/{id}/skills/{sid}")
+    suspend fun deleteWorkspaceSkill(@Path("id") workspaceId: String, @Path("sid") id: String): OkResponse
+
+    // ── runtime 目录里已有的技能（扫描 + 删除）──────────────────────
+
+    @GET("api/runtime-skills")
+    suspend fun runtimeSkills(): RuntimeSkillsResponse
+
+    @DELETE("api/runtime-skills/{runtime}/{id}")
+    suspend fun deleteRuntimeSkill(@Path("runtime") runtime: String, @Path("id") id: String): OkResponse
+
+    @GET("api/workspaces/{id}/runtime-skills")
+    suspend fun workspaceRuntimeSkills(@Path("id") workspaceId: String): RuntimeSkillsResponse
+
+    @DELETE("api/workspaces/{id}/runtime-skills/{runtime}/{sid}")
+    suspend fun deleteWorkspaceRuntimeSkill(
+        @Path("id") workspaceId: String,
+        @Path("runtime") runtime: String,
+        @Path("sid") id: String,
+    ): OkResponse
+
+    // ── zip 导入 ────────────────────────────────────────────────────
+
+    @POST("api/skills/import")
+    suspend fun importSkill(
+        @Query("id") id: String? = null,
+        @Query("overwrite") overwrite: String? = null,
+        @Body body: okhttp3.RequestBody,
+    ): SkillResponse
+
+    @POST("api/workspaces/{id}/skills/import")
+    suspend fun importWorkspaceSkill(
+        @Path("id") workspaceId: String,
+        @Query("id") id: String? = null,
+        @Query("overwrite") overwrite: String? = null,
+        @Body body: okhttp3.RequestBody,
+    ): SkillResponse
 
     @GET("api/runs")
     suspend fun runs(@Query("workspaceId") workspaceId: String? = null): RunsResponse

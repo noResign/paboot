@@ -137,8 +137,10 @@ assistant message / thought，不是 token 级增量，长回复会在模型步�
 
 ## 通用工具桥（MCP）
 
-daemon 按 run 组装 `ToolServerSpec[]`（`paboot_tasks` + `paboot_memory`），每个 runtime 只负责把
-这份列表注册进自己的配置：
+daemon 按 run 组装 `ToolServerSpec[]`（内置 `paboot_tasks` / `paboot_todos` / `paboot_memory`，
+最后追加用户自定义 server），每个 runtime 只负责把这份列表注册进自己的配置。`ToolServerSpec`
+支持 stdio 与远程 http/sse，映射细则见 [mcp.md](mcp.md)。技能不走 MCP，而是链接到各 runtime
+自己的 `.claude/.codex/.dsh` 技能目录，见 [skills.md](skills.md)：
 
 - **Claude**：探测到 `--mcp-config` 后内联 JSON（env 携带
   `PABOOT_DAEMON_URL/TOKEN/RUN_ID`）。`paboot_tasks` 走既有 `mcp__.*` PreToolUse matcher；

@@ -61,6 +61,21 @@ export interface AgentRow {
   updated_at: number;
 }
 
+/** A user-managed MCP server. Internal paboot servers are not stored here. */
+export interface McpServerRow {
+  id: string;
+  name: string;
+  transport: 'stdio' | 'http' | 'sse';
+  command: string | null;
+  args: string | null;
+  env: string | null;
+  url: string | null;
+  headers: string | null;
+  enabled: number;
+  created_at: number;
+  updated_at: number;
+}
+
 export interface SessionAgentRow {
   session_id: string;
   agent_id: string;
@@ -826,6 +841,23 @@ export class Db {
         UNIQUE (workspace_id, name)
       );
       CREATE INDEX IF NOT EXISTS idx_agents_workspace ON agents (workspace_id, enabled);
+
+      -- User-managed MCP servers injected into every runtime. Internal paboot
+      -- servers are built in code, not rows, so the paboot_ prefix is reserved.
+      CREATE TABLE IF NOT EXISTS mcp_servers (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        transport TEXT NOT NULL DEFAULT 'stdio',
+        command TEXT,
+        args TEXT,
+        env TEXT,
+        url TEXT,
+        headers TEXT,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_mcp_servers_enabled ON mcp_servers (enabled);
 
       -- Room membership plus the leader flag. Exactly one leader per room.
       CREATE TABLE IF NOT EXISTS session_agents (
@@ -2031,6 +2063,74 @@ export class Db {
     return this.db
       .prepare(`SELECT * FROM agents WHERE workspace_id = ? ORDER BY is_implicit ASC, created_at ASC`)
       .all(workspaceId) as unknown as AgentRow[];
+  }
+
+  // ---- user-managed MCP servers ----
+
+  listMcpServers(): McpServerRow[] {
+    return this.db
+      .prepare(`SELECT * FROM mcp_servers ORDER BY created_at ASC`)
+      .all() as unknown as McpServerRow[];
+  }
+
+  getMcpServer(id: string): McpServerRow | undefined {
+    return this.db.prepare(`SELECT * FROM mcp_servers WHERE id = ?`).get(id) as unknown as
+      | McpServerRow
+      | undefined;
+  }
+
+  getMcpServerByName(name: string): McpServerRow | undefined {
+    return this.db.prepare(`SELECT * FROM mcp_servers WHERE name = ?`).get(name) as unknown as
+      | McpServerRow
+      | undefined;
+  }
+
+  createMcpServer(row: McpServerRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO mcp_servers
+           (id, name, transport, command, args, env, url, headers, enabled, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        row.name,
+        row.transport,
+        row.command,
+        row.args,
+        row.env,
+        row.url,
+        row.headers,
+        row.enabled,
+        row.created_at,
+        row.updated_at,
+      );
+  }
+
+  updateMcpServer(row: McpServerRow): void {
+    this.db
+      .prepare(
+        `UPDATE mcp_servers SET
+           name = ?, transport = ?, command = ?, args = ?, env = ?, url = ?, headers = ?,
+           enabled = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        row.name,
+        row.transport,
+        row.command,
+        row.args,
+        row.env,
+        row.url,
+        row.headers,
+        row.enabled,
+        row.updated_at,
+        row.id,
+      );
+  }
+
+  deleteMcpServer(id: string): boolean {
+    return this.db.prepare(`DELETE FROM mcp_servers WHERE id = ?`).run(id).changes > 0;
   }
 
   // ---- peer / exposed agents ----

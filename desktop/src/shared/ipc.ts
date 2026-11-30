@@ -38,6 +38,7 @@ export const IPC = {
   knowledgeExport: 'app:knowledge-export',
   attachmentUpload: 'attachment:upload',
   attachmentGet: 'attachment:get',
+  skillImport: 'skill:import',
 } as const;
 
 export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
@@ -463,6 +464,22 @@ export interface AttachmentUploadResult {
   data: unknown;
 }
 
+/** Raw zip upload for settings → MCP & 技能; main adds the daemon token. */
+export interface SkillImportInput {
+  connectionId: string;
+  scope: 'user' | 'workspace';
+  workspaceId?: string | null;
+  id?: string;
+  overwrite?: boolean;
+  bytes: Uint8Array;
+}
+
+export interface SkillImportResult {
+  status: number;
+  ok: boolean;
+  data: unknown;
+}
+
 export interface AttachmentGetInput {
   connectionId: string;
   id: string;
@@ -534,6 +551,8 @@ export interface PabootBridge {
   knowledgeExport(input: KnowledgeExportInput): Promise<KnowledgeExportResult>;
   /** Upload raw image bytes through main (the renderer never sees the daemon token). */
   uploadAttachment(input: AttachmentUploadInput): Promise<AttachmentUploadResult>;
+  /** Upload a skill zip through main. */
+  importSkill(input: SkillImportInput): Promise<SkillImportResult>;
   /** Fetch an attachment's bytes through main for history previews. */
   attachmentBytes(input: AttachmentGetInput): Promise<AttachmentGetResult>;
 }

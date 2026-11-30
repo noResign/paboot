@@ -3,6 +3,7 @@ import { useConnection } from '../../store/connection';
 import { useAppearance, ZOOM_MAX, ZOOM_MIN, RAIL_MIN, RAIL_MAX, type ThemePreference } from '../../store/appearance';
 import { WorkspaceSection } from '../workspaces/WorkspaceSection';
 import { AgentSection } from './AgentSection';
+import { McpSkillSection } from './McpSkillSection';
 import { PreferencesSection } from './PreferencesSection';
 import { ProviderSection } from './ProviderSection';
 import { SKINS } from '../../ui/skins';
@@ -36,6 +37,7 @@ export type SettingsSection =
   | 'daemon'
   | 'workspaces'
   | 'agents'
+  | 'mcpskills'
   | 'providers'
   | 'preferences'
   | 'notifications'
@@ -47,6 +49,7 @@ const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
   { id: 'daemon', label: 'Daemon' },
   { id: 'workspaces', label: '工作区' },
   { id: 'agents', label: '助手' },
+  { id: 'mcpskills', label: 'MCP & 技能' },
   { id: 'providers', label: '模型' },
   { id: 'preferences', label: '默认偏好' },
   { id: 'notifications', label: '通知' },
@@ -462,6 +465,7 @@ export function SettingsPage({
 
             {section === 'workspaces' && <WorkspaceSection />}
             {section === 'agents' && <AgentSection currentWorkspaceId={currentWorkspaceId} />}
+            {section === 'mcpskills' && <McpSkillSection currentWorkspaceId={currentWorkspaceId} />}
 
             {section === 'providers' && <ProviderSection />}
             {section === 'preferences' && <PreferencesSection />}

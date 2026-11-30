@@ -498,6 +498,189 @@ public final class PabootAPI {
         )
     }
 
+    // MARK: - MCP servers（用户自定义，stdio 或远程）
+
+    public func mcpServers() async throws -> McpServersResponse {
+        try await get("api/mcp-servers", authenticated: true, as: McpServersResponse.self)
+    }
+
+    public func mcpServer(id: String) async throws -> McpServerResponse {
+        try await get("api/mcp-servers/\(id)", authenticated: true, as: McpServerResponse.self)
+    }
+
+    public func createMcpServer(body: McpServerRequest) async throws -> McpServerResponse {
+        try await request(
+            "POST",
+            path: "api/mcp-servers",
+            body: try JSONEncoder().encode(body),
+            authenticated: true,
+            as: McpServerResponse.self
+        )
+    }
+
+    public func updateMcpServer(id: String, body: McpServerRequest) async throws -> McpServerResponse {
+        try await request(
+            "PATCH",
+            path: "api/mcp-servers/\(id)",
+            body: try JSONEncoder().encode(body),
+            authenticated: true,
+            as: McpServerResponse.self
+        )
+    }
+
+    public func deleteMcpServer(id: String) async throws {
+        _ = try await http.send(
+            try makeRequest(
+                method: "DELETE",
+                path: "api/mcp-servers/\(id)",
+                query: [],
+                body: nil,
+                authenticated: true
+            )
+        )
+    }
+
+    public func testMcpServer(id: String) async throws -> McpServerTestResponse {
+        try await request(
+            "POST",
+            path: "api/mcp-servers/\(id)/test",
+            body: nil,
+            authenticated: true,
+            as: McpServerTestResponse.self
+        )
+    }
+
+    // MARK: - 技能（全局 + 按工作区）
+
+    public func skills() async throws -> SkillsResponse {
+        try await get("api/skills", authenticated: true, as: SkillsResponse.self)
+    }
+
+    public func skill(id: String) async throws -> SkillResponse {
+        try await get("api/skills/\(id)", authenticated: true, as: SkillResponse.self)
+    }
+
+    public func upsertSkill(id: String, body: UpsertSkillRequest) async throws -> SkillResponse {
+        try await request(
+            "PUT",
+            path: "api/skills/\(id)",
+            body: try JSONEncoder().encode(body),
+            authenticated: true,
+            as: SkillResponse.self
+        )
+    }
+
+    public func deleteSkill(id: String) async throws {
+        _ = try await http.send(
+            try makeRequest(
+                method: "DELETE",
+                path: "api/skills/\(id)",
+                query: [],
+                body: nil,
+                authenticated: true
+            )
+        )
+    }
+
+    public func workspaceSkills(workspaceId: String) async throws -> SkillsResponse {
+        try await get(
+            "api/workspaces/\(workspaceId)/skills",
+            authenticated: true,
+            as: SkillsResponse.self
+        )
+    }
+
+    public func workspaceSkill(workspaceId: String, id: String) async throws -> SkillResponse {
+        try await get(
+            "api/workspaces/\(workspaceId)/skills/\(id)",
+            authenticated: true,
+            as: SkillResponse.self
+        )
+    }
+
+    public func upsertWorkspaceSkill(
+        workspaceId: String,
+        id: String,
+        body: UpsertSkillRequest
+    ) async throws -> SkillResponse {
+        try await request(
+            "PUT",
+            path: "api/workspaces/\(workspaceId)/skills/\(id)",
+            body: try JSONEncoder().encode(body),
+            authenticated: true,
+            as: SkillResponse.self
+        )
+    }
+
+    public func deleteWorkspaceSkill(workspaceId: String, id: String) async throws {
+        _ = try await http.send(
+            try makeRequest(
+                method: "DELETE",
+                path: "api/workspaces/\(workspaceId)/skills/\(id)",
+                query: [],
+                body: nil,
+                authenticated: true
+            )
+        )
+    }
+
+    // MARK: - runtime 目录里已有的技能 / zip 导入
+
+    public func runtimeSkills() async throws -> RuntimeSkillsResponse {
+        try await get("api/runtime-skills", authenticated: true, as: RuntimeSkillsResponse.self)
+    }
+
+    public func workspaceRuntimeSkills(workspaceId: String) async throws -> RuntimeSkillsResponse {
+        try await get(
+            "api/workspaces/\(workspaceId)/runtime-skills",
+            authenticated: true,
+            as: RuntimeSkillsResponse.self
+        )
+    }
+
+    public func deleteRuntimeSkill(runtime: String, id: String) async throws -> OkResponse {
+        try await request(
+            "DELETE",
+            path: "api/runtime-skills/\(runtime)/\(id)",
+            authenticated: true,
+            as: OkResponse.self
+        )
+    }
+
+    public func deleteWorkspaceRuntimeSkill(
+        workspaceId: String,
+        runtime: String,
+        id: String
+    ) async throws -> OkResponse {
+        try await request(
+            "DELETE",
+            path: "api/workspaces/\(workspaceId)/runtime-skills/\(runtime)/\(id)",
+            authenticated: true,
+            as: OkResponse.self
+        )
+    }
+
+    public func importSkill(
+        workspaceId: String?,
+        data: Data,
+        id: String?,
+        overwrite: Bool
+    ) async throws -> SkillResponse {
+        var query: [URLQueryItem] = []
+        if let id, !id.isEmpty { query.append(URLQueryItem(name: "id", value: id)) }
+        if overwrite { query.append(URLQueryItem(name: "overwrite", value: "1")) }
+        let path = workspaceId.map { "api/workspaces/\($0)/skills/import" } ?? "api/skills/import"
+        return try await request(
+            "POST",
+            path: path,
+            query: query,
+            body: data,
+            contentType: "application/zip",
+            authenticated: true,
+            as: SkillResponse.self
+        )
+    }
+
     public func sessionAgents(sessionId: String) async throws -> SessionAgentsResponse {
         try await get("api/sessions/\(sessionId)/agents", authenticated: true, as: SessionAgentsResponse.self)
     }
@@ -881,6 +1064,7 @@ public final class PabootAPI {
         path: String,
         query: [URLQueryItem] = [],
         body: Data? = nil,
+        contentType: String? = nil,
         authenticated: Bool,
         as type: T.Type
     ) async throws -> T {
@@ -889,7 +1073,8 @@ public final class PabootAPI {
             path: path,
             query: query,
             body: body,
-            authenticated: authenticated
+            authenticated: authenticated,
+            contentType: contentType
         )
         return try await http.send(request, as: type)
     }

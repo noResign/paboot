@@ -120,6 +120,7 @@ fun ChatScreen(
     onReconnect: () -> Unit,
     onManageWorkspaces: () -> Unit,
     onManageProviders: () -> Unit,
+    onManageMcpSkills: (String?) -> Unit,
     onOpenSession: (String) -> Unit,
     viewModel: ChatViewModel = viewModel(),
 ) {
@@ -643,6 +644,7 @@ fun ChatScreen(
                         onReconnect,
                         onManageWorkspaces,
                         onManageProviders,
+                        onManageMcpSkills,
                         bottomOverlayPadding = innerPadding.calculateBottomPadding(),
                     )
                     MainTab.Sessions -> Unit

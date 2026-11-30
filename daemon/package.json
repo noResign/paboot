@@ -56,9 +56,11 @@
   },
   "dependencies": {
     "@joplin/turndown-plugin-gfm": "^1.0.71",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "cron-parser": "^5.10.2",
     "cross-spawn": "^7.0.6",
     "express": "^4.21.2",
+    "fflate": "^0.8.3",
     "turndown": "^7.2.5"
   },
   "devDependencies": {

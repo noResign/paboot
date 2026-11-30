@@ -59,18 +59,30 @@ export interface RecallMeta extends PreludeMeta {
 
 export interface ToolServerSnapshot {
   name: string;
-  command: string;
-  args: string[];
+  transport: 'stdio' | 'http' | 'sse';
+  command?: string;
+  args?: string[];
   /** Env keys are useful for diagnosis; values are always redacted. */
-  envKeys: string[];
+  envKeys?: string[];
+  url?: string;
+  /** Header keys only; values may carry credentials. */
+  headerKeys?: string[];
 }
 
-export interface ToolServerLike {
-  name: string;
-  command: string;
-  args: string[];
-  env: Record<string, string>;
-}
+export type ToolServerLike =
+  | {
+      name: string;
+      transport: 'stdio';
+      command: string;
+      args: string[];
+      env: Record<string, string>;
+    }
+  | {
+      name: string;
+      transport: 'http' | 'sse';
+      url: string;
+      headers: Record<string, string>;
+    };
 
 export interface Redactor {
   text(value: string): string;

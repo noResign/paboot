@@ -101,6 +101,26 @@
 | `DELETE /api/scheduled-tasks/:id` | 是 | 删除任务；命令任务连带删除隐藏会话 |
 | `POST /api/scheduled-tasks/:id/run-now` | 是 | 立即运行（不推进计划）；会话忙 → 409 |
 | `POST /api/scheduled-tasks/config-session` | 是 | 打开/创建该 workspace 的 AI 配置会话并起一条配置 run（每 workspace 复用） |
+| `GET /api/mcp-servers` | 是 | 用户自定义 MCP server 列表；env / header **只返回值键名** |
+| `GET /api/mcp-servers/:id` | 是 | 详情，含 env / header 值；**仅 operator token**（agent token → 403） |
+| `POST /api/mcp-servers` | 是 | 新增，body `{name,transport,command?,args?,env?,url?,headers?,enabled?}`；operator-only |
+| `PATCH /api/mcp-servers/:id` | 是 | 局部更新（省略字段保持原值）；operator-only |
+| `DELETE /api/mcp-servers/:id` | 是 | 删除；operator-only |
+| `POST /api/mcp-servers/:id/test` | 是 | 连接 + `tools/list` 探测；operator-only |
+| `GET /api/skills` | 是 | 全局用户技能列表 |
+| `GET /api/skills/:id` | 是 | 全局技能详情（含正文） |
+| `PUT /api/skills/:id` | 是 | upsert 全局技能，body `{name?,description,whenToUse?,allowedTools?,body,files?}`；operator-only |
+| `DELETE /api/skills/:id` | 是 | 删除全局技能；operator-only |
+| `GET /api/workspaces/:id/skills` | 是 | 该工作区技能列表 |
+| `GET /api/workspaces/:id/skills/:sid` | 是 | 工作区技能详情（含正文） |
+| `PUT /api/workspaces/:id/skills/:sid` | 是 | upsert 工作区技能；operator-only |
+| `DELETE /api/workspaces/:id/skills/:sid` | 是 | 删除工作区技能；operator-only |
+| `GET /api/runtime-skills` | 是 | 扫描用户级 `.claude/.codex/.dsh/skills` 的结果（含其他工具安装的技能） |
+| `DELETE /api/runtime-skills/:runtime/:id` | 是 | 删除 runtime 目录里的技能（真实目录递归删、符号链接只删链接；paboot 链接 409）；operator-only |
+| `GET /api/workspaces/:id/runtime-skills` | 是 | 扫描该工作区项目级 runtime 技能目录 |
+| `DELETE /api/workspaces/:id/runtime-skills/:runtime/:sid` | 是 | 同上，工作区作用域；operator-only |
+| `POST /api/skills/import` | 是 | 原始 `application/zip` body 导入技能；`?id=&overwrite=1`；operator-only |
+| `POST /api/workspaces/:id/skills/import` | 是 | 导入到工作区作用域；operator-only |
 | `POST /api/internal/mcp/schedule-task` | 是 | 内部：agent 创建任务；`target.mode=current/existing/new`，只收 `runId` |
 | `GET /api/internal/mcp/scheduled-tasks` | 是 | 内部：agent 查看当前会话的任务 |
 | `POST /api/internal/mcp/scheduled-tasks/:id/cancel` | 是 | 内部：agent 取消当前会话的任务 |

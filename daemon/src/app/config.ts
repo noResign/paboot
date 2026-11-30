@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expandHome } from '../platform/paths.js';
+import type { RuntimeHomes } from '../skills/apply.js';
 import { DEFAULT_LOCKOUT_MS, DEFAULT_MAX_FAILURES } from '../http/auth.js';
 import type { DebugMode } from '../platform/debug-flag.js';
 
@@ -82,6 +83,11 @@ export interface Config {
   debugMaxTotalBytes: number;
   /** How long finished runs stay visible in the live page. */
   debugKeepMinutes: number;
+  /**
+   * Where Claude / Codex / DSH keep their user config. Managed skills are
+   * linked into `<root>/skills` so each runtime discovers them natively.
+   */
+  runtimeHomes: RuntimeHomes;
 }
 
 /**
@@ -265,5 +271,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Conf
     debugMaxBytes: resolveDebugMaxBytes(env),
     debugMaxTotalBytes: resolveDebugMaxTotalBytes(env),
     debugKeepMinutes: resolveDebugKeepMinutes(env),
+    runtimeHomes: {
+      claude: expandHome(env.CLAUDE_CONFIG_DIR?.trim() || path.join(os.homedir(), '.claude')),
+      codex: expandHome(env.CODEX_HOME?.trim() || path.join(os.homedir(), '.codex')),
+      dsh: expandHome(env.DSH_HOME?.trim() || path.join(os.homedir(), '.dsh')),
+    },
   };
 }

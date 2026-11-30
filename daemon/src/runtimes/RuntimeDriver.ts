@@ -30,6 +30,12 @@ export interface RuntimeDriverRequest {
    * tightens them to approval mode.
    */
   readOnly?: boolean;
+  /**
+   * Skill ids this agent may use; undefined means every discovered skill.
+   * A bare string list for the same reason `agentId` is bare: runtimes must
+   * not depend on the agent domain.
+   */
+  agentSkills?: string[];
   prompt: string;
   cwd: string;
   model?: string;

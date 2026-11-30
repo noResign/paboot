@@ -19,6 +19,9 @@ object AppRoutes {
     /** Memory M0「关于你」：life claims read + correct / forget. */
     const val MEMORY = "memory/{workspaceId}"
 
+    /** 用户自定义 MCP server 与技能；workspaceId 为空 = 只显示全局技能。 */
+    const val MCP_SKILLS = "mcp_skills?workspaceId={workspaceId}"
+
     /** 聊天详情；`sessionId` 为空 = 新会话。 */
     const val CONVERSATION = "conversation?sessionId={sessionId}"
 
@@ -33,6 +36,9 @@ object AppRoutes {
 
     fun memory(workspaceId: String): String =
         "memory/${Uri.encode(workspaceId)}"
+
+    fun mcpSkills(workspaceId: String?): String =
+        if (workspaceId.isNullOrBlank()) "mcp_skills" else "mcp_skills?workspaceId=${Uri.encode(workspaceId)}"
 }
 
 fun NavController.navigateToMain() {
@@ -70,4 +76,8 @@ fun NavController.navigateToKnowledge(workspaceId: String) {
 
 fun NavController.navigateToMemory(workspaceId: String) {
     navigate(AppRoutes.memory(workspaceId))
+}
+
+fun NavController.navigateToMcpSkills(workspaceId: String?) {
+    navigate(AppRoutes.mcpSkills(workspaceId))
 }

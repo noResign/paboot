@@ -318,6 +318,7 @@ public struct AgentProfileRequest: Encodable, Sendable {
     public var extraDirs: [String]?
     public var readOnly: Bool?
     public var permissionCeiling: String?
+    public var skills: [String]?
     public var heavy: Bool?
     public var enabled: Bool?
 
@@ -333,6 +334,7 @@ public struct AgentProfileRequest: Encodable, Sendable {
         extraDirs: [String]? = nil,
         readOnly: Bool? = nil,
         permissionCeiling: String? = nil,
+        skills: [String]? = nil,
         heavy: Bool? = nil,
         enabled: Bool? = nil
     ) {
@@ -347,6 +349,7 @@ public struct AgentProfileRequest: Encodable, Sendable {
         self.extraDirs = extraDirs
         self.readOnly = readOnly
         self.permissionCeiling = permissionCeiling
+        self.skills = skills
         self.heavy = heavy
         self.enabled = enabled
     }

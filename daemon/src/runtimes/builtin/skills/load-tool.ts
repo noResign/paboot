@@ -1,7 +1,8 @@
 import type { ToolDescriptor } from '../types.js';
 import type { ToolCallContext, ToolImplementation, ToolResult } from '../tools/types.js';
 import { ToolError } from '../tools/types.js';
-import type { SkillRegistry } from './registry.js';
+import { renderLoadedSkill } from '../../../skills/catalog.js';
+import type { SkillRegistry } from '../../../skills/registry.js';
 
 export interface LoadSkillToolOptions {
   /** Skill ids visible to this agent; undefined = all. */
@@ -47,19 +48,8 @@ export function createLoadSkillTool(
       const skill = registry.load(id);
       if (!skill) throw new ToolError(`skill not found: ${id}`, 'skill_not_found');
 
-      const parts = [
-        `# Skill: ${skill.name}`,
-        `id: ${skill.id}`,
-        `source: ${skill.source}`,
-        `version: ${skill.version}`,
-      ];
-      if (skill.whenToUse) parts.push(`when to use: ${skill.whenToUse}`);
-      if (skill.allowedTools && skill.allowedTools.length > 0) {
-        parts.push(`allowed tools (advisory): ${skill.allowedTools.join(', ')}`);
-      }
-      parts.push('', skill.body);
       return {
-        content: parts.join('\n').trim(),
+        content: renderLoadedSkill(skill),
         isError: false,
         meta: {
           skillId: skill.id,

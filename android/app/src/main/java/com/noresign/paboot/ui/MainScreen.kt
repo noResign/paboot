@@ -35,6 +35,7 @@ fun MainScreen(
     onReconnect: () -> Unit,
     onManageWorkspaces: () -> Unit,
     onManageProviders: () -> Unit,
+    onManageMcpSkills: (String?) -> Unit,
     onOpenWorkspaceOverview: (String) -> Unit,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.Sessions) }
@@ -67,6 +68,7 @@ fun MainScreen(
                     onReconnect = onReconnect,
                     onManageWorkspaces = onManageWorkspaces,
                     onManageProviders = onManageProviders,
+                    onManageMcpSkills = onManageMcpSkills,
                     bottomOverlayPadding = innerPadding.calculateBottomPadding(),
                 )
             }

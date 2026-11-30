@@ -50,7 +50,13 @@ function injectionInput(): RunInjectionCaptureInput {
     permissionMode: 'ask',
     extraDirs: ['/work/a'],
     toolServers: [
-      { name: 'paboot_tasks', command: 'node', args: ['server.js'], env: { PABOOT_TOKEN: SECRET } },
+      {
+        name: 'paboot_tasks',
+        transport: 'stdio',
+        command: 'node',
+        args: ['server.js'],
+        env: { PABOOT_TOKEN: SECRET },
+      },
     ],
     resumeNativeSession: false,
     knowledge: null,
@@ -94,10 +100,42 @@ describe('debug redaction', () => {
   it('redacts tool env values but keeps keys', () => {
     const redactor = createRedactor([SECRET]);
     const servers = redactor.toolServers([
-      { name: 'x', command: 'node', args: ['a'], env: { PABOOT_TOKEN: SECRET, OTHER: 'v' } },
+      {
+        name: 'x',
+        transport: 'stdio',
+        command: 'node',
+        args: ['a'],
+        env: { PABOOT_TOKEN: SECRET, OTHER: 'v' },
+      },
     ]);
-    expect(servers[0]).toEqual({ name: 'x', command: 'node', args: ['a'], envKeys: ['OTHER', 'PABOOT_TOKEN'] });
+    expect(servers[0]).toEqual({
+      name: 'x',
+      transport: 'stdio',
+      command: 'node',
+      args: ['a'],
+      envKeys: ['OTHER', 'PABOOT_TOKEN'],
+    });
     expect(JSON.stringify(servers)).not.toContain(SECRET);
+  });
+
+  it('strips credentials and query strings from remote MCP URLs', () => {
+    const redactor = createRedactor([SECRET]);
+    const servers = redactor.toolServers([
+      {
+        name: 'remote',
+        transport: 'http',
+        url: 'https://user:pass@mcp.example.com/v1/mcp?token=abc&x=1',
+        headers: { Authorization: 'Bearer abc' },
+      },
+    ]);
+    expect(servers[0]).toEqual({
+      name: 'remote',
+      transport: 'http',
+      url: 'https://mcp.example.com/v1/mcp',
+      headerKeys: ['Authorization'],
+    });
+    expect(JSON.stringify(servers)).not.toContain('pass');
+    expect(JSON.stringify(servers)).not.toContain('token=abc');
   });
 
   it('replaces image bytes with a size marker', () => {

@@ -88,14 +88,23 @@ function dshPermissionMode(mode: ProductPermissionMode): string {
   }
 }
 
-/** ACP stdio MCP entries: absolute command, args, and name/value env pairs. */
+/** ACP MCP entries: stdio (command/args/env) or remote (type/url/headers). */
 function toAcpMcpServers(servers: ToolServerSpec[]): unknown[] {
-  return servers.map((server) => ({
-    name: server.name,
-    command: server.command,
-    args: server.args,
-    env: Object.entries(server.env).map(([name, value]) => ({ name, value })),
-  }));
+  return servers.map((server) =>
+    server.transport === 'stdio'
+      ? {
+          name: server.name,
+          command: server.command,
+          args: server.args,
+          env: Object.entries(server.env).map(([name, value]) => ({ name, value })),
+        }
+      : {
+          name: server.name,
+          type: server.transport,
+          url: server.url,
+          headers: Object.entries(server.headers).map(([name, value]) => ({ name, value })),
+        },
+  );
 }
 
 function readNumber(record: Record<string, unknown> | null, key: string): number | null {

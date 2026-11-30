@@ -49,7 +49,8 @@ import { createWebSearchTool } from './tools/websearch.js';
 import { resolveFetchBackend } from './web/fetch.js';
 import { resolveSearchBackend } from './web/search.js';
 import { createLoadSkillTool } from './skills/load-tool.js';
-import { SkillRegistry, type SkillRoot } from './skills/registry.js';
+import { SkillRegistry } from '../../skills/registry.js';
+import { skillRootsFor } from '../../skills/roots.js';
 import { createPermissionBroker, withToolPolicy } from './tools/permission-broker.js';
 import { ToolExecutor } from './tools/executor.js';
 import { ToolRegistry } from './tools/registry.js';
@@ -161,6 +162,7 @@ async function runBuiltin(
     const profile: AgentProfile = {
       identity: { id: 'builtin', name: 'Builtin', role: 'assistant' },
       instructions: '',
+      ...(req.agentSkills === undefined ? {} : { allowedSkills: req.agentSkills }),
       budgetDefaults: { maxSteps: budget.maxSteps, maxToolCalls: budget.maxToolCalls },
     };
     const preset: AgentPromptPreset = { id: 'builtin-default', version: 1 };
@@ -356,6 +358,7 @@ async function runBuiltin(
     // The daemon assembled this run's MCP servers; mount the entries that
     // actually exist (the dev tsx runner may not have compiled dist/).
     const mcpServers = (req.toolServers ?? []).filter((spec) => {
+      if (spec.transport !== 'stdio') return true;
       const entry = spec.args[0];
       return typeof entry === 'string' && fs.existsSync(entry);
     });
@@ -621,11 +624,8 @@ function serverStrictDenyRoots(dataDir: string): string[] {
   ];
 }
 
-function skillRoots(ctx: AppContext, workspace: WorkspaceRow): SkillRoot[] {
-  return [
-    { source: 'workspace', path: path.join(workspace.path, '.paboot', 'skills') },
-    { source: 'user', path: path.join(ctx.config.dataDir, 'skills') },
-  ];
+function skillRoots(ctx: AppContext, workspace: WorkspaceRow) {
+  return skillRootsFor({ workspacePath: workspace.path, dataDir: ctx.config.dataDir });
 }
 
 function unique(values: readonly string[]): string[] {

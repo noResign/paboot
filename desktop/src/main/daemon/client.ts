@@ -3,6 +3,8 @@ import type {
   AttachmentUploadResult,
   DaemonRequest,
   DaemonResponse,
+  SkillImportInput,
+  SkillImportResult,
 } from '../../shared/ipc';
 import type { HealthDto } from '../../shared/contract';
 
@@ -108,6 +110,44 @@ export class DaemonClient {
           'Content-Type': contentType,
         },
         body: Buffer.from(bytes),
+        signal: controller.signal,
+      });
+      const text = await res.text();
+      return { status: res.status, ok: res.ok, data: parseBody(text) };
+    } catch (err) {
+      const aborted = (err as Error).name === 'AbortError';
+      return {
+        status: 0,
+        ok: false,
+        data: { error: aborted ? 'timeout' : 'network_error', message: (err as Error).message },
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Skill zip upload: same shape as an image upload, but a longer timeout. */
+  async importSkill(
+    input: Omit<SkillImportInput, 'connectionId'>,
+  ): Promise<SkillImportResult> {
+    const workspaceId = input.scope === 'workspace' ? input.workspaceId : null;
+    const path = workspaceId
+      ? `/api/workspaces/${encodeURIComponent(workspaceId)}/skills/import`
+      : '/api/skills/import';
+    const query: DaemonRequest['query'] = {};
+    if (input.id) query['id'] = input.id;
+    if (input.overwrite) query['overwrite'] = '1';
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 60_000);
+    try {
+      const res = await fetch(buildUrl(this.target.baseUrl, path, query), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.target.token}`,
+          'Content-Type': 'application/zip',
+        },
+        body: Buffer.from(input.bytes),
         signal: controller.signal,
       });
       const text = await res.text();

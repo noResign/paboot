@@ -1442,6 +1442,137 @@ export interface AgentProfileRequest {
   extraDirs?: string[];
   readOnly?: boolean;
   permissionCeiling?: ProductPermissionMode;
+  /** Skill ids this agent may use; `null`/omitted = all discovered skills. */
+  skills?: string[] | null;
   heavy?: boolean;
   enabled?: boolean;
+}
+
+// ---- MCP servers (user-managed) ----
+
+export type McpServerTransport = 'stdio' | 'http' | 'sse';
+
+/** List row: credential-bearing env/header *values* never appear here. */
+export interface McpServerDto {
+  id: string;
+  name: string;
+  transport: McpServerTransport;
+  command: string | null;
+  args: string[];
+  envKeys: string[];
+  url: string | null;
+  headerKeys: string[];
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface McpServersResponse {
+  servers: McpServerDto[];
+}
+
+/** Editor row: includes env/header values. */
+export interface McpServerDetailDto extends McpServerDto {
+  env: Record<string, string>;
+  headers: Record<string, string>;
+}
+
+export interface McpServerResponse {
+  server: McpServerDetailDto;
+}
+
+export interface McpServerRequest {
+  name: string;
+  transport: McpServerTransport;
+  command?: string | null;
+  args?: string[] | null;
+  env?: Record<string, string> | null;
+  url?: string | null;
+  headers?: Record<string, string> | null;
+  enabled?: boolean;
+}
+
+export interface McpServerToolDto {
+  name: string;
+  description: string;
+}
+
+export interface McpServerTestResponse {
+  ok: boolean;
+  tools: McpServerToolDto[];
+  error?: string;
+}
+
+// ---- Skills (global user scope + per-workspace) ----
+
+export type SkillScope = 'user' | 'workspace';
+
+export interface SkillDto {
+  id: string;
+  name: string;
+  description: string;
+  whenToUse?: string;
+  source: 'workspace' | 'user';
+  scope: SkillScope;
+  /** Set for workspace scope; `null` for global user skills. */
+  workspaceId: string | null;
+}
+
+export interface SkillsResponse {
+  skills: SkillDto[];
+}
+
+export interface SkillFileDto {
+  /** Path relative to the skill directory, e.g. `SKILL.md`, `references/x.md`. */
+  path: string;
+  size: number;
+}
+
+export interface SkillDetailDto extends SkillDto {
+  body: string;
+  allowedTools: string[];
+  /** Everything in the bundle; `SKILL.md` included. */
+  files: SkillFileDto[];
+}
+
+export interface SkillResponse {
+  skill: SkillDetailDto;
+}
+
+/** A text file the caller wants written alongside `SKILL.md`. */
+export interface SkillFileInput {
+  path: string;
+  content: string;
+}
+
+export interface UpsertSkillRequest {
+  name?: string;
+  description: string;
+  whenToUse?: string;
+  allowedTools?: string[];
+  body: string;
+  /** Optional supplementary files (`references/*.md`, `scripts/*`). */
+  files?: SkillFileInput[];
+}
+
+// ---- Skills discovered in the runtimes' own directories ----
+
+export type SkillRuntime = 'claude' | 'codex' | 'dsh';
+
+export interface RuntimeSkillDto {
+  runtime: SkillRuntime;
+  id: string;
+  name: string;
+  description: string;
+  whenToUse?: string;
+  /** Absolute path of the directory / flat `.md` the runtime scans. */
+  path: string;
+  layout: 'dir' | 'file';
+  symlink: boolean;
+  /** Link created by paboot; delete it from the paboot list instead. */
+  managedByPaboot: boolean;
+}
+
+export interface RuntimeSkillsResponse {
+  skills: RuntimeSkillDto[];
 }

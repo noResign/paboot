@@ -8,30 +8,31 @@ import type {
   ToolResult,
 } from '../tools/types.js';
 import { ToolNotFoundError } from '../tools/types.js';
-import { McpClient } from './client.js';
+import { type McpClientLike } from './client.js';
+import { createMcpClient } from './factory.js';
 
 interface McpRoute {
-  client: McpClient;
+  client: McpClientLike;
   remoteName: string;
 }
 
 export interface McpToolProviderOptions {
   requestTimeoutMs?: number;
-  /** Test seam; defaults to the real stdio client. */
-  createClient?: (spec: ToolServerSpec, context: ToolProviderContext) => McpClient;
+  /** Test seam; defaults to the transport-aware real client. */
+  createClient?: (spec: ToolServerSpec, context: ToolProviderContext) => McpClientLike;
 }
 
 /**
- * Expose one or more stdio MCP servers as a single ToolProvider. Every model
- * tool is namespaced as `mcp__<server>__<tool>`. A server that fails to start
- * is disabled with a warning instead of failing the whole run.
+ * Expose one or more MCP servers (stdio or remote) as a single ToolProvider.
+ * Every model tool is namespaced as `mcp__<server>__<tool>`. A server that
+ * fails to start is disabled with a warning instead of failing the whole run.
  */
 export class McpToolProvider implements ToolProvider {
   readonly id = 'mcp';
   private listPromise: Promise<ToolDescriptor[]> | null = null;
   private tools: ToolDescriptor[] = [];
   private routes = new Map<string, McpRoute>();
-  private clients: McpClient[] = [];
+  private clients: McpClientLike[] = [];
   private closed = false;
 
   constructor(
@@ -69,10 +70,11 @@ export class McpToolProvider implements ToolProvider {
     for (const spec of this.specs) {
       const client =
         this.options.createClient?.(spec, context) ??
-        new McpClient({
-          spec,
+        createMcpClient(spec, {
           cwd: context.agent.cwd,
-          requestTimeoutMs: this.options.requestTimeoutMs,
+          ...(this.options.requestTimeoutMs === undefined
+            ? {}
+            : { requestTimeoutMs: this.options.requestTimeoutMs }),
         });
       try {
         await client.connect();

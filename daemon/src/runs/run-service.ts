@@ -24,6 +24,7 @@ import {
   type ContextPrelude,
 } from '../context/prelude.js';
 import { perRunToolServers } from '../mcp/injection.js';
+import { enabledUserToolServers } from '../mcp/user-servers.js';
 import { sessionRunBrief } from '../db/dto.js';
 import { configuredMemoryModel, resolveMemoryModel } from '../memory/model.js';
 import { endsContext } from './end-context.js';
@@ -414,7 +415,9 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     ctx.notifier.register(runId, send);
     // One list for every runtime: argv/RPC drivers translate these specs into
     // their own MCP config, the builtin driver consumes them in-process.
-    const toolServers = perRunToolServers(ctx, runId, runtime, session.id);
+    const toolServers = perRunToolServers(ctx, runId, runtime, session.id, {
+      userServers: enabledUserToolServers(ctx.db),
+    });
 
     // [debug] Capture what paboot is about to inject before the driver
     // starts, so a provider/spawn failure still leaves it in the debug view.
@@ -494,7 +497,13 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
         sessionId,
         // The in-process runtime keys its transcripts by agent; other drivers
         // ignore this. Passing it here keeps `runtimes/` free of agent imports.
-        ...(agent ? { agentId: agent.id, readOnly: agent.readOnly } : {}),
+        ...(agent
+          ? {
+              agentId: agent.id,
+              readOnly: agent.readOnly,
+              ...(agent.skills ? { agentSkills: agent.skills } : {}),
+            }
+          : {}),
         prompt: promptSent,
         cwd: runCwd,
         model: effectiveModel ?? undefined,

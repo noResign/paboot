@@ -178,6 +178,7 @@ data class AgentProfileRequest(
     val extraDirs: List<String>? = null,
     val readOnly: Boolean? = null,
     val permissionCeiling: String? = null,
+    val skills: List<String>? = null,
     val heavy: Boolean? = null,
     val enabled: Boolean? = null,
 )

@@ -5,6 +5,7 @@ import type {
   AppPrefs,
   AttachmentGetInput,
   AttachmentUploadInput,
+  SkillImportInput,
   ConnectInput,
   DaemonRequest,
   KnowledgeExportInput,
@@ -66,6 +67,7 @@ const api: PabootBridge = {
   uploadAttachment: (input: AttachmentUploadInput) =>
     ipcRenderer.invoke(IPC.attachmentUpload, input),
   attachmentBytes: (input: AttachmentGetInput) => ipcRenderer.invoke(IPC.attachmentGet, input),
+  importSkill: (input: SkillImportInput) => ipcRenderer.invoke(IPC.skillImport, input),
 };
 
 contextBridge.exposeInMainWorld('paboot', api);

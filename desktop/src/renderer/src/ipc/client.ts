@@ -34,6 +34,15 @@ import type {
   HealthDto,
   CreateKnowledgeDocRequest,
   DeleteKnowledgeDocResponse,
+  McpServerRequest,
+  McpServerResponse,
+  McpServersResponse,
+  McpServerTestResponse,
+  RuntimeSkillsResponse,
+  SkillResponse,
+  SkillsResponse,
+  SkillRuntime,
+  UpsertSkillRequest,
   KnowledgeDocResponse,
   KnowledgeDocsResponse,
   KnowledgeVerifyResponse,
@@ -339,6 +348,76 @@ export const api = {
     }),
   deleteAgentProfile: (id: string) =>
     request<{ ok: boolean }>({ method: 'DELETE', path: ROUTES.agentProfiles(id) }),
+
+  // MCP servers & skills. Workspace-scoped skill calls pass the workspace id;
+  // without it the daemon manages the global user scope.
+  mcpServers: () => request<McpServersResponse>({ method: 'GET', path: ROUTES.mcpServers }),
+  mcpServer: (id: string) =>
+    request<McpServerResponse>({ method: 'GET', path: ROUTES.mcpServer(id) }),
+  createMcpServer: (body: McpServerRequest) =>
+    request<McpServerResponse>({ method: 'POST', path: ROUTES.mcpServers, body }),
+  updateMcpServer: (id: string, body: Partial<McpServerRequest>) =>
+    request<McpServerResponse>({ method: 'PATCH', path: ROUTES.mcpServer(id), body }),
+  deleteMcpServer: (id: string) =>
+    request<{ ok: boolean; id: string }>({ method: 'DELETE', path: ROUTES.mcpServer(id) }),
+  testMcpServer: (id: string) =>
+    request<McpServerTestResponse>({
+      method: 'POST',
+      path: ROUTES.mcpServerTest(id),
+      timeoutMs: 20_000,
+    }),
+  skills: (workspaceId?: string | null) =>
+    request<SkillsResponse>({
+      method: 'GET',
+      path: workspaceId ? ROUTES.workspaceSkills(workspaceId) : ROUTES.skills,
+    }),
+  skill: (id: string, workspaceId?: string | null) =>
+    request<SkillResponse>({
+      method: 'GET',
+      path: workspaceId ? ROUTES.workspaceSkill(workspaceId, id) : ROUTES.skill(id),
+    }),
+  upsertSkill: (id: string, body: UpsertSkillRequest, workspaceId?: string | null) =>
+    request<SkillResponse>({
+      method: 'PUT',
+      path: workspaceId ? ROUTES.workspaceSkill(workspaceId, id) : ROUTES.skill(id),
+      body,
+    }),
+  deleteSkill: (id: string, workspaceId?: string | null) =>
+    request<{ ok: boolean; id: string }>({
+      method: 'DELETE',
+      path: workspaceId ? ROUTES.workspaceSkill(workspaceId, id) : ROUTES.skill(id),
+    }),
+  runtimeSkills: (workspaceId?: string | null) =>
+    request<RuntimeSkillsResponse>({
+      method: 'GET',
+      path: workspaceId ? ROUTES.workspaceRuntimeSkills(workspaceId) : ROUTES.runtimeSkills,
+    }),
+  deleteRuntimeSkill: (runtime: SkillRuntime, id: string, workspaceId?: string | null) =>
+    request<{ ok: boolean; runtime: string; id: string }>({
+      method: 'DELETE',
+      path: workspaceId
+        ? ROUTES.workspaceRuntimeSkill(workspaceId, runtime, id)
+        : ROUTES.runtimeSkill(runtime, id),
+    }),
+  importSkill: async (input: {
+    scope: 'user' | 'workspace';
+    workspaceId?: string | null;
+    id?: string;
+    overwrite?: boolean;
+    bytes: Uint8Array;
+  }): Promise<DaemonResponse<SkillResponse>> => {
+    if (!activeConnectionId) {
+      return {
+        status: 0,
+        ok: false,
+        data: { error: 'not_connected', message: '尚未连接 daemon' },
+      } as unknown as DaemonResponse<SkillResponse>;
+    }
+    return (await window.paboot.importSkill({
+      connectionId: activeConnectionId,
+      ...input,
+    })) as DaemonResponse<SkillResponse>;
+  },
 
   // Cross-machine sharing (P3).
   peerExposure: (agentId: string) =>

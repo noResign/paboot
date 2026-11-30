@@ -12,6 +12,7 @@ import {
   type RuntimeContextCollectContext,
   type SkillRoot,
 } from '../src/runtimes/builtin/index';
+import { renderLoadedSkill } from '../src/skills/catalog';
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -234,5 +235,18 @@ describe('skill catalog and load_skill', () => {
   it('returns no catalog contribution when there are no visible skills', () => {
     const { registry } = setupRegistry();
     expect(new SkillsCatalogContextSource(registry).collect(context())).toEqual([]);
+  });
+
+  it('tells the model the bundle directory and supporting files', () => {
+    const { registry, workspace } = setupRegistry();
+    writeSkill(workspace, 'bundled', { description: 'bundle', body: 'see references/steps.md' });
+    fs.mkdirSync(path.join(workspace, 'bundled', 'references'), { recursive: true });
+    fs.writeFileSync(path.join(workspace, 'bundled', 'references', 'steps.md'), '# steps\n');
+
+    const loaded = registry.load('bundled')!;
+    const text = renderLoadedSkill(loaded);
+    expect(text).toContain(`directory: ${path.dirname(loaded.path)}`);
+    expect(text).toContain('references/steps.md');
+    expect(text).not.toContain('SKILL.md,');
   });
 });

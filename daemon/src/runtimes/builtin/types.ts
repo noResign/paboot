@@ -138,16 +138,7 @@ export interface ToolDescriptor {
   timeoutMs?: number;
 }
 
-export interface SkillManifest {
-  id: string;
-  name: string;
-  description: string;
-  whenToUse?: string;
-  source: 'workspace' | 'user';
-  path: string;
-  version: string;
-  allowedTools?: string[];
-}
+export type { SkillManifest } from '../../skills/types.js';
 
 /** Internal event envelope. Wire mapping drops actor metadata until group chat. */
 export type AgentEvent = NormalizedEvent & {

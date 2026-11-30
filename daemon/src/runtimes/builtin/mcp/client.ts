@@ -1,5 +1,5 @@
 import { StdioRpcError, spawnStdioRpc, type StdioRpcConnection } from '../../stdio-rpc.js';
-import type { ToolServerSpec } from '../../types.js';
+import type { StdioToolServerSpec } from '../../types.js';
 import type { ToolResult } from '../tools/types.js';
 
 export interface McpToolDefinition {
@@ -8,8 +8,17 @@ export interface McpToolDefinition {
   inputSchema: Record<string, unknown>;
 }
 
+/** The transport-agnostic surface `McpToolProvider` consumes. */
+export interface McpClientLike {
+  readonly name: string;
+  connect(): Promise<void>;
+  listTools(): Promise<McpToolDefinition[]>;
+  callTool(name: string, input: unknown): Promise<ToolResult>;
+  close(): Promise<void>;
+}
+
 export interface McpClientOptions {
-  spec: ToolServerSpec;
+  spec: StdioToolServerSpec;
   cwd?: string;
   protocolVersion?: string;
   requestTimeoutMs?: number;
@@ -34,7 +43,7 @@ export class McpClientError extends Error {
  * prompts, sampling or server-initiated requests; those can be added without
  * changing the ToolProvider adapter.
  */
-export class McpClient {
+export class McpClient implements McpClientLike {
   readonly name: string;
   private connection: StdioRpcConnection | null = null;
   private connectPromise: Promise<void> | null = null;

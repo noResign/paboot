@@ -1,4 +1,4 @@
-# ⑦ 设置（Settings）· ⑧ 工作区管理 · ⑨ 目录选择器 · ⑩ 会话权限 · 模型 Provider
+# ⑦ 设置（Settings）· ⑧ 工作区管理 · ⑨ 目录选择器 · ⑩ 会话权限 · 模型 Provider · MCP & 技能
 
 > 文档索引见 [../README.md](../../README.md)；Design Tokens 与组件库见 [../design-principles.md](../../shared/design-principles.md)。章节编号沿用拆分前的 `ui_design.md`，未重新编号。
 
@@ -141,6 +141,15 @@
      同一枚眼睛也挂在 Provider 编辑对话框的 API Key 字段上。
    - 放在本页而不是 ⑦ 设置：「配模型」时这两件事在同一处完成；⑦ 设置里只留一句指路。
    - 语音输入入口与交互见 ③ 聊天页（§7.6），识别器未配置时的错误文案指向本页。
+
+### 6.6.4.1 MCP & 技能 🟢 已实现（2026-11-30）
+
+设置页「模型 Provider」之后新增入口「管理 MCP 与技能」，进入独立页面
+（详见 [mcp-skills.md](mcp-skills.md)）：
+
+- MCP server：stdio / 远程 HTTP / 远程 SSE，增删改、启停、连通测试；对所有 runtime 生效。
+- 技能：全局 / 当前工作区两个作用域，增删改；工作区技能优先于同名全局技能。
+- 两个 Tab 共用右上角「+ 新增」；写操作需要 operator token。
 
 ---
 

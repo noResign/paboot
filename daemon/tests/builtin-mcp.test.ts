@@ -60,6 +60,7 @@ rl.on('line', (line) => {
 function fakeSpec(name = 'fake'): ToolServerSpec {
   return {
     name,
+    transport: 'stdio',
     command: process.execPath,
     args: ['-e', fakeMcpScript],
     env: {},
@@ -132,7 +133,13 @@ describe('McpToolProvider', () => {
 
   it('disables only the broken server and keeps healthy tools available', async () => {
     const provider = new McpToolProvider([
-      { name: 'broken', command: '/definitely/missing/mcp-server', args: [], env: {} },
+      {
+        name: 'broken',
+        transport: 'stdio',
+        command: '/definitely/missing/mcp-server',
+        args: [],
+        env: {},
+      },
       fakeSpec('healthy'),
     ]);
     try {
@@ -160,6 +167,7 @@ describe('paboot_tasks MCP vertical slice', () => {
 
     const spec: ToolServerSpec = {
       name: 'paboot_tasks',
+      transport: 'stdio',
       command: tsxBin,
       args: [taskServerPath],
       env: {

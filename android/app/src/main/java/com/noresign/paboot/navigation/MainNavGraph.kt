@@ -10,6 +10,7 @@ import androidx.navigation.navArgument
 import com.noresign.paboot.ui.ChatScreen
 import com.noresign.paboot.ui.KnowledgeScreen
 import com.noresign.paboot.ui.MainScreen
+import com.noresign.paboot.ui.McpSkillScreen
 import com.noresign.paboot.ui.MemoryScreen
 import com.noresign.paboot.ui.ProviderManagementScreen
 import com.noresign.paboot.ui.WorkspaceManagementScreen
@@ -24,7 +25,24 @@ fun NavGraphBuilder.mainNavGraph(navController: NavController) {
             onReconnect = { navController.navigateToConnect() },
             onManageWorkspaces = { navController.navigateToWorkspaces() },
             onManageProviders = { navController.navigateToProviders() },
+            onManageMcpSkills = { id -> navController.navigateToMcpSkills(id) },
             onOpenWorkspaceOverview = { id -> navController.navigateToWorkspaceOverview(id) },
+        )
+    }
+
+    composable(
+        route = AppRoutes.MCP_SKILLS,
+        arguments = listOf(
+            navArgument("workspaceId") {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
+            }
+        ),
+    ) { entry ->
+        McpSkillScreen(
+            workspaceId = entry.arguments?.getString("workspaceId"),
+            onBack = { navController.popBackStack() },
         )
     }
 
@@ -93,6 +111,7 @@ fun NavGraphBuilder.mainNavGraph(navController: NavController) {
             onReconnect = { navController.navigateToConnect() },
             onManageWorkspaces = { navController.navigateToWorkspaces() },
             onManageProviders = { navController.navigateToProviders() },
+            onManageMcpSkills = { id -> navController.navigateToMcpSkills(id) },
             onOpenSession = { id -> navController.navigateToConversation(id) },
         )
     }

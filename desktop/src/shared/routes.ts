@@ -119,6 +119,23 @@ export const ROUTES = {
   sessionPermissionGrants: (id: string) => `/api/sessions/${encodeURIComponent(id)}/permissions/grants`,
   sessionPermissionGrant: (id: string, toolName: string) =>
     `/api/sessions/${encodeURIComponent(id)}/permissions/grants/${encodeURIComponent(toolName)}`,
+  // User-managed MCP servers (stdio or remote) and skills (user + workspace).
+  mcpServers: '/api/mcp-servers',
+  mcpServer: (id: string) => `/api/mcp-servers/${encodeURIComponent(id)}`,
+  mcpServerTest: (id: string) => `/api/mcp-servers/${encodeURIComponent(id)}/test`,
+  skills: '/api/skills',
+  skill: (id: string) => `/api/skills/${encodeURIComponent(id)}`,
+  workspaceSkills: (id: string) => `/api/workspaces/${encodeURIComponent(id)}/skills`,
+  workspaceSkill: (id: string, skillId: string) =>
+    `/api/workspaces/${encodeURIComponent(id)}/skills/${encodeURIComponent(skillId)}`,
+  /** Skills already present in the runtimes' .claude/.codex/.dsh dirs. */
+  runtimeSkills: '/api/runtime-skills',
+  runtimeSkill: (runtime: string, id: string) =>
+    `/api/runtime-skills/${encodeURIComponent(runtime)}/${encodeURIComponent(id)}`,
+  workspaceRuntimeSkills: (id: string) =>
+    `/api/workspaces/${encodeURIComponent(id)}/runtime-skills`,
+  workspaceRuntimeSkill: (id: string, runtime: string, skillId: string) =>
+    `/api/workspaces/${encodeURIComponent(id)}/runtime-skills/${encodeURIComponent(runtime)}/${encodeURIComponent(skillId)}`,
   scheduledTasks: '/api/scheduled-tasks',
   scheduledTask: (id: string) => `/api/scheduled-tasks/${encodeURIComponent(id)}`,
   scheduledTaskRunNow: (id: string) => `/api/scheduled-tasks/${encodeURIComponent(id)}/run-now`,

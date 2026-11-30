@@ -15,6 +15,7 @@ import type {
   ManagedDaemonTokenResult,
   AttachmentGetInput,
   AttachmentUploadInput,
+  SkillImportInput,
   ConnectInput,
   DaemonRequest,
   NotifyInput,
@@ -82,6 +83,26 @@ export function registerIpc(
       return { status: 0, ok: false, data: { error: 'not_connected', message: '尚未连接 daemon' } };
     }
     return client.uploadImage(input.bytes, input.contentType);
+  });
+
+  ipcMain.handle(IPC.skillImport, async (_event, input: SkillImportInput) => {
+    if (
+      !input ||
+      typeof input.connectionId !== 'string' ||
+      !(input.bytes instanceof Uint8Array) ||
+      (input.scope !== 'user' && input.scope !== 'workspace')
+    ) {
+      return { status: 0, ok: false, data: { error: 'bad_request', message: '非法请求' } };
+    }
+    const client = manager.clientFor(input.connectionId);
+    if (!client) {
+      return {
+        status: 0,
+        ok: false,
+        data: { error: 'not_connected', message: '尚未连接 daemon' },
+      };
+    }
+    return client.importSkill(input);
   });
 
   ipcMain.handle(IPC.attachmentGet, async (_event, input: AttachmentGetInput) => {
