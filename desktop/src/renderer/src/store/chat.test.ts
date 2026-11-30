@@ -1057,6 +1057,15 @@ describe('stopping a room', () => {
     expect(chat.messages.filter((message) => message.kind === 'assistant').every((message) =>
       message.kind === 'assistant' ? message.done : true,
     )).toBe(true);
+    // The in-flight answer keeps its streamed content: it lands in the
+    // transcript finalized, instead of vanishing until the terminal frame
+    // replaces it with an empty card.
+    const assistants = chat.messages.filter((message) => message.kind === 'assistant');
+    expect(assistants.map((message) => (message.kind === 'assistant' ? message.runId : null))).toEqual([
+      'r1',
+      'r2',
+    ]);
+    expect(assistants[1]).toMatchObject({ done: true, blocks: [{ kind: 'text', text: '补充中' }] });
   });
 });
 

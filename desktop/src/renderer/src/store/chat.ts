@@ -621,7 +621,16 @@ export const useChat = create<ChatStore>((set, get) => ({
       set((state) => ({
         byKey: patch(state, key, (current) => ({
           ...current,
-          messages: finalizeAll(current.messages),
+          // Keep what the in-flight answers already streamed. Dropping them
+          // leaves the daemon's cancellation terminal frame to start a *new*
+          // empty card, so the tools/thinking the user just watched disappear
+          // and the bubble reads "no visible output". Appending to `messages`
+          // (not `displayQueue`) also lets that terminal frame match the card
+          // by runId and finish it instead of duplicating a blank one.
+          messages: [
+            ...finalizeAll(current.messages),
+            ...current.pendingAnswers.map((answer) => finalizeAssistant(answer.message)),
+          ],
           pendingAnswers: [],
           turnSending: false,
           dispatchedTasks: [],
