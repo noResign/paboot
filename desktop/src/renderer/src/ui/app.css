@@ -1204,6 +1204,10 @@ kbd {
   width: 520px;
   padding: 18px;
 }
+.reply-style-modal {
+  width: min(480px, 92vw);
+  padding: 18px;
+}
 .modal-head {
   display: flex;
   align-items: center;

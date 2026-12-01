@@ -45,9 +45,6 @@ final class SettingsViewController: UIViewController {
     ]
     private let replyStyleErrorLabel = UILabel()
     private var replyStyleRows: [PermissionModeRow] = []
-    private let replyCustomField = UITextField()
-    private let replyCustomSaveButton = UIButton(type: .system)
-    private let replyCustomHint = UILabel()
 
     private let appVersionRow = SettingsInfoRow(title: "App 版本")
     private let daemonVersionRow = SettingsInfoRow(title: "daemon 版本")
@@ -350,52 +347,18 @@ final class SettingsViewController: UIViewController {
             let row = PermissionModeRow(mode: option.mode, title: option.title, detail: option.detail)
             row.addAction(
                 UIAction { [weak self] _ in
-                    Task { await self?.viewModel.setReplyStyleMode(option.mode) }
+                    guard let self else { return }
+                    if option.mode == "custom" {
+                        self.presentReplyStyleEditor()
+                    } else {
+                        Task { await self.viewModel.setReplyStyleMode(option.mode) }
+                    }
                 },
                 for: .touchUpInside
             )
             replyStyleRows.append(row)
             contentStack.addArrangedSubview(row)
         }
-
-        replyCustomField.placeholder = "例如：先说结论再给要点，用大白话，少用术语"
-        replyCustomField.borderStyle = .roundedRect
-        replyCustomField.autocorrectionType = .no
-        replyCustomField.isHidden = true
-        replyCustomField.addAction(
-            UIAction { [weak self] _ in
-                guard let self else { return }
-                if let text = self.replyCustomField.text, text.count > 2000 {
-                    self.replyCustomField.text = String(text.prefix(2000))
-                }
-                self.syncReplyCustomSaveButton()
-            },
-            for: .editingChanged
-        )
-        contentStack.addArrangedSubview(replyCustomField)
-
-        var configuration = UIButton.Configuration.tinted()
-        configuration.title = "保存"
-        configuration.baseForegroundColor = Theme.Colors.primary
-        configuration.baseBackgroundColor = Theme.Colors.primary
-        configuration.cornerStyle = .medium
-        replyCustomSaveButton.configuration = configuration
-        replyCustomSaveButton.addAction(
-            UIAction { [weak self] _ in
-                guard let self else { return }
-                Task { await self.viewModel.saveReplyStyleCustom(self.replyCustomField.text ?? "") }
-            },
-            for: .touchUpInside
-        )
-        replyCustomSaveButton.isHidden = true
-        contentStack.addArrangedSubview(replyCustomSaveButton)
-
-        replyCustomHint.text = "留空则回退为「简洁」。最多 2000 字。"
-        replyCustomHint.font = Typography.caption
-        replyCustomHint.textColor = Theme.Colors.textSecondary
-        replyCustomHint.numberOfLines = 0
-        replyCustomHint.isHidden = true
-        contentStack.addArrangedSubview(replyCustomHint)
 
         replyStyleErrorLabel.font = Typography.caption
         replyStyleErrorLabel.textColor = Theme.Colors.error
@@ -404,9 +367,16 @@ final class SettingsViewController: UIViewController {
         contentStack.addArrangedSubview(replyStyleErrorLabel)
     }
 
-    private func syncReplyCustomSaveButton() {
-        let draft = (replyCustomField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        replyCustomSaveButton.isEnabled = draft != viewModel.state.replyStyleCustom
+    /// The custom text lives in a presented editor, not an inline field.
+    private func presentReplyStyleEditor() {
+        let editor = ReplyStyleEditorViewController()
+        editor.initialText = viewModel.state.replyStyleCustom
+        editor.onSave = { [weak self] text in
+            Task { await self?.viewModel.saveReplyStyleCustom(text) }
+        }
+        let nav = UINavigationController(rootViewController: editor)
+        nav.modalPresentationStyle = .formSheet
+        present(nav, animated: true)
     }
 
     private func configureAboutSection() {
@@ -528,15 +498,10 @@ final class SettingsViewController: UIViewController {
 
         for row in replyStyleRows {
             row.setSelected(row.mode == state.replyStyleMode)
+            if row.mode == "custom" {
+                row.setDetail(state.replyStyleCustom.isEmpty ? "用自己的风格提示词" : "已设置，点击编辑")
+            }
         }
-        let showReplyCustom = state.replyStyleMode == "custom"
-        replyCustomField.isHidden = !showReplyCustom
-        replyCustomSaveButton.isHidden = !showReplyCustom
-        replyCustomHint.isHidden = !showReplyCustom
-        if showReplyCustom && !replyCustomField.isFirstResponder {
-            replyCustomField.text = state.replyStyleCustom
-        }
-        syncReplyCustomSaveButton()
         replyStyleErrorLabel.text = state.replyStyleError
         replyStyleErrorLabel.isHidden = state.replyStyleError == nil
 
@@ -642,5 +607,108 @@ private final class SettingsInfoRow: UIView {
     func setValue(_ value: String) {
         valueLabel.text = value
         valueLabel.accessibilityLabel = value
+    }
+}
+
+/// Multiline editor for the platform-wide custom reply style. Defined here so
+/// the settings screen needs no new source file (and no project.pbxproj edit).
+private final class ReplyStyleEditorViewController: UIViewController, UITextViewDelegate {
+    var initialText = ""
+    var onSave: ((String) -> Void)?
+
+    private let textView = UITextView()
+    private let hint = UILabel()
+    private let countLabel = UILabel()
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "自定义回复风格"
+        view.backgroundColor = Theme.Colors.background
+
+        navigationItem.leftBarButtonItem = UIBarButtonItem(
+            title: "取消",
+            style: .plain,
+            target: self,
+            action: #selector(cancel)
+        )
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            title: "保存",
+            style: .done,
+            target: self,
+            action: #selector(save)
+        )
+
+        textView.text = initialText
+        textView.font = Typography.body
+        textView.textColor = Theme.Colors.textPrimary
+        textView.backgroundColor = Theme.Colors.surface
+        textView.layer.cornerRadius = 8
+        textView.layer.borderWidth = 1
+        textView.layer.borderColor = Theme.Colors.border.cgColor
+        textView.textContainerInset = UIEdgeInsets(top: 10, left: 8, bottom: 10, right: 8)
+        textView.delegate = self
+        textView.translatesAutoresizingMaskIntoConstraints = false
+
+        hint.text = "先说结论再给要点，用大白话，少用术语。最多 2000 字；保存后对所有 runtime 与 agent 生效。"
+        hint.font = Typography.caption
+        hint.textColor = Theme.Colors.textSecondary
+        hint.numberOfLines = 0
+        hint.translatesAutoresizingMaskIntoConstraints = false
+
+        countLabel.font = Typography.caption
+        countLabel.textColor = Theme.Colors.textSecondary
+        countLabel.textAlignment = .right
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        view.addSubview(textView)
+        view.addSubview(countLabel)
+        view.addSubview(hint)
+
+        NSLayoutConstraint.activate([
+            textView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: Spacing.md),
+            textView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Spacing.lg),
+            textView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Spacing.lg),
+            textView.heightAnchor.constraint(greaterThanOrEqualToConstant: 160),
+
+            countLabel.topAnchor.constraint(equalTo: textView.bottomAnchor, constant: 6),
+            countLabel.trailingAnchor.constraint(equalTo: textView.trailingAnchor),
+
+            hint.topAnchor.constraint(equalTo: countLabel.bottomAnchor, constant: Spacing.sm),
+            hint.leadingAnchor.constraint(equalTo: textView.leadingAnchor),
+            hint.trailingAnchor.constraint(equalTo: textView.trailingAnchor),
+            hint.bottomAnchor.constraint(
+                lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor,
+                constant: -Spacing.lg
+            ),
+        ])
+
+        updateState()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        textView.becomeFirstResponder()
+    }
+
+    func textViewDidChange(_ textView: UITextView) {
+        if textView.text.count > 2000 {
+            textView.text = String(textView.text.prefix(2000))
+        }
+        updateState()
+    }
+
+    private func updateState() {
+        countLabel.text = "\(textView.text.count)/2000"
+        let trimmed = textView.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        navigationItem.rightBarButtonItem?.isEnabled = !trimmed.isEmpty
+    }
+
+    @objc private func cancel() {
+        dismiss(animated: true)
+    }
+
+    @objc private func save() {
+        onSave?(textView.text)
+        dismiss(animated: true)
     }
 }

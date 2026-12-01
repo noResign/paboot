@@ -68,4 +68,11 @@ final class PermissionModeRow: UIControl {
         radioView.image = UIImage(systemName: selected ? "largecircle.fill.circle" : "circle")
         accessibilityTraits = selected ? [.button, .selected] : .button
     }
+
+    /// The reply-style row reuses this cell but its subtitle changes with state
+    /// ("已设置，点击编辑"), so it needs to be updatable after creation.
+    func setDetail(_ text: String) {
+        detailLabel.text = text
+        accessibilityLabel = "\(titleLabel.text ?? "")：\(text)"
+    }
 }

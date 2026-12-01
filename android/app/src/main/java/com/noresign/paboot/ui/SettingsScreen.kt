@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,6 +29,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -93,6 +95,9 @@ fun SettingsScreen(
     // 地址默认完全隐藏；眼睛按钮临时显示完整地址（不落盘）。
     var showAddress by remember { mutableStateOf(false) }
     var renameOpen by remember { mutableStateOf(false) }
+    // Reply style: the custom-text editor is a dialog, not an inline field.
+    var replyEditorOpen by remember { mutableStateOf(false) }
+    var replyDraft by remember { mutableStateOf("") }
     var notificationsEnabled by remember { mutableStateOf(SettingsStore.backgroundNotifications) }
     var notificationsGranted by remember { mutableStateOf(NotificationPermission.isGranted(context)) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -289,55 +294,79 @@ fun SettingsScreen(
                         Triple("custom", "自定义", "用自己的风格提示词"),
                         Triple("off", "关闭", "不注入，用 agent 原生风格"),
                     ).forEach { (mode, title, desc) ->
+                        val selectReplyMode: () -> Unit = {
+                            if (mode == "custom") {
+                                replyDraft = state.replyStyleCustom
+                                replyEditorOpen = true
+                            } else {
+                                viewModel.setReplyStyleMode(mode)
+                            }
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { viewModel.setReplyStyleMode(mode) }
+                                .clickable(onClick = selectReplyMode)
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RadioButton(
                                 selected = state.replyStyleMode == mode,
-                                onClick = { viewModel.setReplyStyleMode(mode) },
+                                onClick = selectReplyMode,
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(title, style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    desc,
+                                    if (mode == "custom" && state.replyStyleCustom.isNotEmpty()) {
+                                        "已设置，点击编辑"
+                                    } else {
+                                        desc
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
                     }
-                    if (state.replyStyleMode == "custom") {
-                        var replyDraft by remember(state.replyStyleCustom) {
-                            mutableStateOf(state.replyStyleCustom)
-                        }
-                        OutlinedTextField(
-                            value = replyDraft,
-                            onValueChange = { if (it.length <= 2000) replyDraft = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("自定义风格提示词") },
-                            placeholder = { Text("例如：先说结论再给要点，用大白话，少用术语") },
-                            minLines = 3,
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 8.dp),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            OutlinedButton(
-                                onClick = { viewModel.saveReplyStyleCustom(replyDraft) },
-                                enabled = replyDraft.trim() != state.replyStyleCustom,
-                            ) { Text("保存") }
-                        }
-                        Text(
-                            "留空则回退为「简洁」。最多 2000 字。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    if (replyEditorOpen) {
+                        AlertDialog(
+                            onDismissRequest = { replyEditorOpen = false },
+                            title = { Text("自定义回复风格") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedTextField(
+                                        value = replyDraft,
+                                        onValueChange = { if (it.length <= 2000) replyDraft = it },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        placeholder = { Text("例如：先说结论再给要点，用大白话，少用术语") },
+                                        minLines = 3,
+                                        shape = RoundedCornerShape(10.dp),
+                                        // The theme's outline (#E3EAE6) is a hairline; on the
+                                        // dialog surface it reads as no border at all.
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f),
+                                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                        ),
+                                    )
+                                    Text(
+                                        "最多 2000 字；保存后对所有 runtime 与 agent 生效。",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        viewModel.saveReplyStyleCustom(replyDraft)
+                                        replyEditorOpen = false
+                                    },
+                                    enabled = replyDraft.trim().isNotEmpty(),
+                                ) { Text("保存") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { replyEditorOpen = false }) { Text("取消") }
+                            },
                         )
                     }
                     replyStyleError?.let {

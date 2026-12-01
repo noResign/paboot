@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../ipc/client';
+import { Icon } from '../../ui/Icon';
 import { apiErrorOf, friendlyMessage } from '../../../../shared/errors';
 import {
   clampPermissionMode,
@@ -27,11 +28,11 @@ export function PreferencesSection() {
   const [bypassAllowed, setBypassAllowed] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // Platform-wide reply style (settings table). `replyCustom` is what is stored;
-  // `replyDraft` is the textarea, saved explicitly.
+  // Platform-wide reply style (settings table). `replyCustom` is the saved text;
+  // `customEditor` holds the open draft (null = the editor is closed).
   const [replyMode, setReplyMode] = useState<ReplyStyleMode>('brief');
   const [replyCustom, setReplyCustom] = useState('');
-  const [replyDraft, setReplyDraft] = useState('');
+  const [customEditor, setCustomEditor] = useState<string | null>(null);
   const [replyBusy, setReplyBusy] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
 
@@ -48,7 +49,6 @@ export function PreferencesSection() {
       const style = res.data.replyStyle;
       setReplyMode(style?.mode ?? 'brief');
       setReplyCustom(style?.custom ?? '');
-      setReplyDraft(style?.custom ?? '');
     });
     return () => {
       live = false;
@@ -79,7 +79,11 @@ export function PreferencesSection() {
     if (!style) return;
     setReplyMode(style.mode);
     setReplyCustom(style.custom ?? '');
-    setReplyDraft(style.custom ?? '');
+  }
+
+  function openCustomEditor(): void {
+    setReplyError(null);
+    setCustomEditor(replyCustom);
   }
 
   async function chooseReplyMode(next: ReplyStyleMode): Promise<void> {
@@ -100,8 +104,9 @@ export function PreferencesSection() {
   }
 
   async function saveReplyCustom(): Promise<void> {
-    if (replyBusy) return;
-    const text = replyDraft.trim();
+    if (replyBusy || customEditor === null) return;
+    const text = customEditor.trim();
+    if (text === '') return;
     setReplyError(null);
     setReplyBusy(true);
     const res = await api.updateConfig({ replyStyle: { mode: 'custom', custom: text } });
@@ -111,9 +116,10 @@ export function PreferencesSection() {
       setReplyError(friendlyMessage(apiCode, res.status, message, '保存自定义回复风格失败'));
       return;
     }
+    applyReplyStyle(res.data.config);
     setReplyMode('custom');
     setReplyCustom(text);
-    applyReplyStyle(res.data.config);
+    setCustomEditor(null);
   }
 
   const effectiveMode = mode === null ? null : clampPermissionMode(mode, bypassAllowed);
@@ -146,41 +152,71 @@ export function PreferencesSection() {
               key={option.mode}
               className={`mode-option${option.mode === replyMode ? ' active' : ''}`}
               disabled={replyBusy}
-              onClick={() => void chooseReplyMode(option.mode)}
+              onClick={() =>
+                option.mode === 'custom' ? openCustomEditor() : void chooseReplyMode(option.mode)
+              }
             >
               <b>{option.title}</b>
-              <span>{option.desc}</span>
+              <span>{option.mode === 'custom' && replyCustom ? '已设置，点击编辑' : option.desc}</span>
             </button>
           ))}
         </div>
         <div className="hint">
           对所有 runtime 与会话生效（计划任务的命令任务除外）。它只约束 agent 怎么跟你说话，不影响执行。
         </div>
-        {replyMode === 'custom' && (
-          <div style={{ marginTop: 10 }}>
-            <textarea
-              rows={4}
-              maxLength={2000}
-              style={{ width: '100%', resize: 'vertical' }}
-              placeholder="例如：先说结论再给要点，用大白话，少用术语"
-              value={replyDraft}
-              disabled={replyBusy}
-              onChange={(event) => setReplyDraft(event.target.value)}
-            />
-            <div className="settings-actions">
+        {replyError && customEditor === null && <div className="error-text">{replyError}</div>}
+      </div>
+
+      {customEditor !== null && (
+        <div className="modal-scrim" onClick={() => setCustomEditor(null)}>
+          <div
+            className="modal reply-style-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="自定义回复风格"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-head">
+              <span>自定义回复风格</span>
+              <button
+                className="btn ghost"
+                title="关闭"
+                disabled={replyBusy}
+                onClick={() => setCustomEditor(null)}
+              >
+                <Icon name="x" size={15} />
+              </button>
+            </div>
+            <div className="field">
+              <label>风格提示词</label>
+              <textarea
+                rows={5}
+                maxLength={2000}
+                autoFocus
+                style={{ width: '100%', resize: 'vertical' }}
+                placeholder="例如：先说结论再给要点，用大白话，少用术语"
+                value={customEditor}
+                disabled={replyBusy}
+                onChange={(event) => setCustomEditor(event.target.value)}
+              />
+              <div className="hint">最多 2000 字；保存后对所有 runtime 与 agent 生效。</div>
+            </div>
+            {replyError && <div className="error-text">{replyError}</div>}
+            <div className="modal-actions">
+              <button className="btn" disabled={replyBusy} onClick={() => setCustomEditor(null)}>
+                取消
+              </button>
               <button
                 className="btn primary"
-                disabled={replyBusy || replyDraft.trim() === replyCustom}
+                disabled={replyBusy || customEditor.trim() === ''}
                 onClick={() => void saveReplyCustom()}
               >
                 {replyBusy ? '保存中…' : '保存'}
               </button>
             </div>
-            <div className="hint">留空则回退为「简洁」。最多 2000 字。</div>
           </div>
-        )}
-        {replyError && <div className="error-text">{replyError}</div>}
-      </div>
+        </div>
+      )}
       <div className="field">
         <label>默认 Agent</label>
         <div className="hint" style={{ marginTop: 0 }}>
