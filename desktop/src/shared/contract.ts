@@ -113,6 +113,9 @@ export interface DirectoriesResponse {
   drives?: string[];
 }
 
+/** Platform-wide agent reply style (`reply_style` setting). */
+export type ReplyStyleMode = 'off' | 'brief' | 'detailed' | 'custom';
+
 /** `GET/PATCH /api/config` — daemon-side defaults. */
 export interface ConfigResponse {
   /** Applied to a new session whose request omits `permissionMode`. */
@@ -124,6 +127,8 @@ export interface ConfigResponse {
   defaultWorkspaceId: string | null;
   /** `<provider>:<model>` used for background memory extraction; null = record-only. */
   memoryModel: string | null;
+  /** Reply style for every runtime/agent; older daemons omit it (treat as `brief`). */
+  replyStyle?: { mode: ReplyStyleMode; custom: string | null };
   workspaces: Array<{ id: string; name: string; path: string; isDefault: boolean; enabled: boolean }>;
   server: { host: string; port: number; dataDir: string; tls: boolean; restartRequired: string[] };
 }

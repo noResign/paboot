@@ -22,6 +22,15 @@ data class ServerConfigDto(
     val restartRequired: List<String> = emptyList(),
 )
 
+/** 全局回复风格：`mode` = off | brief | detailed | custom。 */
+@Serializable
+data class ReplyStyleDto(
+    // No default: with encodeDefaults=false a default would be omitted and a
+    // "switch to brief" PATCH would send an empty object.
+    val mode: String,
+    val custom: String? = null,
+)
+
 @Serializable
 data class ConfigResponse(
     val defaultPermissionMode: String = "ask",
@@ -32,6 +41,8 @@ data class ConfigResponse(
     val defaultWorkspaceId: String? = null,
     /** `<provider>:<model>`；null = 仅记录。 */
     val memoryModel: String? = null,
+    /** 全局回复风格；旧 daemon 不返回时视为 brief。 */
+    val replyStyle: ReplyStyleDto? = null,
     val workspaces: List<ConfigWorkspaceDto> = emptyList(),
     val server: ServerConfigDto = ServerConfigDto(),
 )
@@ -40,6 +51,7 @@ data class ConfigResponse(
 data class UpdateConfigRequest(
     val defaultPermissionMode: String? = null,
     val defaultWorkspaceId: String? = null,
+    val replyStyle: ReplyStyleDto? = null,
 )
 
 @Serializable

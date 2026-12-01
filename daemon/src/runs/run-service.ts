@@ -10,6 +10,7 @@ import {
   stricterPermissionMode,
 } from '../permissions/security-profile.js';
 import type { RuntimeDriver } from '../runtimes/RuntimeDriver.js';
+import { defaultCapabilities } from '../runtimes/types.js';
 import type { RunOutcome } from '../runtimes/engine.js';
 import { log } from '../platform/log.js';
 import { existingDirs, workspaceRoots } from '../workspaces/workspace-service.js';
@@ -23,6 +24,7 @@ import {
   MEMORY_CONTEXT_OPEN,
   type ContextPrelude,
 } from '../context/prelude.js';
+import { resolveReplyStyleInstruction } from '../context/reply-style.js';
 import { perRunToolServers } from '../mcp/injection.js';
 import { enabledUserToolServers } from '../mcp/user-servers.js';
 import { sessionRunBrief } from '../db/dto.js';
@@ -153,6 +155,26 @@ function agentPrelude(
   return {
     prefix: `${MEMORY_CONTEXT_OPEN}\n${body}\n${MEMORY_CONTEXT_CLOSE}`,
     used: body.length,
+    overBudget: false,
+    omitted: 0,
+  };
+}
+
+/**
+ * Communication style for every runtime. It rides the same stable prelude as
+ * knowledge/memory, so native-system-prompt runtimes get it in their system
+ * prompt and prelude runtimes get it on the first message. Builtin ignores the
+ * prelude and adds this same text as a global prompt section instead.
+ */
+function replyStylePrelude(ctx: AppContext, runtime: string): ContextPrelude | null {
+  // A command session's "prompt" is a shell command, not a conversation;
+  // prepending prose would corrupt it.
+  if (runtime === 'command') return null;
+  const text = resolveReplyStyleInstruction((key) => ctx.db.getSetting(key));
+  if (!text) return null;
+  return {
+    prefix: `${MEMORY_CONTEXT_OPEN}\n${text}\n${MEMORY_CONTEXT_CLOSE}`,
+    used: text.length,
     overBudget: false,
     omitted: 0,
   };
@@ -381,6 +403,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     // The agent's own persona belongs with the other stable context: it is the
     // same every turn for this agent, so it stays cacheable.
     const injected = mergePreludes(
+      replyStylePrelude(ctx, runtime),
       knowledge,
       ends,
       memory,
@@ -394,8 +417,12 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     );
     const promptWithContext =
       perTurn.length > 0 ? `${perTurn.join('\n\n')}\n\n${prompt}` : prompt;
+    // The reply style makes `injected` non-null even with no other context, so
+    // this capability probe now always runs; fall back to the defaults when a
+    // runtime has no detection record instead of dereferencing `undefined`.
     const nativeSystemPrompt =
-      injected !== null && ctx.registry.detection(runtime)?.capabilities.nativeSystemPrompt === true;
+      injected !== null &&
+      (ctx.registry.detection(runtime)?.capabilities ?? defaultCapabilities).nativeSystemPrompt === true;
     const usePrelude = injected !== null && !nativeSystemPrompt && resumeNativeSessionId === null;
     const promptSent = usePrelude && injected ? `${injected.prefix}\n\n${promptWithContext}` : promptWithContext;
     if (knowledge) {

@@ -8,6 +8,7 @@ import com.noresign.paboot.data.repository.WorkspaceRepository
 import com.noresign.paboot.ui.identity.clampPermissionMode
 import com.noresign.paboot.util.friendlyError
 import com.noresign.paboot.network.daemon.dto.DirectoryEntryDto
+import com.noresign.paboot.network.daemon.dto.ReplyStyleDto
 import com.noresign.paboot.network.daemon.dto.UpdateConfigRequest
 import com.noresign.paboot.network.daemon.dto.WorkspaceDto
 import com.noresign.paboot.network.http.NetworkResult
@@ -37,6 +38,9 @@ sealed class SettingsUiState {
         val defaultWorkspaceId: String?,
         val defaultPermissionMode: String,
         val bypassAllowed: Boolean = true,
+        /** 全局回复风格：off | brief | detailed | custom。 */
+        val replyStyleMode: String = "brief",
+        val replyStyleCustom: String = "",
     ) : SettingsUiState()
     data class Error(val message: String) : SettingsUiState()
 }
@@ -62,6 +66,10 @@ class SettingsViewModel(
     /** 改默认权限失败的提示：选项已乐观选中，失败时回滚，这里说明为什么弹回去了。 */
     private val _permissionModeError = MutableStateFlow<String?>(null)
     val permissionModeError = _permissionModeError.asStateFlow()
+
+    /** 改回复风格失败的提示（同样是乐观选中、失败回滚）。 */
+    private val _replyStyleError = MutableStateFlow<String?>(null)
+    val replyStyleError = _replyStyleError.asStateFlow()
 
     init {
         load()
@@ -117,6 +125,8 @@ class SettingsViewModel(
                     configData.bypassAllowed,
                 ),
                 bypassAllowed = configData.bypassAllowed,
+                replyStyleMode = configData.replyStyle?.mode ?: "brief",
+                replyStyleCustom = configData.replyStyle?.custom ?: "",
             )
         }
     }
@@ -143,6 +153,47 @@ class SettingsViewModel(
                 }
             }
         }
+    }
+
+    fun setReplyStyleMode(mode: String) {
+        val ready = _uiState.value as? SettingsUiState.Ready ?: return
+        if (ready.replyStyleMode == mode) return
+        _replyStyleError.value = null
+        _uiState.value = ready.copy(replyStyleMode = mode)
+        viewModelScope.launch {
+            val r = workspaceRepository.updateConfig(
+                UpdateConfigRequest(replyStyle = ReplyStyleDto(mode = mode)),
+            )
+            when (r) {
+                is NetworkResult.Success -> applyReplyStyle(r.data?.replyStyle, mode)
+                is NetworkResult.Error -> {
+                    _uiState.value = ready
+                    _replyStyleError.value = friendlyError(r)
+                }
+            }
+        }
+    }
+
+    fun saveReplyStyleCustom(text: String) {
+        val trimmed = text.trim()
+        _replyStyleError.value = null
+        viewModelScope.launch {
+            val r = workspaceRepository.updateConfig(
+                UpdateConfigRequest(replyStyle = ReplyStyleDto(mode = "custom", custom = trimmed)),
+            )
+            when (r) {
+                is NetworkResult.Success -> applyReplyStyle(r.data?.replyStyle, "custom", trimmed)
+                is NetworkResult.Error -> _replyStyleError.value = friendlyError(r)
+            }
+        }
+    }
+
+    private fun applyReplyStyle(style: ReplyStyleDto?, fallbackMode: String, fallbackCustom: String? = null) {
+        val current = _uiState.value as? SettingsUiState.Ready ?: return
+        _uiState.value = current.copy(
+            replyStyleMode = style?.mode ?: fallbackMode,
+            replyStyleCustom = style?.custom ?: (fallbackCustom ?: current.replyStyleCustom),
+        )
     }
 
     fun renameWorkspace(workspaceId: String, name: String) {

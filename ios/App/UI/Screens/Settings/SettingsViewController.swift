@@ -36,6 +36,19 @@ final class SettingsViewController: UIViewController {
     private let permissionErrorLabel = UILabel()
     private var permissionRows: [PermissionModeRow] = []
 
+    /// Global reply style (off/brief/detailed/custom) + its custom-text editor.
+    private static let replyStyleOptions: [(mode: String, title: String, detail: String)] = [
+        ("brief", "简洁", "省措辞、不省信息，先结论后要点（推荐）"),
+        ("detailed", "详细", "讲全讲细，不刻意压缩"),
+        ("custom", "自定义", "用自己的风格提示词"),
+        ("off", "关闭", "不注入，用 agent 原生风格"),
+    ]
+    private let replyStyleErrorLabel = UILabel()
+    private var replyStyleRows: [PermissionModeRow] = []
+    private let replyCustomField = UITextField()
+    private let replyCustomSaveButton = UIButton(type: .system)
+    private let replyCustomHint = UILabel()
+
     private let appVersionRow = SettingsInfoRow(title: "App 版本")
     private let daemonVersionRow = SettingsInfoRow(title: "daemon 版本")
 
@@ -113,6 +126,7 @@ final class SettingsViewController: UIViewController {
         configureMcpSkillSection()
         configureVoiceSection()
         configurePermissionSection()
+        configureReplyStyleSection()
         configureNotificationSection()
         configureAboutSection()
         bind()
@@ -322,6 +336,79 @@ final class SettingsViewController: UIViewController {
         contentStack.addArrangedSubview(permissionErrorLabel)
     }
 
+    private func configureReplyStyleSection() {
+        contentStack.addArrangedSubview(SettingsSectionTitle("回复风格"))
+
+        let hint = UILabel()
+        hint.text = "对所有 runtime 与会话生效（计划任务的命令除外）。只约束 agent 怎么跟你说话，不影响执行。"
+        hint.font = Typography.caption
+        hint.textColor = Theme.Colors.textSecondary
+        hint.numberOfLines = 0
+        contentStack.addArrangedSubview(hint)
+
+        for option in Self.replyStyleOptions {
+            let row = PermissionModeRow(mode: option.mode, title: option.title, detail: option.detail)
+            row.addAction(
+                UIAction { [weak self] _ in
+                    Task { await self?.viewModel.setReplyStyleMode(option.mode) }
+                },
+                for: .touchUpInside
+            )
+            replyStyleRows.append(row)
+            contentStack.addArrangedSubview(row)
+        }
+
+        replyCustomField.placeholder = "例如：先说结论再给要点，用大白话，少用术语"
+        replyCustomField.borderStyle = .roundedRect
+        replyCustomField.autocorrectionType = .no
+        replyCustomField.isHidden = true
+        replyCustomField.addAction(
+            UIAction { [weak self] _ in
+                guard let self else { return }
+                if let text = self.replyCustomField.text, text.count > 2000 {
+                    self.replyCustomField.text = String(text.prefix(2000))
+                }
+                self.syncReplyCustomSaveButton()
+            },
+            for: .editingChanged
+        )
+        contentStack.addArrangedSubview(replyCustomField)
+
+        var configuration = UIButton.Configuration.tinted()
+        configuration.title = "保存"
+        configuration.baseForegroundColor = Theme.Colors.primary
+        configuration.baseBackgroundColor = Theme.Colors.primary
+        configuration.cornerStyle = .medium
+        replyCustomSaveButton.configuration = configuration
+        replyCustomSaveButton.addAction(
+            UIAction { [weak self] _ in
+                guard let self else { return }
+                Task { await self.viewModel.saveReplyStyleCustom(self.replyCustomField.text ?? "") }
+            },
+            for: .touchUpInside
+        )
+        replyCustomSaveButton.isHidden = true
+        contentStack.addArrangedSubview(replyCustomSaveButton)
+
+        replyCustomHint.text = "留空则回退为「简洁」。最多 2000 字。"
+        replyCustomHint.font = Typography.caption
+        replyCustomHint.textColor = Theme.Colors.textSecondary
+        replyCustomHint.numberOfLines = 0
+        replyCustomHint.isHidden = true
+        contentStack.addArrangedSubview(replyCustomHint)
+
+        replyStyleErrorLabel.font = Typography.caption
+        replyStyleErrorLabel.textColor = Theme.Colors.error
+        replyStyleErrorLabel.numberOfLines = 0
+        replyStyleErrorLabel.isHidden = true
+        contentStack.addArrangedSubview(replyStyleErrorLabel)
+    }
+
+    private func syncReplyCustomSaveButton() {
+        let draft = (replyCustomField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        replyCustomSaveButton.isEnabled = draft != viewModel.state.replyStyleCustom
+    }
+
     private func configureAboutSection() {
         contentStack.addArrangedSubview(SettingsSectionTitle("关于"))
         contentStack.addArrangedSubview(appVersionRow)
@@ -438,6 +525,20 @@ final class SettingsViewController: UIViewController {
 
         permissionErrorLabel.text = state.permissionModeError
         permissionErrorLabel.isHidden = state.permissionModeError == nil
+
+        for row in replyStyleRows {
+            row.setSelected(row.mode == state.replyStyleMode)
+        }
+        let showReplyCustom = state.replyStyleMode == "custom"
+        replyCustomField.isHidden = !showReplyCustom
+        replyCustomSaveButton.isHidden = !showReplyCustom
+        replyCustomHint.isHidden = !showReplyCustom
+        if showReplyCustom && !replyCustomField.isFirstResponder {
+            replyCustomField.text = state.replyStyleCustom
+        }
+        syncReplyCustomSaveButton()
+        replyStyleErrorLabel.text = state.replyStyleError
+        replyStyleErrorLabel.isHidden = state.replyStyleError == nil
 
         appVersionRow.setValue(Self.appVersion)
         daemonVersionRow.setValue(state.daemonVersion ?? "未知")

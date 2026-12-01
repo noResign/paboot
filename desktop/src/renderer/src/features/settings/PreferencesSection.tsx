@@ -6,7 +6,15 @@ import {
   permissionModeOptions,
   PERMISSION_MODE_LABEL,
 } from '../../../../shared/runtime-identity';
-import type { ProductPermissionMode } from '../../../../shared/contract';
+import type { ProductPermissionMode, ReplyStyleMode } from '../../../../shared/contract';
+
+/** Order: the default first, then the two extremes, then custom. */
+const REPLY_STYLE_OPTIONS: Array<{ mode: ReplyStyleMode; title: string; desc: string }> = [
+  { mode: 'brief', title: '简洁', desc: '省措辞、不省信息，先结论后要点（推荐）' },
+  { mode: 'detailed', title: '详细', desc: '讲全讲细，不刻意压缩' },
+  { mode: 'custom', title: '自定义', desc: '用自己的风格提示词' },
+  { mode: 'off', title: '关闭', desc: '不注入，用 agent 原生风格' },
+];
 
 /**
  * 默认偏好 (pages/settings.md §6.7): the daemon-side defaults a new session
@@ -19,6 +27,13 @@ export function PreferencesSection() {
   const [bypassAllowed, setBypassAllowed] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Platform-wide reply style (settings table). `replyCustom` is what is stored;
+  // `replyDraft` is the textarea, saved explicitly.
+  const [replyMode, setReplyMode] = useState<ReplyStyleMode>('brief');
+  const [replyCustom, setReplyCustom] = useState('');
+  const [replyDraft, setReplyDraft] = useState('');
+  const [replyBusy, setReplyBusy] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -30,6 +45,10 @@ export function PreferencesSection() {
       }
       setBypassAllowed(res.data.bypassAllowed);
       setMode(clampPermissionMode(res.data.defaultPermissionMode, res.data.bypassAllowed));
+      const style = res.data.replyStyle;
+      setReplyMode(style?.mode ?? 'brief');
+      setReplyCustom(style?.custom ?? '');
+      setReplyDraft(style?.custom ?? '');
     });
     return () => {
       live = false;
@@ -53,6 +72,50 @@ export function PreferencesSection() {
     }
   }
 
+  function applyReplyStyle(config: {
+    replyStyle?: { mode: ReplyStyleMode; custom: string | null };
+  }): void {
+    const style = config.replyStyle;
+    if (!style) return;
+    setReplyMode(style.mode);
+    setReplyCustom(style.custom ?? '');
+    setReplyDraft(style.custom ?? '');
+  }
+
+  async function chooseReplyMode(next: ReplyStyleMode): Promise<void> {
+    if (next === replyMode || replyBusy) return;
+    const previous = replyMode;
+    setReplyMode(next);
+    setReplyError(null);
+    setReplyBusy(true);
+    const res = await api.updateConfig({ replyStyle: { mode: next } });
+    setReplyBusy(false);
+    if (!res.ok) {
+      setReplyMode(previous);
+      const { apiCode, message } = apiErrorOf(res.data);
+      setReplyError(friendlyMessage(apiCode, res.status, message, '保存回复风格失败'));
+      return;
+    }
+    applyReplyStyle(res.data.config);
+  }
+
+  async function saveReplyCustom(): Promise<void> {
+    if (replyBusy) return;
+    const text = replyDraft.trim();
+    setReplyError(null);
+    setReplyBusy(true);
+    const res = await api.updateConfig({ replyStyle: { mode: 'custom', custom: text } });
+    setReplyBusy(false);
+    if (!res.ok) {
+      const { apiCode, message } = apiErrorOf(res.data);
+      setReplyError(friendlyMessage(apiCode, res.status, message, '保存自定义回复风格失败'));
+      return;
+    }
+    setReplyMode('custom');
+    setReplyCustom(text);
+    applyReplyStyle(res.data.config);
+  }
+
   const effectiveMode = mode === null ? null : clampPermissionMode(mode, bypassAllowed);
 
   return (
@@ -74,6 +137,49 @@ export function PreferencesSection() {
           ))}
         </div>
         <div className="hint">只决定新会话的初始值；会话建好后仍可在会话设置里单独改。</div>
+      </div>
+      <div className="field">
+        <label>回复风格（全局）</label>
+        <div className="mode-picker">
+          {REPLY_STYLE_OPTIONS.map((option) => (
+            <button
+              key={option.mode}
+              className={`mode-option${option.mode === replyMode ? ' active' : ''}`}
+              disabled={replyBusy}
+              onClick={() => void chooseReplyMode(option.mode)}
+            >
+              <b>{option.title}</b>
+              <span>{option.desc}</span>
+            </button>
+          ))}
+        </div>
+        <div className="hint">
+          对所有 runtime 与会话生效（计划任务的命令任务除外）。它只约束 agent 怎么跟你说话，不影响执行。
+        </div>
+        {replyMode === 'custom' && (
+          <div style={{ marginTop: 10 }}>
+            <textarea
+              rows={4}
+              maxLength={2000}
+              style={{ width: '100%', resize: 'vertical' }}
+              placeholder="例如：先说结论再给要点，用大白话，少用术语"
+              value={replyDraft}
+              disabled={replyBusy}
+              onChange={(event) => setReplyDraft(event.target.value)}
+            />
+            <div className="settings-actions">
+              <button
+                className="btn primary"
+                disabled={replyBusy || replyDraft.trim() === replyCustom}
+                onClick={() => void saveReplyCustom()}
+              >
+                {replyBusy ? '保存中…' : '保存'}
+              </button>
+            </div>
+            <div className="hint">留空则回退为「简洁」。最多 2000 字。</div>
+          </div>
+        )}
+        {replyError && <div className="error-text">{replyError}</div>}
       </div>
       <div className="field">
         <label>默认 Agent</label>

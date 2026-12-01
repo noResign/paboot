@@ -41,6 +41,17 @@ public struct ServerConfigDto: Decodable, Equatable, Sendable {
     }
 }
 
+/// Global reply style: `mode` = off | brief | detailed | custom.
+public struct ReplyStyleDto: Codable, Equatable, Sendable {
+    public let mode: String
+    public let custom: String?
+
+    public init(mode: String, custom: String? = nil) {
+        self.mode = mode
+        self.custom = custom
+    }
+}
+
 public struct ConfigResponse: Decodable, Equatable, Sendable {
     public let defaultPermissionMode: String
     /// `local` on a personal machine; `server-strict` on a deployment.
@@ -50,6 +61,8 @@ public struct ConfigResponse: Decodable, Equatable, Sendable {
     public let defaultWorkspaceId: String?
     /// `<provider>:<model>`; nil = record-only.
     public let memoryModel: String?
+    /// Global reply style; older daemons omit it (treat as `brief`).
+    public let replyStyle: ReplyStyleDto?
     public let workspaces: [ConfigWorkspaceDto]
     public let server: ServerConfigDto?
 
@@ -60,23 +73,30 @@ public struct ConfigResponse: Decodable, Equatable, Sendable {
         bypassAllowed = try container.decodeIfPresent(Bool.self, forKey: .bypassAllowed) ?? true
         defaultWorkspaceId = try container.decodeIfPresent(String.self, forKey: .defaultWorkspaceId)
         memoryModel = try container.decodeIfPresent(String.self, forKey: .memoryModel)
+        replyStyle = try container.decodeIfPresent(ReplyStyleDto.self, forKey: .replyStyle)
         workspaces = try container.decodeIfPresent([ConfigWorkspaceDto].self, forKey: .workspaces) ?? []
         server = try container.decodeIfPresent(ServerConfigDto.self, forKey: .server)
     }
 
     private enum CodingKeys: String, CodingKey {
         case defaultPermissionMode, securityProfile, bypassAllowed, defaultWorkspaceId, memoryModel
-        case workspaces, server
+        case replyStyle, workspaces, server
     }
 }
 
 public struct UpdateConfigRequest: Encodable, Equatable, Sendable {
     public let defaultPermissionMode: String?
     public let defaultWorkspaceId: String?
+    public let replyStyle: ReplyStyleDto?
 
-    public init(defaultPermissionMode: String? = nil, defaultWorkspaceId: String? = nil) {
+    public init(
+        defaultPermissionMode: String? = nil,
+        defaultWorkspaceId: String? = nil,
+        replyStyle: ReplyStyleDto? = nil
+    ) {
         self.defaultPermissionMode = defaultPermissionMode
         self.defaultWorkspaceId = defaultWorkspaceId
+        self.replyStyle = replyStyle
     }
 }
 

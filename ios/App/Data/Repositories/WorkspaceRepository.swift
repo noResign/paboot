@@ -76,6 +76,15 @@ final class WorkspaceRepository {
         }
     }
 
+    func updateReplyStyle(_ replyStyle: ReplyStyleDto) async throws -> ConfigUpdateResponse {
+        let client = try clientOrThrow()
+        do {
+            return try await client.api.updateConfig(UpdateConfigRequest(replyStyle: replyStyle))
+        } catch {
+            throw map(error)
+        }
+    }
+
     /// Creates a workspace. Returns the created workspace or an error message for the caller.
     func createWorkspace(path: String, name: String? = nil) async throws -> WorkspaceDto {
         let client = try clientOrThrow()

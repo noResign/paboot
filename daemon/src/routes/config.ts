@@ -11,6 +11,15 @@ import {
   resolveEffectivePermissionMode,
 } from '../permissions/security-profile.js';
 import { configuredMemoryModel, normalizeMemoryModelSelection, SETTING_MEMORY_MODEL } from '../memory/model.js';
+import {
+  configuredReplyStyleCustom,
+  configuredReplyStyleMode,
+  isReplyStyleMode,
+  MAX_REPLY_STYLE_CUSTOM_LENGTH,
+  SETTING_REPLY_STYLE,
+  SETTING_REPLY_STYLE_CUSTOM,
+  type ReplyStyleMode,
+} from '../context/reply-style.js';
 import { log } from '../platform/log.js';
 
 function configDto(ctx: AppContext) {
@@ -42,6 +51,11 @@ function configDto(ctx: AppContext) {
     },
     /** Settings-table choice, falling back to PABOOT_MEMORY_MODEL. */
     memoryModel: configuredMemoryModel((key) => ctx.db.getSetting(key), ctx.config.memoryModel),
+    /** Platform-wide agent reply style (settings table only). */
+    replyStyle: {
+      mode: configuredReplyStyleMode((key) => ctx.db.getSetting(key)),
+      custom: configuredReplyStyleCustom((key) => ctx.db.getSetting(key)),
+    },
   };
 }
 
@@ -60,6 +74,7 @@ export function registerConfigRoutes(app: Express, ctx: AppContext): void {
         defaultPermissionMode?: unknown;
         defaultWorkspaceId?: unknown;
         memoryModel?: unknown;
+        replyStyle?: unknown;
       };
 
       // Validate every field before writing any of them. A 400 must not leave
@@ -67,6 +82,8 @@ export function registerConfigRoutes(app: Express, ctx: AppContext): void {
       let permissionModeToSet: ProductPermissionMode | undefined;
       let workspaceIdToSet: string | undefined;
       let memoryModelToSet: string | null | undefined;
+      let replyStyleModeToSet: ReplyStyleMode | undefined;
+      let replyStyleCustomToSet: string | null | undefined;
 
       if (body.defaultPermissionMode !== undefined) {
         if (!isProductPermissionMode(body.defaultPermissionMode)) {
@@ -120,6 +137,39 @@ export function registerConfigRoutes(app: Express, ctx: AppContext): void {
         }
       }
 
+      if (body.replyStyle !== undefined) {
+        if (typeof body.replyStyle !== 'object' || body.replyStyle === null) {
+          res.status(400).json({ error: 'replyStyle must be an object', code: 'bad_request' });
+          return;
+        }
+        const patch = body.replyStyle as { mode?: unknown; custom?: unknown };
+        if (patch.mode !== undefined) {
+          if (!isReplyStyleMode(patch.mode)) {
+            res.status(400).json({
+              error: 'replyStyle.mode must be off, brief, detailed or custom',
+              code: 'bad_request',
+            });
+            return;
+          }
+          replyStyleModeToSet = patch.mode;
+        }
+        if (patch.custom !== undefined) {
+          if (patch.custom !== null && typeof patch.custom !== 'string') {
+            res.status(400).json({ error: 'replyStyle.custom must be a string or null', code: 'bad_request' });
+            return;
+          }
+          const custom = typeof patch.custom === 'string' ? patch.custom.trim() : '';
+          if (custom.length > MAX_REPLY_STYLE_CUSTOM_LENGTH) {
+            res.status(400).json({
+              error: `replyStyle.custom must be at most ${MAX_REPLY_STYLE_CUSTOM_LENGTH} characters`,
+              code: 'bad_request',
+            });
+            return;
+          }
+          replyStyleCustomToSet = custom === '' ? null : custom;
+        }
+      }
+
       // All validation passed; commit the patch.
       if (permissionModeToSet !== undefined) {
         ctx.db.setSetting(SETTING_DEFAULT_PERMISSION_MODE, permissionModeToSet);
@@ -131,11 +181,19 @@ export function registerConfigRoutes(app: Express, ctx: AppContext): void {
         if (memoryModelToSet === null) ctx.db.deleteSetting(SETTING_MEMORY_MODEL);
         else ctx.db.setSetting(SETTING_MEMORY_MODEL, memoryModelToSet);
       }
+      if (replyStyleModeToSet !== undefined) {
+        ctx.db.setSetting(SETTING_REPLY_STYLE, replyStyleModeToSet);
+      }
+      if (replyStyleCustomToSet !== undefined) {
+        if (replyStyleCustomToSet === null) ctx.db.deleteSetting(SETTING_REPLY_STYLE_CUSTOM);
+        else ctx.db.setSetting(SETTING_REPLY_STYLE_CUSTOM, replyStyleCustomToSet);
+      }
 
       ctx.db.audit('update_config', JSON.stringify({
         defaultPermissionMode: body.defaultPermissionMode ?? null,
         defaultWorkspaceId: body.defaultWorkspaceId ?? null,
         memoryModel: body.memoryModel ?? null,
+        replyStyle: body.replyStyle ?? null,
       }));
       res.json({ ok: true, config: configDto(ctx) });
     } catch (err) {

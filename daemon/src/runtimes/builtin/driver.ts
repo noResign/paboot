@@ -28,6 +28,7 @@ import {
   WorkspaceKnowledgeContextSource,
 } from './context/index.js';
 import { SkillsCatalogContextSource } from './skills/catalog.js';
+import { resolveReplyStyleInstruction } from '../../context/reply-style.js';
 import type { AgentContextProfile } from './runtime-context.js';
 import { createTranscriptStore } from './transcript/store.js';
 import { createAttachmentImageResolver } from './transcript/render.js';
@@ -379,6 +380,8 @@ async function runBuiltin(
       : undefined;
     const startedAt = Date.now();
     let lastContextReport: string | null = null;
+    // Resolved once per run: adding it to every model step's system prompt.
+    const replyStyle = resolveReplyStyleInstruction((key) => ctx.db.getSetting(key));
     const assembleContext = async (tools: readonly ToolDescriptor[]) => {
       const promptContext = {
         agent,
@@ -412,7 +415,7 @@ async function runBuiltin(
       const assembled = await assembleAgentContext({
         profile: contextProfile,
         presets,
-        globalSections: builtinGlobalPromptSections(),
+        globalSections: builtinGlobalPromptSections(replyStyle),
         promptContext,
         runtimeContextContext,
         systemTokenBudget: budget.systemPromptTokens,

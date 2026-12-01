@@ -15,6 +15,9 @@ final class SettingsViewModel {
         var isLoading = true
         var loadError: String?
         var permissionModeError: String?
+        var replyStyleMode = "brief"
+        var replyStyleCustom = ""
+        var replyStyleError: String?
     }
 
     @Published private(set) var state = State()
@@ -63,6 +66,8 @@ final class SettingsViewModel {
                 config.defaultPermissionMode,
                 bypassAllowed: config.bypassAllowed
             )
+            state.replyStyleMode = config.replyStyle?.mode ?? "brief"
+            state.replyStyleCustom = config.replyStyle?.custom ?? ""
             state.loadError = nil
         } catch {
             guard generation == loadGeneration else { return }
@@ -90,6 +95,41 @@ final class SettingsViewModel {
         } catch {
             state.defaultPermissionMode = previous
             state.permissionModeError = message(error)
+        }
+    }
+
+    /// Optimistic like the permission mode: select now, roll back on failure.
+    func setReplyStyleMode(_ mode: String) async {
+        guard mode != state.replyStyleMode else { return }
+
+        let previous = state.replyStyleMode
+        state.replyStyleError = nil
+        state.replyStyleMode = mode
+
+        do {
+            let response = try await repository.updateReplyStyle(ReplyStyleDto(mode: mode))
+            if let style = response.config?.replyStyle {
+                state.replyStyleMode = style.mode
+                state.replyStyleCustom = style.custom ?? ""
+            }
+        } catch {
+            state.replyStyleMode = previous
+            state.replyStyleError = message(error)
+        }
+    }
+
+    func saveReplyStyleCustom(_ text: String) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        state.replyStyleError = nil
+
+        do {
+            let response = try await repository.updateReplyStyle(
+                ReplyStyleDto(mode: "custom", custom: trimmed)
+            )
+            state.replyStyleMode = response.config?.replyStyle?.mode ?? "custom"
+            state.replyStyleCustom = response.config?.replyStyle?.custom ?? trimmed
+        } catch {
+            state.replyStyleError = message(error)
         }
     }
 

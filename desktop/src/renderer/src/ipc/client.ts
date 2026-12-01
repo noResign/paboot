@@ -75,6 +75,7 @@ import type {
   PermissionDto,
   PermissionGrantDto,
   ProductPermissionMode,
+  ReplyStyleMode,
   ProviderDto,
   ProvidersResponse,
   ProviderResponse,
@@ -241,6 +242,7 @@ export const api = {
     defaultPermissionMode?: ProductPermissionMode;
     defaultWorkspaceId?: string;
     memoryModel?: string | null;
+    replyStyle?: { mode?: ReplyStyleMode; custom?: string | null };
   }) =>
     request<{ ok: boolean; config: ConfigResponse }>({ method: 'PATCH', path: ROUTES.config, body: patch }),
   createWorkspace: (path: string, name?: string) =>

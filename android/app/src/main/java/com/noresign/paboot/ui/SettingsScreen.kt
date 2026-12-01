@@ -84,6 +84,7 @@ fun SettingsScreen(
     val updateState by updateViewModel.uiState.collectAsState()
     val selectedWorkspaceId by viewModel.selectedWorkspaceId.collectAsState()
     val permissionModeError by viewModel.permissionModeError.collectAsState()
+    val replyStyleError by viewModel.replyStyleError.collectAsState()
     val baseUrl = SettingsStore.baseUrl ?: ""
     val token = SettingsStore.token ?: ""
     val daemonVersion = (uiState as? SettingsUiState.Ready)?.version
@@ -269,6 +270,77 @@ fun SettingsScreen(
                     }
 
                     permissionModeError?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+
+                    SectionTitle("回复风格")
+                    Text(
+                        "对所有 runtime 与会话生效（计划任务的命令任务除外）。只约束 agent 怎么跟你说话，不影响执行。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    listOf(
+                        Triple("brief", "简洁", "省措辞、不省信息，先结论后要点（推荐）"),
+                        Triple("detailed", "详细", "讲全讲细，不刻意压缩"),
+                        Triple("custom", "自定义", "用自己的风格提示词"),
+                        Triple("off", "关闭", "不注入，用 agent 原生风格"),
+                    ).forEach { (mode, title, desc) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.setReplyStyleMode(mode) }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = state.replyStyleMode == mode,
+                                onClick = { viewModel.setReplyStyleMode(mode) },
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(title, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    desc,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    if (state.replyStyleMode == "custom") {
+                        var replyDraft by remember(state.replyStyleCustom) {
+                            mutableStateOf(state.replyStyleCustom)
+                        }
+                        OutlinedTextField(
+                            value = replyDraft,
+                            onValueChange = { if (it.length <= 2000) replyDraft = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("自定义风格提示词") },
+                            placeholder = { Text("例如：先说结论再给要点，用大白话，少用术语") },
+                            minLines = 3,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            OutlinedButton(
+                                onClick = { viewModel.saveReplyStyleCustom(replyDraft) },
+                                enabled = replyDraft.trim() != state.replyStyleCustom,
+                            ) { Text("保存") }
+                        }
+                        Text(
+                            "留空则回退为「简洁」。最多 2000 字。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    replyStyleError?.let {
                         Text(
                             text = it,
                             style = MaterialTheme.typography.bodySmall,
