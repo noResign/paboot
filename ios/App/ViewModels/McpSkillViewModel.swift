@@ -74,11 +74,6 @@ struct SkillImportConflict {
     var data: Data
 }
 
-struct SkillImportConflict {
-    var id: String?
-    var data: Data
-}
-
 @MainActor
 final class McpSkillViewModel {
     struct State {
