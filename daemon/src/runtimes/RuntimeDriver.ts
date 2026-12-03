@@ -42,6 +42,12 @@ export interface RuntimeDriverRequest {
   /** Generic model knobs (e.g. reasoningEffort) passed through to the runtime. */
   modelParameters?: Record<string, string>;
   permissionMode: ProductPermissionMode;
+  /**
+   * The knowledge plan this run referenced, if any. Opaque to the driver: the
+   * builtin runtime uses it to inject plan context, matching the block external
+   * runtimes receive through `systemContext`.
+   */
+  planId?: string;
   /** Native session/thread id to resume, if the session already has one. */
   resumeNativeSessionId?: string;
   /**

@@ -15,6 +15,9 @@ import type {
 
 interface Props {
   sessionId: string | null;
+  workspaceId: string | null;
+  /** True when this room is a cabinet meeting; only then can members be saved. */
+  cabinet: boolean;
   agents: SessionAgentDto[];
   /**
    * Name of the single implicit leader of a session that has not been created
@@ -38,6 +41,8 @@ interface Props {
  */
 export function AssistantTab({
   sessionId,
+  workspaceId,
+  cabinet,
   agents,
   pendingAgentName = null,
   capacity = null,
@@ -49,6 +54,9 @@ export function AssistantTab({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState<SessionAgentDto | null>(null);
+  const [savingAgentId, setSavingAgentId] = useState<string | null>(null);
+  /** Meeting members whose definitions already have a bench template. */
+  const [savedAgentIds, setSavedAgentIds] = useState<ReadonlySet<string>>(new Set());
   /** Which member row is expanded, and the detail fetched for it. */
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<SessionAgentDetailResponse | null>(null);
@@ -64,6 +72,31 @@ export function AssistantTab({
     setDetailError(null);
     setDetailLoading(false);
   }, [sessionId]);
+
+  // A saved template is workspace-level. The member's agent id is the daemon's
+  // stable source link, so a reopened meeting still shows the saved state even
+  // if the advisor was renamed.
+  useEffect(() => {
+    let live = true;
+    if (!cabinet || !workspaceId) {
+      setSavedAgentIds(new Set());
+      return undefined;
+    }
+    void api.advisors(workspaceId).then((res) => {
+      if (live && res.ok) {
+        setSavedAgentIds(
+          new Set(
+            res.data.advisors
+              .map((advisor) => advisor.sourceAgentId)
+              .filter((id): id is string => typeof id === 'string' && id.length > 0),
+          ),
+        );
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [cabinet, workspaceId]);
 
   async function toggleDetail(agentId: string): Promise<void> {
     const seq = ++detailSeq.current;
@@ -121,6 +154,21 @@ export function AssistantTab({
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Copy a cabinet member's definition into the workspace advisor bench. */
+  async function saveAsAdvisor(agent: SessionAgentDto): Promise<void> {
+    if (!workspaceId) return;
+    setSavingAgentId(agent.id);
+    await run(async () => {
+      const res = await api.saveAdvisorFromAgent(workspaceId, agent.id);
+      if (res.ok) {
+        const sourceId = res.data.advisor?.sourceAgentId ?? agent.id;
+        setSavedAgentIds((current) => new Set(current).add(sourceId));
+      }
+      return res;
+    });
+    setSavingAgentId(null);
   }
 
   /** Stop one agent's queued/running answer; the store owns the optimistic row. */
@@ -356,6 +404,24 @@ export function AssistantTab({
                   onClick={() => setConfirmReset(agent)}
                 >
                   重置上下文
+                </button>
+              )}
+              {cabinet && agent.role !== 'leader' && workspaceId && (
+                <button
+                  className="btn ghost"
+                  disabled={busy || savingAgentId === agent.id}
+                  title={
+                    savedAgentIds.has(agent.id)
+                      ? '已保存为班子；再次点击会用当前定义更新模板'
+                      : '把这位阁员的定义保存为工作区班子模板'
+                  }
+                  onClick={() => void saveAsAdvisor(agent)}
+                >
+                  {savingAgentId === agent.id
+                    ? '保存中…'
+                    : savedAgentIds.has(agent.id)
+                      ? '已存为班子'
+                      : '存为班子'}
                 </button>
               )}
               {agent.role !== 'leader' && sessionId && (

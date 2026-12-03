@@ -37,10 +37,11 @@ export function knowledgeContext(
 
   try {
     // Archived ends stop contributing end-scoped knowledge; workspace docs stay.
-    const documents = ctx.knowledge.confirmed(
-      workspace.id,
-      resolveSessionEnd(ctx.db, session)?.id ?? null,
-    );
+    // Plans are task inputs, not always-on context: only plan-bound runs carry
+    // them. Filter before counting so the diagnostic count matches the block.
+    const documents = ctx.knowledge
+      .confirmed(workspace.id, resolveSessionEnd(ctx.db, session)?.id ?? null)
+      .filter((doc) => doc.kind !== 'plan');
     if (documents.length === 0) return null;
 
     const prelude = renderContextPrelude(

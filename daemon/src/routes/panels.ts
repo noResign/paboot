@@ -1,0 +1,496 @@
+import type { Express, Response } from 'express';
+import type { AppContext } from '../app/context.js';
+import type { AdvisorTemplateRow, PanelRow, WorkspaceRow } from '../db/db.js';
+import {
+  DefinitionDraftError,
+  draftPanelFromIdea,
+  listSessionAgents,
+} from '../agents/index.js';
+import { asyncRoute } from '../http/async-route.js';
+import { cancelPanel, createPanel } from '../panels/service.js';
+import { runPanel } from '../panels/orchestrator.js';
+import { MAX_PENDING_NOTES, type AdvisorDraft } from '../panels/types.js';
+import { PanelError as PanelFailure } from '../panels/types.js';
+import type {
+  AdvisorTemplateDto,
+  AdvisorTemplateResponse,
+  AdvisorTemplatesResponse,
+  CreatePanelResponse,
+  DraftPanelResponse,
+  PanelDetailResponse,
+  PanelDto,
+  PanelParticipantDto,
+  PanelPhase,
+  PanelsResponse,
+  PanelStatus,
+  PanelSummaryDto,
+  SessionPanelResponse,
+} from '../types/api.js';
+
+const MAX_NOTE_CHARS = 2_000;
+const MAX_ADVISOR_NAME_CHARS = 40;
+const MAX_ADVISOR_SUMMARY_CHARS = 40;
+const MAX_ADVISOR_INSTRUCTIONS_CHARS = 20_000;
+
+function toAdvisorTemplate(row: AdvisorTemplateRow): AdvisorTemplateDto {
+  return {
+    id: row.id,
+    workspaceId: row.workspace_id,
+    name: row.name,
+    summary: row.summary,
+    instructions: row.instructions,
+    model: row.model,
+    runtime: row.runtime,
+    sourceAgentId: row.source_agent_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export interface PanelRouteHooks {
+  /** Tests replace this with a no-op so panel creation does not call a model. */
+  startPanel?: (ctx: AppContext, panelId: string) => void;
+}
+
+function workspaceOr404(ctx: AppContext, id: string, res: Response): WorkspaceRow | null {
+  const workspace = ctx.db.getWorkspace(id);
+  if (!workspace) {
+    res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
+    return null;
+  }
+  return workspace;
+}
+
+function panelOr404(ctx: AppContext, id: string, res: Response): PanelRow | null {
+  const panel = ctx.db.getPanel(id);
+  if (!panel) {
+    res.status(404).json({ error: 'panel not found', code: 'panel_not_found' });
+    return null;
+  }
+  return panel;
+}
+
+function toSummary(ctx: AppContext, panel: PanelRow): PanelSummaryDto {
+  const session = ctx.db.getSession(panel.session_id);
+  return {
+    id: panel.id,
+    sessionId: panel.session_id,
+    title: session?.title ?? panel.idea.slice(0, 80),
+    idea: panel.idea,
+    status: panel.status as PanelStatus,
+    phase: panel.phase as PanelPhase,
+    round: panel.round,
+    maxRounds: panel.max_rounds,
+    planDocId: panel.plan_doc_id,
+    createdAt: panel.created_at,
+    updatedAt: panel.updated_at,
+  };
+}
+
+function toDetail(ctx: AppContext, panel: PanelRow): PanelDto {
+  const participants: PanelParticipantDto[] = listSessionAgents(ctx.db, panel.session_id).map(
+    (row) => ({
+      agentId: row.agent.id,
+      name: row.agent.name,
+      summary: row.agent.summary,
+      role: row.role,
+    }),
+  );
+  return {
+    ...toSummary(ctx, panel),
+    workspaceId: panel.workspace_id,
+    error: panel.error,
+    participants,
+  };
+}
+
+function sendPanelError(res: Response, err: unknown): boolean {
+  if (err instanceof PanelFailure) {
+    res.status(err.status).json({ error: err.message, code: err.code });
+    return true;
+  }
+  return false;
+}
+
+/** A template may name a runtime that is not installed now; reject it up front. */
+function resolveRuntime(ctx: AppContext, runtime: string | null): string | null {
+  if (!runtime) return null;
+  const driver = ctx.registry.driver(runtime);
+  if (!driver || driver.internal) {
+    throw new PanelFailure('runtime_unavailable', 400, `unknown runtime: ${runtime}`);
+  }
+  return runtime;
+}
+
+function parseAdvisors(value: unknown): AdvisorDraft[] | null {
+  if (!Array.isArray(value)) return null;
+  const advisors: AdvisorDraft[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') return null;
+    const record = item as Record<string, unknown>;
+    if (typeof record.name !== 'string' || typeof record.instructions !== 'string') return null;
+    advisors.push({
+      name: record.name,
+      summary: typeof record.summary === 'string' ? record.summary : '',
+      instructions: record.instructions,
+      model: typeof record.model === 'string' && record.model ? record.model : null,
+      runtime:
+        typeof record.runtime === 'string' && record.runtime && record.runtime !== 'builtin'
+          ? record.runtime
+          : null,
+    });
+  }
+  return advisors;
+}
+
+export function registerPanelRoutes(
+  app: Express,
+  ctx: AppContext,
+  hooks: PanelRouteHooks = {},
+): void {
+  const startPanel =
+    hooks.startPanel ?? ((inner: AppContext, panelId: string) => void runPanel(inner, panelId));
+
+  app.get('/api/workspaces/:id/advisors', (req, res) => {
+    const workspace = workspaceOr404(ctx, req.params.id!, res);
+    if (!workspace) return;
+    res.json({
+      advisors: ctx.db.listAdvisorTemplates(workspace.id).map(toAdvisorTemplate),
+    } satisfies AdvisorTemplatesResponse);
+  });
+
+  app.post('/api/workspaces/:id/advisors', (req, res) => {
+    const workspace = workspaceOr404(ctx, req.params.id!, res);
+    if (!workspace) return;
+    const body = (req.body ?? {}) as {
+      name?: unknown;
+      summary?: unknown;
+      instructions?: unknown;
+      model?: unknown;
+      runtime?: unknown;
+    };
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name || name.length > MAX_ADVISOR_NAME_CHARS) {
+      res.status(400).json({
+        error: `name is required (max ${MAX_ADVISOR_NAME_CHARS} chars)`,
+        code: 'bad_request',
+      });
+      return;
+    }
+    const instructions =
+      typeof body.instructions === 'string' ? body.instructions.trim() : '';
+    if (!instructions || instructions.length > MAX_ADVISOR_INSTRUCTIONS_CHARS) {
+      res.status(400).json({
+        error: `instructions are required (max ${MAX_ADVISOR_INSTRUCTIONS_CHARS} chars)`,
+        code: 'bad_request',
+      });
+      return;
+    }
+    const summary =
+      typeof body.summary === 'string'
+        ? body.summary.trim().slice(0, MAX_ADVISOR_SUMMARY_CHARS)
+        : '';
+    const model =
+      typeof body.model === 'string' && body.model.trim() ? body.model.trim() : null;
+    let runtime: string | null;
+    try {
+      runtime = resolveRuntime(
+        ctx,
+        typeof body.runtime === 'string' && body.runtime.trim() && body.runtime !== 'builtin'
+          ? body.runtime.trim()
+          : null,
+      );
+    } catch (err) {
+      if (sendPanelError(res, err)) return;
+      throw err;
+    }
+    const advisor = ctx.db.upsertAdvisorTemplate({
+      workspaceId: workspace.id,
+      name,
+      summary,
+      instructions,
+      model,
+      runtime,
+    });
+    ctx.db.audit(
+      'cabinet_advisor_save',
+      JSON.stringify({ workspaceId: workspace.id, id: advisor.id }),
+    );
+    res.json({ advisor: toAdvisorTemplate(advisor) } satisfies AdvisorTemplateResponse);
+  });
+
+  app.delete('/api/workspaces/:id/advisors/:aid', (req, res) => {
+    const workspace = workspaceOr404(ctx, req.params.id!, res);
+    if (!workspace) return;
+    if (!ctx.db.deleteAdvisorTemplate(workspace.id, req.params.aid!)) {
+      res.status(404).json({ error: 'advisor not found', code: 'advisor_not_found' });
+      return;
+    }
+    ctx.db.audit(
+      'cabinet_advisor_delete',
+      JSON.stringify({ workspaceId: workspace.id, id: req.params.aid! }),
+    );
+    res.json({ ok: true, id: req.params.aid! });
+  });
+
+  app.patch('/api/workspaces/:id/advisors/:aid', (req, res) => {
+    const workspace = workspaceOr404(ctx, req.params.id!, res);
+    if (!workspace) return;
+    const current = ctx.db.getAdvisorTemplate(req.params.aid!);
+    if (!current || current.workspace_id !== workspace.id) {
+      res.status(404).json({ error: 'advisor not found', code: 'advisor_not_found' });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      name?: unknown;
+      summary?: unknown;
+      instructions?: unknown;
+      model?: unknown;
+      runtime?: unknown;
+    };
+
+    let name: string | undefined;
+    if (body.name !== undefined) {
+      if (typeof body.name !== 'string') {
+        res.status(400).json({ error: 'name must be a string', code: 'bad_request' });
+        return;
+      }
+      name = body.name.trim();
+      if (!name || name.length > MAX_ADVISOR_NAME_CHARS) {
+        res.status(400).json({
+          error: `name is required (max ${MAX_ADVISOR_NAME_CHARS} chars)`,
+          code: 'bad_request',
+        });
+        return;
+      }
+      const conflict = ctx.db.getAdvisorTemplateByName(workspace.id, name);
+      if (conflict && conflict.id !== current.id) {
+        res.status(409).json({
+          error: 'another advisor already uses this name',
+          code: 'advisor_name_exists',
+        });
+        return;
+      }
+    }
+
+    let summary: string | undefined;
+    if (body.summary !== undefined) {
+      if (typeof body.summary !== 'string') {
+        res.status(400).json({ error: 'summary must be a string', code: 'bad_request' });
+        return;
+      }
+      summary = body.summary.trim().slice(0, MAX_ADVISOR_SUMMARY_CHARS);
+    }
+
+    let instructions: string | undefined;
+    if (body.instructions !== undefined) {
+      if (typeof body.instructions !== 'string') {
+        res.status(400).json({ error: 'instructions must be a string', code: 'bad_request' });
+        return;
+      }
+      instructions = body.instructions.trim();
+      if (!instructions || instructions.length > MAX_ADVISOR_INSTRUCTIONS_CHARS) {
+        res.status(400).json({
+          error: `instructions are required (max ${MAX_ADVISOR_INSTRUCTIONS_CHARS} chars)`,
+          code: 'bad_request',
+        });
+        return;
+      }
+    }
+
+    const model =
+      body.model === null
+        ? null
+        : typeof body.model === 'string' && body.model.trim()
+          ? body.model.trim()
+          : undefined;
+    let runtime: string | null | undefined;
+    if (body.runtime === null) {
+      runtime = null;
+    } else if (typeof body.runtime === 'string') {
+      const trimmed = body.runtime.trim();
+      try {
+        runtime = resolveRuntime(ctx, trimmed === 'builtin' || !trimmed ? null : trimmed);
+      } catch (err) {
+        if (sendPanelError(res, err)) return;
+        throw err;
+      }
+    }
+
+    const advisor = ctx.db.updateAdvisorTemplate(workspace.id, current.id, {
+      ...(name !== undefined ? { name } : {}),
+      ...(summary !== undefined ? { summary } : {}),
+      ...(instructions !== undefined ? { instructions } : {}),
+      ...(model !== undefined ? { model } : {}),
+      ...(runtime !== undefined ? { runtime } : {}),
+    });
+    if (!advisor) {
+      res.status(404).json({ error: 'advisor not found', code: 'advisor_not_found' });
+      return;
+    }
+    ctx.db.audit(
+      'cabinet_advisor_update',
+      JSON.stringify({ workspaceId: workspace.id, id: advisor.id }),
+    );
+    res.json({ advisor: toAdvisorTemplate(advisor) } satisfies AdvisorTemplateResponse);
+  });
+
+  app.post('/api/workspaces/:id/advisors/from-agent', (req, res) => {
+    const workspace = workspaceOr404(ctx, req.params.id!, res);
+    if (!workspace) return;
+    const body = (req.body ?? {}) as { agentId?: unknown };
+    const agentId = typeof body.agentId === 'string' ? body.agentId : '';
+    const agent = agentId ? ctx.db.getAgent(agentId) : undefined;
+    if (!agent || agent.workspace_id !== workspace.id) {
+      res.status(404).json({ error: 'agent not found', code: 'agent_not_found' });
+      return;
+    }
+    if (agent.kind === 'peer') {
+      res.status(400).json({ error: 'peer agents cannot become advisors', code: 'peer_agent' });
+      return;
+    }
+    const advisor = ctx.db.upsertAdvisorTemplateFromAgent({
+      workspaceId: workspace.id,
+      sourceAgentId: agent.id,
+      name: agent.name,
+      summary: agent.summary,
+      instructions: agent.instructions,
+      model: agent.model,
+      runtime: agent.kind === 'builtin' ? null : agent.runtime,
+    });
+    ctx.db.audit(
+      'cabinet_advisor_save',
+      JSON.stringify({ workspaceId: workspace.id, id: advisor.id, fromAgent: agent.id }),
+    );
+    res.json({ advisor: toAdvisorTemplate(advisor) } satisfies AdvisorTemplateResponse);
+  });
+
+  app.post(
+    '/api/workspaces/:id/panels/draft',
+    asyncRoute(async (req, res) => {
+      const workspace = workspaceOr404(ctx, req.params.id!, res);
+      if (!workspace) return;
+      const body = (req.body ?? {}) as {
+        idea?: unknown;
+        count?: unknown;
+        includeWorkspace?: unknown;
+      };
+      try {
+        const result = await draftPanelFromIdea(ctx, {
+          workspaceId: workspace.id,
+          idea: typeof body.idea === 'string' ? body.idea : '',
+          count: typeof body.count === 'number' ? body.count : undefined,
+          includeWorkspace: body.includeWorkspace === true,
+        });
+        res.json({ advisors: result.advisors } satisfies DraftPanelResponse);
+      } catch (err) {
+        if (err instanceof DefinitionDraftError) {
+          res.status(err.status).json({ error: err.message, code: err.code });
+          return;
+        }
+        throw err;
+      }
+    }),
+  );
+
+  app.post('/api/workspaces/:id/panels', (req, res) => {
+    const workspace = workspaceOr404(ctx, req.params.id!, res);
+    if (!workspace) return;
+    const body = (req.body ?? {}) as {
+      idea?: unknown;
+      advisors?: unknown;
+      maxRounds?: unknown;
+      autoStart?: unknown;
+    };
+    const advisors = parseAdvisors(body.advisors);
+    if (!advisors) {
+      res.status(400).json({ error: 'advisors must be an array of {name, instructions}', code: 'bad_request' });
+      return;
+    }
+    const autoStart = body.autoStart !== false;
+    try {
+      const created = createPanel(ctx, {
+        workspace,
+        idea: typeof body.idea === 'string' ? body.idea : '',
+        advisors,
+        maxRounds: typeof body.maxRounds === 'number' ? body.maxRounds : undefined,
+        autoStart,
+      });
+      // A pending meeting starts on its first user message instead.
+      if (autoStart) startPanel(ctx, created.panelId);
+      res.status(201).json({
+        panelId: created.panelId,
+        sessionId: created.sessionId,
+      } satisfies CreatePanelResponse);
+    } catch (err) {
+      if (sendPanelError(res, err)) return;
+      throw err;
+    }
+  });
+
+  app.get('/api/workspaces/:id/panels', (req, res) => {
+    const workspace = workspaceOr404(ctx, req.params.id!, res);
+    if (!workspace) return;
+    const panels = ctx.db.listPanels(workspace.id).map((panel) => toSummary(ctx, panel));
+    res.json({ panels } satisfies PanelsResponse);
+  });
+
+  app.get('/api/panels/:id', (req, res) => {
+    const panel = panelOr404(ctx, req.params.id!, res);
+    if (!panel) return;
+    res.json({ panel: toDetail(ctx, panel) } satisfies PanelDetailResponse);
+  });
+
+  app.get('/api/sessions/:id/panel', (req, res) => {
+    const panel = ctx.db.getPanelBySession(req.params.id!);
+    res.json({
+      panel: panel ? toDetail(ctx, panel) : null,
+    } satisfies SessionPanelResponse);
+  });
+
+  app.post('/api/panels/:id/cancel', (req, res) => {
+    const panel = panelOr404(ctx, req.params.id!, res);
+    if (!panel) return;
+    if (!cancelPanel(ctx, panel.id)) {
+      res.status(404).json({ error: 'panel not found', code: 'panel_not_found' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/panels/:id/notes', (req, res) => {
+    const panel = panelOr404(ctx, req.params.id!, res);
+    if (!panel) return;
+    // Synthesis is the last phase; a note queued now would never be read.
+    if (panel.status !== 'scouting' && panel.status !== 'debating') {
+      res.status(409).json({
+        error: 'the meeting is past its debate rounds; notes cannot be queued',
+        code: 'panel_not_running',
+      });
+      return;
+    }
+    const body = (req.body ?? {}) as { text?: unknown };
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    if (!text || text.length > MAX_NOTE_CHARS) {
+      res.status(400).json({
+        error: `text is required (max ${MAX_NOTE_CHARS} chars)`,
+        code: 'bad_request',
+      });
+      return;
+    }
+    let notes: string[] = [];
+    try {
+      const parsed = JSON.parse(panel.pending_notes) as unknown;
+      if (Array.isArray(parsed)) {
+        notes = parsed.filter((item): item is string => typeof item === 'string');
+      }
+    } catch {
+      notes = [];
+    }
+    notes.push(text);
+    ctx.db.updatePanel(panel.id, {
+      pendingNotes: JSON.stringify(notes.slice(-MAX_PENDING_NOTES)),
+    });
+    res.json({ ok: true });
+  });
+}

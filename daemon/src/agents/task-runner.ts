@@ -75,12 +75,25 @@ export interface TaskOutcome {
 export async function runTurn(
   ctx: AppContext,
   deps: TaskRunnerDeps,
-  input: { session: SessionRow; workspace: WorkspaceRow; tasks: AgentTaskRow[] },
+  input: {
+    session: SessionRow;
+    workspace: WorkspaceRow;
+    tasks: AgentTaskRow[];
+    /** Workspace plan referenced by this turn; every task run gets it. */
+    planId?: string | null;
+  },
 ): Promise<TaskOutcome[]> {
   // Started together on purpose: two agents answering one question should take
   // about as long as the slower one, not the sum of both.
   return Promise.all(
-    input.tasks.map((task) => runTask(ctx, deps, { session: input.session, workspace: input.workspace, task })),
+    input.tasks.map((task) =>
+      runTask(ctx, deps, {
+        session: input.session,
+        workspace: input.workspace,
+        task,
+        planId: input.planId,
+      }),
+    ),
   );
 }
 
@@ -111,7 +124,12 @@ function serializeByAgent<T>(key: string, fn: () => Promise<T>): Promise<T> {
 export function runTask(
   ctx: AppContext,
   deps: TaskRunnerDeps,
-  input: { session: SessionRow; workspace: WorkspaceRow; task: AgentTaskRow },
+  input: {
+    session: SessionRow;
+    workspace: WorkspaceRow;
+    task: AgentTaskRow;
+    planId?: string | null;
+  },
 ): Promise<TaskOutcome> {
   return serializeByAgent(`${input.session.id}:${input.task.agent_id}`, () =>
     runTaskOnce(ctx, deps, input),
@@ -121,7 +139,12 @@ export function runTask(
 async function runTaskOnce(
   ctx: AppContext,
   deps: TaskRunnerDeps,
-  input: { session: SessionRow; workspace: WorkspaceRow; task: AgentTaskRow },
+  input: {
+    session: SessionRow;
+    workspace: WorkspaceRow;
+    task: AgentTaskRow;
+    planId?: string | null;
+  },
 ): Promise<TaskOutcome> {
   const { session, workspace, task } = input;
   // A queued task can be cancelled while it waits in the per-agent queue; the
@@ -189,6 +212,7 @@ async function runTaskOnce(
     // make a cross-machine call decide this room's local work.
     canSummon: task.source === 'leader_default' && agent.kind !== 'peer',
     canReplyToLeader: task.source === 'summon',
+    mode: task.source === 'panel' ? 'panel' : undefined,
   });
 
   try {
@@ -220,6 +244,7 @@ async function runTaskOnce(
         skipUserMessage: true,
         turnId: task.turn_id,
         agentTaskId: task.id,
+        planId: input.planId ?? null,
         ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
         roomContext: roomContext ?? undefined,
         roomSystem: roomSystem ?? undefined,

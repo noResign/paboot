@@ -37,6 +37,18 @@ export interface DraftAgentResult {
   instructions: string;
 }
 
+export interface DraftPanelInput {
+  workspaceId: string;
+  idea: string;
+  /** Advisors to generate (default 3, clamped to 2..5). */
+  count?: number;
+  includeWorkspace?: boolean;
+}
+
+export interface DraftPanelResult {
+  advisors: DraftAgentResult[];
+}
+
 /** Narrow slice of the provider we actually use, so tests can inject a fake. */
 interface DraftModel {
   provider: { id: string; complete(req: LlmRequest): Promise<{ text: string }> };
@@ -73,6 +85,20 @@ const DRAFT_SYSTEM = [
   `- summary: one line shown in a room roster, at most ${MAX_SUMMARY_CHARS} characters.`,
   '- instructions: the system prompt, second person ("you"/"你"), 120-250 Chinese characters or 80-160 English words, covering role, focus, style and boundaries.',
   'No markdown, no code fences, no commentary outside the JSON.',
+].join(' ');
+
+const PANEL_SYSTEM = [
+  'You assemble a cabinet of AI advisors for one specific idea.',
+  "Write in the same language as the user's idea (Chinese if it is Chinese).",
+  'Design advisors that attack the idea from DISTINCT, non-overlapping angles.',
+  'Always cover: user/product value, technical architecture/feasibility, and risk/opposition. Add domain-specific lenses when the idea calls for them.',
+  'Reply with ONE JSON array and nothing else:',
+  '[{"name": "...", "summary": "...", "instructions": "..."}]',
+  `- name: advisor name grounded in this idea's domain, at most ${MAX_NAME_CHARS} characters.`,
+  `- summary: one line shown in the meeting roster, at most ${MAX_SUMMARY_CHARS} characters.`,
+  '- instructions: a complete system prompt in second person, 120-250 Chinese characters or 80-160 English words: role, focus, questions they must answer, output contract, and what they must not do.',
+  'No two advisors may share the same lens. Do not write generic "you are an expert" filler.',
+  'No markdown, no code fences, no commentary outside the JSON array.',
 ].join(' ');
 
 /**
@@ -152,6 +178,43 @@ export async function draftAgentFromIdea(
   return parseDraft(text);
 }
 
+export async function draftPanelFromIdea(
+  ctx: AppContext,
+  input: DraftPanelInput,
+  deps: DraftDefinitionDeps = {},
+): Promise<DraftPanelResult> {
+  const idea = input.idea.trim();
+  if (!idea) throw new DefinitionDraftError('idea_required', 400, 'idea is required');
+  if (idea.length > MAX_INPUT_IDEA_CHARS) {
+    throw new DefinitionDraftError('idea_too_long', 400, 'idea is too long');
+  }
+  const workspace = ctx.db.getWorkspace(input.workspaceId);
+  if (!workspace) {
+    throw new DefinitionDraftError('workspace_not_found', 404, 'workspace not found');
+  }
+
+  const count = Number.isInteger(input.count)
+    ? Math.min(5, Math.max(2, input.count as number))
+    : 3;
+  const model = await resolveDraftModel(deps);
+  const context = input.includeWorkspace
+    ? workspaceContext(ctx, workspace.path, workspace.name, workspace.id)
+    : '';
+  const user = [
+    `想法：${idea}`,
+    `请生成 ${count} 位内阁成员。`,
+    context ? `\n工作区上下文（仅供参考）：\n${context}` : null,
+  ]
+    .filter((line): line is string => line !== null)
+    .join('\n');
+
+  const text = await completeText(model, PANEL_SYSTEM, user, {
+    maxTokens: 1_800,
+    timeoutMs: 45_000,
+  });
+  return parsePanelDraft(text, count);
+}
+
 async function resolveDraftModel(deps: DraftDefinitionDeps): Promise<DraftModel> {
   try {
     return await (deps.resolveModel?.(undefined) ?? resolveBuiltinModel(undefined));
@@ -167,11 +230,17 @@ async function resolveDraftModel(deps: DraftDefinitionDeps): Promise<DraftModel>
   }
 }
 
-async function completeText(model: DraftModel, system: string, user: string): Promise<string> {
+async function completeText(
+  model: DraftModel,
+  system: string,
+  user: string,
+  options: { maxTokens?: number; timeoutMs?: number } = {},
+): Promise<string> {
   const controller = new AbortController();
-  // The desktop request allows 45s, so the daemon must abort first and return a
-  // readable reason instead of letting the client give up on a live run.
-  const timer = setTimeout(() => controller.abort(), 25_000);
+  // The desktop request allows 45s (panel drafts get the same budget), so the
+  // daemon must abort first and return a readable reason instead of letting the
+  // client give up on a live run.
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 25_000);
   timer.unref?.();
   try {
     const completion = await model.provider.complete({
@@ -180,7 +249,7 @@ async function completeText(model: DraftModel, system: string, user: string): Pr
       system,
       messages: [{ role: 'user', content: user }],
       tools: [],
-      maxTokens: MAX_TOKENS,
+      maxTokens: options.maxTokens ?? MAX_TOKENS,
       temperature: 0.4,
       signal: controller.signal,
     });
@@ -233,6 +302,45 @@ function parseDraft(raw: string): DraftAgentResult {
     summary: clamp(summary, MAX_SUMMARY_CHARS),
     instructions,
   };
+}
+
+/** Tolerate fenced/prose-wrapped JSON, then validate the advisor fields. */
+function parsePanelDraft(raw: string, count: number): DraftPanelResult {
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const body = fenced ? fenced[1]!.trim() : raw.trim();
+  const start = body.indexOf('[');
+  const end = body.lastIndexOf(']');
+  let parsed: unknown = null;
+  if (start >= 0 && end > start) {
+    try {
+      parsed = JSON.parse(body.slice(start, end + 1));
+    } catch {
+      parsed = null;
+    }
+  }
+  if (!Array.isArray(parsed)) {
+    throw new DefinitionDraftError('bad_response', 502, 'the model did not return a usable JSON array');
+  }
+
+  const advisors: DraftAgentResult[] = [];
+  for (const item of parsed) {
+    if (!isRecord(item)) continue;
+    const name = typeof item['name'] === 'string' ? item['name'].trim() : '';
+    const summary = typeof item['summary'] === 'string' ? item['summary'].trim() : '';
+    const instructions =
+      typeof item['instructions'] === 'string' ? item['instructions'].trim() : '';
+    if (!name || !instructions) continue;
+    advisors.push({
+      name: clamp(name, MAX_NAME_CHARS),
+      summary: clamp(summary, MAX_SUMMARY_CHARS),
+      instructions,
+    });
+    if (advisors.length >= count) break;
+  }
+  if (advisors.length === 0) {
+    throw new DefinitionDraftError('bad_response', 502, 'the model returned no usable advisors');
+  }
+  return { advisors };
 }
 
 function clamp(text: string, max: number): string {

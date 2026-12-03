@@ -93,6 +93,8 @@ export interface SessionSnapshot {
   memoryMode?: 'normal' | 'no_injection' | 'off' | string | null;
   /** Internal authoring sessions must never receive memory context. */
   purpose?: string | null;
+  /** Implementation session bound to a plan document. */
+  planId?: string | null;
 }
 
 export interface ModelSnapshot {

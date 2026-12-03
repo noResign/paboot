@@ -44,6 +44,8 @@ export interface AgentRow {
   runtime: string | null;
   peer_id: string | null;
   remote_agent_id: string | null;
+  /** Set for ephemeral cabinet members; hidden from the normal assistant catalogue. */
+  panel_id: string | null;
   model: string | null;
   model_parameters: string | null;
   instructions: string;
@@ -143,7 +145,14 @@ export interface PeerThreadRow {
 }
 
 /** Where a task came from. `relay`/`summon` arrive with the room features. */
-export type AgentTaskSource = 'mention' | 'leader_default' | 'summon' | 'reply' | 'steering' | 'summarize';
+export type AgentTaskSource =
+  | 'mention'
+  | 'leader_default'
+  | 'summon'
+  | 'reply'
+  | 'steering'
+  | 'summarize'
+  | 'panel';
 
 export interface TurnRow {
   id: string;
@@ -177,10 +186,50 @@ export interface AgentTaskRow {
   message_id: number | null;
   run_id: string | null;
   snapshot_seq: number | null;
+  /** Cabinet meeting that created this task; null for ordinary room work. */
+  panel_id: string | null;
+  panel_phase: string | null;
+  panel_round: number | null;
   created_at: number;
   started_at: number | null;
   ended_at: number | null;
   error: string | null;
+}
+
+export interface PanelRow {
+  id: string;
+  session_id: string;
+  workspace_id: string;
+  turn_id: string | null;
+  idea: string;
+  /** scouting | debating | synthesizing | done | failed | cancelled | interrupted */
+  status: string;
+  /** scout | diverge | critique | synth */
+  phase: string;
+  round: number;
+  max_rounds: number;
+  config_json: string | null;
+  pending_notes: string;
+  plan_doc_id: string | null;
+  error: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+/** A reusable advisor definition; never an `agents` row. */
+export interface AdvisorTemplateRow {
+  id: string;
+  workspace_id: string;
+  name: string;
+  summary: string;
+  instructions: string;
+  model: string | null;
+  /** null = builtin; otherwise a registered runtime id. */
+  runtime: string | null;
+  /** Meeting member this template was saved from; null for hand-authored templates. */
+  source_agent_id: string | null;
+  created_at: number;
+  updated_at: number;
 }
 
 export interface AgentThreadRow {
@@ -225,6 +274,8 @@ export interface SessionRow {
   title: string | null;
   /** `task_config` for the per-workspace AI authoring chat; NULL otherwise. */
   purpose: string | null;
+  /** Implementation session bound to a `kind='plan'` knowledge document. */
+  plan_id?: string | null;
   /** Primary end; P0 only adds the column, so it stays NULL until S1/S2. */
   end_id: string | null;
   /** `normal` | `no_injection` | `off`; capture/injection policy. */
@@ -487,6 +538,7 @@ export class Db {
         id TEXT PRIMARY KEY,
         runtime TEXT NOT NULL,
         native_session_id TEXT,
+        plan_id TEXT,
         cwd TEXT NOT NULL,
         title TEXT,
         created_at INTEGER NOT NULL,
@@ -823,6 +875,7 @@ export class Db {
         runtime TEXT,
         peer_id TEXT,
         remote_agent_id TEXT,
+        panel_id TEXT,
         model TEXT,
         model_parameters TEXT,
         instructions TEXT NOT NULL DEFAULT '',
@@ -837,8 +890,7 @@ export class Db {
         enabled INTEGER NOT NULL DEFAULT 1,
         version INTEGER NOT NULL DEFAULT 1,
         created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL,
-        UNIQUE (workspace_id, name)
+        updated_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_agents_workspace ON agents (workspace_id, enabled);
 
@@ -924,6 +976,9 @@ export class Db {
         message_id INTEGER,
         run_id TEXT,
         snapshot_seq INTEGER,
+        panel_id TEXT,
+        panel_phase TEXT,
+        panel_round INTEGER,
         created_at INTEGER NOT NULL,
         started_at INTEGER,
         ended_at INTEGER,
@@ -931,9 +986,54 @@ export class Db {
       );
       CREATE INDEX IF NOT EXISTS idx_agent_tasks_session
         ON agent_tasks (session_id, created_at DESC);
+      -- idx_agent_tasks_panel is created in the migration section below, after
+      -- ensureColumn adds panel_id: an existing DB's agent_tasks table predates
+      -- that column, so creating the index here would fail before the ALTER.
       CREATE INDEX IF NOT EXISTS idx_agent_tasks_status ON agent_tasks (session_id, status);
       CREATE INDEX IF NOT EXISTS idx_agent_tasks_agent ON agent_tasks (agent_id, status);
       CREATE INDEX IF NOT EXISTS idx_agent_tasks_run ON agent_tasks (run_id);
+
+      -- One cabinet meeting over a normal room session. The orchestrator owns
+      -- status/phase/round; the session and its messages remain the timeline.
+      CREATE TABLE IF NOT EXISTS panels (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL UNIQUE,
+        workspace_id TEXT NOT NULL,
+        turn_id TEXT,
+        idea TEXT NOT NULL,
+        status TEXT NOT NULL,
+        phase TEXT NOT NULL,
+        round INTEGER NOT NULL DEFAULT 0,
+        max_rounds INTEGER NOT NULL DEFAULT 2,
+        config_json TEXT,
+        pending_notes TEXT NOT NULL DEFAULT '[]',
+        plan_doc_id TEXT,
+        error TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_panels_workspace
+        ON panels (workspace_id, updated_at DESC);
+
+      -- Reusable cabinet advisors ("班子"). Independent of agents: saving one
+      -- must not leak a temporary meeting member into the assistant catalogue.
+      CREATE TABLE IF NOT EXISTS advisor_templates (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        instructions TEXT NOT NULL,
+        model TEXT,
+        runtime TEXT,
+        -- Stable link back to the meeting member this template was saved from.
+        source_agent_id TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_advisor_templates_name
+        ON advisor_templates (workspace_id, name);
+      CREATE INDEX IF NOT EXISTS idx_advisor_templates_workspace
+        ON advisor_templates (workspace_id, updated_at DESC);
 
       -- ───────────────────────────────────────────────────────────────
       -- Peer / cross-machine sharing (P3).
@@ -1019,6 +1119,28 @@ export class Db {
     this.ensureColumn('runs', 'command_id', 'TEXT');
     this.ensureColumn('sessions', 'kind', "TEXT NOT NULL DEFAULT 'chat'");
     this.ensureColumn('sessions', 'purpose', 'TEXT');
+    this.ensureColumn('sessions', 'plan_id', 'TEXT');
+    this.db.exec(
+      `CREATE INDEX IF NOT EXISTS idx_sessions_plan ON sessions (workspace_id, plan_id);`,
+    );
+    this.ensureColumn('agents', 'panel_id', 'TEXT');
+    this.db.exec(
+      `CREATE INDEX IF NOT EXISTS idx_agents_panel ON agents (panel_id);`,
+    );
+    this.migrateAgentNamesToPanelScope();
+    this.ensureColumn('advisor_templates', 'runtime', 'TEXT');
+    this.ensureColumn('advisor_templates', 'source_agent_id', 'TEXT');
+    this.db.exec(
+      `CREATE UNIQUE INDEX IF NOT EXISTS ux_advisor_templates_source
+         ON advisor_templates (workspace_id, source_agent_id)
+         WHERE source_agent_id IS NOT NULL`,
+    );
+    this.ensureColumn('agent_tasks', 'panel_id', 'TEXT');
+    this.ensureColumn('agent_tasks', 'panel_phase', 'TEXT');
+    this.ensureColumn('agent_tasks', 'panel_round', 'INTEGER');
+    this.db.exec(
+      `CREATE INDEX IF NOT EXISTS idx_agent_tasks_panel ON agent_tasks (panel_id, created_at);`,
+    );
     this.ensureColumn('runs', 'task_id', 'TEXT');
     this.ensureColumn('runs', 'trigger', "TEXT NOT NULL DEFAULT 'user'");
     this.ensureColumn('runs', 'permission_mode', 'TEXT');
@@ -1137,6 +1259,83 @@ export class Db {
     return columns.some((c) => c.name === column);
   }
 
+  /**
+   * Move agent-name uniqueness from workspace-wide to scope-aware:
+   * workspace assistants are unique by name; temporary cabinet members are
+   * unique only inside their own meeting. Older databases carry an inline
+   * UNIQUE(workspace_id, name) constraint, which SQLite can only remove by
+   * rebuilding the table.
+   */
+  private migrateAgentNamesToPanelScope(): void {
+    const row = this.db
+      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agents'`)
+      .get() as unknown as { sql?: string } | undefined;
+    const legacyGlobalUnique =
+      typeof row?.sql === 'string' &&
+      /UNIQUE\s*\(\s*workspace_id\s*,\s*name\s*\)/i.test(row.sql);
+
+    if (legacyGlobalUnique) {
+      // The legacy table has no dependants (no FKs/views), but SQLite would
+      // otherwise re-parse every trigger on RENAME. Keep the rename local.
+      this.db.exec('PRAGMA legacy_alter_table = ON');
+      try {
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+          // Derive the new definition from the live one instead of hardcoding
+          // columns: older databases carry columns this tree no longer names
+          // (e.g. tools_allow/tools_deny from a previous build), and the copy
+          // below preserves whatever is actually there. Only the table-level
+          // UNIQUE(workspace_id, name) is dropped.
+          const createSql = row.sql!
+            .replace(/^CREATE TABLE\s+["`]?agents["`]?/i, 'CREATE TABLE agents_new')
+            .replace(/,\s*UNIQUE\s*\(\s*workspace_id\s*,\s*name\s*\)/i, '');
+          this.db.exec('DROP TABLE IF EXISTS agents_new');
+          this.db.exec(createSql);
+          const columns = (
+          this.db.prepare(`PRAGMA table_info("agents")`).all() as unknown as {
+            name: string;
+          }[]
+        ).map((column) => column.name);
+        const quoted = columns.map((name) => `"${name.replace(/"/g, '""')}"`).join(', ');
+        this.db.exec(`INSERT INTO agents_new (${quoted}) SELECT ${quoted} FROM agents`);
+        this.db.exec(`DROP TABLE agents`);
+        this.db.exec(`ALTER TABLE agents_new RENAME TO agents`);
+        this.db.exec('COMMIT');
+        } catch (error) {
+          this.db.exec('ROLLBACK');
+          throw error;
+        }
+      } finally {
+        this.db.exec('PRAGMA legacy_alter_table = OFF');
+      }
+    }
+
+    // Hosts created under the old constraint may carry a numeric suffix.
+    this.db.exec(`
+      UPDATE agents SET name = '首辅'
+      WHERE panel_id IS NOT NULL
+        AND name <> '首辅'
+        AND (name LIKE '首辅·%' OR name GLOB '首辅[0-9]*')
+        AND NOT EXISTS (
+          SELECT 1 FROM agents other
+          WHERE other.panel_id = agents.panel_id AND other.name = '首辅'
+        )
+    `);
+
+    this.db.exec(
+      `CREATE INDEX IF NOT EXISTS idx_agents_workspace ON agents (workspace_id, enabled);`,
+    );
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_agents_panel ON agents (panel_id);`);
+    this.db.exec(
+      `CREATE UNIQUE INDEX IF NOT EXISTS ux_agents_workspace_name
+         ON agents (workspace_id, name) WHERE panel_id IS NULL;`,
+    );
+    this.db.exec(
+      `CREATE UNIQUE INDEX IF NOT EXISTS ux_agents_panel_name
+         ON agents (panel_id, name) WHERE panel_id IS NOT NULL;`,
+    );
+  }
+
   close(): void {
     this.db.close();
   }
@@ -1169,13 +1368,15 @@ export class Db {
     /** Hidden command-task sessions use `command`; visible chat sessions use `chat`. */
     kind?: 'chat' | 'command';
     /** `task_config` marks the reusable AI authoring chat; `peer` hides remote runs. */
-    purpose?: 'task_config' | 'peer' | null;
+    purpose?: 'task_config' | 'peer' | 'cabinet' | null;
+    /** Implementation session bound to a plan document. */
+    planId?: string | null;
   }): SessionRow {
     const now = Date.now();
     this.db
       .prepare(
-        `INSERT INTO sessions (id, runtime, native_session_id, workspace_id, permission_mode, model, model_parameters, cwd, title, kind, purpose, created_at, last_active_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO sessions (id, runtime, native_session_id, workspace_id, permission_mode, model, model_parameters, cwd, title, kind, purpose, plan_id, created_at, last_active_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.id,
@@ -1189,6 +1390,7 @@ export class Db {
         input.title ?? null,
         input.kind ?? 'chat',
         input.purpose ?? null,
+        input.planId ?? null,
         now,
         now,
       );
@@ -1243,6 +1445,16 @@ export class Db {
 
   getSession(id: string): SessionRow | undefined {
     return this.db.prepare(`SELECT * FROM sessions WHERE id = ?`).get(id) as unknown as SessionRow | undefined;
+  }
+
+  /** Latest implementation session bound to a plan in this workspace. */
+  findSessionByPlanId(workspaceId: string, planId: string): SessionRow | undefined {
+    return this.db
+      .prepare(
+        `SELECT * FROM sessions WHERE workspace_id = ? AND plan_id = ? AND kind = 'chat'
+         ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(workspaceId, planId) as unknown as SessionRow | undefined;
   }
 
   /** Visible sessions for clients. Hidden command-task sessions are excluded. */
@@ -1440,6 +1652,20 @@ export class Db {
       .run(id);
     this.db.prepare(`DELETE FROM native_threads WHERE session_id = ?`).run(id);
     this.db.prepare(`DELETE FROM session_ends WHERE session_id = ?`).run(id);
+    // A cabinet meeting and its ephemeral members die with the room. Bench
+    // templates saved from those members keep their content but drop the now
+    // dangling source link, so the next save can adopt them by name/legacy.
+    const panel = this.getPanelBySession(id);
+    if (panel) {
+      this.db
+        .prepare(
+          `UPDATE advisor_templates SET source_agent_id = NULL
+           WHERE source_agent_id IN (SELECT id FROM agents WHERE panel_id = ?)`,
+        )
+        .run(panel.id);
+      this.db.prepare(`DELETE FROM agents WHERE panel_id = ?`).run(panel.id);
+      this.db.prepare(`DELETE FROM panels WHERE id = ?`).run(panel.id);
+    }
     this.db.prepare(`DELETE FROM sessions WHERE id = ?`).run(id);
   }
 
@@ -2000,6 +2226,7 @@ export class Db {
     // multi-agent tables.
     for (const session of this.listAllSessions(id)) this.deleteSession(session.id);
     this.db.prepare(`DELETE FROM agents WHERE workspace_id = ?`).run(id);
+    this.db.prepare(`DELETE FROM advisor_templates WHERE workspace_id = ?`).run(id);
     this.db.prepare(`DELETE FROM workspace_dirs WHERE workspace_id = ?`).run(id);
     this.db.prepare(`DELETE FROM workspace_shortcut_dirs WHERE workspace_id = ?`).run(id);
     // Ends are workspace-owned rows (no FK); clean them up with the workspace.
@@ -2348,10 +2575,10 @@ export class Db {
       .prepare(
         `INSERT INTO agents
            (id, workspace_id, name, summary, avatar, kind, runtime, peer_id, remote_agent_id,
-            model, model_parameters, instructions, cwd, extra_dirs, read_only,
+            panel_id, model, model_parameters, instructions, cwd, extra_dirs, read_only,
             permission_ceiling, skills, budget_json, heavy,
             is_implicit, enabled, version, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -2363,6 +2590,7 @@ export class Db {
         row.runtime,
         row.peer_id,
         row.remote_agent_id,
+        row.panel_id ?? null,
         row.model,
         row.model_parameters,
         row.instructions,
@@ -2444,12 +2672,21 @@ export class Db {
   }
 
   /** Another agent in the workspace already holds this name (case-insensitive). */
-  agentNameConflict(workspaceId: string, name: string, exceptId: string | null): boolean {
-    const row = this.db
-      .prepare(
-        `SELECT id FROM agents WHERE workspace_id = ? AND lower(name) = lower(?) AND id <> ? LIMIT 1`,
-      )
-      .get(workspaceId, name, exceptId ?? '') as unknown as { id: string } | undefined;
+  agentNameConflict(
+    workspaceId: string,
+    name: string,
+    exceptId: string | null,
+    panelId: string | null = null,
+  ): boolean {
+    const scope = panelId ? 'panel_id = ?' : 'panel_id IS NULL';
+    const sql = `SELECT id FROM agents
+      WHERE workspace_id = ? AND lower(name) = lower(?) AND id <> ? AND ${scope}
+      LIMIT 1`;
+    const row = (
+      panelId
+        ? this.db.prepare(sql).get(workspaceId, name, exceptId ?? '', panelId)
+        : this.db.prepare(sql).get(workspaceId, name, exceptId ?? '')
+    ) as unknown as { id: string } | undefined;
     return row !== undefined;
   }
 
@@ -2757,13 +2994,16 @@ export class Db {
     needsWrite: boolean;
     snapshotSeq: number;
     now: number;
+    panelId?: string | null;
+    panelPhase?: string | null;
+    panelRound?: number | null;
   }): void {
     this.db
       .prepare(
         `INSERT INTO agent_tasks
            (id, session_id, turn_id, agent_id, source, parent_task_id, prompt, status, needs_write,
-            snapshot_seq, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)`,
+            snapshot_seq, panel_id, panel_phase, panel_round, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.id,
@@ -2775,6 +3015,9 @@ export class Db {
         input.prompt,
         input.needsWrite ? 1 : 0,
         input.snapshotSeq,
+        input.panelId ?? null,
+        input.panelPhase ?? null,
+        input.panelRound ?? null,
         input.now,
       );
   }
@@ -2783,6 +3026,337 @@ export class Db {
     return this.db.prepare(`SELECT * FROM agent_tasks WHERE id = ?`).get(id) as unknown as
       | AgentTaskRow
       | undefined;
+  }
+
+  /** The committed message a task produced, used by the panel orchestrator. */
+  getTaskMessage(
+    taskId: string,
+  ): { id: number; role: string; content: string; agent_id: string | null } | undefined {
+    return this.db
+      .prepare(
+        `SELECT id, role, content, agent_id FROM messages
+         WHERE task_id = ? ORDER BY id DESC LIMIT 1`,
+      )
+      .get(taskId) as unknown as
+      | { id: number; role: string; content: string; agent_id: string | null }
+      | undefined;
+  }
+
+  createPanel(input: {
+    id: string;
+    sessionId: string;
+    workspaceId: string;
+    turnId: string | null;
+    idea: string;
+    status: string;
+    phase: string;
+    round: number;
+    maxRounds: number;
+    configJson?: string | null;
+    now: number;
+  }): void {
+    this.db
+      .prepare(
+        `INSERT INTO panels
+           (id, session_id, workspace_id, turn_id, idea, status, phase, round, max_rounds,
+            config_json, pending_notes, plan_doc_id, error, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, NULL, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.sessionId,
+        input.workspaceId,
+        input.turnId,
+        input.idea,
+        input.status,
+        input.phase,
+        input.round,
+        input.maxRounds,
+        input.configJson ?? null,
+        input.now,
+        input.now,
+      );
+  }
+
+  getPanel(id: string): PanelRow | undefined {
+    return this.db.prepare(`SELECT * FROM panels WHERE id = ?`).get(id) as unknown as
+      | PanelRow
+      | undefined;
+  }
+
+  getPanelBySession(sessionId: string): PanelRow | undefined {
+    return this.db.prepare(`SELECT * FROM panels WHERE session_id = ?`).get(sessionId) as unknown as
+      | PanelRow
+      | undefined;
+  }
+
+  listPanels(workspaceId: string): PanelRow[] {
+    return this.db
+      .prepare(`SELECT * FROM panels WHERE workspace_id = ? ORDER BY updated_at DESC`)
+      .all(workspaceId) as unknown as PanelRow[];
+  }
+
+  updatePanel(
+    id: string,
+    patch: {
+      status?: string;
+      phase?: string;
+      round?: number;
+      turnId?: string | null;
+      planDocId?: string | null;
+      error?: string | null;
+      pendingNotes?: string;
+      configJson?: string | null;
+      now?: number;
+    },
+  ): void {
+    const current = this.getPanel(id);
+    if (!current) return;
+    const now = patch.now ?? Date.now();
+    this.db
+      .prepare(
+        `UPDATE panels SET status = ?, phase = ?, round = ?, turn_id = ?, plan_doc_id = ?, error = ?,
+           pending_notes = ?, config_json = ?, updated_at = ? WHERE id = ?`,
+      )
+      .run(
+        patch.status ?? current.status,
+        patch.phase ?? current.phase,
+        patch.round ?? current.round,
+        patch.turnId !== undefined ? patch.turnId : current.turn_id,
+        patch.planDocId !== undefined ? patch.planDocId : current.plan_doc_id,
+        patch.error !== undefined ? patch.error : current.error,
+        patch.pendingNotes ?? current.pending_notes,
+        patch.configJson !== undefined ? patch.configJson : current.config_json,
+        now,
+        id,
+      );
+  }
+
+  /** A daemon restart cannot resume an in-flight orchestrator; mark it honestly. */
+  markRunningPanelsInterrupted(now: number = Date.now()): number {
+    const info = this.db
+      .prepare(
+        `UPDATE panels SET status = 'interrupted', error = 'daemon restarted', updated_at = ?
+         WHERE status IN ('scouting','debating','synthesizing')`,
+      )
+      .run(now);
+    return Number(info.changes);
+  }
+
+  listAdvisorTemplates(workspaceId: string): AdvisorTemplateRow[] {
+    return this.db
+      .prepare(`SELECT * FROM advisor_templates WHERE workspace_id = ? ORDER BY updated_at DESC`)
+      .all(workspaceId) as unknown as AdvisorTemplateRow[];
+  }
+
+  getAdvisorTemplate(id: string): AdvisorTemplateRow | undefined {
+    return this.db.prepare(`SELECT * FROM advisor_templates WHERE id = ?`).get(id) as unknown as
+      | AdvisorTemplateRow
+      | undefined;
+  }
+
+  getAdvisorTemplateByName(
+    workspaceId: string,
+    name: string,
+  ): AdvisorTemplateRow | undefined {
+    return this.db
+      .prepare(`SELECT * FROM advisor_templates WHERE workspace_id = ? AND name = ?`)
+      .get(workspaceId, name) as unknown as AdvisorTemplateRow | undefined;
+  }
+
+  updateAdvisorTemplate(
+    workspaceId: string,
+    id: string,
+    patch: {
+      name?: string;
+      summary?: string;
+      instructions?: string;
+      model?: string | null;
+      runtime?: string | null;
+      now?: number;
+    },
+  ): AdvisorTemplateRow | undefined {
+    const current = this.getAdvisorTemplate(id);
+    if (!current || current.workspace_id !== workspaceId) return undefined;
+    const now = patch.now ?? Date.now();
+    this.db
+      .prepare(
+        `UPDATE advisor_templates
+         SET name = ?, summary = ?, instructions = ?, model = ?, runtime = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        patch.name ?? current.name,
+        patch.summary ?? current.summary,
+        patch.instructions ?? current.instructions,
+        patch.model !== undefined ? patch.model : current.model,
+        patch.runtime !== undefined ? patch.runtime : current.runtime,
+        now,
+        id,
+      );
+    return this.getAdvisorTemplate(id);
+  }
+
+  /** Save by (workspace, name); re-saving updates the definition in place. */
+  upsertAdvisorTemplate(input: {
+    workspaceId: string;
+    name: string;
+    summary: string;
+    instructions: string;
+    model: string | null;
+    runtime: string | null;
+    now?: number;
+  }): AdvisorTemplateRow {
+    const now = input.now ?? Date.now();
+    const existing = this.db
+      .prepare(`SELECT * FROM advisor_templates WHERE workspace_id = ? AND name = ?`)
+      .get(input.workspaceId, input.name) as unknown as AdvisorTemplateRow | undefined;
+    if (existing) {
+      this.db
+        .prepare(
+          `UPDATE advisor_templates SET summary = ?, instructions = ?, model = ?, runtime = ?,
+             updated_at = ? WHERE id = ?`,
+        )
+        .run(input.summary, input.instructions, input.model, input.runtime, now, existing.id);
+      return this.getAdvisorTemplate(existing.id)!;
+    }
+    const id = `adv_${randomUUID()}`;
+    this.db
+      .prepare(
+        `INSERT INTO advisor_templates
+           (id, workspace_id, name, summary, instructions, model, runtime, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.workspaceId,
+        input.name,
+        input.summary,
+        input.instructions,
+        input.model,
+        input.runtime,
+        now,
+        now,
+      );
+    return this.getAdvisorTemplate(id)!;
+  }
+
+  /**
+   * Save/update the template linked to one meeting member.
+   *
+   * The source agent id is the stable key, so renaming an advisor or having two
+   * meetings with a same-named "架构师" does not collide. A renamed template
+   * keeps its old label if the new name is already taken.
+   */
+  upsertAdvisorTemplateFromAgent(input: {
+    workspaceId: string;
+    sourceAgentId: string;
+    name: string;
+    summary: string;
+    instructions: string;
+    model: string | null;
+    runtime: string | null;
+    now?: number;
+  }): AdvisorTemplateRow {
+    const now = input.now ?? Date.now();
+    const existing = this.db
+      .prepare(
+        `SELECT * FROM advisor_templates WHERE workspace_id = ? AND source_agent_id = ?`,
+      )
+      .get(input.workspaceId, input.sourceAgentId) as unknown as AdvisorTemplateRow | undefined;
+
+    if (existing) {
+      let name = existing.name;
+      if (input.name && input.name !== existing.name) {
+        const conflict = this.db
+          .prepare(
+            `SELECT 1 FROM advisor_templates WHERE workspace_id = ? AND name = ? AND id <> ?`,
+          )
+          .get(input.workspaceId, input.name, existing.id);
+        if (!conflict) name = input.name;
+      }
+      this.db
+        .prepare(
+          `UPDATE advisor_templates SET name = ?, summary = ?, instructions = ?, model = ?,
+             runtime = ?, updated_at = ? WHERE id = ?`,
+        )
+        .run(
+          name,
+          input.summary,
+          input.instructions,
+          input.model,
+          input.runtime,
+          now,
+          existing.id,
+        );
+      return this.getAdvisorTemplate(existing.id)!;
+    }
+
+    // Adopt a pre-link template saved under the same name before this feature
+    // existed, instead of creating a duplicate with a suffix.
+    const legacy = this.db
+      .prepare(
+        `SELECT * FROM advisor_templates
+         WHERE workspace_id = ? AND name = ? AND source_agent_id IS NULL`,
+      )
+      .get(input.workspaceId, input.name) as unknown as AdvisorTemplateRow | undefined;
+    if (legacy) {
+      this.db
+        .prepare(
+          `UPDATE advisor_templates SET source_agent_id = ?, summary = ?, instructions = ?,
+             model = ?, runtime = ?, updated_at = ? WHERE id = ?`,
+        )
+        .run(
+          input.sourceAgentId,
+          input.summary,
+          input.instructions,
+          input.model,
+          input.runtime,
+          now,
+          legacy.id,
+        );
+      return this.getAdvisorTemplate(legacy.id)!;
+    }
+
+    let name = input.name;
+    let index = 1;
+    const taken = (candidate: string): unknown =>
+      this.db
+        .prepare(`SELECT 1 FROM advisor_templates WHERE workspace_id = ? AND name = ?`)
+        .get(input.workspaceId, candidate);
+    while (taken(name)) {
+      index += 1;
+      name = `${input.name}·${index}`;
+    }
+
+    const id = `adv_${randomUUID()}`;
+    this.db
+      .prepare(
+        `INSERT INTO advisor_templates
+           (id, workspace_id, name, summary, instructions, model, runtime, source_agent_id,
+            created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.workspaceId,
+        name,
+        input.summary,
+        input.instructions,
+        input.model,
+        input.runtime,
+        input.sourceAgentId,
+        now,
+        now,
+      );
+    return this.getAdvisorTemplate(id)!;
+  }
+
+  deleteAdvisorTemplate(workspaceId: string, id: string): boolean {
+    const info = this.db
+      .prepare(`DELETE FROM advisor_templates WHERE workspace_id = ? AND id = ?`)
+      .run(workspaceId, id);
+    return Number(info.changes) > 0;
   }
 
   listTasksByTurn(turnId: string): AgentTaskRow[] {

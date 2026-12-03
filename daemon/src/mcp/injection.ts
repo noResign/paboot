@@ -11,6 +11,7 @@ import type { ToolServerSpec } from '../runtimes/types.js';
 export const TASK_TOOL_SERVER = 'paboot_tasks';
 export const MEMORY_TOOL_SERVER = 'paboot_memory';
 export const TODO_TOOL_SERVER = 'paboot_todos';
+export const PLAN_TOOL_SERVER = 'paboot_plans';
 
 export function daemonUrlFor(config: AppContext['config']): string {
   const host = ['0.0.0.0', '::'].includes(config.host) ? '127.0.0.1' : config.host;
@@ -62,6 +63,20 @@ export function todoToolServer(ctx: AppContext, runId: string): ToolServerSpec {
  * not be able to bypass the MCP gate by calling them directly). Read tools are
  * ungated; write tools ask the operator through `gate.ts`.
  */
+/**
+ * Cabinet plan tool. Mounted only for cabinet meetings; the internal endpoint
+ * re-checks the session purpose and only ever writes into this workspace.
+ */
+export function planToolServer(ctx: AppContext, runId: string): ToolServerSpec {
+  return {
+    name: PLAN_TOOL_SERVER,
+    transport: 'stdio',
+    command: process.execPath,
+    args: [ctx.planMcpServerPath ?? ''],
+    env: mcpServerEnv(ctx, runId),
+  };
+}
+
 export function memoryToolServer(
   ctx: AppContext,
   runId: string,
@@ -87,6 +102,8 @@ export function memoryToolServer(
 export interface PerRunToolServerOptions {
   /** Enabled user-managed servers, appended after the internal ones. */
   userServers?: readonly ToolServerSpec[];
+  /** Cabinet meetings get the plan tool; ordinary chats must not. */
+  purpose?: string | null;
 }
 
 /**
@@ -104,6 +121,7 @@ export function perRunToolServers(
   if (ctx.mcpServerPath) servers.push(taskToolServer(ctx, runId));
   if (ctx.todoMcpServerPath) servers.push(todoToolServer(ctx, runId));
   if (ctx.memoryMcpServerPath) servers.push(memoryToolServer(ctx, runId, sessionId, runtime));
+  if (ctx.planMcpServerPath && options.purpose === 'cabinet') servers.push(planToolServer(ctx, runId));
   // Internal names always win; a user row cannot shadow paboot_* (validation
   // also rejects the prefix, this is the second line of defense).
   const taken = new Set(servers.map((server) => server.name));

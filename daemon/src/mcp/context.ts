@@ -16,7 +16,7 @@ export function createToolContext(env: NodeJS.ProcessEnv = process.env): ToolCon
     async callDaemon(method, path, body) {
       if (!daemonUrl || !token || !runId) {
         throw new Error(
-          'paboot task tool is not configured (missing PABOOT_DAEMON_URL/PABOOT_TOKEN/PABOOT_RUN_ID)',
+          'paboot MCP tool is not configured (missing PABOOT_DAEMON_URL/PABOOT_TOKEN/PABOOT_RUN_ID)',
         );
       }
       const response = await fetch(`${daemonUrl}${path}`, {

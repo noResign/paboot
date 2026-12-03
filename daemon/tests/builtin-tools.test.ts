@@ -477,5 +477,18 @@ describe('default approval policy', () => {
     expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('write'), input: {}, agent: readOnly })).toBe('deny');
     expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('execute'), input: {}, agent: readOnly })).toBe('deny');
     expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('mcp'), input: {}, agent: readOnly })).toBe('deny');
+    // The cabinet plan tool is mounted only for cabinet meetings and the daemon
+    // endpoint re-checks scope; it is the one write a read-only host may do.
+    expect(
+      defaultToolApprovalPolicy.decide({
+        descriptor: {
+          ...descriptor('mcp'),
+          name: 'mcp__paboot_plans__save_plan',
+          source: { kind: 'mcp', id: 'paboot_plans' },
+        },
+        input: {},
+        agent: readOnly,
+      }),
+    ).toBe('allow');
   });
 });

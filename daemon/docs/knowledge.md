@@ -21,6 +21,7 @@ daemon 只维护 `.meta.json` 治理状态，**不建 memory.db / FTS**（K2 再
   knowledge/.meta.json          # daemon 独占写入
   ends/<endId>/{CONVENTIONS.md,knowledge/*.md}
   requirements/**/*.md
+  plans/*.md                    # workspace-level implementation plans
 ```
 
 - 目录用稳定的 `workspaceId`，不用工作区名；life 也复用该布局（K0 UI 暂不展示）。
@@ -32,7 +33,8 @@ daemon 只维护 `.meta.json` 治理状态，**不建 memory.db / FTS**（K2 再
 ## 2. 治理状态（`.meta.json`）
 
 每篇文档记录 `id / kind / title / summary / endId / origin / authority / reviewStatus /
-tags / contentHash / createdAt / updatedAt / lastEditedBy`。
+tags / contentHash / createdAt / updatedAt / lastEditedBy`。`kind='plan'` 额外记录
+`planStatus / sourceSessionId / panelId`（只存在 `.meta.json`，不写正文 frontmatter）。
 
 - 新文件 → `reviewStatus=confirmed`、`authority=derived`（自动收录，未核验）。
 - 外部内容变化 → 保持 confirmed，但 `authority=derived`（旧的人工核验不再覆盖新正文）。
@@ -73,6 +75,7 @@ WORKSPACE.md                    # 工作区说明
 | `ends/<id>/CONVENTIONS.md` | `convention` + endId |
 | `ends/<id>/knowledge/*.md` | `tech_doc` + endId |
 | `requirements/**/*.md` | `requirement` |
+| `plans/*.md` | `plan`（工作区级，endId 恒为 null） |
 
 标题取第一个 markdown 标题，否则用文件名；摘要取第一段非标题 / 非代码块文本（截断 160 字）。
 
@@ -80,23 +83,45 @@ WORKSPACE.md                    # 工作区说明
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/workspaces/:id/knowledge` | `endId` / `kind` / `status` / `verified` / `q` 过滤 |
+| GET | `/api/workspaces/:id/knowledge` | `endId` / `kind` / `status` / `planStatus` / `verified` / `q` 过滤 |
 | GET | `/api/workspaces/:id/knowledge/:kid` | 含 `body` 与 `absolutePath` |
 | POST | `/api/workspaces/:id/knowledge` | 人工新建，直接 `confirmed / curated` |
 | PATCH | `/api/workspaces/:id/knowledge/:kid` | 编辑后保持 `confirmed / curated` |
 | POST | `/api/workspaces/:id/knowledge/:kid/verify` | `{verified: boolean}` 切换人工核验标记 |
+| POST | `/api/workspaces/:id/knowledge/:kid/plan-status` | `{status: draft\|implementing\|done\|abandoned}`，只改 meta，不重写正文 |
 | DELETE | `/api/workspaces/:id/knowledge/:kid` | **永久删除**文件（不可恢复），清理空的 end 目录 |
 | GET | `/api/workspaces/:id/knowledge/export` | ZIP（正文 + `.meta.json`） |
 
 - 写 / verify / delete 由 `requireRolePolicy` 自动限制为 **operator token**；agent token 只读。
   写操作写 `audit_log`（`knowledge_create/update/verify/delete`），只记 workspace/id/path/verified，
   不记正文或标题。
-- 新建按 `kind` 落盘：`requirement → requirements/`、`convention → conventions/`，其余 →
-  `knowledge/`；端级统一 `ends/<endId>/knowledge/`，目录不存在时自动创建。
+- **Agent 写入**走内部通道，不开放给 agent token：cabinet 会议的 `save_plan` MCP 工具调
+  `POST /api/internal/mcp/save-plan`（只认 runId，服务端反查 session/workspace，并校验
+  `purpose='cabinet'`）。落盘用 `KnowledgeStore.createAgentDocument`：
+  `origin=agent / authority=derived / lastEditedBy=agent`，同时写
+  `sourceSessionId`，并同步 K2 索引。一个内阁会议只成功保存一份方案。
+- 新建按 `kind` 落盘：`requirement → requirements/`、`convention → conventions/`、
+  `plan → plans/`（工作区级，带 `endId` 会被拒绝），其余 → `knowledge/`；端级统一
+  `ends/<endId>/knowledge/`，目录不存在时自动创建。
 - 全工作区只允许一份 `convention`。已存在时新建返回
   `409 knowledge_convention_exists` 并带回 `document`，客户端应打开已有文档编辑。
 - 客户端新建/编辑表单当前只提交 `title / body / kind / summary`；`endId`、`tags` 保留在数据里，
   但不再从表单修改。新建的文档直接 `confirmed / curated`。
+
+### 方案（plan）列表与实现
+
+- `GET /api/workspaces/:id/plans`：列出 `kind='plan'` 的文档，附 `planStatus`、
+  来源会议 `sourceSessionId`、实现会话 `implementationSessionId`。
+- `POST /api/workspaces/:id/plans/:kid/implement`：未核验 / 已关闭的方案需要
+  `{ confirm: true }`，否则 409 `plan_needs_confirmation`；可带 `runtime` 指定实现会话的
+  runtime（缺省用工作区默认），未知 runtime 返回 400 `unknown_runtime`；通过后创建（已有绑定会话则复用）
+  一个 `sessions.plan_id` 指向该方案的普通会话，把方案置 `implementing`，并通过同一 turn
+  管线起首轮 run。
+- plan-bound 会话只注入**方案指针**（id / 状态 / 标题 / 绝对路径），正文不随 prompt 下发；
+  Agent 动手前用 Read 打开该文件。外部 runtime 走 `runs/plan-context.ts`，builtin 走
+  `PlanContextSource`；引用方案时知识根会作为附加目录传给 run，保证文件可读。
+- 普通会话也可以在单个 turn 上带 `planId` 临时引用方案：只影响该轮的 run，不改
+  `sessions.plan_id`、不改 `planStatus`、不新建会话（桌面端 `/implement` 用这个入口）。
 
 - 删除工作区时整个知识根（`<dataDir>/workspaces/<id>/`）**永久删除**；代码目录不动。
   删除不可恢复，需要保留就先导出 ZIP。
@@ -110,7 +135,8 @@ WORKSPACE.md                    # 工作区说明
   （DeepSeek）只在**新建会话**的首条用户消息前导，resume 不重复注入。
   `purpose=task_config` 的 AI 配置会话也注入（用户决定）。
 - 取 `confirmed` 且未 `missing` 的文档：工作区级 + 当前 `session.end_id` 的端级 +
-  `requirements`。
+  `requirements`。`kind='plan'` **不进入通用注入**：方案是任务输入，只有 plan-bound 会话
+  （`sessions.plan_id` 非空）才注入选中的那一份。
 - 注入的是**指针**：`[kind] 标题（未核验） — 摘要 — 绝对路径 （v=xxxxxxxx）`；
   `authority=curated` 的条目不带标记。`v=` 是正文 sha256 前 8 位：正文一改版本就变，
   模型因此有一个“该文件已更新”的明确信号，被提示重新 Read。

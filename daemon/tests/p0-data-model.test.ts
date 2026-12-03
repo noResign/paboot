@@ -282,3 +282,68 @@ describe('peer schema migration (P3)', () => {
     expect(reopened.listPeers().map((peer) => peer.id)).toEqual(['peer-1']);
   });
 });
+
+describe('agents schema migration (panel scope)', () => {
+  it('rebuilds a legacy agents table without losing columns this tree no longer names', () => {
+    const file = path.join(tmpRoot(), 'paboot.sqlite');
+    // Older builds carried tools_allow/tools_deny. The rebuild only changes the
+    // UNIQUE constraint, so deriving agents_new from the live CREATE TABLE is
+    // what keeps those columns (and their data) alive.
+    const legacy = new DatabaseSync(file);
+    legacy.exec(`
+      CREATE TABLE agents (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        avatar TEXT,
+        kind TEXT NOT NULL,
+        runtime TEXT,
+        peer_id TEXT,
+        remote_agent_id TEXT,
+        model TEXT,
+        model_parameters TEXT,
+        instructions TEXT NOT NULL DEFAULT '',
+        cwd TEXT,
+        extra_dirs TEXT,
+        read_only INTEGER NOT NULL DEFAULT 0,
+        permission_ceiling TEXT NOT NULL DEFAULT 'ask',
+        tools_allow TEXT,
+        tools_deny TEXT,
+        skills TEXT,
+        budget_json TEXT,
+        heavy INTEGER NOT NULL DEFAULT 0,
+        is_implicit INTEGER NOT NULL DEFAULT 0,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        version INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (workspace_id, name)
+      );
+      INSERT INTO agents (id, workspace_id, name, kind, tools_allow, created_at, updated_at)
+        VALUES ('a1', 'w1', 'old', 'runtime', 'Read', 1, 1);
+    `);
+    legacy.close();
+
+    const db = new Db(file);
+    dbs.push(db);
+    expect((db.getAgent('a1') as unknown as { tools_allow?: string })?.tools_allow).toBe('Read');
+    db.close();
+    dbs.splice(dbs.indexOf(db), 1);
+
+    const raw = new DatabaseSync(file);
+    expect(raw.prepare(`SELECT sql FROM sqlite_master WHERE name = 'agents'`).get()).toBeTruthy();
+    const indexes = (
+      raw.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'agents'`).all() as unknown as {
+        name: string;
+      }[]
+    ).map((index) => index.name);
+    expect(indexes).toEqual(expect.arrayContaining(['ux_agents_workspace_name', 'ux_agents_panel_name']));
+    raw.close();
+
+    // A second boot on the migrated file must stay a no-op.
+    const reopened = new Db(file);
+    dbs.push(reopened);
+    expect(reopened.getAgent('a1')?.name).toBe('old');
+  });
+});

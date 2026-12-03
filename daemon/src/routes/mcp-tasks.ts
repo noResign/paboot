@@ -23,7 +23,7 @@ function sendError(res: Response, status: number, code: string, message: string)
   res.status(status).json({ error: message, code });
 }
 
-function resolveScope(
+export function resolveScope(
   ctx: AppContext,
   runId: unknown,
 ): { ok: true; run: RunRow; session: SessionRow; workspace: WorkspaceRow } | { ok: false; status: number; code: string; message: string } {

@@ -348,6 +348,18 @@ agent」，**创建后不可更换**，也没有换 leader 的端点；要换主
     客户端重建历史时用 run events 的 `roomSeq` 取得快照游标，再从该位置接入 room stream，
     避免多个并发 run 的已显示前缀被直播流重复或遗漏。
 
+## 内阁（cabinet）
+
+内阁不是第三种会话：会议仍是普通 room，只是 `sessions.purpose='cabinet'`。方案实现会话用
+`sessions.plan_id` 绑定知识库方案。普通 turn 也可以带 `planId`（`POST /api/sessions/:id/turns`
+与 `POST /api/sessions` 的首轮）：daemon 校验它是本工作区的 plan 文档，并只把方案上下文注入
+这一轮的 run，不改会话绑定、不新建会话。`panels` 表保存会议状态 / 轮次 / 主持人 / 阁员快照；
+编排器按轮直接派发 `agent_tasks`（`source='panel'`），不走 `@` 接力。会议运行中普通用户 turn
+返回 `409 panel_running`，结束后会话恢复为普通群聊。组阁可带 `autoStart=false`：只建 room
+与阁员，`panels.status='pending'`；该会话的第一条 turn 启动会议，内容进入首轮补充要求。
+
+API、数据模型与编排细节见 [panels.md](panels.md)；方案工件见 [knowledge.md](knowledge.md)。
+
 ## 跨机共享（peer，P3）
 
 > **v1 是「可信对端」模式**：只承诺同一 LAN / Tailscale / SSH 隧道；合同是 `access='full'`，

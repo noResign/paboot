@@ -42,6 +42,7 @@ const entries = [
   'mcp/servers/paboot_tasks/server.js',
   'mcp/servers/paboot_todos/server.js',
   'mcp/servers/paboot_memory/server.js',
+  'mcp/servers/paboot_plans/server.js',
 ];
 for (const entry of entries) {
   if (!fs.existsSync(path.join(from, entry))) {

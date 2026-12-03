@@ -66,6 +66,7 @@ function sessionDto(
     runningRunIds: [...runningRunIds],
     scheduledTaskCount,
     purpose: s.purpose ?? null,
+    planId: s.plan_id ?? null,
     memoryMode: s.memory_mode as SessionDto['memoryMode'],
   };
 }

@@ -121,6 +121,27 @@ describe('knowledgePrelude', () => {
     expect(prelude?.prefix).toContain(path.join(h.dataDir, 'workspaces', h.workspaceId));
   });
 
+  it('excludes plans from generic knowledge injection', () => {
+    const h = harness();
+    h.knowledge.create(h.workspaceId, {
+      title: 'Roadmap',
+      body: '# Roadmap\n\nPlan only.',
+      kind: 'plan',
+    });
+    h.knowledge.create(h.workspaceId, {
+      title: 'Build',
+      body: '# Build\n\nUse pnpm.',
+      kind: 'convention',
+    });
+    const session = createSession(h);
+    const workspace = h.db.getWorkspace(h.workspaceId)!;
+
+    const prelude = knowledgePrelude(h.ctx, session, workspace);
+    expect(prelude?.documents).toBe(1);
+    expect(prelude?.prefix).toContain('- [convention] Build');
+    expect(prelude?.prefix).not.toContain('Roadmap');
+  });
+
   it('does not inject on resume, for command sessions, or for life', () => {
     const h = harness();
     h.knowledge.create(h.workspaceId, { title: 'Build', body: '# Build', kind: 'convention' });

@@ -159,6 +159,69 @@ describe('knowledge routes', () => {
     expect(fs.existsSync(path.join(knowledgeRoot(dataDir, workspaceId), 'ends'))).toBe(false);
   });
 
+  it('creates plans, updates lifecycle status, and filters by it', async () => {
+    const { base, workspaceId, db } = await startApi();
+    const audit = vi.spyOn(db, 'audit');
+
+    const created = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Ship It', body: '# Ship It\n\nDo it.', kind: 'plan' }),
+    });
+    expect(created.status).toBe(201);
+    const document = ((await created.json()) as { document: Record<string, unknown> }).document;
+    const id = document.id as string;
+    expect(document).toMatchObject({
+      kind: 'plan',
+      path: 'plans/ship-it.md',
+      planStatus: 'draft',
+    });
+
+    const updated = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge/${id}/plan-status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'implementing' }),
+    });
+    expect(updated.status).toBe(200);
+    expect(((await updated.json()) as { document: Record<string, unknown> }).document).toMatchObject({
+      planStatus: 'implementing',
+      authority: 'curated',
+    });
+    expect(audit).toHaveBeenCalledWith('knowledge_plan_status', expect.stringContaining(id));
+
+    const filtered = await fetch(
+      `${base}/api/workspaces/${workspaceId}/knowledge?kind=plan&planStatus=implementing`,
+    );
+    expect(
+      ((await filtered.json()) as { documents: Array<{ id: string }> }).documents.map((doc) => doc.id),
+    ).toEqual([id]);
+
+    const bad = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge/${id}/plan-status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'nope' }),
+    });
+    expect(bad.status).toBe(400);
+  });
+
+  it('rejects plan status on non-plan documents', async () => {
+    const { base, workspaceId } = await startApi();
+    const created = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Note', body: '# Note', kind: 'note' }),
+    });
+    const id = ((await created.json()) as { document: { id: string } }).document.id;
+
+    const response = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge/${id}/plan-status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'done' }),
+    });
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { code: string }).code).toBe('knowledge_not_plan');
+  });
+
   it('keeps reads open and writes closed to agent / server tokens', async () => {
     const { base, workspaceId } = await startApi('agent');
     const list = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge`);

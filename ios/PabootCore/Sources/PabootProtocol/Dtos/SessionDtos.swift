@@ -23,6 +23,8 @@ public struct SessionDto: Decodable, Equatable, Sendable {
     public let scheduledTaskCount: Int
     /// `task_config` marks the reusable AI authoring chat.
     public let purpose: String?
+    /// Implementation session bound to a plan document.
+    public let planId: String?
     /// `normal` | `no_injection` | `off`; nil on older daemons.
     public let memoryMode: String?
 
@@ -43,13 +45,14 @@ public struct SessionDto: Decodable, Equatable, Sendable {
         runningRunIds = try container.decodeIfPresent([String].self, forKey: .runningRunIds) ?? []
         scheduledTaskCount = try container.decodeIfPresent(Int.self, forKey: .scheduledTaskCount) ?? 0
         purpose = try container.decodeIfPresent(String.self, forKey: .purpose)
+        planId = try container.decodeIfPresent(String.self, forKey: .planId)
         memoryMode = try container.decodeIfPresent(String.self, forKey: .memoryMode)
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, runtime, workspaceId, permissionMode, model, modelParameters
         case cwd, title, createdAt, lastActiveAt, running, runningRunId, runningRunIds
-        case scheduledTaskCount, purpose, memoryMode
+        case scheduledTaskCount, purpose, planId, memoryMode
     }
 }
 

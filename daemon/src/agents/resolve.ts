@@ -94,8 +94,9 @@ export function defaultAgentFor(db: Db, workspaceId: string): Agent | null {
   const pinned = db.getWorkspaceDefaultAgentId(workspaceId);
   if (pinned) {
     const agent = getAgent(db, pinned);
-    // A peer must never become a room's default speaker by accident.
-    if (agent && agent.enabled && agent.kind !== 'peer') return agent;
+    // A peer or ephemeral cabinet member must never become a room's default
+    // speaker by accident.
+    if (agent && agent.enabled && agent.kind !== 'peer' && !agent.panelId) return agent;
   }
   const implicit = db
     .listAgents(workspaceId)
@@ -125,6 +126,7 @@ function synthesize(
     runtime: builtin ? null : session.runtime,
     peerId: null,
     remoteAgentId: null,
+    panelId: null,
     model: null,
     modelParameters: null,
     instructions: '',

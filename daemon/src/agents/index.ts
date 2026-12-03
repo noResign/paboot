@@ -30,6 +30,7 @@ export {
   createAgent,
   ensureThread,
   getAgent,
+  isReservedMentionName,
   listAgents,
   listThreads,
   MAX_SUMMARY_CHARS,
@@ -74,11 +75,14 @@ export {
 export {
   draftAgentDefinition,
   draftAgentFromIdea,
+  draftPanelFromIdea,
   DefinitionDraftError,
   type DraftAgentInput,
   type DraftAgentResult,
   type DraftDefinitionDeps,
   type DraftDefinitionInput,
+  type DraftPanelInput,
+  type DraftPanelResult,
 } from './definition-draft.js';
 
 export { runTask, runTurn, type TaskOutcome, type TaskRunnerDeps } from './task-runner.js';

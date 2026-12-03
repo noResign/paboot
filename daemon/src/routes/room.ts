@@ -14,6 +14,9 @@ import {
   type Subscriber,
 } from '../rooms/session-events.js';
 import { dispatchTurn, parseTurnBody, TurnHttpError } from '../rooms/dispatch-turn.js';
+import { beginPendingPanel } from '../panels/service.js';
+import { runPanel } from '../panels/orchestrator.js';
+import { PanelError } from '../panels/types.js';
 
 // Re-exported for the routes that tear down a session's streams.
 export { closeSessionRoomStreams } from '../rooms/session-events.js';
@@ -233,6 +236,31 @@ export function registerRoomRoutes(app: Express, ctx: AppContext): void {
     const parsed = parseTurnBody(req.body);
     if (parsed instanceof TurnHttpError) {
       res.status(parsed.status).json({ error: parsed.message, code: parsed.code });
+      return;
+    }
+
+    // A cabinet meeting created with `autoStart=false` waits here: the first
+    // message starts the orchestrator instead of being routed to one agent.
+    const pendingPanel = ctx.db.getPanelBySession(session.id);
+    if (pendingPanel?.status === 'pending') {
+      if (parsed.attachmentIds.length > 0) {
+        res.status(400).json({
+          error: 'the first cabinet message cannot carry attachments',
+          code: 'panel_start_no_attachments',
+        });
+        return;
+      }
+      try {
+        const { turnId } = beginPendingPanel(ctx, pendingPanel.id, parsed.prompt);
+        void runPanel(ctx, pendingPanel.id);
+        res.status(202).json({ turnId, addressed: [], dropped: [], tasks: [] });
+      } catch (err) {
+        if (err instanceof PanelError) {
+          res.status(err.status).json({ error: err.message, code: err.code });
+          return;
+        }
+        throw err;
+      }
       return;
     }
 

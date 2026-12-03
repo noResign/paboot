@@ -21,6 +21,10 @@ export interface ToolApprovalPolicy {
  */
 export const defaultToolApprovalPolicy: ToolApprovalPolicy = {
   decide({ descriptor, input, agent }) {
+    // Cabinet hosts are read-only, but save_plan is the one write they own. The
+    // tool is mounted only for cabinet sessions and the internal endpoint
+    // re-checks the purpose, so this is narrower than it looks.
+    if (descriptor.name === 'mcp__paboot_plans__save_plan') return 'allow';
     // Read-only wins over every mode, including bypass: the point of a
     // read-only member is that no approval can turn it into a writer. Read,
     // control and network (search/fetch) stay available; MCP is unknown so it

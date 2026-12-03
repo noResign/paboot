@@ -3,9 +3,10 @@
 > 代码：`src/mcp/injection.ts`（注入）、`src/mcp/user-servers.ts`（校验 / 行映射）、
 > `src/mcp/probe.ts`（连通测试）、`src/routes/mcp-servers.ts`、`src/db/db.ts`（`mcp_servers` 表）。
 
-除内置的 `paboot_tasks` / `paboot_todos` / `paboot_memory` 外，用户可以在客户端
+除内置的 `paboot_tasks` / `paboot_todos` / `paboot_memory` / `paboot_plans` 外，用户可以在客户端
 「设置 → MCP & 技能」里添加任意 MCP server。它们存在 daemon 的 SQLite 里，**每个 run 自动注入
-所有 runtime**。
+所有 runtime**。`paboot_plans` 例外：只在 `purpose='cabinet'` 的内阁会议上挂载，只提供
+`save_plan`；普通会话拿不到这个工具。
 
 ## 数据模型
 
@@ -28,8 +29,9 @@
 列表只返回 `envKeys` / `headerKeys`；带值的详情 `GET /api/mcp-servers/:id` **也只允许 operator**
 （agent token 对 GET 是全通的，必须在路由里单独拦截）。
 
-列表**只返回用户自定义的 server**；daemon 内置的 `paboot_tasks` / `paboot_todos` / `paboot_memory`
-仍会在每个 run 自动注入，但不出现在管理页里（显示也无法操作）。
+列表**只返回用户自定义的 server**；daemon 内置的 `paboot_tasks` / `paboot_todos` /
+`paboot_memory` / `paboot_plans` 仍会在对应 run 自动注入（`paboot_plans` 仅内阁会议），
+但不出现在管理页里（显示也无法操作）。
 
 ## 注入
 

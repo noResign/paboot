@@ -22,7 +22,8 @@ bypass       -> bypassPermissions
 
 `Read` / `Grep` **不纳入门禁**：读工作区外的文件不审批（见下文「读取不门控」）。`ask` 模式下 PreToolUse
 hook 的 matcher 为 `Bash|Write|Edit|MultiEdit|NotebookEdit|WebSearch|WebFetch|mcp__.*`，但用负向
-lookahead 排除 `mcp__paboot_memory__*`（该 server 自己 gate，见下文）；`acceptEdits` 同理；
+lookahead 排除 `mcp__paboot_memory__*`（该 server 自己 gate，见下文）和 `mcp__paboot_plans__*`
+（只在 cabinet 会议挂载，内部端点自己校验 scope）；`acceptEdits` 同理；
 `bypass` 不注入 hook。`WebSearch` / `WebFetch` 在 `ask` /
 `acceptEdits` 下都审批：它们会把查询、URL 和上下文发往外部服务，和「读本机文件」不是一类操作。
 
@@ -43,7 +44,8 @@ lookahead 排除 `mcp__paboot_memory__*`（该 server 自己 gate，见下文）
 > （`permission-paths.ts`、hook 的离线放行、`PABOOT_ALLOWED_DIRS` 均已删除）。
 
 **MCP 工具**（`mcp__<server>__<tool>`）和 **WebSearch / WebFetch** 与 Bash/Write/Edit 是平级的顶层
-工具，不属于其中任何一类，但**在 `ask` 和 `acceptEdits` 下都纳入客户端审批**：MCP 工具能调用外部
+工具，不属于其中任何一类，但**在 `ask` 和 `acceptEdits` 下都纳入客户端审批**（内置
+`paboot_plans.save_plan` 是下文的窄例外）：MCP 工具能调用外部
 服务、产生任意副作用，WebSearch / WebFetch 会把查询、URL 和上下文发往外部；它们都不属于「编辑类」
 语义，静默放行会留下绕过审批的口子。只有 `bypass` 模式不审批。
 
@@ -66,6 +68,10 @@ claude 要执行工具 → hook(dist/permission-hook.js) → POST /api/internal/
 - `PABOOT_RUNTIME=builtin` 时 server **跳过内部 gate**：builtin 的 `ToolExecutor` 已经通过
   `PermissionBroker` 审过一次，再 gate 会双弹。builtin 的 MCP 工具统一按 `sideEffect='mcp'`
   处理（`ask` / `acceptEdits` 询问，`bypass` 放行）。
+- `paboot_plans` 是另一个例外：它只在 `purpose='cabinet'` 的内阁会议上挂载，只提供
+  `save_plan`；内部端点只信 runId 并重新校验 session purpose 与 workspace，不经过 hook。
+  builtin 的审批策略对 `mcp__paboot_plans__save_plan` 直接 allow——这正是只读的 cabinet 首辅
+  唯一允许的写操作（把方案落进知识库）。
 - builtin 原生工具在 `ToolExecutor` 内按 `sideEffect` 审批：`Read` / `Grep` / `Glob` / `TodoWrite`
   不询问；`Write` / `Edit` 在 `ask` 询问、`acceptEdits` / `bypass` 放行；`Bash` 的只读命令
   （`command-safety.ts` 判定，且不含管道 / 重定向等元字符）自动放行，其余按权限模式询问。

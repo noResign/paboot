@@ -29,4 +29,11 @@ describe('claudePermissionHookMatcher', () => {
       expect(re.test('mcp__paboot_memory__search')).toBe(false);
     }
   });
+
+  it('excludes the cabinet plan server, which is mounted only for cabinet meetings', () => {
+    for (const mode of ['ask', 'acceptEdits'] as const) {
+      const re = matcher(mode);
+      expect(re.test('mcp__paboot_plans__save_plan')).toBe(false);
+    }
+  });
 });

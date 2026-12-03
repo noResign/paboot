@@ -18,9 +18,14 @@ export const DOCUMENT_KINDS = [
   'contract',
   'runbook',
   'note',
+  'plan',
 ] as const;
 
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
+
+/** Lifecycle of a plan document; only meaningful when `kind === 'plan'`. */
+export const PLAN_STATUSES = ['draft', 'implementing', 'done', 'abandoned'] as const;
+export type PlanStatus = (typeof PLAN_STATUSES)[number];
 
 export const DOCUMENT_ORIGINS = ['user', 'agent', 'imported'] as const;
 export type DocumentOrigin = (typeof DOCUMENT_ORIGINS)[number];
@@ -48,6 +53,12 @@ export interface KnowledgeDocumentMeta {
   createdAt: number;
   updatedAt: number;
   lastEditedBy: LastEditedBy;
+  /** Plan lifecycle; only meaningful when `kind === 'plan'`. */
+  planStatus?: PlanStatus;
+  /** Session that produced the plan. */
+  sourceSessionId?: string | null;
+  /** Cabinet meeting that produced the plan. */
+  panelId?: string | null;
 }
 
 /** One `.meta.json` for the whole workspace; keys are POSIX relative paths. */
@@ -88,11 +99,24 @@ export interface UpdateKnowledgeInput {
   summary?: string | null;
 }
 
+/** Plan-only metadata supplied when an agent creates a plan document. */
+export interface PlanMetaInput {
+  sourceSessionId?: string | null;
+  panelId?: string | null;
+}
+
+/** Agent-authored document: origin=agent, authority=derived by construction. */
+export interface CreateAgentDocumentInput extends CreateKnowledgeInput {
+  planMeta?: PlanMetaInput;
+}
+
 export interface ListKnowledgeFilter {
   /** `'workspace'` selects `endId === null`; omit for all. */
   endId?: string;
   kind?: DocumentKind;
   status?: ReviewStatus;
+  /** Plan lifecycle filter; non-plan documents never match. */
+  planStatus?: PlanStatus;
   /** `true` = human-verified (`authority=curated`); `false` = auto-collected. */
   verified?: boolean;
   q?: string;
@@ -116,4 +140,8 @@ export function isDocumentKind(value: unknown): value is DocumentKind {
 
 export function isReviewStatus(value: unknown): value is ReviewStatus {
   return typeof value === 'string' && (REVIEW_STATUSES as readonly string[]).includes(value);
+}
+
+export function isPlanStatus(value: unknown): value is PlanStatus {
+  return typeof value === 'string' && (PLAN_STATUSES as readonly string[]).includes(value);
 }

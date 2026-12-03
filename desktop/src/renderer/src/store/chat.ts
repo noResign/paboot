@@ -111,12 +111,22 @@ interface ChatStore {
   /** Rename in place: the rail and the open header read different stores. */
   patchTitle(connectionId: string, sessionId: string, title: string): void;
   startNew(connectionId: string, options: NewSessionOptions): void;
-  send(text: string, attachmentIds?: string[], mentionIds?: string[]): Promise<void>;
+  send(
+    text: string,
+    attachmentIds?: string[],
+    mentionIds?: string[],
+    planId?: string | null,
+  ): Promise<void>;
   /**
    * One input addressed to several agents (`POST /turns`). The answers arrive
    * on the room stream, not on this promise.
    */
-  sendTurn(text: string, mentionIds: string[], attachmentIds?: string[]): Promise<void>;
+  sendTurn(
+    text: string,
+    mentionIds: string[],
+    attachmentIds?: string[],
+    planId?: string | null,
+  ): Promise<void>;
   /** Open the multiplexed room stream for `key` (defaults to the visible chat); false when it could not be established. */
   ensureRoomStream(key?: string): Promise<boolean>;
   /** The roster says who the main speaker is; leader answers stream live. */
@@ -268,13 +278,13 @@ export const useChat = create<ChatStore>((set, get) => ({
     }));
   },
 
-  async send(text, attachmentIds = [], mentionIds = []) {
+  async send(text, attachmentIds = [], mentionIds = [], planId = null) {
     // Interactive chat has one send path whether the room currently has one
     // agent or several. `sendTurn` creates the session lazily when needed.
-    await get().sendTurn(text, mentionIds, attachmentIds);
+    await get().sendTurn(text, mentionIds, attachmentIds, planId);
   },
 
-  async sendTurn(text, mentionIds, attachmentIds = []) {
+  async sendTurn(text, mentionIds, attachmentIds = [], planId = null) {
     const key = get().activeKey;
     const chat = key ? get().byKey[key] : undefined;
     // Match the single-chat composer: an image-only send still needs a prompt
@@ -329,6 +339,7 @@ export const useChat = create<ChatStore>((set, get) => ({
             mentions: mentionIds,
             commandId,
             ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+            ...(planId ? { planId } : {}),
           },
           chat.connectionId,
         );
@@ -418,6 +429,7 @@ export const useChat = create<ChatStore>((set, get) => ({
         mentionIds,
         commandId,
         attachmentIds,
+        planId,
         chat.connectionId,
       );
       if (res.ok) {

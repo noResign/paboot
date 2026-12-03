@@ -12,6 +12,8 @@ public struct KnowledgeDocDto: Decodable, Equatable, Sendable {
     public let origin: String
     public let authority: String
     public let reviewStatus: String
+    /// `plan` lifecycle; nil for other kinds.
+    public let planStatus: String?
     public let path: String
     public let contentHash: String
     public let updatedAt: Int64
@@ -29,6 +31,7 @@ public struct KnowledgeDocDto: Decodable, Equatable, Sendable {
         origin = try container.decodeIfPresent(String.self, forKey: .origin) ?? "user"
         authority = try container.decodeIfPresent(String.self, forKey: .authority) ?? "derived"
         reviewStatus = try container.decodeIfPresent(String.self, forKey: .reviewStatus) ?? "confirmed"
+        planStatus = try container.decodeIfPresent(String.self, forKey: .planStatus)
         path = try container.decodeIfPresent(String.self, forKey: .path) ?? ""
         contentHash = try container.decodeIfPresent(String.self, forKey: .contentHash) ?? ""
         updatedAt = try container.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
@@ -37,7 +40,7 @@ public struct KnowledgeDocDto: Decodable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, workspaceId, endId, kind, title, summary, tags, origin, authority
-        case reviewStatus, path, contentHash, updatedAt, lastEditedBy
+        case reviewStatus, planStatus, path, contentHash, updatedAt, lastEditedBy
     }
 }
 

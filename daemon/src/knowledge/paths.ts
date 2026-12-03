@@ -111,6 +111,9 @@ export function classifyDocumentPath(relative: string): { kind: DocumentKind; en
   if (parts[0] === 'requirements' && relative.endsWith('.md')) {
     return { kind: 'requirement', endId: null };
   }
+  if (parts.length === 2 && parts[0] === 'plans' && parts[1]!.endsWith('.md')) {
+    return { kind: 'plan', endId: null };
+  }
   return null;
 }
 
@@ -157,6 +160,16 @@ export function slugify(title: string): string {
 
 /** Directory a created document belongs to, based on kind and end scope. */
 export function documentDirForKind(kind: DocumentKind, endId: string | null): string {
+  if (kind === 'plan') {
+    if (endId) {
+      throw new KnowledgeError(
+        'plans are workspace-level; endId must be empty',
+        'knowledge_plan_scope',
+        400,
+      );
+    }
+    return 'plans';
+  }
   if (endId) return `ends/${assertEndId(endId)}/knowledge`;
   if (kind === 'requirement') return 'requirements';
   if (kind === 'convention') return 'conventions';

@@ -33,6 +33,7 @@ import { endsContext } from './end-context.js';
 import { knowledgeContext } from './knowledge-context.js';
 import { memoryContext } from './memory-context.js';
 import { memoryRecall } from './memory-recall.js';
+import { planContext } from './plan-context.js';
 import { generateSessionTitle, titleFromPrompt } from './session-title.js';
 
 /** Claude's resume failure when the conversation is gone from its own storage. */
@@ -77,6 +78,8 @@ export interface StartSessionRunInput {
   turnId?: string | null;
   /** The `agent_tasks` row driving this run, when it came from a turn. */
   agentTaskId?: string | null;
+  /** Plan referenced by this turn (overrides the session-bound plan). */
+  planId?: string | null;
   /**
    * The caller already committed the user's message (the turn path does it
    * before any task starts). Writing it again would show the question once per
@@ -193,11 +196,13 @@ export function extraDirsForRun(
   runCwd: string,
   /** Directories the agent declared it may also touch (validated at write time). */
   agentExtraDirs: readonly string[] = [],
+  /** A plan is bound/referenced, so the run must be able to Read its file. */
+  includeKnowledgeRoot = false,
 ): string[] {
   const wanted = [...workspaceRoots(ctx.db, workspace), ...agentExtraDirs].filter(
     (root) => root !== runCwd,
   );
-  if (workspace.family === 'dev') {
+  if (workspace.family === 'dev' || includeKnowledgeRoot) {
     try {
       wanted.push(ensureKnowledgeRoot(ctx.knowledge.root(workspace.id)));
     } catch (err) {
@@ -385,7 +390,14 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     // spawn cwd (an imported TUI session can have a subdir as its cwd, leaving
     // the primary to be granted explicitly). The engine also exports the same
     // set to the hook as its spawn-time allowlist.
-    const extraDirs = extraDirsForRun(ctx, session, workspace, runCwd, agent?.extraDirs ?? []);
+    const extraDirs = extraDirsForRun(
+      ctx,
+      session,
+      workspace,
+      runCwd,
+      agent?.extraDirs ?? [],
+      Boolean(input.planId || session.plan_id),
+    );
 
     // Knowledge goes to the runtime only: the user message and `runs.prompt`
     // stay raw so replay/capture see what the user actually typed.
@@ -396,6 +408,16 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     const knowledge = knowledgeContext(ctx, session, workspace);
     const ends = endsContext(ctx, session, workspace);
     const memory = memoryContext(ctx, session, workspace);
+    // A session-bound plan is stable context; a turn-level reference is not
+    // (the user may point at a different plan next message), so external
+    // runtimes get it next to the user prompt. Builtin consumes the same id
+    // through its `PlanContextSource`.
+    const turnPlanId = input.planId ?? null;
+    const plan = turnPlanId ? null : planContext(ctx, session, workspace, runtime);
+    const turnPlan =
+      turnPlanId && runtime !== 'builtin' && runtime !== 'command'
+        ? planContext(ctx, session, workspace, runtime, turnPlanId)
+        : null;
     const recall = memoryRecall(ctx, session, workspace, prompt);
     // Only stable context goes into the (cacheable) system prompt. Per-turn
     // recall is appended to *this user message* instead: it changes every turn,
@@ -407,12 +429,14 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
       knowledge,
       ends,
       memory,
+      plan,
       agentPrelude(agent, runtime, readOnlyEnforced),
       roomPrelude(input.roomSystem),
     );
-    // Per-turn context (room projection, memory recall) rides the user message
-    // and is rebuilt for every run — never the cacheable system block.
-    const perTurn = [input.roomContext?.trim(), recall?.prefix].filter(
+    // Per-turn context (room projection, memory recall, referenced plan) rides
+    // the user message and is rebuilt for every run — never the cacheable
+    // system block.
+    const perTurn = [input.roomContext?.trim(), recall?.prefix, turnPlan?.prefix].filter(
       (part): part is string => typeof part === 'string' && part !== '',
     );
     const promptWithContext =
@@ -437,6 +461,17 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
           `${knowledge.overBudget ? ', truncated' : ''})`,
       );
     }
+    if (plan) {
+      const mode = nativeSystemPrompt
+        ? 'system prompt'
+        : usePrelude
+          ? 'first-message prelude'
+          : 'skipped (resume without native injection)';
+      log.info(`run ${runId}: plan ${mode}, ${plan.used} chars (${plan.planId})`);
+    }
+    if (turnPlan) {
+      log.info(`run ${runId}: referenced plan on user message, ${turnPlan.used} chars`);
+    }
 
     const sessionId = session.id;
     ctx.notifier.register(runId, send);
@@ -444,6 +479,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     // their own MCP config, the builtin driver consumes them in-process.
     const toolServers = perRunToolServers(ctx, runId, runtime, session.id, {
       userServers: enabledUserToolServers(ctx.db),
+      purpose: session.purpose,
     });
 
     // [debug] Capture what paboot is about to inject before the driver
@@ -536,6 +572,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
         model: effectiveModel ?? undefined,
         modelParameters: effectiveModelParameters ?? undefined,
         permissionMode,
+        planId: input.planId ?? undefined,
         resumeNativeSessionId: resumeNativeSessionId ?? undefined,
         // The driver reports the native id once known: a host-picking runtime
         // names it up front, a self-allocating one (Codex) when the provider

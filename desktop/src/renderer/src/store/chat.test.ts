@@ -190,6 +190,7 @@ describe('model selection before the session exists', () => {
       [],
       expect.any(String),
       [],
+      null,
       'host',
     );
   });
@@ -401,6 +402,7 @@ describe('host switch while a send is in flight', () => {
       [],
       expect.any(String),
       [],
+      null,
       'host',
     );
     // The bubble is no longer local-only: the turn id proves it reached the host.
@@ -971,6 +973,7 @@ describe('room turns', () => {
       ['a1'],
       expect.any(String),
       ['img-1'],
+      null,
       'host',
     );
     expect(useChat.getState().byKey[roomKey]!.messages[0]).toMatchObject({
@@ -996,6 +999,7 @@ describe('room turns', () => {
       [],
       expect.any(String),
       ['img-1'],
+      null,
       'host',
     );
   });

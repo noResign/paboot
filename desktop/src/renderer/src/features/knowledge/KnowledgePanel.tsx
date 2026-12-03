@@ -5,6 +5,7 @@ import type {
   KnowledgeDocDetailDto,
   KnowledgeDocDto,
   KnowledgeDocumentKind,
+  KnowledgePlanStatus,
 } from '../../../../shared/contract';
 
 interface Props {
@@ -24,7 +25,15 @@ const KINDS: Array<{ id: KnowledgeDocumentKind; label: string }> = [
   { id: 'contract', label: '契约' },
   { id: 'runbook', label: 'Runbook' },
   { id: 'note', label: '笔记' },
+  { id: 'plan', label: '方案' },
 ];
+
+const PLAN_STATUS_LABELS: Record<KnowledgePlanStatus, string> = {
+  draft: '方案草稿',
+  implementing: '实现中',
+  done: '已完成',
+  abandoned: '已放弃',
+};
 
 type KnowledgeFilter = 'all' | 'unverified' | 'verified' | 'missing';
 
@@ -390,6 +399,11 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
                       >
                         {doc.reviewStatus === 'missing' ? '文件缺失' : isVerified(doc) ? '已核验' : '未核验'}
                       </span>
+                      {doc.kind === 'plan' && doc.planStatus && (
+                        <span className={`kn-status plan-${doc.planStatus}`}>
+                          {PLAN_STATUS_LABELS[doc.planStatus]}
+                        </span>
+                      )}
                       <span>{KINDS.find((kind) => kind.id === doc.kind)?.label ?? doc.kind}</span>
                       {doc.endId && <span>· {doc.endId}</span>}
                     </span>
@@ -428,21 +442,28 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
                 <div className="kn-detail-head">
                   <h3>{creating ? '新建文档' : '编辑文档'}</h3>
                   {detail && (
-                    <span
-                      className={`kn-status ${
-                        detail.reviewStatus === 'missing'
-                          ? 'missing'
+                    <div className="kn-detail-badges">
+                      {detail.kind === 'plan' && detail.planStatus && (
+                        <span className={`kn-status plan-${detail.planStatus}`}>
+                          {PLAN_STATUS_LABELS[detail.planStatus]}
+                        </span>
+                      )}
+                      <span
+                        className={`kn-status ${
+                          detail.reviewStatus === 'missing'
+                            ? 'missing'
+                            : isVerified(detail)
+                              ? 'verified'
+                              : 'unverified'
+                        }`}
+                      >
+                        {detail.reviewStatus === 'missing'
+                          ? '文件缺失'
                           : isVerified(detail)
-                            ? 'verified'
-                            : 'unverified'
-                      }`}
-                    >
-                      {detail.reviewStatus === 'missing'
-                        ? '文件缺失'
-                        : isVerified(detail)
-                          ? '已核验'
-                          : '未核验'}
-                    </span>
+                            ? '已核验'
+                            : '未核验'}
+                      </span>
+                    </div>
                   )}
                 </div>
                 <div className="kn-fields">

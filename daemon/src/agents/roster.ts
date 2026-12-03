@@ -22,6 +22,8 @@ export interface RoomSystemInput {
   canSummon?: boolean;
   /** A summoned member may send one final reply back to the leader. */
   canReplyToLeader?: boolean;
+  /** Cabinet tasks: roster only, no summon/reply routing. */
+  mode?: 'panel';
 }
 
 export function buildRoomSystem(db: Db, input: RoomSystemInput): string | null {
@@ -38,6 +40,17 @@ export function buildRoomSystem(db: Db, input: RoomSystemInput): string | null {
   const canReplyToLeader = !isLeader && input.canReplyToLeader === true && leader !== null;
   const lines = others.map((agent) => `- ${labelFor(agent, leader?.id === agent.id)}：${summaryOf(agent)}`);
   const you = self?.name ?? getAgent(db, input.selfAgentId)?.name ?? '你';
+
+  if (input.mode === 'panel') {
+    return [
+      `<room-agents you="${escapeAttr(you)}">`,
+      '本场内阁会议的其他成员：',
+      ...lines,
+      '</room-agents>',
+      '',
+      '<panel-mode>这是内阁会议编排器派发的任务。按本轮指令独立发言；不要 @ 其他成员；你的结论会被记录到会议时间线。</panel-mode>',
+    ].join('\n');
+  }
 
   const rosterBlock = [
     `<room-agents you="${escapeAttr(you)}">`,

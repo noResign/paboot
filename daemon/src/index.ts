@@ -272,8 +272,18 @@ async function main(): Promise<void> {
       'paboot_todos',
       'server.js',
     ),
+    planMcpServerPath: path.join(
+      path.dirname(fileURLToPath(import.meta.url)),
+      'mcp',
+      'servers',
+      'paboot_plans',
+      'server.js',
+    ),
     debug,
   };
+  // A restart cannot resume an in-flight orchestrator; say so instead of
+  // leaving the meeting stuck in "debating" forever.
+  ctx.db.markRunningPanelsInterrupted();
   // Only a workspace created by this boot gets the universal docs; existing
   // workspaces are never backfilled (the knowledge page gets an init action).
   if (

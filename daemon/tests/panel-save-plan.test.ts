@@ -1,0 +1,158 @@
+import fs from 'node:fs';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { AppContext } from '../src/app/context';
+import { Db } from '../src/db/db';
+import { KnowledgeStore } from '../src/knowledge/store';
+import { createPanel } from '../src/panels/service';
+import { registerMcpPlanRoutes } from '../src/routes/mcp-plans';
+
+const servers: Server[] = [];
+const dbs: Db[] = [];
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  for (const server of servers.splice(0)) {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+  for (const db of dbs.splice(0)) db.close();
+  for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const advisors = [
+  { name: '产品', summary: '用户价值', instructions: '从产品视角审查。' },
+  { name: '架构', summary: '技术实现', instructions: '从架构视角审查。' },
+];
+
+async function setup() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paboot-panel-save-'));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paboot-panel-save-data-'));
+  tempDirs.push(dir, dataDir);
+  const db = new Db(':memory:');
+  dbs.push(db);
+  const workspace = db.seedDefaultWorkspace(dir, 'ask')!;
+  const knowledge = new KnowledgeStore(dataDir);
+  const ctx = {
+    db,
+    knowledge,
+    registry: {
+      driver: (id: string) => (id === 'builtin' ? { id, internal: false } : undefined),
+    },
+  } as unknown as AppContext;
+
+  const app = express();
+  app.use(express.json());
+  registerMcpPlanRoutes(app, ctx);
+  const server = app.listen(0);
+  servers.push(server);
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  return {
+    db,
+    workspace,
+    ctx,
+    base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+  };
+}
+
+function panelIds(ctx: AppContext, panelId: string) {
+  const panel = ctx.db.getPanel(panelId)!;
+  const config = JSON.parse(panel.config_json!) as { hostAgentId: string; advisorIds: string[] };
+  return { panel, hostId: config.hostAgentId, advisorId: config.advisorIds[0]! };
+}
+
+async function save(base: string, runId: string) {
+  return fetch(`${base}/api/internal/mcp/save-plan`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ runId, title: 'Ship It', body: '# Ship It\n\nDo it.' }),
+  });
+}
+
+describe('panel plan linkage', () => {
+  it('lets only the host save the plan and links it to the panel', async () => {
+    const h = await setup();
+    const created = createPanel(h.ctx, {
+      workspace: h.workspace,
+      idea: 'x',
+      advisors,
+      maxRounds: 1,
+    });
+    const { panel, hostId } = panelIds(h.ctx, created.panelId);
+    h.db.updatePanel(created.panelId, { status: 'synthesizing', phase: 'synth' });
+    h.db.createRun({
+      id: 'host-run',
+      sessionId: panel.session_id,
+      runtime: 'builtin',
+      model: null,
+      prompt: 'synth',
+      status: 'running',
+      trigger: 'user',
+      agentId: hostId,
+    });
+
+    const response = await save(h.base, 'host-run');
+    expect(response.status).toBe(201);
+    expect(h.db.getPanel(created.panelId)?.plan_doc_id).toBeTruthy();
+
+    const second = await save(h.base, 'host-run');
+    expect(second.status).toBe(409);
+    expect(((await second.json()) as { code: string }).code).toBe('plan_exists');
+  });
+
+  it('refuses to save before synthesis', async () => {
+    const h = await setup();
+    const created = createPanel(h.ctx, {
+      workspace: h.workspace,
+      idea: 'x',
+      advisors,
+      maxRounds: 1,
+    });
+    const { panel, hostId } = panelIds(h.ctx, created.panelId);
+    h.db.createRun({
+      id: 'early-host-run',
+      sessionId: panel.session_id,
+      runtime: 'builtin',
+      model: null,
+      prompt: 'scout',
+      status: 'running',
+      trigger: 'user',
+      agentId: hostId,
+    });
+
+    const response = await save(h.base, 'early-host-run');
+    expect(response.status).toBe(409);
+    expect(((await response.json()) as { code: string }).code).toBe('not_synthesizing');
+    expect(h.db.getPanel(created.panelId)?.plan_doc_id).toBeNull();
+  });
+
+  it('refuses an advisor run', async () => {
+    const h = await setup();
+    const created = createPanel(h.ctx, {
+      workspace: h.workspace,
+      idea: 'x',
+      advisors,
+      maxRounds: 1,
+    });
+    const { panel, advisorId } = panelIds(h.ctx, created.panelId);
+    h.db.createRun({
+      id: 'advisor-run',
+      sessionId: panel.session_id,
+      runtime: 'builtin',
+      model: null,
+      prompt: 'position',
+      status: 'running',
+      trigger: 'user',
+      agentId: advisorId,
+    });
+
+    const response = await save(h.base, 'advisor-run');
+    expect(response.status).toBe(403);
+    expect(((await response.json()) as { code: string }).code).toBe('not_cabinet_host');
+    expect(h.db.getPanel(created.panelId)?.plan_doc_id).toBeNull();
+  });
+});

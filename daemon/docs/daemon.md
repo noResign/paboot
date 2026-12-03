@@ -11,6 +11,7 @@
 | [debug.md](debug.md) | 实时上下文监控 `/debug`：使用方式 / 采集与内存 / 页面字段 / API（纯内存） |
 | [llm.md](llm.md) | 共享 LLM 层：类型契约 / provider 目录 / 凭据（只写不读）/ registry / `none` |
 | [knowledge.md](knowledge.md) | K0 curated 知识：磁盘布局 / `.meta.json` 治理 / 扫描 / API / 指针注入 / 附加目录 |
+| [panels.md](panels.md) | 内阁：会议数据模型 / 组阁 / 多轮编排 / panel API / save_plan 联动 |
 | [memory.md](memory.md) | Memory M0 – M2：捕获 / 抽取 / 观察与摘要 / 去重与冲突 / 实体 / brief 与召回 / API / 配置与边界 |
 | [todos.md](todos.md) | 全局待办：数据模型 / REST / MCP `paboot_todos` / 与定时任务的区别 |
 | [mcp.md](mcp.md) | 用户自定义 MCP server：stdio / 远程、注入矩阵、安全、测试 |

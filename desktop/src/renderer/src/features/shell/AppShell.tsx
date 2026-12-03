@@ -21,6 +21,7 @@ import { NewSessionDialog } from '../new-session/NewSessionDialog';
 import { SettingsPage, type SettingsSection } from '../settings/SettingsPage';
 import { TasksPage } from '../tasks/TasksPage';
 import { TodosPage } from '../todos/TodosPage';
+import { CabinetPage } from '../cabinet/CabinetPage';
 import { WorkspaceOverview } from '../workspaces/WorkspaceOverview';
 import { ChatAside } from '../files/ChatAside';
 import { CommandPalette } from '../palette/CommandPalette';
@@ -568,6 +569,7 @@ export function AppShell() {
       setPage('tasks');
     },
     'go-todos': () => setPage('todos'),
+    'go-cabinet': () => setPage('cabinet'),
     'go-settings': () => openSettings(),
     back: goBack,
     refresh,
@@ -598,7 +600,16 @@ export function AppShell() {
   });
 
   function buildPaletteItems(): PaletteItem[] {
-    const items: PaletteItem[] = [];
+    const items: PaletteItem[] = [
+      {
+        id: 'go-cabinet',
+        section: '导航',
+        label: '内阁',
+        hint: '会议 / 方案 / 阁员',
+        keywords: 'cabinet',
+        run: () => setPage('cabinet'),
+      },
+    ];
     for (const session of paletteSessions ?? sessions) {
       items.push({
         id: `session:${session.id}`,
@@ -722,6 +733,7 @@ export function AppShell() {
           setPage('tasks');
         }}
         onGoTodos={() => setPage('todos')}
+        onGoCabinet={() => setPage('cabinet')}
         onGoSettings={() => openSettings()}
       />
       {page === 'chat' && (!railVisible || railStarved) && (
@@ -864,6 +876,14 @@ export function AppShell() {
             connectionId={connectionId}
             workspaces={scope.workspaces}
             currentWorkspaceId={workspaceId || null}
+          />
+        ) : page === 'cabinet' ? (
+          <CabinetPage
+            connectionId={connectionId}
+            currentWorkspaceId={workspaceId || null}
+            workspaces={scope.workspaces}
+            onSwitchWorkspace={switchWorkspace}
+            onOpenSession={select}
           />
         ) : (
           <div className="chat-row">

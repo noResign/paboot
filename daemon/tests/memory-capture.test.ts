@@ -136,11 +136,20 @@ describe('memory scope resolver', () => {
       cwd: workspace.path,
       purpose: 'task_config',
     });
+    const cabinet = db.createSession({
+      id: 's-cabinet',
+      runtime: 'claude',
+      workspaceId: workspace.id,
+      permissionMode: 'ask',
+      cwd: workspace.path,
+      purpose: 'cabinet',
+    });
     const off = lifeSession(db, workspace, 's-off');
     db.setSessionMemoryMode(off.id, 'off');
 
     expect(shouldCaptureSession(command)).toBe(false);
     expect(shouldCaptureSession(authoring)).toBe(false);
+    expect(shouldCaptureSession(cabinet)).toBe(false);
     expect(shouldCaptureSession(db.getSession(off.id) as SessionRow)).toBe(false);
   });
 

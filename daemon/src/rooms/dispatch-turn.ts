@@ -37,6 +37,8 @@ export interface ParsedTurnBody {
   mentionIds: string[];
   commandId: string | null;
   attachmentIds: string[];
+  /** Workspace plan this turn references; injected into every run it starts. */
+  planId: string | null;
 }
 
 /**
@@ -50,6 +52,7 @@ export function parseTurnBody(body: unknown): ParsedTurnBody | TurnHttpError {
     mentions?: unknown;
     commandId?: unknown;
     attachmentIds?: unknown;
+    planId?: unknown;
   };
   const prompt = typeof raw.prompt === 'string' ? raw.prompt.trim() : '';
   if (!prompt) {
@@ -75,7 +78,8 @@ export function parseTurnBody(body: unknown): ParsedTurnBody | TurnHttpError {
       'attachmentIds must be an array of unique ids',
     );
   }
-  return { prompt, mentionIds, commandId, attachmentIds };
+  const planId = typeof raw.planId === 'string' && raw.planId ? raw.planId : null;
+  return { prompt, mentionIds, commandId, attachmentIds, planId };
 }
 
 export interface DispatchTurnInput extends ParsedTurnBody {
@@ -129,6 +133,30 @@ export async function dispatchTurn(
   input: DispatchTurnInput,
 ): Promise<DispatchedTurn> {
   const { session, workspace, attachmentIds } = input;
+
+  // A running cabinet meeting owns the room's tasks; ordinary user turns wait
+  // until it converges or is stopped, otherwise they would interleave with the
+  // orchestrator's rounds.
+  const panel = ctx.db.getPanelBySession(session.id);
+  if (panel && ['scouting', 'debating', 'synthesizing'].includes(panel.status)) {
+    throw new TurnHttpError(
+      409,
+      'panel_running',
+      'the cabinet meeting is still running; wait or stop it first',
+    );
+  }
+
+  if (input.planId) {
+    let kind: string;
+    try {
+      kind = ctx.knowledge.get(workspace.id, input.planId).kind;
+    } catch {
+      throw new TurnHttpError(404, 'plan_not_found', `plan not found: ${input.planId}`);
+    }
+    if (kind !== 'plan') {
+      throw new TurnHttpError(400, 'plan_invalid', `not a plan document: ${input.planId}`);
+    }
+  }
 
   for (const id of attachmentIds) {
     const attachment = ctx.attachments.get(id);
@@ -223,6 +251,7 @@ export async function dispatchTurn(
     session,
     workspace,
     tasks: created.tasks,
+    planId: input.planId,
   })
     .then((outcomes) => {
       ctx.db.finishTurnIfSettled(created.turn.id, Date.now());

@@ -43,10 +43,25 @@ import type {
   SkillsResponse,
   SkillRuntime,
   UpsertSkillRequest,
+  KnowledgeDocDto,
   KnowledgeDocResponse,
   KnowledgeDocsResponse,
+  KnowledgePlanStatus,
   KnowledgeVerifyResponse,
   UpdateKnowledgeDocRequest,
+  AdvisorTemplateResponse,
+  AdvisorTemplatesResponse,
+  SaveAdvisorTemplateRequest,
+  UpdateAdvisorTemplateRequest,
+  CreatePanelRequest,
+  CreatePanelResponse,
+  DraftPanelRequest,
+  DraftPanelResponse,
+  ImplementPlanResponse,
+  PanelDetailResponse,
+  PanelsResponse,
+  PlansResponse,
+  SessionPanelResponse,
   EndImpactResponse,
   EndResponse,
   EndSuggestionsResponse,
@@ -452,6 +467,7 @@ export const api = {
     mentions: string[],
     commandId: string,
     attachmentIds: string[] = [],
+    planId: string | null = null,
     connectionId?: string,
   ) =>
     request<CreateTurnResponse>(
@@ -464,6 +480,7 @@ export const api = {
           mentions,
           commandId,
           ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+          ...(planId ? { planId } : {}),
         },
       },
       connectionId,
@@ -610,6 +627,64 @@ export const api = {
     request<DeleteKnowledgeDocResponse>({
       method: 'DELETE',
       path: ROUTES.knowledgeDoc(workspaceId, kid),
+    }),
+  setPlanStatus: (workspaceId: string, kid: string, status: KnowledgePlanStatus) =>
+    request<{ document: KnowledgeDocDto }>({
+      method: 'POST',
+      path: ROUTES.knowledgePlanStatus(workspaceId, kid),
+      body: { status },
+    }),
+  sessionPanel: (sessionId: string) =>
+    request<SessionPanelResponse>({ method: 'GET', path: ROUTES.sessionPanel(sessionId) }),
+  panels: (workspaceId: string) =>
+    request<PanelsResponse>({ method: 'GET', path: ROUTES.panels(workspaceId) }),
+  advisors: (workspaceId: string) =>
+    request<AdvisorTemplatesResponse>({ method: 'GET', path: ROUTES.advisors(workspaceId) }),
+  saveAdvisor: (workspaceId: string, body: SaveAdvisorTemplateRequest) =>
+    request<AdvisorTemplateResponse>({ method: 'POST', path: ROUTES.advisors(workspaceId), body }),
+  updateAdvisor: (
+    workspaceId: string,
+    advisorId: string,
+    body: UpdateAdvisorTemplateRequest,
+  ) =>
+    request<AdvisorTemplateResponse>({
+      method: 'PATCH',
+      path: ROUTES.advisor(workspaceId, advisorId),
+      body,
+    }),
+  deleteAdvisor: (workspaceId: string, advisorId: string) =>
+    request<{ ok: true; id: string }>({
+      method: 'DELETE',
+      path: ROUTES.advisor(workspaceId, advisorId),
+    }),
+  saveAdvisorFromAgent: (workspaceId: string, agentId: string) =>
+    request<AdvisorTemplateResponse>({
+      method: 'POST',
+      path: ROUTES.advisorFromAgent(workspaceId),
+      body: { agentId },
+    }),
+  draftPanel: (workspaceId: string, body: DraftPanelRequest) =>
+    request<DraftPanelResponse>({ method: 'POST', path: ROUTES.panelDraft(workspaceId), body }),
+  createPanel: (workspaceId: string, body: CreatePanelRequest) =>
+    request<CreatePanelResponse>({ method: 'POST', path: ROUTES.panels(workspaceId), body }),
+  panel: (id: string) =>
+    request<PanelDetailResponse>({ method: 'GET', path: ROUTES.panel(id) }),
+  cancelPanel: (id: string) =>
+    request<{ ok: true }>({ method: 'POST', path: ROUTES.panelCancel(id) }),
+  panelNotes: (id: string, text: string) =>
+    request<{ ok: true }>({ method: 'POST', path: ROUTES.panelNotes(id), body: { text } }),
+  plans: (workspaceId: string) =>
+    request<PlansResponse>({ method: 'GET', path: ROUTES.plans(workspaceId) }),
+  implementPlan: (
+    workspaceId: string,
+    planId: string,
+    confirm?: boolean,
+    runtime?: string | null,
+  ) =>
+    request<ImplementPlanResponse>({
+      method: 'POST',
+      path: ROUTES.planImplement(workspaceId, planId),
+      body: { confirm, ...(runtime ? { runtime } : {}) },
     }),
   memoryBrief: (scope: string) =>
     request<MemoryBriefDto>({ method: 'GET', path: ROUTES.memoryBrief, query: { scope } }),

@@ -3,6 +3,9 @@
 paboot 的桌面客户端：Electron（主进程 + preload）+ React/Vite 渲染层。
 它就是 daemon 的另一个瘦客户端——复用同一份协议与设计 token，不改变 daemon 的独立性。
 
+桌面端内置「内阁」：工作区级的组阁、多轮会议与方案实现入口；协议与编排见
+[../daemon/docs/panels.md](../daemon/docs/panels.md)。
+
 设计文档：UI 设计见 [../docs/ui/desktop/design.md](../docs/ui/desktop/design.md)（已入库）；
 技术方案见 `docs/local/electron_desktop_plan.md`（本机私有，未入库）。
 

@@ -147,6 +147,12 @@ export function SessionList({
                 <span>{taskCount > 0 ? `${taskCount} 个定时任务` : '定时任务配置'}</span>
               </>
             )}
+            {session.purpose === 'cabinet' && (
+              <>
+                <span className="sep">·</span>
+                <span className="cabinet-badge">内阁</span>
+              </>
+            )}
             <span className="session-time">{relativeTime(session.lastActiveAt)}</span>
           </div>
         </div>

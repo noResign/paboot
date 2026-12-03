@@ -24,6 +24,7 @@ import {
   EndsContextSource,
   EnvironmentContextSource,
   MemoryIndexContextSource,
+  PlanContextSource,
   ProjectDocsContextSource,
   WorkspaceKnowledgeContextSource,
 } from './context/index.js';
@@ -182,6 +183,7 @@ async function runBuiltin(
           measure,
         }),
         new WorkspaceKnowledgeContextSource(ctx.knowledge),
+        new PlanContextSource(ctx.knowledge),
         ...(ctx.memory
           ? [
               new MemoryIndexContextSource({
@@ -394,6 +396,7 @@ async function runBuiltin(
           endId: resolveSessionEnd(ctx.db, session)?.id ?? null,
           memoryMode: session.memory_mode,
           purpose: session.purpose,
+          planId: req.planId ?? session.plan_id ?? null,
         },
         workspace: agent.workspace,
         model: resolved.snapshot,

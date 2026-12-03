@@ -22,6 +22,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: 'go-sessions', combo: 'mod+1', label: '切到会话' },
   { id: 'go-tasks', combo: 'mod+2', label: '切到定时任务' },
   { id: 'go-todos', combo: 'mod+3', label: '切到待办' },
+  { id: 'go-cabinet', combo: 'mod+4', label: '切到内阁' },
   { id: 'go-settings', combo: 'mod+,', label: '设置' },
   // The way back out of a full-area page. Bare, so it stands down while a text
   // field has focus (see `isModifierless`). Named for the action, not the

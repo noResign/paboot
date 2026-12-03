@@ -20,13 +20,16 @@ import { agentDisplayName } from './agentLabel';
 import { mentionedAgentIds, type MentionAgent } from './mentions';
 import { findAwaitingAnswer, leadActivity, traceTargetOnJump, type AgentActivity } from './liveAnswers';
 import { QuestionDialog, askerName } from './QuestionDialog';
-import { Composer } from './Composer';
+import { Composer, type SlashCommand } from './Composer';
+import { PlanPickerDialog } from '../cabinet/PlanPickerDialog';
 import { useStickToBottom } from './useStickToBottom';
 import { TabBar, TabPanels, type TabItem } from '../../ui/Tabs';
 import { transcriptSignature } from './transcriptSignature';
 import { TodoPanel } from './TodoPanel';
 import { PermissionDialog, InlinePermissionCard } from '../permissions/PermissionDialog';
 import { AssistantTab } from './AssistantTab';
+import { CabinetStatusStrip } from '../cabinet/CabinetStatusStrip';
+import { useSessionPanel } from '../cabinet/useSessionPanel';
 import { RunTracePane } from './RunTracePane';
 import { SessionPermissionsDialog } from '../permissions/SessionPermissionsDialog';
 import { TranscriptSkeleton } from '../../ui/Skeleton';
@@ -40,6 +43,11 @@ import type {
 
 /** Chat pages. Add a `TabItem` and extend this union together. */
 type ChatTab = 'chat' | 'assistants';
+
+/** Composer slash commands backed by the cabinet plan list. */
+const PLAN_COMMANDS: readonly SlashCommand[] = [
+  { id: 'implement', label: '/implement', description: '引用一个方案到输入框' },
+];
 
 interface Props {
   workspaceName: string | null;
@@ -61,6 +69,12 @@ export function ChatView({
   onOpenTasks,
 }: Props) {
   const chat = useChat((state) => (state.activeKey ? state.byKey[state.activeKey] : undefined));
+  const { panel } = useSessionPanel(chat?.sessionId ?? null);
+  const panelRunning =
+    panel?.status === 'scouting' ||
+    panel?.status === 'debating' ||
+    panel?.status === 'synthesizing';
+  const panelPending = panel?.status === 'pending';
   const bypassAllowed = bypassAllowedOf(useConfig((state) => state.config));
   const send = useChat((state) => state.send);
   const ensureRoomStream = useChat((state) => state.ensureRoomStream);
@@ -77,6 +91,8 @@ export function ChatView({
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState('');
   const [showPerms, setShowPerms] = useState(false);
+  const [planPickerOpen, setPlanPickerOpen] = useState(false);
+  const [planRef, setPlanRef] = useState<{ id: string; title: string } | null>(null);
   /**
    * Questions the user waved away. A blocking question opens the dialog once;
    * re-opening it on every re-render would fight the user, and the status strip
@@ -438,6 +454,8 @@ export function ChatView({
       <div className="chat-scroll">
         <AssistantTab
           sessionId={chat.sessionId}
+          workspaceId={workspaceId}
+          cabinet={panel !== null}
           agents={sessionAgents}
           pendingAgentName={pendingAgentName}
           capacity={roomCapacity}
@@ -619,6 +637,8 @@ export function ChatView({
         <div className="chat-banner">该运行已结束（daemon 侧已不在运行），以上为已收到的事件。</div>
       )}
 
+      {panel && <CabinetStatusStrip panel={panel} />}
+
       {!readOnly && pending && !requiresModal(pending.toolName) && (
         <InlinePermissionCard
           permission={pending}
@@ -675,10 +695,18 @@ export function ChatView({
       )}
 
       <Composer
-        disabled={busy || chat.historyLoading || chat.turnSending || readOnly}
+        disabled={busy || chat.historyLoading || chat.turnSending || readOnly || panelRunning}
         busy={busy}
         placeholder={
-          busy ? '任务正在运行…' : readOnly ? '远端访客发起 · 只读监控' : '给 Agent 发消息'
+          panelPending
+            ? '发送第一条消息开始内阁会议…'
+            : panelRunning
+              ? '内阁会议进行中…'
+              : busy
+              ? '任务正在运行…'
+              : readOnly
+                ? '远端访客发起 · 只读监控'
+                : '给 Agent 发消息'
         }
         showModel={Boolean(chat.sessionId || chat.pendingNew)}
         model={chat.model}
@@ -707,18 +735,33 @@ export function ChatView({
           else next[parameterId] = valueId;
           void setSessionSelection(chat.model, next);
         }}
-        onSend={(text, attachmentIds, mentionIds) => {
+        onSend={(text, attachmentIds, mentionIds, planId) => {
           // One interactive path: create the session lazily if needed, open the
           // room stream, then POST a turn. Single-agent sessions simply route
           // that turn to the leader.
-          void send(text, attachmentIds, mentionIds).then(() => refreshAgents());
+          void send(text, attachmentIds, mentionIds, planId).then(() => refreshAgents());
         }}
         canStop={!readOnly && !busy && roomRunning}
         onStop={stop}
         mentionAgents={mentionAgentList}
         quote={quote}
         onClearQuote={() => setQuote(null)}
+        slashCommands={workspaceId ? PLAN_COMMANDS : undefined}
+        onSlashCommand={() => setPlanPickerOpen(true)}
+        planRef={planRef}
+        onClearPlanRef={() => setPlanRef(null)}
       />
+
+      {planPickerOpen && workspaceId && (
+        <PlanPickerDialog
+          workspaceId={workspaceId}
+          onPick={(plan) => {
+            setPlanRef({ id: plan.id, title: plan.title });
+            setPlanPickerOpen(false);
+          }}
+          onClose={() => setPlanPickerOpen(false)}
+        />
+      )}
 
       <ContextMenu menu={menu} onClose={closeMenu} />
 

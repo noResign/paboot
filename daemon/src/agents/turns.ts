@@ -121,6 +121,12 @@ export function createTurn(db: Db, input: CreateTurnInput): CreatedTurn {
       if (members.some((member) => member.id === id)) continue;
       const candidate = getAgent(db, id);
       if (!candidate) continue; // routeMentions reports it as unknown
+      // Cabinet members belong to one meeting; they are never pulled into
+      // unrelated rooms by an @ mention.
+      if (candidate.panelId) {
+        admission.push({ id, reason: 'unavailable' });
+        continue;
+      }
       if (candidate.workspaceId !== input.session.workspace_id) {
         admission.push({ id, reason: 'cross_workspace' });
         continue;

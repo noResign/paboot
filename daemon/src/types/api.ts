@@ -241,6 +241,8 @@ export interface SessionDto {
   scheduledTaskCount?: number;
   /** `task_config` for the reusable AI authoring chat; null otherwise. */
   purpose?: string | null;
+  /** Implementation session bound to a `kind='plan'` document. */
+  planId?: string | null;
   /** Memory capture/injection mode (M0); older daemons omit it. */
   memoryMode?: 'normal' | 'no_injection' | 'off';
 }
@@ -266,6 +268,8 @@ export interface CreateSessionRequest {
   /** Idempotency key for the first turn; same semantics as `POST /turns`. */
   commandId?: string;
   attachmentIds?: string[];
+  /** Workspace plan the first turn references; injected into this turn's runs. */
+  planId?: string | null;
 }
 
 export interface CreateSessionResponse {
@@ -757,12 +761,15 @@ export type KnowledgeDocumentKind =
   | 'gotcha'
   | 'contract'
   | 'runbook'
-  | 'note';
+  | 'note'
+  | 'plan';
 
 export type KnowledgeDocumentOrigin = 'user' | 'agent' | 'imported';
 export type KnowledgeDocumentAuthority = 'curated' | 'derived';
 export type KnowledgeReviewStatus = 'pending' | 'confirmed' | 'rejected' | 'missing';
 export type KnowledgeLastEditedBy = 'user' | 'agent' | 'scan';
+/** Only meaningful for `kind='plan'`. */
+export type KnowledgePlanStatus = 'draft' | 'implementing' | 'done' | 'abandoned';
 
 export interface KnowledgeDocDto {
   id: string;
@@ -782,6 +789,8 @@ export interface KnowledgeDocDto {
   contentHash: string;
   updatedAt: number;
   lastEditedBy: KnowledgeLastEditedBy;
+  /** Plan lifecycle; present only for `kind='plan'`. */
+  planStatus?: KnowledgePlanStatus;
 }
 
 export interface KnowledgeDocDetailDto extends KnowledgeDocDto {
@@ -824,9 +833,183 @@ export interface KnowledgeVerifyRequest {
   verified: boolean;
 }
 
+export interface SetKnowledgePlanStatusRequest {
+  status: KnowledgePlanStatus;
+}
+
 export interface DeleteKnowledgeDocResponse {
   ok: true;
   id: string;
+}
+
+/** One plan in `GET /api/workspaces/:id/plans`. */
+export interface PlanSummaryDto {
+  id: string;
+  title: string;
+  summary: string | null;
+  path: string;
+  status: KnowledgePlanStatus;
+  authority: KnowledgeDocumentAuthority;
+  reviewStatus: KnowledgeReviewStatus;
+  sourceSessionId: string | null;
+  /** Existing implementation session, when one was already started. */
+  implementationSessionId: string | null;
+  updatedAt: number;
+}
+
+export interface PlansResponse {
+  plans: PlanSummaryDto[];
+}
+
+/** `POST /api/workspaces/:id/plans/:kid/implement`. */
+export interface ImplementPlanRequest {
+  /** Required when the plan is unverified or already closed. */
+  confirm?: boolean;
+  /** Runtime for the implementation session; omit for the workspace default. */
+  runtime?: string;
+}
+
+export interface ImplementPlanResponse {
+  sessionId: string;
+  created: boolean;
+  turn?: CreateTurnResponse;
+}
+
+// ---- cabinet (panels) ----
+
+export type PanelStatus =
+  /** Created with `autoStart=false`: the room exists, waiting for its first message. */
+  | 'pending'
+  | 'scouting'
+  | 'debating'
+  | 'synthesizing'
+  | 'done'
+  | 'failed'
+  | 'cancelled'
+  | 'interrupted';
+
+export type PanelPhase = 'scout' | 'diverge' | 'critique' | 'synth';
+
+export interface AdvisorDraftDto {
+  name: string;
+  summary: string;
+  instructions: string;
+  model?: string | null;
+  /** null/absent = builtin; otherwise a registered runtime id. */
+  runtime?: string | null;
+}
+
+export interface DraftPanelRequest {
+  idea: string;
+  /** Defaults to 3; clamped to 2..5. */
+  count?: number;
+  includeWorkspace?: boolean;
+}
+
+export interface DraftPanelResponse {
+  advisors: AdvisorDraftDto[];
+}
+
+export interface CreatePanelRequest {
+  idea: string;
+  advisors: AdvisorDraftDto[];
+  /** Defaults to 2; clamped to 1..3. */
+  maxRounds?: number;
+  /**
+   * Defaults to true. False creates the room and roster in `pending`; the
+   * meeting starts when the user sends its first message.
+   */
+  autoStart?: boolean;
+}
+
+export interface CreatePanelResponse {
+  panelId: string;
+  sessionId: string;
+}
+
+export interface PanelSummaryDto {
+  id: string;
+  sessionId: string;
+  title: string;
+  idea: string;
+  status: PanelStatus;
+  phase: PanelPhase;
+  round: number;
+  maxRounds: number;
+  planDocId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PanelParticipantDto {
+  agentId: string;
+  name: string;
+  summary: string;
+  role: 'leader' | 'member';
+}
+
+export interface PanelDto extends PanelSummaryDto {
+  workspaceId: string;
+  error: string | null;
+  participants: PanelParticipantDto[];
+}
+
+export interface PanelsResponse {
+  panels: PanelSummaryDto[];
+}
+
+export interface PanelDetailResponse {
+  panel: PanelDto;
+}
+
+/** `GET /api/sessions/:id/panel` — the meeting currently bound to a room, if any. */
+export interface SessionPanelResponse {
+  panel: PanelDto | null;
+}
+
+export interface PanelNotesRequest {
+  text: string;
+}
+
+export interface AdvisorTemplateDto {
+  id: string;
+  workspaceId: string;
+  name: string;
+  summary: string;
+  instructions: string;
+  model: string | null;
+  /** null = builtin; otherwise a registered runtime id. */
+  runtime: string | null;
+  /** Meeting member this template was saved from; null for hand-authored templates. */
+  sourceAgentId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AdvisorTemplatesResponse {
+  advisors: AdvisorTemplateDto[];
+}
+
+/** `POST /api/workspaces/:id/advisors` — upsert by name. */
+export interface SaveAdvisorTemplateRequest {
+  name: string;
+  summary?: string;
+  instructions: string;
+  model?: string | null;
+  runtime?: string | null;
+}
+
+export interface AdvisorTemplateResponse {
+  advisor: AdvisorTemplateDto;
+}
+
+/** `PATCH /api/workspaces/:id/advisors/:aid` — partial edit; source link is kept. */
+export interface UpdateAdvisorTemplateRequest {
+  name?: string;
+  summary?: string;
+  instructions?: string;
+  model?: string | null;
+  runtime?: string | null;
 }
 
 // ---- memory (M0) ----

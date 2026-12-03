@@ -199,6 +199,8 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
     // is skipped.
     const visible = listAgents(ctx.db, workspace.id)
       .filter((agent) => !agent.isImplicit || req.query.includeImplicit === '1')
+      // Cabinet members are panel-local, not part of the user's assistant bench.
+      .filter((agent) => !agent.panelId || req.query.includePanel === '1')
       .filter((agent) => agent.enabled || req.query.includeDisabled === '1');
     const availability = await Promise.all(visible.map((agent) => availabilityOf(ctx, agent)));
     res.json({

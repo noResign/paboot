@@ -44,8 +44,25 @@ export const ROUTES = {
     `/api/workspaces/${encodeURIComponent(id)}/knowledge/${encodeURIComponent(kid)}`,
   knowledgeVerify: (id: string, kid: string) =>
     `/api/workspaces/${encodeURIComponent(id)}/knowledge/${encodeURIComponent(kid)}/verify`,
+  knowledgePlanStatus: (id: string, kid: string) =>
+    `/api/workspaces/${encodeURIComponent(id)}/knowledge/${encodeURIComponent(kid)}/plan-status`,
   knowledgeExport: (id: string) =>
     `/api/workspaces/${encodeURIComponent(id)}/knowledge/export`,
+  sessionPanel: (id: string) => `/api/sessions/${encodeURIComponent(id)}/panel`,
+  panels: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/panels`,
+  advisors: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/advisors`,
+  advisor: (workspaceId: string, advisorId: string) =>
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/advisors/${encodeURIComponent(advisorId)}`,
+  advisorFromAgent: (workspaceId: string) =>
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/advisors/from-agent`,
+  panelDraft: (workspaceId: string) =>
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/panels/draft`,
+  panel: (id: string) => `/api/panels/${encodeURIComponent(id)}`,
+  panelCancel: (id: string) => `/api/panels/${encodeURIComponent(id)}/cancel`,
+  panelNotes: (id: string) => `/api/panels/${encodeURIComponent(id)}/notes`,
+  plans: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/plans`,
+  planImplement: (workspaceId: string, kid: string) =>
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/plans/${encodeURIComponent(kid)}/implement`,
   memoryBrief: '/api/memory/brief',
   memoryClaims: '/api/memory/claims',
   memoryClaim: (id: string) => `/api/memory/claims/${encodeURIComponent(id)}`,

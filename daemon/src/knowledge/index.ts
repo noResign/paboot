@@ -29,6 +29,9 @@ export function buildKnowledgeSections(
   const endDocs = new Map<string, KnowledgeDocument[]>();
 
   for (const doc of documents) {
+    // Plans are task inputs, not always-on project context. They are injected
+    // only by the plan-bound run path, never into every dev session.
+    if (doc.kind === 'plan') continue;
     if (doc.kind === 'requirement') {
       requirementDocs.push(doc);
       continue;

@@ -15,6 +15,7 @@ function ctx(overrides: Partial<AppContext> = {}): AppContext {
     mcpServerPath: '/opt/paboot/mcp/servers/paboot_tasks/server.js',
     todoMcpServerPath: '/opt/paboot/mcp/servers/paboot_todos/server.js',
     memoryMcpServerPath: '/opt/paboot/mcp/servers/paboot_memory/server.js',
+    planMcpServerPath: '/opt/paboot/mcp/servers/paboot_plans/server.js',
     ...overrides,
   } as unknown as AppContext;
 }
@@ -42,11 +43,33 @@ describe('perRunToolServers', () => {
 
   it('omits entries whose path is not wired (partial test contexts)', () => {
     const specs = perRunToolServers(
-      ctx({ mcpServerPath: '', todoMcpServerPath: '', memoryMcpServerPath: '' }),
+      ctx({
+        mcpServerPath: '',
+        todoMcpServerPath: '',
+        memoryMcpServerPath: '',
+        planMcpServerPath: '',
+      }),
       'run-1',
       'claude',
       'session-1',
     );
     expect(specs).toEqual([]);
+  });
+
+  it('mounts the plan tool only for cabinet meetings', () => {
+    const base = ctx();
+    expect(
+      perRunToolServers(base, 'run-1', 'builtin', 'session-1', { purpose: 'cabinet' }).map(
+        (spec) => spec.name,
+      ),
+    ).toContain('paboot_plans');
+    expect(
+      perRunToolServers(base, 'run-1', 'builtin', 'session-1', { purpose: null }).map(
+        (spec) => spec.name,
+      ),
+    ).not.toContain('paboot_plans');
+    expect(
+      perRunToolServers(base, 'run-1', 'builtin', 'session-1').map((spec) => spec.name),
+    ).not.toContain('paboot_plans');
   });
 });

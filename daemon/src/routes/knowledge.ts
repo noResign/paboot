@@ -5,12 +5,14 @@ import { assertEndId } from '../knowledge/paths.js';
 import {
   KnowledgeError,
   isDocumentKind,
+  isPlanStatus,
   isReviewStatus,
   type CreateKnowledgeInput,
   type DocumentKind,
   type KnowledgeDocument,
   type KnowledgeDocumentDetail,
   type ListKnowledgeFilter,
+  type PlanStatus,
   type ReviewStatus,
   type UpdateKnowledgeInput,
 } from '../knowledge/types.js';
@@ -31,7 +33,7 @@ function syncKnowledgeIndex(ctx: AppContext, workspaceId: string): void {
 }
 
 function toDocDto(doc: KnowledgeDocument): KnowledgeDocDto {
-  return {
+  const dto: KnowledgeDocDto = {
     id: doc.id,
     workspaceId: doc.workspaceId,
     endId: doc.endId,
@@ -47,6 +49,10 @@ function toDocDto(doc: KnowledgeDocument): KnowledgeDocDto {
     updatedAt: doc.updatedAt,
     lastEditedBy: doc.lastEditedBy,
   };
+  if (doc.kind === 'plan') {
+    dto.planStatus = doc.planStatus ?? 'draft';
+  }
+  return dto;
 }
 
 function toDetailDto(doc: KnowledgeDocumentDetail): KnowledgeDocDetailDto {
@@ -82,6 +88,14 @@ function readStatus(value: unknown): ReviewStatus | undefined {
   if (value === undefined) return undefined;
   if (!isReviewStatus(value)) {
     throw new KnowledgeError(`unknown review status: ${String(value)}`, 'bad_request', 400);
+  }
+  return value;
+}
+
+function readPlanStatus(value: unknown): PlanStatus | undefined {
+  if (value === undefined) return undefined;
+  if (!isPlanStatus(value)) {
+    throw new KnowledgeError(`unknown plan status: ${String(value)}`, 'bad_request', 400);
   }
   return value;
 }
@@ -186,6 +200,8 @@ export function registerKnowledgeRoutes(app: Express, ctx: AppContext): void {
       if (kind !== undefined) filter.kind = kind;
       const status = readStatus(req.query.status);
       if (status !== undefined) filter.status = status;
+      const planStatus = readPlanStatus(req.query.planStatus);
+      if (planStatus !== undefined) filter.planStatus = planStatus;
       if (req.query.verified !== undefined) {
         const raw = req.query.verified;
         if (raw === '1' || raw === 'true') filter.verified = true;
@@ -264,6 +280,31 @@ export function registerKnowledgeRoutes(app: Express, ctx: AppContext): void {
           id: document.id,
           path: document.path,
           verified: raw.verified,
+        }),
+      );
+      res.json({ document: toDocDto(document) });
+    } catch (err) {
+      sendKnowledgeError(res, err);
+    }
+  });
+
+  app.post('/api/workspaces/:id/knowledge/:kid/plan-status', (req, res) => {
+    const workspace = requireWorkspace(ctx, req, res);
+    if (!workspace) return;
+    try {
+      const raw = (req.body ?? {}) as { status?: unknown };
+      if (!isPlanStatus(raw.status)) {
+        throw new KnowledgeError('status must be one of draft / implementing / done / abandoned', 'bad_request', 400);
+      }
+      const document = ctx.knowledge.setPlanStatus(workspace.id, req.params.kid!, raw.status);
+      syncKnowledgeIndex(ctx, workspace.id);
+      ctx.db.audit(
+        'knowledge_plan_status',
+        JSON.stringify({
+          workspaceId: workspace.id,
+          id: document.id,
+          path: document.path,
+          status: raw.status,
         }),
       );
       res.json({ document: toDocDto(document) });

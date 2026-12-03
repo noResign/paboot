@@ -30,6 +30,8 @@ export interface AppContext {
   memoryMcpServerPath?: string;
   /** `paboot_todos` MCP entry; set by the composition root. */
   todoMcpServerPath?: string;
+  /** `paboot_plans` MCP entry; mounted only for cabinet meetings. */
+  planMcpServerPath?: string;
   /**
    * Long-term memory (`<dataDir>/memory/memory.db`). Optional in partial test
    * contexts; production always wires it and run capture degrades to a no-op.

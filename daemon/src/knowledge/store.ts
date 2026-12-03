@@ -15,15 +15,31 @@ import { hashContent, inferMetadata, readManifest, summaryFromContent, writeMani
 import {
   KnowledgeError,
   isDocumentKind,
+  isPlanStatus,
+  type CreateAgentDocumentInput,
   type CreateKnowledgeInput,
+  type DocumentAuthority,
   type DocumentKind,
+  type DocumentOrigin,
   type KnowledgeDocument,
   type KnowledgeDocumentDetail,
   type KnowledgeDocumentMeta,
+  type LastEditedBy,
   type ListKnowledgeFilter,
+  type PlanMetaInput,
+  type PlanStatus,
   type UpdateKnowledgeInput,
 } from './types.js';
 import { createZip, type ZipEntry } from './zip.js';
+
+interface WriteActor {
+  origin: DocumentOrigin;
+  authority: DocumentAuthority;
+  lastEditedBy: LastEditedBy;
+}
+
+const USER_WRITE: WriteActor = { origin: 'user', authority: 'curated', lastEditedBy: 'user' };
+const AGENT_WRITE: WriteActor = { origin: 'agent', authority: 'derived', lastEditedBy: 'agent' };
 
 /**
  * File-backed knowledge store.
@@ -129,6 +145,7 @@ export class KnowledgeStore {
     const query = filter.q?.trim().toLowerCase();
     return this.reconcile(workspaceId).filter((doc) => {
       if (filter.kind && doc.kind !== filter.kind) return false;
+      if (filter.planStatus && doc.planStatus !== filter.planStatus) return false;
       if (filter.status && doc.reviewStatus !== filter.status) return false;
       if (filter.verified !== undefined && (doc.authority === 'curated') !== filter.verified) return false;
       if (filter.endId !== undefined) {
@@ -147,7 +164,7 @@ export class KnowledgeStore {
   /** Workspace-level documents plus those of the given end, confirmed only. */
   confirmed(workspaceId: string, endId: string | null = null): KnowledgeDocument[] {
     const kindPriority = new Map<DocumentKind, number>(
-      ['workspace_context', 'convention', 'requirement', 'tech_doc', 'adr', 'decision', 'gotcha', 'contract', 'runbook', 'note']
+      ['workspace_context', 'convention', 'requirement', 'tech_doc', 'adr', 'decision', 'gotcha', 'contract', 'runbook', 'note', 'plan']
         .map((kind, index) => [kind as DocumentKind, index]),
     );
     return this.reconcile(workspaceId)
@@ -172,12 +189,32 @@ export class KnowledgeStore {
   }
 
   create(workspaceId: string, input: CreateKnowledgeInput): KnowledgeDocumentDetail {
+    return this.createWithActor(workspaceId, input, USER_WRITE);
+  }
+
+  /** Agent-authored document: derived authority, no human verification implied. */
+  createAgentDocument(
+    workspaceId: string,
+    input: CreateAgentDocumentInput,
+  ): KnowledgeDocumentDetail {
+    return this.createWithActor(workspaceId, input, AGENT_WRITE, input.planMeta);
+  }
+
+  private createWithActor(
+    workspaceId: string,
+    input: CreateKnowledgeInput,
+    actor: WriteActor,
+    planMeta?: PlanMetaInput,
+  ): KnowledgeDocumentDetail {
     const title = normalizeTitle(input.title);
     const kind = normalizeKind(input.kind ?? 'note');
     const endId = normalizeEndId(input.endId);
     const tags = normalizeTags(input.tags);
     const body = typeof input.body === 'string' ? input.body : '';
     const summary = normalizeSummary(input.summary) ?? summaryFromContent(body);
+    if (planMeta && kind !== 'plan') {
+      throw new KnowledgeError('plan metadata is only valid for plan documents', 'bad_request', 400);
+    }
 
     const root = ensureKnowledgeRoot(this.root(workspaceId));
     this.reconcile(workspaceId);
@@ -186,26 +223,50 @@ export class KnowledgeStore {
 
     const now = Date.now();
     const manifest = readManifest(root);
-    manifest.documents[relative] = {
+    const meta: KnowledgeDocumentMeta = {
       id: `kn_${cryptoRandomId()}`,
       kind,
       title,
       summary,
       endId,
-      origin: 'user',
-      authority: 'curated',
+      origin: actor.origin,
+      authority: actor.authority,
       reviewStatus: 'confirmed',
       tags,
       contentHash: hashContent(body),
       createdAt: now,
       updatedAt: now,
-      lastEditedBy: 'user',
+      lastEditedBy: actor.lastEditedBy,
     };
+    if (kind === 'plan') {
+      meta.planStatus = 'draft';
+      meta.sourceSessionId = planMeta?.sourceSessionId ?? null;
+      meta.panelId = planMeta?.panelId ?? null;
+    }
+    manifest.documents[relative] = meta;
     writeManifest(root, manifest);
-    return this.get(workspaceId, manifest.documents[relative]!.id);
+    return this.get(workspaceId, meta.id);
   }
 
   update(workspaceId: string, id: string, input: UpdateKnowledgeInput): KnowledgeDocumentDetail {
+    return this.updateWithActor(workspaceId, id, input, USER_WRITE);
+  }
+
+  /** Agent edit: reset the human-verification marker to derived. */
+  updateAgentDocument(
+    workspaceId: string,
+    id: string,
+    input: UpdateKnowledgeInput,
+  ): KnowledgeDocumentDetail {
+    return this.updateWithActor(workspaceId, id, input, AGENT_WRITE);
+  }
+
+  private updateWithActor(
+    workspaceId: string,
+    id: string,
+    input: UpdateKnowledgeInput,
+    actor: WriteActor,
+  ): KnowledgeDocumentDetail {
     const root = this.root(workspaceId);
     this.reconcile(workspaceId);
     const manifest = readManifest(root);
@@ -246,11 +307,20 @@ export class KnowledgeStore {
       endId,
       tags,
       contentHash: hashContent(body),
-      authority: 'curated',
+      authority: actor.authority,
       reviewStatus: 'confirmed',
-      lastEditedBy: 'user',
+      lastEditedBy: actor.lastEditedBy,
       updatedAt: Date.now(),
     };
+    if (kind === 'plan') {
+      if (!updated.planStatus) updated.planStatus = 'draft';
+      if (updated.sourceSessionId === undefined) updated.sourceSessionId = null;
+      if (updated.panelId === undefined) updated.panelId = null;
+    } else {
+      delete updated.planStatus;
+      delete updated.sourceSessionId;
+      delete updated.panelId;
+    }
     manifest.documents[relative] = updated;
     writeManifest(root, manifest);
     return this.get(workspaceId, updated.id);
@@ -274,6 +344,29 @@ export class KnowledgeStore {
     meta.reviewStatus = 'confirmed';
     meta.authority = verified ? 'curated' : 'derived';
     meta.lastEditedBy = 'user';
+    meta.updatedAt = Date.now();
+    writeManifest(root, manifest);
+    return toDocument(workspaceId, relative, meta);
+  }
+
+  /** Update a plan's lifecycle without touching its body or verification. */
+  setPlanStatus(workspaceId: string, id: string, status: PlanStatus): KnowledgeDocument {
+    if (!isPlanStatus(status)) {
+      throw new KnowledgeError(`unknown plan status: ${String(status)}`, 'bad_request', 400);
+    }
+    const root = this.root(workspaceId);
+    this.reconcile(workspaceId);
+    const manifest = readManifest(root);
+    const found = findByDocumentId(manifest.documents, id);
+    if (!found) throw new KnowledgeError('knowledge document not found', 'knowledge_doc_not_found', 404);
+    const [relative, meta] = found;
+    if (meta.kind !== 'plan') {
+      throw new KnowledgeError('only plan documents have a plan status', 'knowledge_not_plan', 400);
+    }
+    if (meta.reviewStatus === 'missing') {
+      throw new KnowledgeError('knowledge document file is missing', 'knowledge_doc_missing', 409);
+    }
+    meta.planStatus = status;
     meta.updatedAt = Date.now();
     writeManifest(root, manifest);
     return toDocument(workspaceId, relative, meta);

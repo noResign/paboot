@@ -5,6 +5,7 @@ import { classifyDocumentPath, isSafeRelativePath, manifestPath } from './paths.
 import {
   KnowledgeError,
   isDocumentKind,
+  isPlanStatus,
   isReviewStatus,
   type DocumentAuthority,
   type DocumentOrigin,
@@ -93,7 +94,7 @@ export function inferMetadata(relative: string, body: string, now: number): Know
   if (!classified) {
     throw new KnowledgeError(`not a knowledge document path: ${relative}`, 'knowledge_path_invalid', 400);
   }
-  return {
+  const meta: KnowledgeDocumentMeta = {
     id: `kn_${randomUUID()}`,
     kind: classified.kind,
     title: titleFromContent(relative, body),
@@ -108,6 +109,12 @@ export function inferMetadata(relative: string, body: string, now: number): Know
     updatedAt: now,
     lastEditedBy: 'scan',
   };
+  if (meta.kind === 'plan') {
+    meta.planStatus = 'draft';
+    meta.sourceSessionId = null;
+    meta.panelId = null;
+  }
+  return meta;
 }
 
 export function titleFromContent(relative: string, body: string): string {
@@ -155,7 +162,7 @@ function normalizeMeta(value: unknown): KnowledgeDocumentMeta | null {
   if (!isDocumentKind(value.kind)) return null;
   if (typeof value.title !== 'string' || !value.title.trim()) return null;
   const now = Date.now();
-  return {
+  const meta: KnowledgeDocumentMeta = {
     id: value.id,
     kind: value.kind,
     title: value.title.trim().slice(0, 200),
@@ -172,6 +179,13 @@ function normalizeMeta(value: unknown): KnowledgeDocumentMeta | null {
     updatedAt: typeof value.updatedAt === 'number' && Number.isFinite(value.updatedAt) ? value.updatedAt : now,
     lastEditedBy: isLastEditedBy(value.lastEditedBy) ? value.lastEditedBy : 'scan',
   };
+  if (meta.kind === 'plan') {
+    meta.planStatus = isPlanStatus(value.planStatus) ? value.planStatus : 'draft';
+    meta.sourceSessionId =
+      typeof value.sourceSessionId === 'string' && value.sourceSessionId ? value.sourceSessionId : null;
+    meta.panelId = typeof value.panelId === 'string' && value.panelId ? value.panelId : null;
+  }
+  return meta;
 }
 
 function isOrigin(value: unknown): value is DocumentOrigin {

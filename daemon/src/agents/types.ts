@@ -26,6 +26,8 @@ export interface Agent {
   /** `kind='peer'` only. */
   peerId: string | null;
   remoteAgentId: string | null;
+  /** Ephemeral cabinet member: belongs to one panel, hidden from normal lists. */
+  panelId: string | null;
 
   model: string | null;
   modelParameters: Record<string, string> | null;
@@ -70,6 +72,8 @@ export interface CreateAgentInput {
   runtime?: string | null;
   peerId?: string | null;
   remoteAgentId?: string | null;
+  /** Set when the panel service creates an ephemeral cabinet member. */
+  panelId?: string | null;
   model?: string | null;
   modelParameters?: Record<string, string> | null;
   instructions?: string;

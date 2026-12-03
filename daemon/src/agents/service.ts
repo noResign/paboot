@@ -49,6 +49,10 @@ const MAX_INSTRUCTIONS_CHARS = 20_000;
 /** `@all` / `@全体` are routing keywords, so they cannot also be agent names. */
 const RESERVED_MENTION_NAMES = new Set(['all', '全体']);
 
+export function isReservedMentionName(name: string): boolean {
+  return RESERVED_MENTION_NAMES.has(name.trim().toLowerCase());
+}
+
 export function createAgent(
   db: Db,
   workspace: WorkspaceRow,
@@ -60,7 +64,7 @@ export function createAgent(
   if (RESERVED_MENTION_NAMES.has(name.toLowerCase())) {
     throw new AgentValidationError('reserved_name', `"${name}" is reserved for room-wide mentions`);
   }
-  if (db.agentNameConflict(workspace.id, name, null)) {
+  if (db.agentNameConflict(workspace.id, name, null, input.panelId ?? null)) {
     throw new AgentValidationError('name_taken', `an agent named "${name}" already exists`);
   }
 
@@ -80,6 +84,7 @@ export function createAgent(
     runtime: wiring.runtime,
     peerId: wiring.peerId,
     remoteAgentId: wiring.remoteAgentId,
+    panelId: input.panelId ?? null,
     model: input.model ?? null,
     modelParameters: input.modelParameters ?? null,
     instructions,
@@ -120,7 +125,7 @@ export function updateAgent(db: Db, workspace: WorkspaceRow, id: string, patch: 
     if (RESERVED_MENTION_NAMES.has(name.toLowerCase())) {
       throw new AgentValidationError('reserved_name', `"${name}" is reserved for room-wide mentions`);
     }
-    if (db.agentNameConflict(workspace.id, name, id)) {
+    if (db.agentNameConflict(workspace.id, name, id, current.panelId)) {
       throw new AgentValidationError('name_taken', `an agent named "${name}" already exists`);
     }
   }

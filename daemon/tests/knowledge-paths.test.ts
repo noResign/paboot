@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   allocateDocumentPath,
   classifyDocumentPath,
+  documentDirForKind,
   isSafeRelativePath,
   knowledgeRoot,
   resolveDocumentFile,
@@ -61,8 +62,15 @@ describe('knowledge paths', () => {
       kind: 'requirement',
       endId: null,
     });
+    expect(classifyDocumentPath('plans/ship.md')).toEqual({ kind: 'plan', endId: null });
+    expect(classifyDocumentPath('plans/nested/ship.md')).toBeNull();
     expect(classifyDocumentPath('notes/random.md')).toBeNull();
     expect(classifyDocumentPath('ends/bad id/knowledge/x.md')).toBeNull();
+  });
+
+  it('keeps plans workspace-level and allocates them under plans/', () => {
+    expect(documentDirForKind('plan', null)).toBe('plans');
+    expect(() => documentDirForKind('plan', 'android')).toThrow(KnowledgeError);
   });
 
   it('refuses traversal and symlink escapes', () => {

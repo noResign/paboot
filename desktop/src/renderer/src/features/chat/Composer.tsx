@@ -13,6 +13,12 @@ import { mentionOptions, mentionTokenAt, mentionedAgentIds, type MentionAgent } 
 import { quoteBlock, type Quote } from './quoteDraft';
 import type { ModelOptionDto, ModelParameterDto } from '../../../../shared/contract';
 
+export interface SlashCommand {
+  id: string;
+  label: string;
+  description: string;
+}
+
 interface Props {
   disabled: boolean;
   busy: boolean;
@@ -29,7 +35,12 @@ interface Props {
   modelParameters: Record<string, string>;
   onModelChange(model: string | null): void;
   onParameterChange(parameterId: string, valueId: string | null): void;
-  onSend(text: string, attachmentIds?: string[], mentionIds?: string[]): void;
+  onSend(
+    text: string,
+    attachmentIds?: string[],
+    mentionIds?: string[],
+    planId?: string | null,
+  ): void;
   /** A room may have work running without a single blocking run stream. */
   canStop?: boolean;
   onStop(): void;
@@ -38,6 +49,12 @@ interface Props {
   /** A message being replied to; prepended to the prompt as a quote on send. */
   quote?: Quote | null;
   onClearQuote?(): void;
+  /** A knowledge plan referenced by this draft; sent as `planId` with the turn. */
+  planRef?: { id: string; title: string } | null;
+  onClearPlanRef?(): void;
+  /** Leading `/…` commands; only active while the draft is a single slash token. */
+  slashCommands?: readonly SlashCommand[];
+  onSlashCommand?(id: string): void;
 }
 
 interface DraftImage {
@@ -70,12 +87,28 @@ export function Composer({
   mentionAgents,
   quote = null,
   onClearQuote,
+  planRef = null,
+  onClearPlanRef,
+  slashCommands,
+  onSlashCommand,
 }: Props) {
   const [text, setText] = useState('');
   const [mention, setMention] = useState<{ start: number; query: string; index: number } | null>(
     null,
   );
   const mentionList = mention ? mentionOptions(mentionAgents ?? [], mention.query) : [];
+  const [slashIndex, setSlashIndex] = useState(0);
+  /** A lone `/…` token is a command draft, not a message. */
+  const slashQuery = /^\/[^\s]*$/.test(text) ? text.slice(1).toLowerCase() : null;
+  const slashMatches =
+    slashQuery !== null && slashCommands
+      ? slashCommands.filter(
+          (command) =>
+            command.id.toLowerCase().startsWith(slashQuery) ||
+            command.label.toLowerCase().includes(slashQuery),
+        )
+      : [];
+  const activeSlashIndex = Math.min(slashIndex, Math.max(0, slashMatches.length - 1));
   /** Mentions derived from the draft; sent alongside any attachments. */
   const mentionedIds = mentionedAgentIds(text, mentionAgents ?? []);
   const hasMentions = mentionedIds.length > 0;
@@ -143,6 +176,13 @@ export function Composer({
     });
   }
 
+  function runSlash(command: SlashCommand): void {
+    setText('');
+    setMention(null);
+    setSlashIndex(0);
+    onSlashCommand?.(command.id);
+  }
+
   async function addFiles(files: readonly File[]): Promise<void> {
     const list = files.filter(isImageFile);
     if (list.length === 0) return;
@@ -187,7 +227,9 @@ export function Composer({
   }
 
   function submit(): void {
-    const value = text.trim();
+    // A bare plan reference still needs a prompt the agent can answer.
+    const value =
+      text.trim() || (planRef ? `请按方案「${planRef.title}」执行。` : '');
     if (disabled || uploading) return;
     if (!value && images.length === 0) return;
     const ids = images.map((image) => image.id);
@@ -197,12 +239,20 @@ export function Composer({
     setImages([]);
     setPreviewImage(null);
     setAttachError(null);
+    // A visible marker in the stored message: history, mobile and the room
+    // stream all render the same text, so the reference survives a reload.
+    const planMarker = planRef
+      ? `> **引用方案**：${planRef.title.replace(/\s+/g, ' ')}\n\n`
+      : '';
+    const body = quote ? `${quoteBlock(quote)}\n\n${value}` : value;
     onSend(
-      quote ? `${quoteBlock(quote)}\n\n${value}` : value,
+      `${planMarker}${body}`,
       ids.length > 0 ? ids : undefined,
       hasMentions ? mentionedIds : undefined,
+      planRef?.id ?? null,
     );
     onClearQuote?.();
+    onClearPlanRef?.();
   }
 
   return (
@@ -219,6 +269,20 @@ export function Composer({
         disabled input. The old notice line above the box said it a third time,
         every time, in a full sentence; the explanation now lives in the tooltip.
       */}
+      {planRef && (
+        <div className="quote-banner plan-ref-banner">
+          <span className="quote-label">方案</span>
+          <span className="quote-snippet">{planRef.title}</span>
+          <button
+            className="icon-btn"
+            title="取消引用方案"
+            aria-label="取消引用方案"
+            onClick={() => onClearPlanRef?.()}
+          >
+            <Icon name="x" size={12} />
+          </button>
+        </div>
+      )}
       {quote && (
         <div className="quote-banner">
           <span className="quote-label">引用{quote.author ? ` ${quote.author}` : ''}</span>
@@ -290,6 +354,24 @@ export function Composer({
           </div>
         )}
         {attachError && <p className="composer-attach-error">{attachError}</p>}
+        {slashQuery !== null && slashMatches.length > 0 && (
+          <div className="composer-mentions" role="listbox" aria-label="命令">
+            {slashMatches.map((command, index) => (
+              <button
+                key={command.id}
+                type="button"
+                role="option"
+                aria-selected={index === activeSlashIndex}
+                className={`composer-mention${index === activeSlashIndex ? ' active' : ''}`}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => runSlash(command)}
+              >
+                <span className="composer-mention-name">{command.label}</span>
+                <span className="composer-mention-summary">{command.description}</span>
+              </button>
+            ))}
+          </div>
+        )}
         {mention && (
           <div className="composer-mentions" role="listbox" aria-label="提及助手">
             {mentionList.length === 0 && (
@@ -331,6 +413,7 @@ export function Composer({
           placeholder={placeholder}
           onChange={(event) => {
             setText(event.target.value);
+            setSlashIndex(0);
             syncMention(event.target.value, event.target.selectionStart);
           }}
           onPaste={(event) => {
@@ -343,6 +426,26 @@ export function Composer({
             // Enter that confirms an IME candidate (Chinese/Japanese input) is
             // not a send; without this, composing a word can submit the draft.
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (slashQuery !== null && slashMatches.length > 0) {
+              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                const delta = event.key === 'ArrowDown' ? 1 : -1;
+                setSlashIndex((activeSlashIndex + delta + slashMatches.length) % slashMatches.length);
+                return;
+              }
+              if (event.key === 'Enter' || event.key === 'Tab') {
+                event.preventDefault();
+                const command = slashMatches[activeSlashIndex] ?? slashMatches[0];
+                if (command) runSlash(command);
+                return;
+              }
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                setText('');
+                setSlashIndex(0);
+                return;
+              }
+            }
             if (mention && mentionList.length > 0) {
               if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 event.preventDefault();
@@ -445,7 +548,9 @@ export function Composer({
           ) : (
             <button
               className="btn primary send"
-              disabled={disabled || uploading || (!text.trim() && images.length === 0)}
+              disabled={
+                disabled || uploading || (!text.trim() && images.length === 0 && !planRef)
+              }
               onClick={submit}
             >
               发送

@@ -336,6 +336,13 @@ export function registerPeerRoutes(app: Express, ctx: AppContext): void {
     wrap(res, () => {
       const agent = requireAgent(ctx, req.params['id'] as string, res);
       if (!agent) return;
+      if (agent.panelId) {
+        res.status(400).json({
+          error: 'cabinet members cannot be exposed to peers',
+          code: 'cabinet_agent',
+        });
+        return;
+      }
       const workspace = ctx.db.getWorkspace(agent.workspaceId);
       if (!workspace) {
         res.status(404).json({ error: 'workspace not found', code: 'not_found' });

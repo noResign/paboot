@@ -207,6 +207,112 @@ describe('KnowledgeStore writes', () => {
   });
 });
 
+describe('KnowledgeStore plans', () => {
+  it('creates a draft plan under plans/ and persists its plan metadata', () => {
+    const dataDir = tempDataDir();
+    const store = new KnowledgeStore(dataDir);
+    const created = store.create('ws-1', {
+      title: 'Ship It',
+      body: '# Ship It\n\nDo it.',
+      kind: 'plan',
+    });
+
+    expect(created.path).toBe('plans/ship-it.md');
+    expect(created.kind).toBe('plan');
+    expect(created.planStatus).toBe('draft');
+    expect(created.sourceSessionId).toBeNull();
+    expect(created.panelId).toBeNull();
+
+    const reread = new KnowledgeStore(dataDir).get('ws-1', created.id);
+    expect(reread.planStatus).toBe('draft');
+    // Plan metadata lives in .meta.json, never in the markdown body.
+    expect(fs.readFileSync(reread.absolutePath, 'utf8')).not.toContain('planStatus');
+  });
+
+  it('updates plan status without touching the body or verification, and filters by it', () => {
+    const dataDir = tempDataDir();
+    const store = new KnowledgeStore(dataDir);
+    const created = store.create('ws-1', {
+      title: 'Ship It',
+      body: '# Ship It\n\nDo it.',
+      kind: 'plan',
+    });
+    const bodyBefore = store.get('ws-1', created.id).body;
+
+    const updated = store.setPlanStatus('ws-1', created.id, 'implementing');
+    expect(updated.planStatus).toBe('implementing');
+    expect(updated.authority).toBe('curated');
+    expect(store.get('ws-1', created.id).body).toBe(bodyBefore);
+    expect(store.list('ws-1', { kind: 'plan', planStatus: 'implementing' }).map((doc) => doc.id)).toEqual([
+      created.id,
+    ]);
+    expect(store.list('ws-1', { kind: 'plan', planStatus: 'done' })).toEqual([]);
+
+    const withBodyEdit = store.update('ws-1', created.id, { body: '# Ship It\n\nDo it now.' });
+    expect(withBodyEdit.planStatus).toBe('implementing');
+  });
+
+  it('rejects plan status on non-plan documents and end-scoped plans', () => {
+    const dataDir = tempDataDir();
+    const store = new KnowledgeStore(dataDir);
+    const note = store.create('ws-1', { title: 'Note', body: '# Note', kind: 'note' });
+    expect(() => store.setPlanStatus('ws-1', note.id, 'done')).toThrow(KnowledgeError);
+    expect(() =>
+      store.create('ws-1', {
+        title: 'Scoped',
+        body: '# Scoped',
+        kind: 'plan',
+        endId: 'android',
+      }),
+    ).toThrow(KnowledgeError);
+  });
+
+  it('marks agent-created documents derived and resets verification on agent edits', () => {
+    const dataDir = tempDataDir();
+    const store = new KnowledgeStore(dataDir);
+    const created = store.createAgentDocument('ws-1', {
+      title: 'Cabinet Plan',
+      body: '# Cabinet Plan\n\nDo it.',
+      kind: 'plan',
+      planMeta: {
+        sourceSessionId: 'sess-1',
+        panelId: 'panel-1',
+      },
+    });
+
+    expect(created.origin).toBe('agent');
+    expect(created.authority).toBe('derived');
+    expect(created.lastEditedBy).toBe('agent');
+    expect(created.planStatus).toBe('draft');
+    expect(created.sourceSessionId).toBe('sess-1');
+    expect(created.panelId).toBe('panel-1');
+
+    const verified = store.verify('ws-1', created.id, true);
+    expect(verified.authority).toBe('curated');
+
+    const edited = store.updateAgentDocument('ws-1', created.id, {
+      body: '# Cabinet Plan\n\nUpdated.',
+    });
+    expect(edited.authority).toBe('derived');
+    expect(edited.lastEditedBy).toBe('agent');
+    expect(edited.planStatus).toBe('draft');
+    expect(edited.sourceSessionId).toBe('sess-1');
+  });
+
+  it('rejects plan metadata on non-plan agent documents', () => {
+    const dataDir = tempDataDir();
+    const store = new KnowledgeStore(dataDir);
+    expect(() =>
+      store.createAgentDocument('ws-1', {
+        title: 'Note',
+        body: '# Note',
+        kind: 'note',
+        planMeta: { sourceSessionId: 'sess-1' },
+      }),
+    ).toThrow(KnowledgeError);
+  });
+});
+
 describe('KnowledgeStore export / workspace deletion', () => {
   it('exports documents and the manifest as a zip', () => {
     const dataDir = tempDataDir();
@@ -253,8 +359,10 @@ describe('buildKnowledgeSections', () => {
       body: '# K0\n\nShip knowledge.',
       kind: 'requirement',
     });
+    store.create('ws-1', { title: 'Roadmap', body: '# Roadmap\n\nPlan only.', kind: 'plan' });
 
     const sections = buildKnowledgeSections(root, store.confirmed('ws-1', 'android'));
+    expect(sections.map((item) => item.content).join('\n')).not.toContain('Roadmap');
     expect(sections.map((section) => [section.kind, section.source])).toEqual([
       ['workspace', 'knowledge:workspace'],
       ['end', 'knowledge:end:android'],

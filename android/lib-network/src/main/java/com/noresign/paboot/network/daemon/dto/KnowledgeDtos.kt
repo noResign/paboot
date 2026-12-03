@@ -21,6 +21,8 @@ data class KnowledgeDocDto(
     val authority: String = "derived",
     /** confirmed | missing（pending/rejected 为旧值，读取时仍兼容） */
     val reviewStatus: String = "confirmed",
+    /** plan 文档生命周期；其他 kind 为 null。 */
+    val planStatus: String? = null,
     val path: String = "",
     val contentHash: String = "",
     val updatedAt: Long = 0,
@@ -39,6 +41,7 @@ data class KnowledgeDocDetailDto(
     val origin: String = "user",
     val authority: String = "derived",
     val reviewStatus: String = "confirmed",
+    val planStatus: String? = null,
     val path: String = "",
     val contentHash: String = "",
     val updatedAt: Long = 0,
