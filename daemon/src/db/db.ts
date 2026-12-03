@@ -2973,8 +2973,13 @@ export class Db {
       )
       .get(id);
     if (open) return false;
+    // A cabinet meeting's success is `panels.status`, not one member's task:
+    // a single failed advisor must not mark the orchestrated turn failed.
     const failed = this.db
-      .prepare(`SELECT 1 FROM agent_tasks WHERE turn_id = ? AND status = 'failed' LIMIT 1`)
+      .prepare(
+        `SELECT 1 FROM agent_tasks
+         WHERE turn_id = ? AND status = 'failed' AND source <> 'panel' LIMIT 1`,
+      )
       .get(id);
     this.db
       .prepare(`UPDATE session_turns SET status = ?, ended_at = ? WHERE id = ? AND status = 'running'`)

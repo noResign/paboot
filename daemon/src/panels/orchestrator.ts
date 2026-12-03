@@ -72,44 +72,64 @@ function block(title: string, text: string | null | undefined): string {
   return value ? `## ${title}\n${value}` : '';
 }
 
+function positionsSection(
+  title: string,
+  positions: { text: string; omitted: number },
+): string {
+  if (!positions.text) return '';
+  const note = positions.omitted > 0 ? `（更早的 ${positions.omitted} 条已省略）\n` : '';
+  return block(title, `${note}${positions.text}`);
+}
+
+/** Budget for positions handed to the host; each member is also capped. */
+const POSITIONS_MAX_CHARS = 48_000;
+const POSITION_MAX_CHARS = 6_000;
+
 /**
  * The host's synthesis context must not depend on the room projection's
- * newest-six window. Gather every panel position, capped so a large cabinet
- * cannot flood the model.
+ * newest-six window. Gather panel positions, newest rounds first so the cap
+ * drops the oldest drafts instead of the latest revisions.
  */
-function positionsBlock(ctx: AppContext, panelId: string, turnId: string): string {
+function positionsText(
+  ctx: AppContext,
+  panelId: string,
+  turnId: string,
+  upToRound?: number,
+): { text: string; omitted: number } {
   const tasks = ctx.db
     .listTasksByTurn(turnId)
     .filter(
       (task) =>
         task.panel_id === panelId &&
-        (task.panel_phase === 'diverge' || task.panel_phase === 'critique'),
+        (task.panel_phase === 'diverge' || task.panel_phase === 'critique') &&
+        (upToRound === undefined || (task.panel_round ?? 0) <= upToRound),
     );
-  // Newest rounds first: when the cap bites, drop the oldest positions, not the
-  // latest revisions the host most needs to converge on.
   const ordered = [...tasks].sort(
     (a, b) => (b.panel_round ?? 0) - (a.panel_round ?? 0) || b.created_at - a.created_at,
   );
   const parts: string[] = [];
   let used = 0;
-  let omitted = false;
-  const maxChars = 24_000;
+  let omitted = 0;
   for (const task of ordered) {
     const message = ctx.db.getTaskMessage(task.id)?.content?.trim();
     if (!message) continue;
     const agent = getAgent(ctx.db, task.agent_id);
-    const text = `### ${agent?.name ?? task.agent_id}（第 ${task.panel_round ?? '?'} 轮）\n${message}`;
-    if (used + text.length > maxChars) {
-      omitted = true;
-      break;
+    const header = `### ${agent?.name ?? task.agent_id}（第 ${task.panel_round ?? '?'} 轮）\n`;
+    const body =
+      message.length > POSITION_MAX_CHARS
+        ? `${message.slice(0, POSITION_MAX_CHARS)}\n…（本条观点过长，后文已省略）`
+        : message;
+    const text = `${header}${body}`;
+    if (used + text.length > POSITIONS_MAX_CHARS) {
+      omitted += 1;
+      continue;
     }
     parts.push(text);
     used += text.length;
   }
-  if (parts.length === 0) return '';
+  if (parts.length === 0) return { text: '', omitted };
   // Restore chronological order for the model, with the omission notice up top.
-  const chronological = parts.reverse();
-  return `## 各方观点\n${omitted ? '（更早的观点已省略）\n' : ''}${chronological.join('\n\n')}`;
+  return { text: parts.reverse().join('\n\n'), omitted };
 }
 
 /**
@@ -227,8 +247,15 @@ export async function runPanel(
   const runAll = async (tasks: AgentTaskRow[]): Promise<TaskOutcome[]> =>
     Promise.all(tasks.map(runWithDeadline));
 
+  const fail = (message: string): void => {
+    log.warn(`panel ${panelId} failed: ${message}`);
+    ctx.db.updatePanel(panelId, { status: 'failed', error: message });
+    finish();
+  };
+
   try {
-    // Scout: one read-only survey by the host.
+    // Scout: one read-only survey by the host. A meeting without facts would
+    // only converge on the idea itself, so a failed survey fails the meeting.
     ctx.db.updatePanel(panelId, { status: 'scouting', phase: 'scout', round: 0, error: null });
     const scoutTask = createTask(
       host.id,
@@ -238,9 +265,12 @@ export async function runPanel(
     );
     const [scoutOutcome] = await runAll([scoutTask]);
     if (cancelled()) return;
-    const scoutText =
-      scoutOutcome?.status === 'done' ? (ctx.db.getTaskMessage(scoutTask.id)?.content ?? '') : '';
     log.info(`panel ${panelId}: scout ${scoutOutcome?.status ?? 'failed'}`);
+    if (scoutOutcome?.status !== 'done') {
+      fail(scoutOutcome?.error ?? 'the host failed to survey the workspace');
+      return;
+    }
+    const scoutText = ctx.db.getTaskMessage(scoutTask.id)?.content ?? '';
 
     // Diverge (round 1) then critique/revision (rounds 2..N).
     for (let round = 1; round <= config.maxRounds; round += 1) {
@@ -252,10 +282,15 @@ export async function runPanel(
       const phase = round === 1 ? 'diverge' : 'critique';
       ctx.db.updatePanel(panelId, { status: 'debating', phase, round });
       const notes = takeNotes(ctx, panelId);
+      const previous =
+        round > 1
+          ? positionsSection('上一轮观点', positionsText(ctx, panelId, turnId, round - 1))
+          : '';
       const prompt = [
         round === 1 ? DIVERGE_PROMPT : CRITIQUE_PROMPT,
         block('想法', panel.idea),
         block('勘察简报', scoutText),
+        previous,
         notes,
       ]
         .filter(Boolean)
@@ -263,42 +298,53 @@ export async function runPanel(
       const tasks = advisors.map((advisor) => createTask(advisor!.id, phase, round, prompt));
       const outcomes = await runAll(tasks);
       if (cancelled()) return;
-      log.info(
-        `panel ${panelId}: round ${round} ${phase}, ` +
-          outcomes.map((outcome) => outcome.status).join(','),
-      );
+      const done = outcomes.filter((outcome) => outcome.status === 'done').length;
+      log.info(`panel ${panelId}: round ${round} ${phase}, ${done}/${outcomes.length} done`);
+      if (done === 0) {
+        fail(`no advisor completed round ${round}`);
+        return;
+      }
     }
 
     // Synthesize; the host must call save_plan, which links the panel.
     if (cancelled()) return;
     ctx.db.updatePanel(panelId, { status: 'synthesizing', phase: 'synth' });
     const notes = takeNotes(ctx, panelId);
-    const positions = positionsBlock(ctx, panelId, turnId);
-    const synthTask = createTask(
-      host.id,
-      'synth',
-      config.maxRounds + 1,
-      [SYNTH_PROMPT, block('想法', panel.idea), block('勘察简报', scoutText), positions, notes]
-        .filter(Boolean)
-        .join('\n\n'),
-    );
-    const [synthOutcome] = await runAll([synthTask]);
+    const positions = positionsText(ctx, panelId, turnId);
+    const synthPrompt = [
+      SYNTH_PROMPT,
+      block('想法', panel.idea),
+      block('勘察简报', scoutText),
+      positionsSection('各方观点（权威版）', positions),
+      notes,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const runSynth = async (round: number): Promise<TaskOutcome | null> => {
+      const task = createTask(host.id, 'synth', round, synthPrompt);
+      const [outcome] = await runAll([task]);
+      return outcome ?? null;
+    };
+
+    let synthOutcome = await runSynth(config.maxRounds + 1);
     if (cancelled()) return;
+    // One retry, and only when the failed attempt did not already save a plan.
+    if (synthOutcome?.status !== 'done' && !ctx.db.getPanel(panelId)?.plan_doc_id) {
+      log.warn(`panel ${panelId}: synthesis failed; retrying once`);
+      synthOutcome = await runSynth(config.maxRounds + 2);
+      if (cancelled()) return;
+    }
 
     const latest = ctx.db.getPanel(panelId);
-    if (synthOutcome?.status !== 'done') {
-      ctx.db.updatePanel(panelId, {
-        status: 'failed',
-        error: synthOutcome?.error ?? 'the host failed to synthesize',
-      });
-    } else if (!latest?.plan_doc_id) {
-      ctx.db.updatePanel(panelId, {
-        status: 'failed',
-        error: 'the host finished without calling save_plan',
-      });
-    } else {
+    if (latest?.plan_doc_id) {
       ctx.db.updatePanel(panelId, { status: 'done', error: null });
       log.info(`panel ${panelId}: done -> ${latest.plan_doc_id}`);
+    } else if (synthOutcome?.status !== 'done') {
+      fail(synthOutcome?.error ?? 'the host failed to synthesize');
+      return;
+    } else {
+      fail('the host finished without calling save_plan');
+      return;
     }
     finish();
   } catch (err) {

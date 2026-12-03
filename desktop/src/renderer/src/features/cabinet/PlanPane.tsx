@@ -146,6 +146,45 @@ export function PlanPane({
     onChanged();
   }
 
+  async function toggleVerified(): Promise<void> {
+    if (!selected) return;
+    setBusy(true);
+    setError(null);
+    const res = await api.verifyKnowledgeDoc(
+      workspaceId,
+      selected.id,
+      selected.authority !== 'curated',
+    );
+    setBusy(false);
+    if (!res.ok) {
+      setError(errorMessage(res.data, res.status));
+      return;
+    }
+    onChanged();
+  }
+
+  async function removePlan(): Promise<void> {
+    if (!selected) return;
+    if (
+      !window.confirm(
+        `永久删除方案「${selected.title}」？文件会从知识库移除，已开始的实现会话不受影响。`,
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const res = await api.deleteKnowledgeDoc(workspaceId, selected.id);
+    setBusy(false);
+    if (!res.ok) {
+      setError(errorMessage(res.data, res.status));
+      return;
+    }
+    setDetail(null);
+    setSelectedId(null);
+    onChanged();
+  }
+
   async function changeStatus(status: KnowledgePlanStatus): Promise<void> {
     if (!selected) return;
     setBusy(true);
@@ -294,10 +333,24 @@ export function PlanPane({
                     )}
                     <button
                       className="btn ghost"
+                      disabled={busy}
+                      onClick={() => void toggleVerified()}
+                    >
+                      {selected.authority === 'curated' ? '取消核验' : '核验'}
+                    </button>
+                    <button
+                      className="btn ghost"
                       disabled={busy || !detail}
                       onClick={startEdit}
                     >
                       编辑
+                    </button>
+                    <button
+                      className="btn ghost danger"
+                      disabled={busy}
+                      onClick={() => void removePlan()}
+                    >
+                      删除
                     </button>
                     <button
                       className="btn primary"

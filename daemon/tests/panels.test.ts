@@ -158,6 +158,180 @@ describe('cabinet panels', () => {
     expect(tasks.every((task) => task.panel_id === created.panelId)).toBe(true);
   });
 
+  it('fails the meeting when the scout fails', async () => {
+    const h = setup();
+    const created = createPanel(h.ctx, {
+      workspace: h.workspace,
+      idea: '勘察失败',
+      advisors,
+      maxRounds: 2,
+    });
+    const turnId = h.db.getPanel(created.panelId)!.turn_id!;
+    const runner = async ({ task }: { task: { id: string; agent_id: string } }) => {
+      h.db.updateTask(task.id, { status: 'failed', endedAt: Date.now(), error: 'boom' });
+      return {
+        taskId: task.id,
+        agentId: task.agent_id,
+        status: 'failed' as const,
+        messageId: null,
+        error: 'boom',
+      };
+    };
+
+    await runPanel(h.ctx, created.panelId, { runTask: runner as never });
+
+    expect(h.db.getPanel(created.panelId)?.status).toBe('failed');
+    expect(h.db.listTasksByTurn(turnId).filter((task) => task.panel_phase === 'diverge'))
+      .toHaveLength(0);
+  });
+
+  it('fails the meeting when every advisor fails a round', async () => {
+    const h = setup();
+    const created = createPanel(h.ctx, {
+      workspace: h.workspace,
+      idea: '全员失败',
+      advisors,
+      maxRounds: 2,
+    });
+    const turnId = h.db.getPanel(created.panelId)!.turn_id!;
+    const runner = async ({
+      session,
+      task,
+    }: {
+      session: { id: string };
+      task: { id: string; agent_id: string; turn_id: string; panel_phase: string | null };
+    }) => {
+      if (task.panel_phase === 'diverge') {
+        h.db.updateTask(task.id, { status: 'failed', endedAt: Date.now(), error: 'no' });
+        return {
+          taskId: task.id,
+          agentId: task.agent_id,
+          status: 'failed' as const,
+          messageId: null,
+          error: 'no',
+        };
+      }
+      const messageId = h.db.addCommittedMessage({
+        sessionId: session.id,
+        role: 'assistant',
+        content: 'ok',
+        agentId: task.agent_id,
+        turnId: task.turn_id,
+        taskId: task.id,
+      });
+      h.db.updateTask(task.id, { status: 'done', endedAt: Date.now(), messageId });
+      return {
+        taskId: task.id,
+        agentId: task.agent_id,
+        status: 'done' as const,
+        messageId,
+        error: null,
+      };
+    };
+
+    await runPanel(h.ctx, created.panelId, { runTask: runner as never });
+
+    expect(h.db.getPanel(created.panelId)?.status).toBe('failed');
+    expect(h.db.listTasksByTurn(turnId).filter((task) => task.panel_phase === 'synth'))
+      .toHaveLength(0);
+  });
+
+  it('retries synthesis once when the first attempt fails', async () => {
+    const h = setup();
+    const created = createPanel(h.ctx, {
+      workspace: h.workspace,
+      idea: '收敛重试',
+      advisors,
+      maxRounds: 1,
+    });
+    const turnId = h.db.getPanel(created.panelId)!.turn_id!;
+    let synthAttempts = 0;
+    const runner = async ({
+      session,
+      task,
+    }: {
+      session: { id: string };
+      task: { id: string; agent_id: string; turn_id: string; panel_phase: string | null };
+    }) => {
+      if (task.panel_phase === 'synth') {
+        synthAttempts += 1;
+        if (synthAttempts === 1) {
+          h.db.updateTask(task.id, { status: 'failed', endedAt: Date.now(), error: 'first' });
+          return {
+            taskId: task.id,
+            agentId: task.agent_id,
+            status: 'failed' as const,
+            messageId: null,
+            error: 'first',
+          };
+        }
+        const panel = h.db.getPanelBySession(session.id)!;
+        const plan = h.knowledge.createAgentDocument(h.workspace.id, {
+          title: 'Retried Plan',
+          body: '# Retried Plan',
+          kind: 'plan',
+          planMeta: { sourceSessionId: session.id, panelId: panel.id },
+        });
+        h.db.updatePanel(panel.id, { planDocId: plan.id });
+      }
+      const messageId = h.db.addCommittedMessage({
+        sessionId: session.id,
+        role: 'assistant',
+        content: 'ok',
+        agentId: task.agent_id,
+        turnId: task.turn_id,
+        taskId: task.id,
+      });
+      h.db.updateTask(task.id, { status: 'done', endedAt: Date.now(), messageId });
+      return {
+        taskId: task.id,
+        agentId: task.agent_id,
+        status: 'done' as const,
+        messageId,
+        error: null,
+      };
+    };
+
+    await runPanel(h.ctx, created.panelId, { runTask: runner as never });
+
+    expect(h.db.getPanel(created.panelId)?.status).toBe('done');
+    expect(synthAttempts).toBe(2);
+    expect(
+      h.db.listTasksByTurn(turnId).filter((task) => task.panel_phase === 'synth'),
+    ).toHaveLength(2);
+  });
+
+  it('does not fail the turn because one panel task failed', () => {
+    const h = setup();
+    const created = createPanel(h.ctx, {
+      workspace: h.workspace,
+      idea: 'turn 结算',
+      advisors,
+      maxRounds: 1,
+    });
+    const panel = h.db.getPanel(created.panelId)!;
+    const hostId = (JSON.parse(panel.config_json!) as { hostAgentId: string }).hostAgentId;
+    const taskId = 'task_panel_failed';
+    h.db.createTask({
+      id: taskId,
+      sessionId: panel.session_id,
+      turnId: panel.turn_id!,
+      agentId: hostId,
+      source: 'panel',
+      prompt: 'x',
+      needsWrite: false,
+      snapshotSeq: 0,
+      now: Date.now(),
+      panelId: panel.id,
+      panelPhase: 'diverge',
+      panelRound: 1,
+    });
+    h.db.updateTask(taskId, { status: 'failed', endedAt: Date.now(), error: 'x' });
+
+    expect(h.db.finishTurnIfSettled(panel.turn_id!, Date.now())).toBe(true);
+    expect(h.db.getTurn(panel.turn_id!)?.status).toBe('done');
+  });
+
   it('stops before synthesis after cancellation', async () => {
     const h = setup();
     const created = createPanel(h.ctx, {
