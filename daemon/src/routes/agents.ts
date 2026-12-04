@@ -97,6 +97,7 @@ function agentSummaryDto(agent: Agent, availability: AgentAvailability): AgentPr
     enabled: agent.enabled,
     online: availability.online,
     available: availability.available,
+    isImplicit: agent.isImplicit,
   };
 }
 

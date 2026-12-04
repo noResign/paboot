@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, exportKnowledge } from '../../ipc/client';
 import { Icon } from '../../ui/Icon';
+import { PLAN_STATUS_LABELS } from '../cabinet/planStatus';
 import type {
   KnowledgeDocDetailDto,
   KnowledgeDocDto,
   KnowledgeDocumentKind,
-  KnowledgePlanStatus,
 } from '../../../../shared/contract';
 
 interface Props {
@@ -27,13 +27,6 @@ const KINDS: Array<{ id: KnowledgeDocumentKind; label: string }> = [
   { id: 'note', label: '笔记' },
   { id: 'plan', label: '方案' },
 ];
-
-const PLAN_STATUS_LABELS: Record<KnowledgePlanStatus, string> = {
-  draft: '方案草稿',
-  implementing: '实现中',
-  done: '已完成',
-  abandoned: '已放弃',
-};
 
 type KnowledgeFilter = 'all' | 'unverified' | 'verified' | 'missing';
 

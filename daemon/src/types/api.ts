@@ -1364,6 +1364,8 @@ export interface AgentProfileDto {
   online: boolean;
   /** `enabled && online` —— 唯一能真正被 @ 起任务的状态。 */
   available: boolean;
+  /** Synthesized room leader ("默认"): shown in the roster, not an @ candidate. */
+  isImplicit?: boolean;
 }
 
 export interface AgentProfilesResponse {
@@ -1404,7 +1406,7 @@ export interface AgentProfileDetailResponse {
 /** `GET /api/sessions/:id/agents` 的一项：成员身份 + 是否已有对话。 */
 export interface SessionAgentDto extends AgentProfileDto {
   role: 'leader' | 'member';
-  /** 这个 agent 在本会话是否已有自己的上下文（「重置上下文」作用的对象）。 */
+  /** 这个 agent 在本会话是否已有自己的上下文（「清空上下文」作用的对象）。 */
   hasContext: boolean;
   /** Live work in this room, if any. `null` = idle. */
   taskStatus?: 'queued' | 'running' | null;

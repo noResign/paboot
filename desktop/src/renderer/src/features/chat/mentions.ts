@@ -16,9 +16,21 @@ export interface MentionAgent {
   heavy?: boolean;
   /** False for a workspace agent that is not in this room yet. */
   member?: boolean;
+  /** This member already has its own provider conversation in the room. */
+  hasContext?: boolean;
+  /** This member is answering or queued; clearing now would 409. */
+  busy?: boolean;
 }
 
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
+
+/**
+ * A mention must start the text or follow a separator: whitespace, Chinese /
+ * ASCII punctuation, or a symbol. `请@审阅` is still rejected — the character
+ * before it is a word — while `，@审阅`, `（@审阅）` and `@审阅` work.
+ * Keep in sync with `daemon/src/agents/mentions.ts`.
+ */
+const MENTION_BOUNDARY = /[\s\p{P}\p{S}]/u;
 
 /**
  * Quoted text is not an instruction: code fences/inline code and blockquote
@@ -47,6 +59,12 @@ export function mentionedAgentIds(text: string, agents: readonly MentionAgent[])
       const at = said.indexOf(needle, from);
       if (at < 0) break;
       const end = at + needle.length;
+      // Same boundary as the picker: a mention starts the text or follows a
+      // separator. `大发@审阅` is prose, not an address.
+      if (at > 0 && !MENTION_BOUNDARY.test(said[at - 1]!)) {
+        from = end;
+        continue;
+      }
       const next = said[end];
       if (next === undefined || !WORD_CHAR.test(next)) {
         if (!seen.has(agent.id)) {
@@ -77,10 +95,9 @@ export function mentionTokenAt(
   if (at < 0) return null;
   const query = before.slice(at + 1);
   if (query.length > 40 || /\s/.test(query)) return null;
-  // `foo@bar` is an email, not a mention. Only ASCII word characters and dots
-  // count as an email local part — Chinese prose is usually typed without a
-  // space before `@`, and blocking that made the picker feel broken.
-  if (at > 0 && /[A-Za-z0-9_.]/.test(before[at - 1]!)) return null;
+  // A mention starts the text or follows a separator. `foo@bar` is an email and
+  // `大发@得` is prose; neither should open the picker mid-word.
+  if (at > 0 && !MENTION_BOUNDARY.test(before[at - 1]!)) return null;
   return { start: at, query };
 }
 
@@ -100,6 +117,11 @@ export function mentionOptions(
       );
     })
     .sort((a, b) => {
+      // Room members first: their rows carry actions (clear context), and they
+      // are what the draft usually addresses. Alphabetical order used to push
+      // members past the limit.
+      const member = Number(b.member === true) - Number(a.member === true);
+      if (member !== 0) return member;
       const avail = Number(b.available ?? true) - Number(a.available ?? true);
       return avail !== 0 ? avail : a.name.localeCompare(b.name);
     })

@@ -27,13 +27,35 @@ describe('composer mentions', () => {
     expect(mentionTokenAt('@', 1)).toEqual({ start: 0, query: '' });
     expect(mentionTokenAt('@审 阅', 5)).toBeNull();
     expect(mentionTokenAt('foo@bar', 7)).toBeNull();
-    // Chinese prose has no space before `@`; the picker must still open.
-    expect(mentionTokenAt('你好@审', 4)).toEqual({ start: 2, query: '审' });
+    // Mid-word `@` is prose, not a mention; whitespace is required unless it
+    // is the very first character.
+    expect(mentionTokenAt('你好@审', 4)).toBeNull();
+    expect(mentionTokenAt('大发@得df', 7)).toBeNull();
+    expect(mentionTokenAt('你好 @审', 5)).toEqual({ start: 3, query: '审' });
+    // Punctuation is a valid separator in Chinese prose.
+    expect(mentionTokenAt('你好，@审', 5)).toEqual({ start: 3, query: '审' });
+    expect(mentionTokenAt('（@审', 3)).toEqual({ start: 1, query: '审' });
+  });
+
+  it('requires a word boundary before @ when deriving ids', () => {
+    expect(mentionedAgentIds('@审阅 看一下', agents)).toEqual(['a1']);
+    expect(mentionedAgentIds('请 @审阅 看一下', agents)).toEqual(['a1']);
+    expect(mentionedAgentIds('看这个，@审阅 一下', agents)).toEqual(['a1']);
+    expect(mentionedAgentIds('(@审阅) 看一下', agents)).toEqual(['a1']);
+    expect(mentionedAgentIds('大发@审阅 看一下', agents)).toEqual([]);
   });
 
   it('filters by name or summary and lists available members first', () => {
     expect(mentionOptions(agents, '压测').map((agent) => agent.id)).toEqual(['a2']);
     expect(mentionOptions(agents, '').map((agent) => agent.id)).toEqual(['a1', 'a3', 'a2']);
     expect(mentionOptions(agents, '', 2)).toHaveLength(2);
+  });
+
+  it('keeps room members ahead of the workspace pool', () => {
+    const mixed = [
+      { id: 'w1', name: 'Zeta', available: true },
+      { id: 'm1', name: 'Alpha', available: false, member: true, hasContext: true },
+    ];
+    expect(mentionOptions(mixed, '', 1).map((agent) => agent.id)).toEqual(['m1']);
   });
 });

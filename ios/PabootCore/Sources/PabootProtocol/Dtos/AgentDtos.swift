@@ -128,6 +128,8 @@ public struct AgentProfileDto: Decodable, Equatable, Identifiable, Sendable {
     public let online: Bool
     /// enabled ∧ online —— 唯一能真正被 @ 起任务的状态。
     public let available: Bool
+    /// Synthesized leader ("默认"): roster-only, never an @ candidate.
+    public let isImplicit: Bool
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -142,10 +144,12 @@ public struct AgentProfileDto: Decodable, Equatable, Identifiable, Sendable {
         // 旧 daemon 不发这两个字段：缺省成 true，否则所有助手都会被置灰。
         online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? true
         available = try c.decodeIfPresent(Bool.self, forKey: .available) ?? true
+        isImplicit = try c.decodeIfPresent(Bool.self, forKey: .isImplicit) ?? false
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, summary, avatar, kind, backend, heavy, enabled, online, available
+        case isImplicit
     }
 }
 
@@ -251,7 +255,7 @@ public struct SessionAgentDto: Decodable, Equatable, Identifiable, Sendable {
     public let available: Bool
     /// leader | member
     public let role: String
-    /// 这个 agent 在本会话是否已有自己的上下文（「重置上下文」作用的对象）。
+    /// 这个 agent 在本会话是否已有自己的上下文（「清空上下文」作用的对象）。
     public let hasContext: Bool
     /// queued | running; nil = idle.
     public let taskStatus: String?

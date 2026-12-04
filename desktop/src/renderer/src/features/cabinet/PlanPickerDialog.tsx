@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../ipc/client';
 import { Icon } from '../../ui/Icon';
+import { planStatusLabel } from './planStatus';
 import type { PlanSummaryDto } from '../../../../shared/contract';
 
 interface Props {
@@ -8,13 +9,6 @@ interface Props {
   onPick(plan: PlanSummaryDto): void;
   onClose(): void;
 }
-
-const STATUS_LABEL: Record<string, string> = {
-  draft: '草稿',
-  implementing: '实现中',
-  done: '已完成',
-  abandoned: '已放弃',
-};
 
 function errorMessage(data: unknown, status: number): string {
   if (data && typeof data === 'object') {
@@ -58,6 +52,8 @@ export function PlanPickerDialog({ workspaceId, onPick, onClose }: Props) {
         role="dialog"
         aria-modal="true"
         aria-label="选择方案"
+        tabIndex={-1}
+        autoFocus
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           event.stopPropagation();
@@ -94,7 +90,7 @@ export function PlanPickerDialog({ workspaceId, onPick, onClose }: Props) {
                 </span>
                 <span className="plan-picker-side">
                   <span className={`cabinet-chip plan-${plan.status}`}>
-                    {STATUS_LABEL[plan.status] ?? plan.status}
+                    {planStatusLabel(plan.status)}
                   </span>
                   <span className="plan-picker-side-meta">
                     {plan.authority === 'curated' ? '已核验' : '未核验'}

@@ -400,10 +400,10 @@ export function AssistantTab({
                   // The daemon refuses this mid-run; disabling here explains it
                   // before the user commits to the click.
                   disabled={busy || live || queued}
-                  title={live || queued ? '正在回答，结束后再重置' : undefined}
+                  title={live || queued ? '正在回答，结束后再清空' : undefined}
                   onClick={() => setConfirmReset(agent)}
                 >
-                  重置上下文
+                  清空上下文
                 </button>
               )}
               {cabinet && agent.role !== 'leader' && workspaceId && (
@@ -540,22 +540,28 @@ export function AssistantTab({
 
       {confirmReset && sessionId && (
         <div className="modal-scrim" onClick={() => setConfirmReset(null)}>
-          <div className="modal" onClick={(event) => event.stopPropagation()}>
+          <div
+            className="modal reset-context-modal"
+            role="dialog"
+            aria-modal="true"
+            onClick={(event) => event.stopPropagation()}
+          >
             <div className="modal-head">
-              <span>重置「{agentDisplayName(confirmReset)}」的上下文？</span>
+              <span>清空「{agentDisplayName(confirmReset)}」的上下文？</span>
             </div>
-            <div className="hint">
-              房间里的历史记录会保留，但它的下一次发言会从新的上下文开始。
-              <br />
-              <br />
-              这不会清掉 runtime 自己保存的记忆（例如 Claude 的项目记忆）—— 那部分不归 paboot 管。
-            </div>
+            <p className="reset-context-desc">
+              房间里的历史消息会保留；它下一次发言会从空白上下文开始，相当于新开一段对话。
+            </p>
+            <p className="reset-context-note">
+              不会删除 runtime 自己保存的记忆（例如 Claude 的项目记忆、CLAUDE.md），那部分不归
+              paboot 管。
+            </p>
             <div className="modal-actions">
               <button className="btn" onClick={() => setConfirmReset(null)}>
                 取消
               </button>
               <button
-                className="btn primary"
+                className="btn danger"
                 disabled={busy}
                 onClick={() => {
                   const target = confirmReset;
@@ -563,7 +569,7 @@ export function AssistantTab({
                   void run(() => api.resetAgentContext(sessionId, target.id));
                 }}
               >
-                重置
+                清空上下文
               </button>
             </div>
           </div>

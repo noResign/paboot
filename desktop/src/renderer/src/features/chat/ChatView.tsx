@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { useChat } from '../../store/chat';
 import { api } from '../../ipc/client';
 import { useSessions } from '../../store/sessions';
@@ -22,6 +22,7 @@ import { findAwaitingAnswer, leadActivity, traceTargetOnJump, type AgentActivity
 import { QuestionDialog, askerName } from './QuestionDialog';
 import { Composer, type SlashCommand } from './Composer';
 import { PlanPickerDialog } from '../cabinet/PlanPickerDialog';
+import { PlanViewerDialog } from '../cabinet/PlanViewerDialog';
 import { useStickToBottom } from './useStickToBottom';
 import { TabBar, TabPanels, type TabItem } from '../../ui/Tabs';
 import { transcriptSignature } from './transcriptSignature';
@@ -92,6 +93,7 @@ export function ChatView({
   const [draft, setDraft] = useState('');
   const [showPerms, setShowPerms] = useState(false);
   const [planPickerOpen, setPlanPickerOpen] = useState(false);
+  const [previewPlanId, setPreviewPlanId] = useState<string | null>(null);
   const [planRef, setPlanRef] = useState<{ id: string; title: string } | null>(null);
   /**
    * Questions the user waved away. A blocking question opens the dialog once;
@@ -151,16 +153,68 @@ export function ChatView({
     refreshMentionAgents();
   }
 
-  /** `@` candidates are workspace-level, not room members. */
+  /** Clear one member's context from its `@` row (the row itself never selects). */
+  async function clearMentionContext(agent: MentionAgent): Promise<void> {
+    const sessionId = chat?.sessionId;
+    if (!sessionId) return;
+    if (!window.confirm(`清空「${agent.name}」的上下文？房间历史会保留。`)) return;
+    const res = await api.resetAgentContext(sessionId, agent.id);
+    if (!res.ok) {
+      const data = res.data as { error?: unknown; message?: unknown } | null;
+      window.alert(
+        (typeof data?.message === 'string' && data.message) ||
+          (typeof data?.error === 'string' && data.error) ||
+          '清空失败',
+      );
+      return;
+    }
+    refreshAgents();
+  }
+
   const mentionWorkspaceId = chat?.workspaceId ?? workspaceId;
-  const mentionAgentList: MentionAgent[] = workspaceAgents.map((agent) => ({
-    id: agent.id,
-    name: agent.name,
-    summary: agent.summary,
-    available: agent.available,
-    heavy: agent.heavy,
-    member: sessionAgents.some((member) => member.id === agent.id),
-  }));
+  /**
+   * `@` candidates: session members first (cabinet advisors never appear in the
+   * workspace catalogue), then the rest of the workspace roster.
+   */
+  const mentionAgentList = useMemo<MentionAgent[]>(() => {
+    const list: MentionAgent[] = [];
+    const seen = new Set<string>();
+    for (const agent of sessionAgents) {
+      // The implicit leader ("默认") is roster-only: no one types `@默认`.
+      // Older daemons omit `isImplicit`, so fall back to both id shapes.
+      if (
+        agent.isImplicit ||
+        agent.id.startsWith('implicit:') ||
+        agent.id.startsWith('synth:')
+      ) {
+        continue;
+      }
+      seen.add(agent.id);
+      list.push({
+        id: agent.id,
+        name: agent.name,
+        summary: agent.summary,
+        available: agent.available,
+        heavy: agent.heavy,
+        member: true,
+        hasContext: agent.hasContext,
+        busy: agent.taskStatus === 'running' || agent.taskStatus === 'queued',
+      });
+    }
+    for (const agent of workspaceAgents) {
+      if (seen.has(agent.id)) continue;
+      seen.add(agent.id);
+      list.push({
+        id: agent.id,
+        name: agent.name,
+        summary: agent.summary,
+        available: agent.available,
+        heavy: agent.heavy,
+        member: false,
+      });
+    }
+    return list;
+  }, [sessionAgents, workspaceAgents]);
 
   /**
    * Re-run a user message. The message text is the source of truth: the
@@ -637,7 +691,17 @@ export function ChatView({
         <div className="chat-banner">该运行已结束（daemon 侧已不在运行），以上为已收到的事件。</div>
       )}
 
-      {panel && <CabinetStatusStrip panel={panel} />}
+      {panel && (
+        <CabinetStatusStrip panel={panel} onOpenPlan={(planId) => setPreviewPlanId(planId)} />
+      )}
+
+      {previewPlanId && workspaceId && (
+        <PlanViewerDialog
+          workspaceId={workspaceId}
+          planId={previewPlanId}
+          onClose={() => setPreviewPlanId(null)}
+        />
+      )}
 
       {!readOnly && pending && !requiresModal(pending.toolName) && (
         <InlinePermissionCard
@@ -750,6 +814,7 @@ export function ChatView({
         onSlashCommand={() => setPlanPickerOpen(true)}
         planRef={planRef}
         onClearPlanRef={() => setPlanRef(null)}
+        onClearAgentContext={(agent) => void clearMentionContext(agent)}
       />
 
       {planPickerOpen && workspaceId && (

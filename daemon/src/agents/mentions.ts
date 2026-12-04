@@ -118,6 +118,13 @@ function dedupe(targets: MentionTarget[]): MentionTarget[] {
 }
 
 /**
+ * A mention must start the text or follow a separator: whitespace, punctuation,
+ * or a symbol. `请@审阅` is rejected while `，@审阅` / `（@审阅）` work.
+ * Keep in sync with `desktop/src/renderer/src/features/chat/mentions.ts`.
+ */
+const MENTION_BOUNDARY = /[\s\p{P}\p{S}]/u;
+
+/**
  * Parse `@name` out of a message body.
  *
  * Only used as a fallback when a client sends text without structured mentions
@@ -142,11 +149,14 @@ export function parseMentionNames(text: string, members: readonly Agent[]): stri
       const at = said.indexOf(needle, from);
       if (at < 0) break;
       const end = at + needle.length;
+      // A mention starts the text or follows a separator; `大发@审阅` and
+      // `foo@bar` are prose/emails, not addresses.
+      const precededByBoundary = at === 0 || MENTION_BOUNDARY.test(said[at - 1]!);
       // Reject `@名字` that is really a prefix of a longer word (`@审阅助手`).
       const nextChar = said[end];
       const isWholeWord = nextChar === undefined || !/[\p{L}\p{N}_]/u.test(nextChar);
       const overlaps = [...consumed].some((index) => index >= at && index < end);
-      if (isWholeWord && !overlaps) {
+      if (precededByBoundary && isWholeWord && !overlaps) {
         found.push(name);
         for (let i = at; i < end; i += 1) consumed.add(i);
       }

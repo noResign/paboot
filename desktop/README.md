@@ -56,6 +56,11 @@ pnpm clean:cache      # 删全局 Electron 下载缓存（见下，影响别的�
 
 更多平台差异见 [../daemon/docs/windows.md](../daemon/docs/windows.md)。
 
+> Linux 虚拟机 / 远程桌面 / 没有可用 GL 驱动时，Chromium 的 GPU 进程会刷
+> `Could not create a backing OpenGL context` 并退出。这是环境问题，通常应用会自动回退到
+> 软件渲染；若窗口空白或日志碍事，用 `PABOOT_DISABLE_GPU=1 pnpm dev`（打包版加同样环境变量）
+> 关闭硬件加速。
+
 ## 打包
 
 配置在 `electron-builder.yml`：linux `AppImage`+`deb`、mac `dmg`+`zip`、win `nsis`。

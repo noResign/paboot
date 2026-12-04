@@ -87,7 +87,7 @@ export function friendlyMessage(
     case 'reserved_name':
       return '「all / 全体」是群聊 @ 的保留名，请换一个名字';
     case 'run_in_progress':
-      return '该助手正在回答，等它结束后再重置上下文';
+      return '该助手正在回答，等它结束后再清空上下文';
     case 'too_many_mentions':
       return '一条消息最多点名 8 个助手';
     case 'no_available_agent':

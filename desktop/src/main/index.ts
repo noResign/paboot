@@ -30,6 +30,13 @@ import { ensureManagedToken, generateToken, writeManagedToken } from './daemon/m
 // Must happen before app.ready.
 registerAppScheme();
 
+// Linux VMs / remote desktops / machines without a usable GL driver cannot
+// create an OpenGL context. Chromium still falls back to software rendering but
+// floods the log and may come up blank. Opt out with PABOOT_DISABLE_GPU=1.
+if (process.env['PABOOT_DISABLE_GPU'] === '1') {
+  app.disableHardwareAcceleration();
+}
+
 const manager = new ConnectionManager();
 
 // Streams live here, not in the renderer: the `?after=` cursor and the liveness

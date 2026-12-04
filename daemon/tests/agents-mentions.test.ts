@@ -119,8 +119,20 @@ describe('parseMentionNames', () => {
     expect(parseMentionNames('帮我看看这个', members)).toEqual([]);
   });
 
+  it('requires a separator before @ unless it starts the text', () => {
+    expect(parseMentionNames('@审阅 看这个', members)).toEqual(['审阅']);
+    expect(parseMentionNames('请 @审阅 看这个', members)).toEqual(['审阅']);
+    expect(parseMentionNames('看这个，@审阅 一下', members)).toEqual(['审阅']);
+    expect(parseMentionNames('（@审阅）看', members)).toEqual(['审阅']);
+    expect(parseMentionNames('大发@审阅 看这个', members)).toEqual([]);
+    expect(parseMentionNames('foo@审阅', members)).toEqual([]);
+  });
+
   it('does not double-count a name mentioned twice', () => {
-    expect(parseMentionNames('@审阅 看这个，@审阅 再看这个', members)).toEqual(['审阅', '审阅']);
+    expect(parseMentionNames('@审阅 看这个，@审阅 再看这个', members)).toEqual([
+      '审阅',
+      '审阅',
+    ]);
   });
 
   it('ignores @names inside a blockquote or code', () => {

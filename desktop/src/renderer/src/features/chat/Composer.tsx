@@ -55,6 +55,8 @@ interface Props {
   /** Leading `/…` commands; only active while the draft is a single slash token. */
   slashCommands?: readonly SlashCommand[];
   onSlashCommand?(id: string): void;
+  /** Clear one member's context from its `@` row; never selects the mention. */
+  onClearAgentContext?(agent: MentionAgent): void;
 }
 
 interface DraftImage {
@@ -91,6 +93,7 @@ export function Composer({
   onClearPlanRef,
   slashCommands,
   onSlashCommand,
+  onClearAgentContext,
 }: Props) {
   const [text, setText] = useState('');
   const [mention, setMention] = useState<{ start: number; query: string; index: number } | null>(
@@ -372,7 +375,11 @@ export function Composer({
             ))}
           </div>
         )}
-        {mention && (
+        {/*
+          With a query and no matches the picker would just float over the text
+          saying "没有匹配的助手"; drop it and let the draft read normally.
+        */}
+        {mention && (mentionList.length > 0 || !mention.query) && (
           <div className="composer-mentions" role="listbox" aria-label="提及助手">
             {mentionList.length === 0 && (
               <div className="composer-mention-empty">
@@ -382,26 +389,54 @@ export function Composer({
               </div>
             )}
             {mentionList.map((agent, index) => (
-              <button
+              <div
                 key={agent.id}
-                type="button"
-                role="option"
-                aria-selected={index === mention.index}
-                className={`composer-mention${index === mention.index ? ' active' : ''}`}
-                disabled={agent.available === false}
-                // Prevent the textarea from losing focus before the click lands.
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => insertMention(agent)}
+                role="presentation"
+                className={`composer-mention-row${index === mention.index ? ' active' : ''}`}
               >
-                <span className="composer-mention-name">{agent.name}</span>
-                <span className="composer-mention-summary">
-                  {agent.available === false
-                    ? '当前不可用'
-                    : agent.member === false
-                      ? `未加入 · ${agent.summary || ''}`
-                      : agent.summary || ''}
-                </span>
-              </button>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={index === mention.index}
+                  className="composer-mention"
+                  disabled={agent.available === false}
+                  // Prevent the textarea from losing focus before the click lands.
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => insertMention(agent)}
+                >
+                  <span className="composer-mention-name">{agent.name}</span>
+                  <span className="composer-mention-summary">
+                    {agent.available === false
+                      ? '当前不可用'
+                      : agent.member === false
+                        ? `未加入 · ${agent.summary || ''}`
+                        : agent.summary || ''}
+                  </span>
+                </button>
+                {onClearAgentContext && agent.member && (
+                  <button
+                    type="button"
+                    className="composer-mention-clear"
+                    disabled={!agent.hasContext || agent.busy}
+                    title={
+                      agent.busy
+                        ? '正在回答，结束后再清空'
+                        : agent.hasContext
+                          ? `清空「${agent.name}」的上下文`
+                          : `「${agent.name}」还没有上下文`
+                    }
+                    aria-label={`清空「${agent.name}」的上下文`}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      if (agent.hasContext && !agent.busy) onClearAgentContext(agent);
+                    }}
+                  >
+                    <Icon name="refresh" size={11} />
+                    <span>清空</span>
+                  </button>
+                )}
+              </div>
             ))}
           </div>
         )}

@@ -1118,6 +1118,55 @@ kbd {
   opacity: 0.5;
   cursor: default;
 }
+.composer-mention-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 7px;
+}
+.composer-mention-row:hover,
+.composer-mention-row.active {
+  background: var(--surface-2);
+}
+.composer-mention-row .composer-mention {
+  flex: 1;
+  min-width: 0;
+}
+.composer-mention-clear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  margin-right: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-solid);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0.75;
+  cursor: pointer;
+  transition:
+    opacity 0.12s ease,
+    color 0.12s ease,
+    border-color 0.12s ease;
+}
+.composer-mention-row:hover .composer-mention-clear:not(:disabled),
+.composer-mention-row.active .composer-mention-clear:not(:disabled),
+.composer-mention-clear:focus-visible {
+  opacity: 1;
+}
+.composer-mention-clear:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-solid));
+}
+.composer-mention-clear:disabled {
+  opacity: 0.22;
+  cursor: default;
+}
 .composer-mention-name {
   font-weight: 600;
 }
@@ -1224,6 +1273,32 @@ kbd {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 8px;
+}
+.reset-context-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(460px, 92vw);
+  padding: 18px 20px 16px;
+}
+.reset-context-modal .modal-head {
+  margin-bottom: 0;
+  font-size: 15px;
+}
+.reset-context-desc {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+.reset-context-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+.reset-context-modal .modal-actions {
+  margin-top: 4px;
 }
 
 /* ---------- permissions ---------- */
@@ -8126,5 +8201,34 @@ a.btn {
   justify-content: space-between;
   gap: 12px;
   padding-top: 4px;
+  border-top: 1px solid var(--hairline);
+}
+.plan-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(760px, 94vw);
+  max-height: 80vh;
+  padding: 18px 20px 14px;
+  overflow: hidden;
+}
+.plan-viewer .modal-head {
+  flex-shrink: 0;
+  margin-bottom: 0;
+}
+.plan-viewer-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 2px 4px;
+  border-top: 1px solid var(--hairline);
+}
+.plan-viewer-foot {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
   border-top: 1px solid var(--hairline);
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../../ipc/client';
 import { runtimeIdentity } from '../../../../shared/runtime-identity';
 import { Markdown } from '../chat/Markdown';
+import { PLAN_STATUS_LABELS } from './planStatus';
 import type {
   AgentDto,
   KnowledgeDocDetailDto,
@@ -18,12 +19,7 @@ interface Props {
   onChanged(): void;
 }
 
-const PLAN_STATUS: Record<PlanSummaryDto['status'], string> = {
-  draft: '草稿',
-  implementing: '实现中',
-  done: '已完成',
-  abandoned: '已放弃',
-};
+const PLAN_STATUS = PLAN_STATUS_LABELS;
 
 function errorMessage(data: unknown, status: number): string {
   if (data && typeof data === 'object') {

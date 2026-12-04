@@ -30,8 +30,14 @@ function statusLabel(panel: PanelDto): string {
   }
 }
 
+interface Props {
+  panel: PanelDto;
+  /** Open the plan the meeting produced, without leaving the conversation. */
+  onOpenPlan?(planId: string): void;
+}
+
 /** Thin meeting bar shown above the normal conversation composer. */
-export function CabinetStatusStrip({ panel }: { panel: PanelDto }) {
+export function CabinetStatusStrip({ panel, onOpenPlan }: Props) {
   const [note, setNote] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -87,7 +93,17 @@ export function CabinetStatusStrip({ panel }: { panel: PanelDto }) {
         )}
         {panel.status === 'done' && (
           <span className="cabinet-strip-plan">
-            {panel.planDocId ? '方案已生成，去「内阁 → 方案」查看' : '未生成方案'}
+            {panel.planDocId ? (
+              <button
+                type="button"
+                className="btn tiny soft"
+                onClick={() => onOpenPlan?.(panel.planDocId!)}
+              >
+                查看方案
+              </button>
+            ) : (
+              '未生成方案'
+            )}
           </span>
         )}
         {panel.status === 'failed' && panel.error && (

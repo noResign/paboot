@@ -1336,10 +1336,10 @@ class ChatViewModel(
     }
 
     /**
-     * 重置某个 agent 在本会话的上下文。
+     * 清空某个 agent 在本会话的上下文。
      *
      * 只清 paboot 侧的 thread / transcript 绑定。runtime 自己存的记忆（例如
-     * Claude 的项目记忆）清不掉，所以文案用的是「重置上下文」。
+     * Claude 的项目记忆）清不掉 —— 下次发言是新的 provider 会话，但项目记忆仍会被它加载。
      */
     fun resetAgentContext(agentId: String) {
         val id = sessionId ?: return
@@ -1347,7 +1347,7 @@ class ChatViewModel(
             when (val r = agentRepository.resetContext(id, agentId)) {
                 is NetworkResult.Success -> loadSessionAgents(id)
                 is NetworkResult.Error -> _agentError.value = when (r.apiCode) {
-                    "run_in_progress" -> "该助手正在回答，等它结束后再重置上下文"
+                    "run_in_progress" -> "该助手正在回答，等它结束后再清空上下文"
                     else -> r.message
                 }
             }
