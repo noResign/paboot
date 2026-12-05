@@ -812,6 +812,7 @@ export function AppShell() {
               </div>
             ) : (
               <SessionList
+                workspaceId={workspaceId}
                 sessions={sessions}
                 peerSessions={peerSessions}
                 selectedId={selectedId}

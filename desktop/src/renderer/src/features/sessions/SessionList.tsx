@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
+import { DEFAULT_SESSION_SECTIONS, useAppearance } from '../../store/appearance';
 import { bucketSessions, BUCKET_LABELS, type BucketId } from '../../store/sessionBuckets';
 import { ContextMenu, useContextMenu, type MenuItem } from '../../ui/ContextMenu';
 import { RuntimeIcon } from '../../ui/RuntimeIcon';
@@ -8,6 +9,8 @@ import { SessionListSkeleton } from '../../ui/Skeleton';
 import type { PeerSessionDto, SessionDto } from '../../../../shared/contract';
 
 interface Props {
+  /** Group choices are per workspace; '' is the no-workspace fallback. */
+  workspaceId: string;
   sessions: SessionDto[];
   /** Hidden sessions a remote peer is driving with our exposed agents. */
   peerSessions: PeerSessionDto[];
@@ -31,6 +34,7 @@ interface Props {
  * recency sort (docs/local/pages/sessions.md §6.2).
  */
 export function SessionList({
+  workspaceId,
   sessions,
   peerSessions,
   selectedId,
@@ -51,25 +55,61 @@ export function SessionList({
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [taskCollapsed, setTaskCollapsed] = useState(false);
   const [peerCollapsed, setPeerCollapsed] = useState(false);
+  const [cabinetCollapsed, setCabinetCollapsed] = useState(false);
+  const [sectionsOpen, setSectionsOpen] = useState(false);
   const { menu, open, close } = useContextMenu();
+  const sections = useAppearance(
+    (state) => state.sessionSectionsByWorkspace[workspaceId] ?? DEFAULT_SESSION_SECTIONS,
+  );
+  const setSessionSection = useAppearance((state) => state.setSessionSection);
 
   const isTaskRelated = (session: SessionDto): boolean =>
     (session.scheduledTaskCount ?? 0) > 0 || session.purpose === 'task_config';
   const taskSessions = useMemo(() => sessions.filter(isTaskRelated), [sessions]);
-  const normalSessions = useMemo(() => sessions.filter((session) => !isTaskRelated(session)), [sessions]);
-  const buckets = useMemo(
+  const cabinetSessions = useMemo(
+    () => sessions.filter((session) => !isTaskRelated(session) && session.purpose === 'cabinet'),
+    [sessions],
+  );
+  // 会话 holds everything unless 内阁会议 is pulled out; checking 更早/远端 only
+  // moves those rows, it never removes them from the list.
+  const normalSessions = useMemo(
+    () =>
+      sessions.filter(
+        (session) =>
+          !isTaskRelated(session) && !(sections.cabinet && session.purpose === 'cabinet'),
+      ),
+    [sessions, sections.cabinet],
+  );
+  const baseBuckets = useMemo(
     () => bucketSessions({ sessions: normalSessions, needsInput: new Set(needsInput.keys()), failed }),
     [normalSessions, needsInput, failed],
   );
+  // 更早 off → those rows stay inside 会话 instead of getting their own bucket.
+  const buckets = useMemo(() => {
+    if (sections.older) return baseBuckets;
+    const older = baseBuckets.find((bucket) => bucket.id === 'older')?.sessions ?? [];
+    return baseBuckets
+      .filter((bucket) => bucket.id !== 'older')
+      .map((bucket) =>
+        bucket.id === 'rest' && older.length > 0
+          ? {
+              ...bucket,
+              sessions: [...bucket.sessions, ...older].sort(
+                (a, b) => b.lastActiveAt - a.lastActiveAt,
+              ),
+            }
+          : bucket,
+      );
+  }, [baseBuckets, sections.older]);
   const nonEmpty = buckets.filter((bucket) => bucket.sessions.length > 0);
-
-  // "Default: the first two open" reads as the first two that actually have
-  // something in them — collapsing by fixed index would hide 已完成 entirely
-  // whenever the two warning buckets are empty.
-  const defaultOpen = useMemo(
-    () => new Set(nonEmpty.slice(0, 2).map((bucket) => bucket.id as string)),
-    [nonEmpty],
-  );
+  const restBucket = buckets.find((bucket) => bucket.id === 'rest')!;
+  const olderBucket = buckets.find((bucket) => bucket.id === 'older');
+  const defaultOpen = useMemo(() => {
+    const open = new Set(nonEmpty.filter((bucket) => bucket.id !== 'older').map((bucket) => bucket.id as string));
+    // 会话 stays open even when it is only carrying merged peer rows.
+    open.add('rest');
+    return open;
+  }, [nonEmpty]);
   const isOpen = (id: BucketId): boolean => collapsed[id] !== undefined ? !collapsed[id] : defaultOpen.has(id);
 
   if (loading && sessions.length === 0 && peerSessions.length === 0) return <SessionListSkeleton />;
@@ -258,28 +298,131 @@ export function SessionList({
 
   return (
     <>
-      {nonEmpty.map((bucket) => {
-        const open_ = isOpen(bucket.id);
-        return (
-          <section key={bucket.id} className="bucket">
-            <button
-              className={`bucket-head${open_ ? '' : ' collapsed'}`}
-              onClick={() => setCollapsed((state) => ({ ...state, [bucket.id]: open_ }))}
-              title={open_ ? '折叠' : '展开'}
-            >
-              <span className="chevron">
-                <Icon name={open_ ? 'chevron-down' : 'chevron-right'} size={12} />
-              </span>
-              <span className={`bucket-label ${bucket.id}`}>{BUCKET_LABELS[bucket.id]}</span>
-              <span className="bucket-count">{bucket.sessions.length}</span>
-            </button>
+      {buckets
+        .filter(
+          (bucket) =>
+            bucket.id !== 'rest' && bucket.id !== 'older' && bucket.sessions.length > 0,
+        )
+        .map((bucket) => {
+          const open_ = isOpen(bucket.id);
+          return (
+            <section key={bucket.id} className="bucket">
+              <button
+                className={`bucket-head${open_ ? '' : ' collapsed'}`}
+                onClick={() => setCollapsed((state) => ({ ...state, [bucket.id]: open_ }))}
+                title={open_ ? '折叠' : '展开'}
+              >
+                <span className="chevron">
+                  <Icon name={open_ ? 'chevron-down' : 'chevron-right'} size={12} />
+                </span>
+                <span className={`bucket-label ${bucket.id}`}>{BUCKET_LABELS[bucket.id]}</span>
+                <span className="bucket-count">{bucket.sessions.length}</span>
+              </button>
 
-            {open_ && bucket.sessions.map(renderRow)}
-          </section>
-        );
-      })}
+              {open_ && bucket.sessions.map(renderRow)}
+            </section>
+          );
+        })}
 
-      {peerSessions.length > 0 && (
+      <section className="bucket">
+        <div className="bucket-head-wrap">
+          <button
+            className={`bucket-head${isOpen('rest') ? '' : ' collapsed'}`}
+            onClick={() => setCollapsed((state) => ({ ...state, rest: isOpen('rest') }))}
+            title={isOpen('rest') ? '折叠' : '展开'}
+          >
+            <span className="chevron">
+              <Icon name={isOpen('rest') ? 'chevron-down' : 'chevron-right'} size={12} />
+            </span>
+            <span className="bucket-label rest">会话</span>
+          </button>
+          <button
+            className="icon-btn bucket-settings"
+            title="选择哪些分组"
+            aria-label="选择哪些分组"
+            aria-expanded={sectionsOpen}
+            onClick={() => setSectionsOpen((value) => !value)}
+          >
+            <Icon name="sliders" size={14} />
+          </button>
+          {sectionsOpen && (
+            <>
+              <div className="session-sections-scrim" onClick={() => setSectionsOpen(false)} />
+              <div className="session-sections-menu" role="menu">
+                <div className="session-section-item is-static">
+                  <span>会话</span>
+                  <span className="session-section-check" aria-hidden="true">
+                    <Icon name="check" size={12} />
+                  </span>
+                </div>
+                {(
+                  [
+                    { id: 'older', label: '更早' },
+                    { id: 'cabinet', label: '内阁会议' },
+                    { id: 'peer', label: '远端会话' },
+                  ] as const
+                ).map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    className="session-section-item"
+                    onClick={() => setSessionSection(workspaceId, row.id, !sections[row.id])}
+                  >
+                    <span>{row.label}</span>
+                    {sections[row.id] && (
+                      <span className="session-section-check" aria-hidden="true">
+                        <Icon name="check" size={12} />
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+        {isOpen('rest') && (
+          <>
+            {restBucket.sessions.map(renderRow)}
+            {!sections.peer && peerSessions.map(renderPeerRow)}
+          </>
+        )}
+      </section>
+
+      {sections.older && olderBucket !== undefined && olderBucket.sessions.length > 0 && (
+        <section className="bucket">
+          <button
+            className={`bucket-head${isOpen('older') ? '' : ' collapsed'}`}
+            onClick={() => setCollapsed((state) => ({ ...state, older: isOpen('older') }))}
+            title={isOpen('older') ? '折叠' : '展开'}
+          >
+            <span className="chevron">
+              <Icon name={isOpen('older') ? 'chevron-down' : 'chevron-right'} size={12} />
+            </span>
+            <span className="bucket-label older">更早</span>
+            <span className="bucket-count">{olderBucket.sessions.length}</span>
+          </button>
+          {isOpen('older') && olderBucket.sessions.map(renderRow)}
+        </section>
+      )}
+
+      {sections.cabinet && cabinetSessions.length > 0 && (
+        <section className="bucket">
+          <button
+            className={`bucket-head${cabinetCollapsed ? ' collapsed' : ''}`}
+            onClick={() => setCabinetCollapsed((value) => !value)}
+            title={cabinetCollapsed ? '展开' : '折叠'}
+          >
+            <span className="chevron">
+              <Icon name={cabinetCollapsed ? 'chevron-right' : 'chevron-down'} size={12} />
+            </span>
+            <span className="bucket-label">内阁会议</span>
+            <span className="bucket-count">{cabinetSessions.length}</span>
+          </button>
+          {!cabinetCollapsed && cabinetSessions.map(renderRow)}
+        </section>
+      )}
+
+      {sections.peer && peerSessions.length > 0 && (
         <section className="bucket">
           <button
             className={`bucket-head${peerCollapsed ? ' collapsed' : ''}`}

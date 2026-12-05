@@ -39,6 +39,8 @@ interface AppearanceState {
   /** The chat's right panel (changed files / files), §6.8. Defaults to collapsed. */
   asideVisible: boolean;
   asideWidth: number;
+  /** Per-workspace section choices; a missing entry means all groups are checked. */
+  sessionSectionsByWorkspace: Record<string, SessionSections>;
   setTheme(theme: ThemePreference): void;
   setSkin(skin: SkinId): void;
   setZoom(zoom: number): void;
@@ -48,7 +50,23 @@ interface AppearanceState {
   toggleChat(): void;
   toggleAside(): void;
   setAsideWidth(width: number): void;
+  setSessionSection(workspaceId: string, section: SessionSectionId, enabled: boolean): void;
 }
+
+/** Optional sections that can be pulled out of 会话; unchecked stays in 会话. */
+export type SessionSectionId = 'older' | 'cabinet' | 'peer';
+
+export interface SessionSections {
+  older: boolean;
+  cabinet: boolean;
+  peer: boolean;
+}
+
+export const DEFAULT_SESSION_SECTIONS: SessionSections = {
+  older: true,
+  cabinet: true,
+  peer: true,
+};
 
 const STORAGE_KEY = 'paboot.appearance';
 
@@ -63,6 +81,7 @@ interface Stored {
   chatVisible: boolean;
   asideVisible: boolean;
   asideWidth: number;
+  sessionSectionsByWorkspace: Record<string, SessionSections>;
 }
 
 export function clamp(value: number, min: number, max: number): number {
@@ -72,6 +91,22 @@ export function clamp(value: number, min: number, max: number): number {
 export function resolveTheme(preference: ThemePreference, prefersDark: boolean): 'light' | 'dark' {
   if (preference === 'system') return prefersDark ? 'dark' : 'light';
   return preference;
+}
+
+/** Per-workspace section choices; anything malformed falls back to the defaults. */
+function loadSessionSections(raw: unknown): Record<string, SessionSections> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, SessionSections> = {};
+  for (const [workspaceId, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const entry = value as Partial<SessionSections>;
+    out[workspaceId] = {
+      older: entry.older === true,
+      cabinet: entry.cabinet === true,
+      peer: entry.peer === true,
+    };
+  }
+  return out;
 }
 
 function load(): Stored {
@@ -85,6 +120,7 @@ function load(): Stored {
     chatVisible: true,
     asideVisible: false,
     asideWidth: 420,
+    sessionSectionsByWorkspace: {},
   };
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -105,6 +141,7 @@ function load(): Stored {
       // ...except the right panel, which the user asked to start collapsed.
       asideVisible: parsed.asideVisible === true,
       asideWidth: clamp(Number(parsed.asideWidth) || 420, ASIDE_MIN, ASIDE_MAX),
+      sessionSectionsByWorkspace: loadSessionSections(parsed.sessionSectionsByWorkspace),
     };
   } catch {
     return fallback;
@@ -153,6 +190,17 @@ export const useAppearance = create<AppearanceState>((set, get) => ({
     set({ asideWidth: clamp(asideWidth, ASIDE_MIN, ASIDE_MAX) });
     persist(get());
   },
+  setSessionSection(workspaceId, section, enabled) {
+    const all = get().sessionSectionsByWorkspace;
+    const current = all[workspaceId] ?? DEFAULT_SESSION_SECTIONS;
+    set({
+      sessionSectionsByWorkspace: {
+        ...all,
+        [workspaceId]: { ...current, [section]: enabled },
+      },
+    });
+    persist(get());
+  },
 }));
 
 function persist(state: Stored): void {
@@ -167,6 +215,7 @@ function persist(state: Stored): void {
         railWidth: state.railWidth,
         railVisible: state.railVisible,
         chatVisible: state.chatVisible,
+        sessionSectionsByWorkspace: state.sessionSectionsByWorkspace,
         asideVisible: state.asideVisible,
         asideWidth: state.asideWidth,
       }),
