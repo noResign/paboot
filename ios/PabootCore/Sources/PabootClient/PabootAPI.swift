@@ -582,6 +582,19 @@ public final class PabootAPI {
         )
     }
 
+    public func setSkillRuntimes(
+        id: String,
+        body: SkillRuntimesRequest
+    ) async throws -> SkillRuntimesResponse {
+        try await request(
+            "PUT",
+            path: "api/skills/\(id)/runtimes",
+            body: try JSONEncoder().encode(body),
+            authenticated: true,
+            as: SkillRuntimesResponse.self
+        )
+    }
+
     public func workspaceSkills(workspaceId: String) async throws -> SkillsResponse {
         try await get(
             "api/workspaces/\(workspaceId)/skills",
@@ -621,6 +634,20 @@ public final class PabootAPI {
                 body: nil,
                 authenticated: true
             )
+        )
+    }
+
+    public func setWorkspaceSkillRuntimes(
+        workspaceId: String,
+        id: String,
+        body: SkillRuntimesRequest
+    ) async throws -> SkillRuntimesResponse {
+        try await request(
+            "PUT",
+            path: "api/workspaces/\(workspaceId)/skills/\(id)/runtimes",
+            body: try JSONEncoder().encode(body),
+            authenticated: true,
+            as: SkillRuntimesResponse.self
         )
     }
 

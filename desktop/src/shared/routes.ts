@@ -142,9 +142,12 @@ export const ROUTES = {
   mcpServerTest: (id: string) => `/api/mcp-servers/${encodeURIComponent(id)}/test`,
   skills: '/api/skills',
   skill: (id: string) => `/api/skills/${encodeURIComponent(id)}`,
+  skillRuntimes: (id: string) => `/api/skills/${encodeURIComponent(id)}/runtimes`,
   workspaceSkills: (id: string) => `/api/workspaces/${encodeURIComponent(id)}/skills`,
   workspaceSkill: (id: string, skillId: string) =>
     `/api/workspaces/${encodeURIComponent(id)}/skills/${encodeURIComponent(skillId)}`,
+  workspaceSkillRuntimes: (id: string, skillId: string) =>
+    `/api/workspaces/${encodeURIComponent(id)}/skills/${encodeURIComponent(skillId)}/runtimes`,
   /** Skills already present in the runtimes' .claude/.codex/.dsh dirs. */
   runtimeSkills: '/api/runtime-skills',
   runtimeSkill: (runtime: string, id: string) =>

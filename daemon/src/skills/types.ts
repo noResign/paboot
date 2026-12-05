@@ -1,3 +1,7 @@
+/** The runtimes paboot can link a skill into. */
+export const SKILL_RUNTIMES = ['claude', 'codex', 'dsh'] as const;
+export type SkillRuntime = (typeof SKILL_RUNTIMES)[number];
+
 /** One discovered skill, parsed from `<root>/<id>/SKILL.md`. */
 export interface SkillManifest {
   id: string;

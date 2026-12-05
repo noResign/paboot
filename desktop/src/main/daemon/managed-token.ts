@@ -69,3 +69,13 @@ export function ensureManagedToken(dataDir: string): string | null {
   const token = generateToken();
   return writeManagedToken(dataDir, token) ? token : null;
 }
+
+/** Read (never create) the token file for an explicit settings reveal. */
+export function readManagedToken(dataDir: string): string | null {
+  try {
+    const token = fs.readFileSync(tokenPath(dataDir), 'utf8').trim();
+    return token || null;
+  } catch {
+    return null;
+  }
+}

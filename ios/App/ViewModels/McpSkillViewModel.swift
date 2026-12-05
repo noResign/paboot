@@ -342,6 +342,29 @@ final class McpSkillViewModel {
         state.busy = false
     }
 
+    func toggleSkillRuntime(_ skill: SkillDto, runtime: String) async {
+        state.busy = true
+        state.error = nil
+        do {
+            var next = Set(skill.runtimes)
+            if next.contains(runtime) {
+                next.remove(runtime)
+            } else {
+                next.insert(runtime)
+            }
+            let ordered = ["claude", "codex", "dsh"].filter { next.contains($0) }
+            _ = try await skillRepository.setRuntimes(
+                workspaceId: scopedWorkspaceId,
+                id: skill.id,
+                runtimes: ordered
+            )
+            await refreshSkills()
+        } catch {
+            state.error = message(error)
+        }
+        state.busy = false
+    }
+
     func deleteRuntimeSkill(_ skill: RuntimeSkillDto) async {
         state.busy = true
         state.error = nil

@@ -6,8 +6,9 @@ import { isInside, linkTarget, realOrNull, removeLink } from './fs-safety.js';
 import { parseSkillDocument, SKILL_ID_PATTERN } from './registry.js';
 import { skillScopeDir, type SkillScope } from './roots.js';
 import { SkillError } from './service.js';
+import { SKILL_RUNTIMES, type SkillRuntime } from './types.js';
 
-export type SkillRuntime = 'claude' | 'codex' | 'dsh';
+export type { SkillRuntime } from './types.js';
 
 export interface RuntimeSkillEntry {
   runtime: SkillRuntime;
@@ -25,7 +26,7 @@ export interface RuntimeSkillEntry {
 
 const MAX_FILE_BYTES = 256 * 1024;
 const MAX_ENTRIES = 1_000;
-const RUNTIMES: readonly SkillRuntime[] = ['claude', 'codex', 'dsh'];
+const RUNTIMES: readonly SkillRuntime[] = SKILL_RUNTIMES;
 
 interface ParsedEntry {
   id: string;

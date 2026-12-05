@@ -209,4 +209,34 @@ describe('skill routes', () => {
         .status,
     ).toBe(409);
   });
+
+  it('updates the runtimes a skill is linked into', async () => {
+    const h = await startApi();
+    await h.request('PUT', '/api/skills/release', { description: 'release', body: 'body' });
+
+    const set = await h.request('PUT', '/api/skills/release/runtimes', {
+      runtimes: ['claude'],
+    });
+    expect(set.status).toBe(200);
+    expect(((await set.json()) as { runtimes: string[] }).runtimes).toEqual(['claude']);
+
+    const list = (await (await h.request('GET', '/api/skills')).json()) as SkillsResponse;
+    expect(list.skills[0]?.runtimes).toEqual(['claude']);
+    expect(fs.existsSync(path.join(h.homes.claude, 'skills', 'release'))).toBe(true);
+    expect(fs.existsSync(path.join(h.homes.codex, 'skills', 'release'))).toBe(false);
+    expect(fs.existsSync(path.join(h.homes.dsh, 'skills', 'release'))).toBe(false);
+
+    const cleared = await h.request('PUT', '/api/skills/release/runtimes', { runtimes: [] });
+    expect(cleared.status).toBe(200);
+    expect(fs.existsSync(path.join(h.homes.claude, 'skills', 'release'))).toBe(false);
+  });
+
+  it('rejects an unknown runtime name instead of clearing every link', async () => {
+    const h = await startApi();
+    await h.request('PUT', '/api/skills/release', { description: 'release', body: 'body' });
+
+    const res = await h.request('PUT', '/api/skills/release/runtimes', { runtimes: ['gpt'] });
+    expect(res.status).toBe(400);
+    expect(fs.existsSync(path.join(h.homes.claude, 'skills', 'release'))).toBe(true);
+  });
 });

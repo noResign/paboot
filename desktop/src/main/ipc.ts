@@ -25,11 +25,12 @@ import type {
   StreamSpec,
   TrayState,
 } from '../shared/ipc';
-import type { ConnectionManager } from './connection/manager';
+import { daemonDataDir, type ConnectionManager } from './connection/manager';
 import type { StreamManager } from './streams/manager';
 import type { WindowRegistry } from './windows';
 import { shouldNotify } from '../shared/notifyDecision';
 import { firstFreePort } from './daemon/ports';
+import { readManagedToken } from './daemon/managed-token';
 import type { AppTray } from './tray';
 import { closeNotification, showNotification } from './notify';
 import { listRecent, loadPrefs, savePrefs } from './settings';
@@ -141,6 +142,7 @@ export function registerIpc(
     if (trimmed.length > 80) return null;
     return manager.rename(id, trimmed || null);
   });
+  ipcMain.handle(IPC.daemonRevealToken, () => ({ token: readManagedToken(daemonDataDir()) }));
   ipcMain.handle(IPC.connClear, (_event, id: unknown) => {
     if (typeof id === 'string' && id) streams.cancelFor(id);
     else streams.cancelAll();

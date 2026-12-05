@@ -13,6 +13,7 @@ export const IPC = {
   connRemove: 'daemon:conn:remove',
   connSet: 'daemon:conn:set',
   connRename: 'daemon:conn:rename',
+  daemonRevealToken: 'daemon:reveal-token',
   connClear: 'daemon:conn:clear',
   connProbe: 'daemon:conn:probe',
   recentList: 'app:recent:list',
@@ -511,6 +512,8 @@ export interface PabootBridge {
   connSet(input: ConnectInput): Promise<ConnectResult>;
   /** Rename a saved connection; `null` clears it. Returns the updated view. */
   connRename(id: string, name: string | null): Promise<ConnectionView | null>;
+  /** Reveal the local daemon's token (explicit show/hide in settings). */
+  daemonRevealToken(): Promise<{ token: string | null }>;
   daemonStatus(): Promise<ManagedDaemonStatus>;
   /** Start one we own. Every failure is a `{ ok: false, code }`, never a rejection. */
   daemonStart(input: ManagedDaemonStartInput): Promise<ManagedDaemonStartResult>;

@@ -5,6 +5,7 @@ import { log } from '../platform/log.js';
 import { isInside, linkTarget, realOrNull, removeLink } from './fs-safety.js';
 import { SkillRegistry, SKILL_ID_PATTERN } from './registry.js';
 import { skillScopeDir, type SkillScope } from './roots.js';
+import { readSkillRuntimes } from './sync-targets.js';
 
 /** Where each runtime keeps its config root (skills live in `<root>/skills`). */
 export interface RuntimeHomes {
@@ -67,9 +68,14 @@ export function applySkill(
   const realScope = realOrNull(scopeDir);
   if (realScope === null) return result;
   const realSource = fs.realpathSync(source);
+  const enabled = new Set(readSkillRuntimes(scope, id));
 
   for (const target of runtimeSkillRoots(scope, homes)) {
     const link = path.join(target.dir, id);
+    if (!enabled.has(target.runtime)) {
+      removeManagedLink(link, realScope);
+      continue;
+    }
     try {
       let stat: fs.Stats | null = null;
       try {
@@ -108,22 +114,27 @@ export function applySkill(
   return result;
 }
 
+/** Remove one link only when it is a symlink resolving back into this scope. */
+function removeManagedLink(link: string, realScope: string): void {
+  try {
+    const stat = fs.lstatSync(link);
+    if (!stat.isSymbolicLink()) return;
+    const targetPath = realOrNull(link) ?? linkTarget(link);
+    if (targetPath === null || !isInside(realScope, targetPath)) return;
+    removeLink(link);
+  } catch {
+    // Missing link is fine.
+  }
+}
+
 /** Remove only links that resolve back into this scope; real dirs are left alone. */
 export function unapplySkill(scope: SkillScope, id: string, homes: RuntimeHomes): void {
   if (!SKILL_ID_PATTERN.test(id)) return;
   const scopeDir = skillScopeDir(scope);
   const realScope = realOrNull(scopeDir);
+  if (realScope === null) return;
   for (const target of runtimeSkillRoots(scope, homes)) {
-    const link = path.join(target.dir, id);
-    try {
-      const stat = fs.lstatSync(link);
-      if (!stat.isSymbolicLink()) continue;
-      const targetPath = realOrNull(link) ?? linkTarget(link);
-      if (targetPath === null || realScope === null || !isInside(realScope, targetPath)) continue;
-      removeLink(link);
-    } catch {
-      // Missing link is fine.
-    }
+    removeManagedLink(path.join(target.dir, id), realScope);
   }
 }
 

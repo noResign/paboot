@@ -260,6 +260,7 @@ fun McpSkillScreen(
                     onScope = viewModel::setScope,
                     onEdit = { openSkillEditor(it) },
                     onDelete = { deleteSkillTarget = it },
+                    onToggleRuntime = { skill, runtime -> viewModel.toggleSkillRuntime(skill, runtime) },
                     onDeleteRuntime = { deleteRuntimeTarget = it },
                     onImport = {
                         importLauncher.launch(
@@ -500,6 +501,7 @@ private fun SkillList(
     onScope: (String) -> Unit,
     onEdit: (SkillDto) -> Unit,
     onDelete: (SkillDto) -> Unit,
+    onToggleRuntime: (SkillDto, String) -> Unit,
     onDeleteRuntime: (RuntimeSkillDto) -> Unit,
     onImport: () -> Unit,
 ) {
@@ -526,15 +528,12 @@ private fun SkillList(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "工作区技能优先于同名全局技能。保存后会同步到 Claude Code / Codex / DSH 的对应技能目录（全局→用户目录，工作区→项目目录）。",
+                    "工作区技能优先于同名全局技能。卡片上的 runtime 标签控制同步到哪些；点掉即取消同步（只删链接，不删技能本身）。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedButton(enabled = !busy, onClick = onImport) { Text("导入 zip") }
             }
-        }
-        item {
-            OutlinedButton(enabled = !busy, onClick = onImport) { Text("导入 zip") }
         }
         if (skills.isEmpty()) {
             item { Text("这个作用域还没有技能。", style = MaterialTheme.typography.bodySmall) }
@@ -564,6 +563,16 @@ private fun SkillList(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("claude", "codex", "dsh").forEach { runtime ->
+                            FilterChip(
+                                selected = runtime in skill.runtimes,
+                                enabled = !busy,
+                                onClick = { onToggleRuntime(skill, runtime) },
+                                label = { Text(runtimeLabel(runtime)) },
+                            )
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(enabled = !busy, onClick = { onEdit(skill) }) { Text("编辑") }
                         TextButton(enabled = !busy, onClick = { onDelete(skill) }) { Text("删除") }
@@ -575,24 +584,27 @@ private fun SkillList(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Spacer(modifier = Modifier.height(8.dp))
-                Text("运行时已安装", style = MaterialTheme.typography.titleSmall)
+                Text("其他工具装的技能", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "扫描 Claude Code / Codex / DSH 自己的技能目录（跟随上方作用域）。paboot 创建的链接请到上方删除。",
+                    "扫描 Claude Code / Codex / DSH 自己的技能目录（跟随上方作用域），只显示不是 paboot 管的。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
-        if (runtimeSkills.isEmpty()) {
+        if (runtimeSkills.all { it.managedByPaboot }) {
             item {
                 Text(
-                    "三个 runtime 目录都没有技能。",
+                    "这个作用域下没有其他工具安装的技能。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
-        items(runtimeSkills, key = { "rt:${it.runtime}:${it.layout}:${it.id}" }) { entry ->
+        items(
+            runtimeSkills.filter { !it.managedByPaboot },
+            key = { "rt:${it.runtime}:${it.layout}:${it.id}" },
+        ) { entry ->
             Card {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

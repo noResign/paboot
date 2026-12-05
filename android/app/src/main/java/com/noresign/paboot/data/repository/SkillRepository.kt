@@ -6,6 +6,7 @@ import com.noresign.paboot.network.daemon.PabootClient
 import com.noresign.paboot.network.daemon.dto.RuntimeSkillDto
 import com.noresign.paboot.network.daemon.dto.SkillDetailDto
 import com.noresign.paboot.network.daemon.dto.SkillDto
+import com.noresign.paboot.network.daemon.dto.SkillRuntimesRequest
 import com.noresign.paboot.network.daemon.dto.UpsertSkillRequest
 import com.noresign.paboot.network.http.NetworkResult
 import com.noresign.paboot.network.http.safeApiCall
@@ -75,6 +76,27 @@ class SkillRepository(
         }
         return when (result) {
             is NetworkResult.Success -> NetworkResult.Success(Unit)
+            is NetworkResult.Error -> result
+        }
+    }
+
+    /** 设置技能同步到哪些 runtime；返回保存后的列表。 */
+    suspend fun setRuntimes(
+        workspaceId: String?,
+        id: String,
+        runtimes: List<String>,
+    ): NetworkResult<List<String>> {
+        val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
+        val body = SkillRuntimesRequest(runtimes)
+        val result = safeApiCall {
+            if (workspaceId.isNullOrBlank()) {
+                api.setSkillRuntimes(id, body)
+            } else {
+                api.setWorkspaceSkillRuntimes(workspaceId, id, body)
+            }
+        }
+        return when (result) {
+            is NetworkResult.Success -> NetworkResult.Success(result.data.runtimes)
             is NetworkResult.Error -> result
         }
     }

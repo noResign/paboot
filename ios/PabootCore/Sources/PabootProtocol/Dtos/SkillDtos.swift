@@ -12,6 +12,8 @@ public struct SkillDto: Decodable, Equatable, Identifiable, Sendable {
     /// `user` | `workspace`
     public let scope: String
     public let workspaceId: String?
+    /// 同步到哪些 runtime（`claude` / `codex` / `dsh`）；空表示只存 paboot。
+    public let runtimes: [String]
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -22,10 +24,13 @@ public struct SkillDto: Decodable, Equatable, Identifiable, Sendable {
         source = try c.decodeIfPresent(String.self, forKey: .source) ?? "user"
         scope = try c.decodeIfPresent(String.self, forKey: .scope) ?? "user"
         workspaceId = try c.decodeIfPresent(String.self, forKey: .workspaceId)
+        // An older daemon omits `runtimes`; its skills are linked into all three.
+        runtimes = try c.decodeIfPresent([String].self, forKey: .runtimes)
+            ?? ["claude", "codex", "dsh"]
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, description, whenToUse, source, scope, workspaceId
+        case id, name, description, whenToUse, source, scope, workspaceId, runtimes
     }
 }
 
@@ -69,6 +74,7 @@ public struct SkillDetailDto: Decodable, Equatable, Sendable {
     public let description: String
     public let whenToUse: String?
     public let scope: String
+    public let runtimes: [String]
     public let body: String
     public let allowedTools: [String]
     public let files: [SkillFileDto]
@@ -80,13 +86,15 @@ public struct SkillDetailDto: Decodable, Equatable, Sendable {
         description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
         whenToUse = try c.decodeIfPresent(String.self, forKey: .whenToUse)
         scope = try c.decodeIfPresent(String.self, forKey: .scope) ?? "user"
+        runtimes = try c.decodeIfPresent([String].self, forKey: .runtimes)
+            ?? ["claude", "codex", "dsh"]
         body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
         allowedTools = try c.decodeIfPresent([String].self, forKey: .allowedTools) ?? []
         files = try c.decodeIfPresent([SkillFileDto].self, forKey: .files) ?? []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, description, whenToUse, scope, body, allowedTools, files
+        case id, name, description, whenToUse, scope, runtimes, body, allowedTools, files
     }
 }
 
@@ -141,6 +149,29 @@ public struct RuntimeSkillsResponse: Decodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey { case skills }
+}
+
+public struct SkillRuntimesRequest: Encodable, Sendable {
+    public let runtimes: [String]
+
+    public init(runtimes: [String]) {
+        self.runtimes = runtimes
+    }
+}
+
+public struct SkillRuntimesResponse: Decodable, Equatable, Sendable {
+    public let ok: Bool
+    public let id: String
+    public let runtimes: [String]
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        runtimes = try c.decodeIfPresent([String].self, forKey: .runtimes) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey { case ok, id, runtimes }
 }
 
 public struct UpsertSkillRequest: Encodable, Sendable {

@@ -3,6 +3,8 @@ package com.noresign.paboot.network.daemon.dto
 import kotlinx.serialization.Serializable
 
 /** 技能（SKILL.md）。与 `daemon/src/types/api.ts` 对齐。 */
+/** 老 daemon 不返回 runtimes 时按「三个全同步」处理，和 daemon 的缺省语义一致。 */
+private val defaultRuntimes = listOf("claude", "codex", "dsh")
 
 @Serializable
 data class SkillDto(
@@ -15,6 +17,8 @@ data class SkillDto(
     /** `user` | `workspace` */
     val scope: String = "user",
     val workspaceId: String? = null,
+    /** 同步到哪些 runtime（`claude` / `codex` / `dsh`）；空表示只存 paboot。 */
+    val runtimes: List<String> = defaultRuntimes,
 )
 
 @Serializable
@@ -44,6 +48,7 @@ data class SkillDetailDto(
     val source: String = "user",
     val scope: String = "user",
     val workspaceId: String? = null,
+    val runtimes: List<String> = defaultRuntimes,
     val body: String = "",
     val allowedTools: List<String> = emptyList(),
     /** 技能目录里的全部文件（含 SKILL.md）。 */
@@ -53,6 +58,18 @@ data class SkillDetailDto(
 @Serializable
 data class SkillResponse(
     val skill: SkillDetailDto,
+)
+
+@Serializable
+data class SkillRuntimesRequest(
+    val runtimes: List<String>,
+)
+
+@Serializable
+data class SkillRuntimesResponse(
+    val ok: Boolean = false,
+    val id: String = "",
+    val runtimes: List<String> = emptyList(),
 )
 
 @Serializable

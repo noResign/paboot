@@ -51,6 +51,7 @@ import { createWebSearchTool } from './tools/websearch.js';
 import { resolveFetchBackend } from './web/fetch.js';
 import { resolveSearchBackend } from './web/search.js';
 import { createLoadSkillTool } from './skills/load-tool.js';
+import { createSaveSkillTool } from './skills/save-tool.js';
 import { SkillRegistry } from '../../skills/registry.js';
 import { skillRootsFor } from '../../skills/roots.js';
 import { createPermissionBroker, withToolPolicy } from './tools/permission-broker.js';
@@ -332,6 +333,19 @@ async function runBuiltin(
       createLoadSkillTool(skills, {
         allowedSkills: profile.allowedSkills,
       }),
+      // Skill installation is a paboot mutation, not a path-policy write: the
+      // user scope lives under the daemon data dir. Hidden from read-only and
+      // peer runs; normal write approval still applies.
+      ...(agent.readOnly || req.peerToolPolicy
+        ? []
+        : [
+            createSaveSkillTool({
+              workspacePath: workspace.path,
+              dataDir: ctx.config.dataDir,
+              runtimeHomes: ctx.config.runtimeHomes,
+              allowUserScope: builtinConfig.securityProfile === 'local',
+            }),
+          ]),
       createAskUserQuestionTool(questionExchange),
     ];
     // Register WebFetch when a backend is usable. An explicitly configured but

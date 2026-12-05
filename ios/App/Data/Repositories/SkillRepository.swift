@@ -8,6 +8,7 @@ protocol SkillRepositoryProtocol {
     func detail(workspaceId: String?, id: String) async throws -> SkillDetailDto
     func upsert(workspaceId: String?, id: String, body: UpsertSkillRequest) async throws -> SkillDetailDto
     func delete(workspaceId: String?, id: String) async throws
+    func setRuntimes(workspaceId: String?, id: String, runtimes: [String]) async throws -> [String]
     func runtimeSkills(workspaceId: String?) async throws -> [RuntimeSkillDto]
     func deleteRuntimeSkill(workspaceId: String?, runtime: String, id: String) async throws
     func importSkill(
@@ -71,6 +72,19 @@ final class SkillRepository: SkillRepositoryProtocol {
         } else {
             try await api.deleteSkill(id: id)
         }
+    }
+
+    func setRuntimes(workspaceId: String?, id: String, runtimes: [String]) async throws -> [String] {
+        let api = try api()
+        let body = SkillRuntimesRequest(runtimes: runtimes)
+        if let workspaceId, !workspaceId.isEmpty {
+            return try await api.setWorkspaceSkillRuntimes(
+                workspaceId: workspaceId,
+                id: id,
+                body: body
+            ).runtimes
+        }
+        return try await api.setSkillRuntimes(id: id, body: body).runtimes
     }
 
     func runtimeSkills(workspaceId: String?) async throws -> [RuntimeSkillDto] {

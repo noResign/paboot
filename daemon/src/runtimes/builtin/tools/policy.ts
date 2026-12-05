@@ -47,6 +47,11 @@ export const defaultToolApprovalPolicy: ToolApprovalPolicy = {
       if (typeof command === 'string' && isReadOnlyBash(command)) return 'allow';
     }
     if (descriptor.sideEffect === 'read' || descriptor.sideEffect === 'control') return 'allow';
+    // The shared user scope writes outside the workspace and links into the
+    // runtime homes; acceptEdits must not do that silently.
+    if (descriptor.name === 'save_skill' && isRecord(input) && input['scope'] === 'user') {
+      return 'ask';
+    }
     if (agent.permissionMode === 'acceptEdits' && descriptor.sideEffect === 'write') return 'allow';
     return 'ask';
   },

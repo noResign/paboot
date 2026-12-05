@@ -67,6 +67,9 @@ const RUNTIME_LABEL: Record<SkillRuntime, string> = {
   dsh: 'DSH',
 };
 
+/** Older daemons omit `runtimes`; their skills are linked into all three. */
+const ALL_RUNTIMES: SkillRuntime[] = ['claude', 'codex', 'dsh'];
+
 function errorText(res: { status: number; data: unknown }): string {
   const { apiCode, message } = apiErrorOf(res.data);
   return friendlyMessage(apiCode, res.status, message, '操作失败');
@@ -174,6 +177,25 @@ export function McpSkillSection({ currentWorkspaceId }: { currentWorkspaceId?: s
     }
     setNotice(`已从 ${RUNTIME_LABEL[entry.runtime]} 删除「${entry.name}」`);
     await refreshSkills();
+  }
+
+  async function toggleSkillRuntime(skill: SkillDto, runtime: SkillRuntime): Promise<void> {
+    if (skillBusy) return;
+    setSkillBusy(true);
+    try {
+      const current = new Set(skill.runtimes ?? ALL_RUNTIMES);
+      if (current.has(runtime)) current.delete(runtime);
+      else current.add(runtime);
+      const next = ALL_RUNTIMES.filter((item) => current.has(item));
+      const res = await api.setSkillRuntimes(skill.id, next, workspaceScope);
+      if (!res.ok) {
+        setError(errorText(res));
+        return;
+      }
+      await refreshSkills();
+    } finally {
+      setSkillBusy(false);
+    }
   }
 
   async function importZip(file: File): Promise<void> {
@@ -372,10 +394,13 @@ export function McpSkillSection({ currentWorkspaceId }: { currentWorkspaceId?: s
 
   return (
     <section className="settings-section">
-      <h3>MCP & 技能</h3>
       {notice && <div className="agent-notice">{notice}</div>}
       {error && <div className="error-text">{error}</div>}
 
+      <div className="section-head">
+        <h3>MCP server</h3>
+        <button className="btn" onClick={openCreateMcp}>新增 MCP server</button>
+      </div>
       <div className="hint">
         MCP server 对所有 runtime（Claude / Codex / DeepSeek / builtin）自动生效；只有
         streamable HTTP 能被 Codex 使用，旧式 SSE 在 Codex 上会被跳过。
@@ -420,53 +445,20 @@ export function McpSkillSection({ currentWorkspaceId }: { currentWorkspaceId?: s
           <div className="hint">还没有自定义 MCP server。</div>
         )}
       </div>
-      <div className="settings-actions">
-        <button className="btn" onClick={openCreateMcp}>新增 MCP server</button>
-      </div>
-
-      <h3 style={{ marginTop: 24 }}>技能</h3>
-      <div className="seg3" title="技能作用域">
-        <button className={scope === 'user' ? 'active' : ''} onClick={() => setScope('user')}>
-          全局
-        </button>
-        <button
-          className={scope === 'workspace' ? 'active' : ''}
-          disabled={!currentWorkspaceId}
-          onClick={() => setScope('workspace')}
-        >
-          当前工作区
-        </button>
-      </div>
-      <div className="hint">
-        工作区技能优先于同名全局技能。保存后会同步到 Claude Code / Codex / DSH 的对应技能目录
-        （全局 → 用户目录，工作区 → 项目目录）。
-      </div>
-
-      <div className="provider-list">
-        {(skills ?? []).map((skill) => (
-          <div className="provider-card" key={skill.id}>
-            <div className="provider-head">
-              <div className="provider-title">
-                <b>{skill.name}</b>
-                <span className="provider-id mono">{skill.id}</span>
-                <span className="badge subtle">{skill.scope === 'user' ? '全局' : '工作区'}</span>
-              </div>
-            </div>
-            <div className="provider-meta">{skill.description}</div>
-            {skill.whenToUse && <div className="provider-meta">适用：{skill.whenToUse}</div>}
-            <div className="settings-actions">
-              <button className="btn" onClick={() => void openEditSkill(skill)}>编辑</button>
-              <button className="btn danger" onClick={() => void removeSkill(skill)}>删除</button>
-            </div>
-          </div>
-        ))}
-        {skills !== null && skills.length === 0 && (
-          <div className="hint">
-            这个作用域还没有技能。技能是一个 SKILL.md + 可选 references/ scripts/ assets/ 的目录包。
-          </div>
-        )}
-      </div>
-      <div className="settings-actions">
+      <div className="section-head" style={{ marginTop: 24 }}>
+        <h3>技能</h3>
+        <div className="seg3" title="技能作用域">
+          <button className={scope === 'user' ? 'active' : ''} onClick={() => setScope('user')}>
+            全局
+          </button>
+          <button
+            className={scope === 'workspace' ? 'active' : ''}
+            disabled={!currentWorkspaceId}
+            onClick={() => setScope('workspace')}
+          >
+            当前工作区
+          </button>
+        </div>
         <label className="btn" style={{ cursor: 'pointer' }}>
           导入 zip
           <input
@@ -481,14 +473,73 @@ export function McpSkillSection({ currentWorkspaceId }: { currentWorkspaceId?: s
           />
         </label>
       </div>
-
-      <h3 style={{ marginTop: 24 }}>运行时已安装</h3>
       <div className="hint">
-        扫描 Claude Code / Codex / DSH 自己的技能目录（跟随上方作用域）。paboot 创建的链接不能在这里删，
-        请在上方 paboot 技能列表里删除。
+        工作区技能优先于同名全局技能。卡片底部：打勾 = 已同步到该 runtime，空圈 = 未同步；
+        点一下切换（取消同步只删链接，不删技能本身）。
+      </div>
+
+      <div className="provider-list">
+        {(skills ?? []).map((skill) => (
+          <div className="provider-card" key={skill.id}>
+            <div className="provider-head">
+              <div className="provider-title">
+                <b>{skill.name}</b>
+                <span className="provider-id mono">{skill.id}</span>
+                <span className="badge subtle">{skill.scope === 'user' ? '全局' : '工作区'}</span>
+              </div>
+            </div>
+            <div className="provider-meta">{skill.description}</div>
+            {skill.whenToUse && <div className="provider-meta">适用：{skill.whenToUse}</div>}
+            <div className="skill-foot">
+              <div className="skill-sync">
+                <span className="skill-sync-label">同步到</span>
+                {ALL_RUNTIMES.map((runtime) => {
+                  const on = (skill.runtimes ?? ALL_RUNTIMES).includes(runtime);
+                  const label = RUNTIME_LABEL[runtime];
+                  return (
+                    <button
+                      key={runtime}
+                      type="button"
+                      className={`skill-sync-chip${on ? ' on' : ''}`}
+                      aria-pressed={on}
+                      title={on ? `已同步到 ${label}，点击取消` : `未同步到 ${label}，点击同步`}
+                      disabled={skillBusy}
+                      onClick={() => void toggleSkillRuntime(skill, runtime)}
+                    >
+                      <span className="skill-sync-dot" aria-hidden="true">
+                        {on ? '✓' : ''}
+                      </span>
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="skill-foot-actions">
+                <button className="btn tiny ghost" onClick={() => void openEditSkill(skill)}>
+                  编辑
+                </button>
+                <button className="btn tiny danger" onClick={() => void removeSkill(skill)}>
+                  删除
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
+        {skills !== null && skills.length === 0 && (
+          <div className="hint">
+            这个作用域还没有技能。技能是一个 SKILL.md + 可选 references/ scripts/ assets/ 的目录包。
+          </div>
+        )}
+      </div>
+      <div className="section-head" style={{ marginTop: 24 }}>
+        <h3>其他工具装的技能</h3>
+      </div>
+      <div className="hint">
+        扫描 Claude Code / Codex / DSH 自己的技能目录（跟随上方作用域），只显示不是 paboot 管的。
+        paboot 同步过去的技能在上方开关里控制。
       </div>
       <div className="provider-list">
-        {(runtimeSkills ?? []).map((entry) => (
+        {(runtimeSkills ?? []).filter((entry) => !entry.managedByPaboot).map((entry) => (
           <div className="provider-card" key={`${entry.runtime}:${entry.layout}:${entry.id}`}>
             <div className="provider-head">
               <div className="provider-title">
@@ -511,8 +562,8 @@ export function McpSkillSection({ currentWorkspaceId }: { currentWorkspaceId?: s
             </div>
           </div>
         ))}
-        {runtimeSkills !== null && runtimeSkills.length === 0 && (
-          <div className="hint">这个作用域下三个 runtime 目录都没有技能。</div>
+        {runtimeSkills !== null && runtimeSkills.every((entry) => entry.managedByPaboot) && (
+          <div className="hint">这个作用域下没有其他工具安装的技能。</div>
         )}
       </div>
 

@@ -71,8 +71,12 @@ export function importSkillZip(input: ImportSkillInput): LoadedSkill {
 
   const normalized = new Map<string, Uint8Array>();
   for (const [rawName, data] of Object.entries(files)) {
+    // Directory entries arrive as `assets/`. normalizeEntryName drops empty
+    // segments, so check the raw name first — otherwise the directory is
+    // written as a file and the next entry fails with EEXIST.
+    if (rawName.endsWith('/') || rawName.endsWith('\\')) continue;
     const name = normalizeEntryName(rawName);
-    if (!name || name.endsWith('/')) continue;
+    if (!name) continue;
     if (name.startsWith('__MACOSX/') || path.posix.basename(name) === '.DS_Store') continue;
     normalized.set(name, data);
   }
@@ -114,6 +118,17 @@ export function importSkillZip(input: ImportSkillInput): LoadedSkill {
     throw new SkillError(`skill already exists: ${id}`, 'skill_exists', 409);
   }
 
+  // Overwrite replaces the whole directory. Keep the per-skill runtime sync
+  // choice out of the zip's reach so a re-import does not silently re-link
+  // runtimes the user had turned off.
+  const syncFile = path.join(target, '.runtime-sync.json');
+  let preservedSync: Buffer | null = null;
+  try {
+    preservedSync = fs.readFileSync(syncFile);
+  } catch {
+    preservedSync = null;
+  }
+
   const temp = fs.mkdtempSync(path.join(scopeDir, '.import-'));
   try {
     for (const [name, data] of normalized) {
@@ -132,6 +147,9 @@ export function importSkillZip(input: ImportSkillInput): LoadedSkill {
       fs.rmSync(target, { recursive: true, force: true });
     }
     fs.renameSync(temp, target);
+    if (preservedSync) {
+      fs.writeFileSync(path.join(target, '.runtime-sync.json'), preservedSync, { mode: 0o600 });
+    }
   } catch (err) {
     fs.rmSync(temp, { recursive: true, force: true });
     throw err;

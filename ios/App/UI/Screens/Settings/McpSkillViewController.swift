@@ -137,7 +137,7 @@ final class McpSkillViewController: UIViewController {
             contentStack.addArrangedSubview(scopeControl)
 
             let hint = UILabel()
-            hint.text = "工作区技能优先于同名全局技能。保存后会同步到 Claude Code / Codex / DSH 的对应技能目录（全局→用户目录，工作区→项目目录）。"
+            hint.text = "工作区技能优先于同名全局技能。卡片上的 runtime 按钮控制同步到哪些；再点一下即取消同步（只删链接，不删技能本身）。"
             hint.font = Typography.caption
             hint.textColor = Theme.Colors.textSecondary
             hint.numberOfLines = 0
@@ -156,19 +156,20 @@ final class McpSkillViewController: UIViewController {
                 }
             }
 
-            contentStack.addArrangedSubview(makeSectionTitle("运行时已安装"))
+            contentStack.addArrangedSubview(makeSectionTitle("其他工具装的技能"))
             let runtimeHint = UILabel()
             runtimeHint.text =
-                "扫描 Claude Code / Codex / DSH 自己的技能目录（跟随上方作用域）。paboot 创建的链接请到上方删除。"
+                "扫描 Claude Code / Codex / DSH 自己的技能目录（跟随上方作用域），只显示不是 paboot 管的。"
             runtimeHint.font = Typography.caption
             runtimeHint.textColor = Theme.Colors.textSecondary
             runtimeHint.numberOfLines = 0
             contentStack.addArrangedSubview(runtimeHint)
 
-            if state.runtimeSkills.isEmpty {
-                contentStack.addArrangedSubview(emptyLabel("三个 runtime 目录都没有技能。"))
+            let wildSkills = state.runtimeSkills.filter { !$0.managedByPaboot }
+            if wildSkills.isEmpty {
+                contentStack.addArrangedSubview(emptyLabel("这个作用域下没有其他工具安装的技能。"))
             } else {
-                for entry in state.runtimeSkills {
+                for entry in wildSkills {
                     contentStack.addArrangedSubview(makeRuntimeSkillCard(entry, busy: state.busy))
                 }
             }
@@ -468,6 +469,19 @@ final class McpSkillViewController: UIViewController {
             whenLabel.numberOfLines = 0
             stack.addArrangedSubview(whenLabel)
         }
+
+        let runtimes = UIStackView()
+        runtimes.axis = .horizontal
+        runtimes.spacing = Spacing.sm
+        for runtime in ["claude", "codex", "dsh"] {
+            let on = skill.runtimes.contains(runtime)
+            let toggle = actionButton((on ? "✓ " : "") + runtimeLabel(runtime)) { [weak self] in
+                Task { await self?.viewModel.toggleSkillRuntime(skill, runtime: runtime) }
+            }
+            toggle.isEnabled = !busy
+            runtimes.addArrangedSubview(toggle)
+        }
+        stack.addArrangedSubview(runtimes)
 
         let actions = UIStackView()
         actions.axis = .horizontal

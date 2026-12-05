@@ -5,6 +5,7 @@ import { strToU8, zipSync } from 'fflate';
 import { afterEach, describe, expect, it } from 'vitest';
 import { importSkillZip } from '../src/skills/import';
 import { getSkill, SkillError, type SkillScope } from '../src/skills/service';
+import { readSkillRuntimes, writeSkillRuntimes } from '../src/skills/sync-targets';
 
 const tempDirs: string[] = [];
 
@@ -50,6 +51,23 @@ describe('skill zip import', () => {
     expect(fs.existsSync(path.join(dir, '__MACOSX'))).toBe(false);
   });
 
+  it('ignores directory entries that standard zip tools emit', () => {
+    const scope = userScope();
+    const saved = importSkillZip({
+      scope,
+      bytes: zip({
+        'demo-skill/': '',
+        'demo-skill/assets/': '',
+        'demo-skill/assets/guide.md': '# Guide\n',
+        'demo-skill/SKILL.md': skillMd('with dirs'),
+      }),
+    });
+    expect(saved.id).toBe('demo-skill');
+    const dir = path.join((scope as { dataDir: string }).dataDir, 'skills', 'demo-skill');
+    expect(fs.statSync(path.join(dir, 'assets')).isDirectory()).toBe(true);
+    expect(fs.readFileSync(path.join(dir, 'assets', 'guide.md'), 'utf8')).toContain('Guide');
+  });
+
   it('imports a GitHub-style nested skill and strips the wrapper prefix', () => {
     const scope = userScope();
     const saved = importSkillZip({
@@ -90,6 +108,23 @@ describe('skill zip import', () => {
       bytes: zip({ 'demo-skill/SKILL.md': skillMd('two') }),
     });
     expect(saved.description).toBe('two');
+  });
+
+  it('keeps the runtime sync choice across an overwrite import', () => {
+    const scope = userScope();
+    const first = importSkillZip({
+      scope,
+      bytes: zip({ 'demo-skill/SKILL.md': skillMd('one') }),
+    });
+    writeSkillRuntimes(scope, first.id, ['claude']);
+
+    importSkillZip({
+      scope,
+      overwrite: true,
+      bytes: zip({ 'demo-skill/SKILL.md': skillMd('two') }),
+    });
+
+    expect(readSkillRuntimes(scope, first.id)).toEqual(['claude']);
   });
 
   it('rejects ambiguous archives and unsafe paths', () => {

@@ -208,6 +208,28 @@ class McpSkillViewModel(
         }
     }
 
+    fun toggleSkillRuntime(skill: SkillDto, runtime: String) {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(busy = true, error = null, notice = null)
+            val next = if (runtime in skill.runtimes) {
+                skill.runtimes - runtime
+            } else {
+                skill.runtimes + runtime
+            }
+            val ordered = listOf("claude", "codex", "dsh").filter { it in next }
+            when (val result = skillRepository.setRuntimes(scopeWorkspaceId(), skill.id, ordered)) {
+                is NetworkResult.Success -> {
+                    _state.value = _state.value.copy(busy = false)
+                    refreshSkills()
+                }
+                is NetworkResult.Error -> _state.value = _state.value.copy(
+                    busy = false,
+                    error = friendlyError(result),
+                )
+            }
+        }
+    }
+
     /** Editor loading: the list DTO intentionally omits secret values. */
     fun loadMcpDetail(id: String, onLoaded: (McpServerDetailDto?) -> Unit) {
         viewModelScope.launch {

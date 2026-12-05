@@ -404,6 +404,18 @@ export const api = {
       method: 'DELETE',
       path: workspaceId ? ROUTES.workspaceSkill(workspaceId, id) : ROUTES.skill(id),
     }),
+  setSkillRuntimes: (
+    id: string,
+    runtimes: SkillRuntime[],
+    workspaceId?: string | null,
+  ) =>
+    request<{ ok: boolean; id: string; runtimes: SkillRuntime[] }>({
+      method: 'PUT',
+      path: workspaceId
+        ? ROUTES.workspaceSkillRuntimes(workspaceId, id)
+        : ROUTES.skillRuntimes(id),
+      body: { runtimes },
+    }),
   runtimeSkills: (workspaceId?: string | null) =>
     request<RuntimeSkillsResponse>({
       method: 'GET',

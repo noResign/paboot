@@ -1701,6 +1701,8 @@ export interface SkillDto {
   scope: SkillScope;
   /** Set for workspace scope; `null` for global user skills. */
   workspaceId: string | null;
+  /** Runtimes this skill is linked into; empty means paboot-only. */
+  runtimes: SkillRuntime[];
 }
 
 export interface SkillsResponse {

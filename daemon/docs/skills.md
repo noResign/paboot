@@ -36,11 +36,18 @@ paboot 是唯一编辑入口；保存 / 删除时会把技能**链接到各 runt
 
 ## 管理接口
 
-- 全局：`GET /api/skills`、`GET/PUT/DELETE /api/skills/:id`
-- 工作区：`GET /api/workspaces/:id/skills`、`GET/PUT/DELETE /api/workspaces/:id/skills/:sid`
+- 全局：`GET /api/skills`、`GET/PUT/DELETE /api/skills/:id`、`PUT /api/skills/:id/runtimes`
+- 工作区：`GET /api/workspaces/:id/skills`、`GET/PUT/DELETE /api/workspaces/:id/skills/:sid`、
+  `PUT /api/workspaces/:id/skills/:sid/runtimes`
 
 `PUT` 是 upsert，body 为 `{ name?, description, whenToUse?, allowedTools?, body, files? }`。
 id 必须匹配 `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`。写接口 operator-only。
+
+`SkillDto.runtimes`（`claude|codex|dsh`）表示这个技能同步到哪些 runtime。默认全部；通过
+`PUT .../runtimes`（body `{ runtimes: [...] }`）设置，传空数组即只留在 paboot。选择存在技能目录内的
+`.runtime-sync.json`（点文件，不出现在文件清单里）。保存 / 删除 / daemon 启动的 `syncAllSkills()`
+都按这份配置建或删链接，所以取消同步不会被重启打回来。覆盖导入（`overwrite=1`）是整目录替换，
+导入前会先读出这份配置、写回新目录，否则用户的同步选择会被重置成全同步。
 
 - 技能是目录包：只有 `SKILL.md` 必需；`references/`、`scripts/`、`assets/` 都可选。
 - `files` 可选（`references/*.md`、`scripts/*`），只在需要随保存写文件时提供；编辑已有技能
@@ -80,6 +87,15 @@ managedByPaboot`，界面上显示真实路径并允许删除：
 - 单个 `SKILL.md` 上限 256 KB；frontmatter 字段折成单行，防止换行注入额外键。
 - 目录扫描会 realpath 校验，`SKILL.md` 逃出技能目录时忽略。
 - 运行时链接的替换/删除都要求目标解析回 paboot 作用域目录，避免动到用户自己的技能。
+
+## builtin 自助安装
+
+builtin runtime 多一个 `save_skill` 原生工具：用户在对话里让 AI 装技能时，它直接把
+`<id>/SKILL.md` 写进对应作用域（默认工作区，`scope=user` 需要 local profile），随后按上面的同步
+配置链接到 runtime 目录。它绕过路径策略（用户级技能在 dataDir 下，普通 Write 够不到），但仍走正常
+写审批；read-only 与 peer run 不挂载这个工具。`scope=user` 会写 dataDir 并链接到 runtime home，
+所以即使 `acceptEdits` 也会强制走审批；工作区作用域仍按普通写处理。工具描述里已写明存放规范和
+「不要手写 `.claude/.codex/.dsh` 镜像」，因此不需要往系统提示词里塞路径。
 
 ## Agent 白名单
 

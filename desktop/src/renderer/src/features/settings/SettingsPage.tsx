@@ -16,14 +16,6 @@ const THEME_LABEL: Record<ThemePreference, string> = { light: '浅色', dark: '�
 /** Nothing about the host leaks until the eye is clicked. */
 const HIDDEN_ADDRESS = '••••••••';
 
-const SOURCE_LABEL: Record<string, string> = {
-  saved: '已保存的连接',
-  managed: '本应用托管',
-  default: '默认数据目录',
-  systemd: 'systemd 服务',
-  'port-scan': '端口探测',
-};
-
 /** Who started the daemon holding `~/.paboot` — labelling only, not a permission. */
 const PROVENANCE_LABEL: Record<ManagedDaemonStatus['provenance'] & string, string> = {
   app: '本应用启动',
@@ -34,7 +26,6 @@ const PROVENANCE_LABEL: Record<ManagedDaemonStatus['provenance'] & string, strin
 /** 小节导航的顺序与命名沿用 `docs/local/pages/settings.md` §6.7。 */
 export type SettingsSection =
   | 'connection'
-  | 'daemon'
   | 'workspaces'
   | 'agents'
   | 'mcpskills'
@@ -46,7 +37,6 @@ export type SettingsSection =
 
 const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
   { id: 'connection', label: '连接' },
-  { id: 'daemon', label: 'Daemon' },
   { id: 'workspaces', label: '工作区' },
   { id: 'agents', label: '助手' },
   { id: 'mcpskills', label: 'MCP & 技能' },
@@ -72,7 +62,6 @@ export function SettingsPage({
 }) {
   const view = useConnection((state) => state.views.find((item) => item.id === state.activeId) ?? null);
   const probe = useConnection((state) => state.probe);
-  const probing = useConnection((state) => state.probing);
   const probeNow = useConnection((state) => state.probeNow);
   const refreshViews = useConnection((state) => state.refreshViews);
   const disconnectAll = useConnection((state) => state.disconnectAll);
@@ -99,7 +88,20 @@ export function SettingsPage({
   const [tokenError, setTokenError] = useState<string | null>(null);
   // The server address is fully hidden by default; the eye reveals it.
   const [showAddress, setShowAddress] = useState(false);
+  // The active connection's token, fetched only when the eye is pressed.
+  const [tokenRevealed, setTokenRevealed] = useState(false);
+  const [tokenValue, setTokenValue] = useState<string | null>(null);
+  const [tokenRevealError, setTokenRevealError] = useState<string | null>(null);
+  // The daemon token editor stays collapsed behind a 「修改 token」 button.
+  const [tokenEditing, setTokenEditing] = useState(false);
   const [renaming, setRenaming] = useState(false);
+
+  useEffect(() => {
+    setTokenRevealed(false);
+    setTokenValue(null);
+    setTokenRevealError(null);
+    setTokenEditing(false);
+  }, [view?.id, section]);
 
   useEffect(() => {
     void window.paboot.appInfo().then(setInfo);
@@ -120,11 +122,37 @@ export function SettingsPage({
     await Promise.all([probeNow(), refreshViews()]);
   }
 
-  // Only while this section is on screen — the log tail is not worth polling
-  // from a page the user is not looking at.
+  // Only while the connection section is on screen: the daemon status probes
+  // run here, not from a page the user is not looking at.
   useEffect(() => {
-    if (section === 'daemon') void refreshManaged();
+    if (section === 'connection') void refreshManaged();
   }, [section]);
+
+  async function toggleTokenVisibility(): Promise<void> {
+    if (tokenRevealed) {
+      setTokenRevealed(false);
+      setTokenRevealError(null);
+      return;
+    }
+    try {
+      const res = await window.paboot.daemonRevealToken();
+      setTokenValue(res.token);
+      setTokenRevealed(true);
+      setTokenRevealError(null);
+    } catch {
+      // A renderer-only hot update keeps the old preload, which lacks the IPC.
+      setTokenRevealError('读取本地 token 失败；如果刚改过代码，请重启桌面端再试。');
+    }
+  }
+
+  function toggleTokenEditor(): void {
+    const next = !tokenEditing;
+    setTokenEditing(next);
+    if (!next) {
+      setTokenInput('');
+      setTokenConfirm(false);
+    }
+  }
 
   async function stopManaged(): Promise<void> {
     setDaemonBusy(true);
@@ -170,6 +198,9 @@ export function SettingsPage({
     }
     setTokenResult(res.token);
     setTokenInput('');
+    setTokenEditing(false);
+    setTokenRevealed(false);
+    setTokenValue(null);
     await refreshManaged();
   }
 
@@ -200,7 +231,12 @@ export function SettingsPage({
           <div className="scard">
             {section === 'connection' && (
               <section className="settings-section">
-                <h3>连接</h3>
+                <div className="section-head">
+                  <h3>连接</h3>
+                  <button className="btn danger" onClick={() => void disconnectAll()}>
+                    断开全部连接
+                  </button>
+                </div>
                 <dl className="kv">
                   <dt>服务器</dt>
                   <dd className="mono">
@@ -258,58 +294,74 @@ export function SettingsPage({
                       </span>
                     )}
                   </dd>
-                  <dt>Token</dt>
-                  <dd>
-                    {view?.hasToken ? '已持有' : '无'}
-                    {view?.tokenSource && ` · 来自 ${view.tokenSource}`}
-                    {view?.tokenEphemeral && ' · 仅本次会话（系统无 keyring，不会记住）'}
-                  </dd>
                 </dl>
-                <div className="settings-actions">
-                  <button className="btn" disabled={probing} onClick={() => void probeNow()}>
-                    {probing ? '探测中…' : '重新探测本地 daemon'}
-                  </button>
-                  <button className="btn danger" onClick={() => void disconnectAll()}>
-                    断开全部连接
-                  </button>
-                </div>
-              </section>
-            )}
 
-            {section === 'daemon' && (
-              <section className="settings-section">
-                <h3>本地 daemon</h3>
+                <div className="section-head" style={{ marginTop: 20 }}>
+                  <h3>本地 daemon</h3>
+                  <div className="section-head-actions">
+                    <button className="btn tiny" onClick={() => void refreshManaged()}>
+                      刷新
+                    </button>
+                    {daemon?.running && (
+                      <button className="btn tiny danger" disabled={daemonBusy} onClick={() => void stopManaged()}>
+                        {daemonBusy ? '停止中…' : '停止'}
+                      </button>
+                    )}
+                  </div>
+                </div>
                 {found ? (
-                  <>
-                    <dl className="kv">
-                      <dt>状态</dt>
-                      <dd>● 运行中 · v{found.version}</dd>
-                      <dt>PID</dt>
-                      <dd className="mono">{daemon?.pid ?? '—'}</dd>
-                      <dt>归属</dt>
-                      <dd>{daemon?.provenance ? PROVENANCE_LABEL[daemon.provenance] : '—'}</dd>
-                      <dt>局域网地址</dt>
-                      <dd className="mono">
-                        {/* The dial address is always loopback — useless to the phone, so
-                            it is never shown. What matters is whether the LAN can reach it. */}
-                        {!daemon
-                          ? '—'
-                          : daemon.lanAddresses.length
-                            ? daemon.lanAddresses.join('　')
-                            : daemon.bindHost === null
-                              ? '未知（这台 daemon 没报告绑定地址）'
-                              : '仅本机（未开放给局域网）'}
-                      </dd>
-                      <dt>主机</dt>
-                      <dd>{found.hostname ?? '—'}</dd>
-                      <dt>数据目录</dt>
-                      <dd className="mono">{found.dataDir ?? '—'}</dd>
-                      <dt>token 来源</dt>
-                      <dd>{found.tokenSource ?? '未知'}</dd>
-                      <dt>发现方式</dt>
-                      <dd>{SOURCE_LABEL[found.source] ?? found.source}</dd>
-                    </dl>
-                  </>
+                  <dl className="kv">
+                    <dt>状态</dt>
+                    <dd>
+                      {daemon?.running === false
+                        ? '○ 未运行'
+                        : `● 运行中 · v${found.version}${
+                            daemon?.pid ? ` · pid ${daemon.pid}` : ''
+                          }${daemon?.provenance ? ` · ${PROVENANCE_LABEL[daemon.provenance]}` : ''}`}
+                      {daemonError && <div className="error-text">{daemonError}</div>}
+                    </dd>
+                    <dt>Token</dt>
+                    <dd>
+                      <span className="token-inline">
+                        <span className="mono">
+                          {tokenRevealed ? tokenValue ?? '—' : '••••••••'}
+                        </span>
+                        <button
+                          className="icon-btn"
+                          title={tokenRevealed ? '隐藏 token' : '显示 token'}
+                          aria-label={tokenRevealed ? '隐藏 token' : '显示 token'}
+                          aria-pressed={tokenRevealed}
+                          onClick={() => void toggleTokenVisibility()}
+                        >
+                          <Icon name={tokenRevealed ? 'eye-off' : 'eye'} size={14} />
+                        </button>
+                        <button className="btn tiny" onClick={toggleTokenEditor}>
+                          {tokenEditing ? '取消' : '修改 token'}
+                        </button>
+                      </span>
+                      {tokenRevealError && <div className="error-text">{tokenRevealError}</div>}
+                      {found.tokenSource && found.tokenSource !== 'file' && (
+                        <div className="hint">
+                          daemon 的 token 来源是 {found.tokenSource}；这里显示的是 ~/.paboot/token，
+                          可能不是它实际在用的值。
+                        </div>
+                      )}
+                    </dd>
+                    <dt>局域网地址</dt>
+                    <dd className="mono">
+                      {/* The dial address is always loopback — useless to the phone, so
+                          it is never shown. What matters is whether the LAN can reach it. */}
+                      {!daemon
+                        ? '—'
+                        : daemon.lanAddresses.length
+                          ? daemon.lanAddresses.join('　')
+                          : daemon.bindHost === null
+                            ? '未知（这台 daemon 没报告绑定地址）'
+                            : '仅本机（未开放给局域网）'}
+                    </dd>
+                    <dt>数据目录</dt>
+                    <dd className="mono">{found.dataDir ?? '—'}</dd>
+                  </dl>
                 ) : (
                   <div className="hint" style={{ marginTop: 0 }}>
                     候选表里没有找到本地 daemon（不代表它没在跑）。已试过：
@@ -322,78 +374,52 @@ export function SettingsPage({
                 )}
                 <div className="hint">
                   本机只有一台 daemon（数据目录固定，由它自己的锁保证独占），所以不论谁启动的，
-                  都能在下面停止/重启。
+                  都能在这里刷新和停止。
                   {daemon?.provenance === 'systemd' &&
                     ' 它由 systemd 托管，启停会走 systemctl --user，停止后要重新起来得用 systemctl --user start paboot。'}
                 </div>
-              </section>
-            )}
-
-            {section === 'daemon' && (
-              <section className="settings-section">
-                <div className="section-head">
-                  <h3>本地 daemon 的启停</h3>
-                  <button className="btn tiny" onClick={() => void refreshManaged()}>
-                    刷新
-                  </button>
-                  {daemon?.running && (
-                    <button className="btn tiny danger" disabled={daemonBusy} onClick={() => void stopManaged()}>
-                      {daemonBusy ? '停止中…' : '停止'}
-                    </button>
-                  )}
-                </div>
-                <dl className="kv">
-                  <dt>状态</dt>
-                  <dd>
-                    {daemon?.running
-                      ? `● 运行中（pid ${daemon.pid ?? '?'}）${
-                          daemon.provenance ? ` · ${PROVENANCE_LABEL[daemon.provenance]}` : ''
-                        }`
-                      : '○ 未运行'}
-                    {daemonError && <div className="error-text">{daemonError}</div>}
-                  </dd>
-                </dl>
-                <div className="field">
-                  <label htmlFor="daemon-token">访问 token</label>
-                  <input
-                    id="daemon-token"
-                    className="mono"
-                    placeholder="留空 = 随机生成；也可粘贴自定义值"
-                    value={tokenInput}
-                    onChange={(event) => {
-                      setTokenInput(event.target.value);
-                      setTokenConfirm(false);
-                    }}
-                    autoComplete="off"
-                  />
-                  <div className="settings-actions">
-                    <button className="btn primary" disabled={tokenBusy} onClick={() => void changeToken()}>
-                      {tokenBusy
-                        ? '处理中…'
-                        : tokenConfirm
-                          ? '确认：会重启 daemon、断开手机'
-                          : daemon?.running && daemon.restartable
-                            ? '保存并重启'
-                            : '保存'}
-                    </button>
-                  </div>
-                  {tokenError && <div className="error-text">{tokenError}</div>}
-                  {tokenResult && (
-                    <div className="hint">
-                      新 token：<span className="mono">{tokenResult}</span>
-                      <br />
-                      手机与其它连接已失效，请用这个 token 重新连接。
+                {tokenEditing && (
+                  <div className="field">
+                    <input
+                      id="daemon-token"
+                      className="mono"
+                      placeholder="留空 = 随机生成；也可粘贴自定义值"
+                      value={tokenInput}
+                      onChange={(event) => {
+                        setTokenInput(event.target.value);
+                        setTokenConfirm(false);
+                      }}
+                      autoComplete="off"
+                    />
+                    <div className="settings-actions">
+                      <button className="btn primary" disabled={tokenBusy} onClick={() => void changeToken()}>
+                        {tokenBusy
+                          ? '处理中…'
+                          : tokenConfirm
+                            ? '确认：会重启 daemon、断开手机'
+                            : daemon?.running && daemon.restartable
+                              ? '保存并重启'
+                              : '保存'}
+                      </button>
                     </div>
-                  )}
-                  <div className="hint">
-                    daemon 只在启动时读 token，所以保存后会重启它——<b>正在跑的任务会被中断</b>。
-                    改 token 等于换掉远程 shell 的钥匙。
-                    {daemon?.provenance === 'systemd' ? '这台由 systemd 托管，重启会走 systemctl --user。' : ''}
-                    {daemon && !daemon.restartable
-                      ? '这台本应用没法替你重启（不是它启动的，或已经不知道它当初的启动命令），所以只写文件——需要你手动重启，新 token 才生效。'
-                      : ''}
+                    <div className="hint">
+                      daemon 只在启动时读 token，所以保存后会重启它——<b>正在跑的任务会被中断</b>。
+                      改 token 等于换掉远程 shell 的钥匙。
+                      {daemon?.provenance === 'systemd' ? '这台由 systemd 托管，重启会走 systemctl --user。' : ''}
+                      {daemon && !daemon.restartable
+                        ? '这台本应用没法替你重启（不是它启动的，或已经不知道它当初的启动命令），所以只写文件——需要你手动重启，新 token 才生效。'
+                        : ''}
+                    </div>
                   </div>
-                </div>
+                )}
+                {tokenError && <div className="error-text">{tokenError}</div>}
+                {tokenResult && (
+                  <div className="hint">
+                    新 token：<span className="mono">{tokenResult}</span>
+                    <br />
+                    手机与其它连接已失效，请用这个 token 重新连接。
+                  </div>
+                )}
                 {!daemon?.running && (
                   <div className="field">
                     <div className="settings-actions">

@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest';
+
+import { defaultToolApprovalPolicy } from '../src/runtimes/builtin/tools/policy';
+import type { AgentRunContext, ToolDescriptor } from '../src/runtimes/builtin/types';
+
+function agent(permissionMode: string): AgentRunContext {
+  return { permissionMode, readOnly: false } as unknown as AgentRunContext;
+}
+
+function tool(name: string, sideEffect: ToolDescriptor['sideEffect']): ToolDescriptor {
+  return { name, sideEffect } as ToolDescriptor;
+}
+
+describe('builtin approval policy', () => {
+  it('still asks for a user-scope skill install under acceptEdits', () => {
+    const decide = defaultToolApprovalPolicy.decide;
+    expect(
+      decide({
+        descriptor: tool('save_skill', 'write'),
+        input: { scope: 'user', id: 'shared', description: 'd', body: 'b' },
+        agent: agent('acceptEdits'),
+      }),
+    ).toBe('ask');
+  });
+
+  it('auto-allows a workspace-scope skill install under acceptEdits', () => {
+    const decide = defaultToolApprovalPolicy.decide;
+    expect(
+      decide({
+        descriptor: tool('save_skill', 'write'),
+        input: { id: 'local', description: 'd', body: 'b' },
+        agent: agent('acceptEdits'),
+      }),
+    ).toBe('allow');
+  });
+});

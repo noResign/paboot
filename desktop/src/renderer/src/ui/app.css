@@ -1918,6 +1918,101 @@ kbd {
   margin-top: 10px;
 }
 
+/* Header actions share one right-aligned group instead of each taking `auto`. */
+.section-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.section-head-actions .btn {
+  margin-left: 0;
+}
+.token-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Skill card footer: quiet runtime toggles left, tiny actions right. */
+.skill-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.skill-foot-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.skill-sync {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.skill-sync-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+.skill-sync-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px 0 6px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+.skill-sync-chip:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text-secondary);
+}
+.skill-sync-chip.on {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.skill-sync-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.skill-sync-dot {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: transparent;
+  color: transparent;
+  font-size: 9px;
+  line-height: 1;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+.skill-sync-chip.on .skill-sync-dot {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
 /* ---------- 助手（settings · AgentSection） ---------- */
 
 .agent-section .section-head {

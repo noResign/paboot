@@ -28,6 +28,8 @@ import com.noresign.paboot.network.daemon.dto.McpServersResponse
 import com.noresign.paboot.network.daemon.dto.McpServerTestResponse
 import com.noresign.paboot.network.daemon.dto.RuntimeSkillsResponse
 import com.noresign.paboot.network.daemon.dto.SkillResponse
+import com.noresign.paboot.network.daemon.dto.SkillRuntimesRequest
+import com.noresign.paboot.network.daemon.dto.SkillRuntimesResponse
 import com.noresign.paboot.network.daemon.dto.SkillsResponse
 import com.noresign.paboot.network.daemon.dto.UpsertSkillRequest
 import com.noresign.paboot.network.daemon.dto.MemoryBriefDto
@@ -217,6 +219,12 @@ interface PabootApi {
     @DELETE("api/skills/{id}")
     suspend fun deleteSkill(@Path("id") id: String): OkResponse
 
+    @PUT("api/skills/{id}/runtimes")
+    suspend fun setSkillRuntimes(
+        @Path("id") id: String,
+        @Body body: SkillRuntimesRequest,
+    ): SkillRuntimesResponse
+
     @GET("api/workspaces/{id}/skills")
     suspend fun workspaceSkills(@Path("id") workspaceId: String): SkillsResponse
 
@@ -232,6 +240,13 @@ interface PabootApi {
 
     @DELETE("api/workspaces/{id}/skills/{sid}")
     suspend fun deleteWorkspaceSkill(@Path("id") workspaceId: String, @Path("sid") id: String): OkResponse
+
+    @PUT("api/workspaces/{id}/skills/{sid}/runtimes")
+    suspend fun setWorkspaceSkillRuntimes(
+        @Path("id") workspaceId: String,
+        @Path("sid") id: String,
+        @Body body: SkillRuntimesRequest,
+    ): SkillRuntimesResponse
 
     // ── runtime 目录里已有的技能（扫描 + 删除）──────────────────────
 

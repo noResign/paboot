@@ -16,6 +16,9 @@ desktop/build/daemon/
 
 # Local-only: agent skills / machine-specific docs, kept out of the repo
 .claude/
+.codex/
+.dsh/
+.paboot/
 docs/local/
 
 android/docs/local/

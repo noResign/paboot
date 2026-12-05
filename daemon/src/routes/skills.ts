@@ -14,6 +14,7 @@ import {
 import type { LoadedSkill, SkillManifest } from '../skills/types.js';
 import { applySkill, unapplySkill } from '../skills/apply.js';
 import { importSkillZip } from '../skills/import.js';
+import { readSkillRuntimes, writeSkillRuntimes } from '../skills/sync-targets.js';
 import {
   deleteRuntimeSkill,
   listRuntimeSkills,
@@ -91,6 +92,7 @@ function skillDto(
   skill: SkillManifest,
   scope: SkillScopeDto,
   workspaceId: string | null,
+  runtimes: readonly SkillRuntime[],
 ): SkillDto {
   return {
     id: skill.id,
@@ -100,6 +102,7 @@ function skillDto(
     source: skill.source,
     scope,
     workspaceId,
+    runtimes: [...runtimes],
   };
 }
 
@@ -108,9 +111,10 @@ function skillDetailDto(
   scope: SkillScopeDto,
   workspaceId: string | null,
   files: SkillDetailDto['files'] = [],
+  runtimes: readonly SkillRuntime[] = [],
 ): SkillDetailDto {
   return {
-    ...skillDto(skill, scope, workspaceId),
+    ...skillDto(skill, scope, workspaceId, runtimes),
     body: skill.body,
     allowedTools: [...(skill.allowedTools ?? [])],
     files,
@@ -154,6 +158,24 @@ function readSkillInput(body: unknown): SkillWriteInput {
   };
 }
 
+function readRuntimesInput(body: unknown): SkillRuntime[] {
+  const record =
+    typeof body === 'object' && body !== null && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : {};
+  const value = record['runtimes'];
+  if (!Array.isArray(value)) {
+    throw new SkillError('runtimes must be an array', 'invalid_skill', 400);
+  }
+  const unknown = value.find(
+    (item) => item !== 'claude' && item !== 'codex' && item !== 'dsh',
+  );
+  if (unknown !== undefined) {
+    throw new SkillError(`unknown runtime: ${String(unknown)}`, 'invalid_skill_runtime', 400);
+  }
+  return value as SkillRuntime[];
+}
+
 function requireWorkspace(ctx: AppContext, id: string, res: Response): WorkspaceRow | null {
   const workspace = ctx.db.getWorkspace(id);
   if (!workspace) {
@@ -174,7 +196,11 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
   app.get('/api/skills', (_req, res) => {
     try {
       const scope = scopeFor(null, ctx);
-      res.json({ skills: listSkills(scope).map((skill) => skillDto(skill, 'user', null)) });
+      res.json({
+        skills: listSkills(scope).map((skill) =>
+          skillDto(skill, 'user', null, readSkillRuntimes(scope, skill.id)),
+        ),
+      });
     } catch (err) {
       sendSkillError(res, err);
     }
@@ -189,7 +215,13 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
         return;
       }
       res.json({
-        skill: skillDetailDto(skill, 'user', null, listSkillFiles(scope, skill.id)),
+        skill: skillDetailDto(
+          skill,
+          'user',
+          null,
+          listSkillFiles(scope, skill.id),
+          readSkillRuntimes(scope, skill.id),
+        ),
       });
     } catch (err) {
       sendSkillError(res, err);
@@ -202,7 +234,13 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
       const saved = upsertSkill(scope, req.params.id!, readSkillInput(req.body));
       applyToRuntimes(ctx, scope, saved.id);
       res.json({
-        skill: skillDetailDto(saved, 'user', null, listSkillFiles(scope, saved.id)),
+        skill: skillDetailDto(
+          saved,
+          'user',
+          null,
+          listSkillFiles(scope, saved.id),
+          readSkillRuntimes(scope, saved.id),
+        ),
       });
     } catch (err) {
       sendSkillError(res, err);
@@ -224,6 +262,22 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
     }
   });
 
+  app.put('/api/skills/:id/runtimes', (req, res) => {
+    try {
+      const id = req.params.id!;
+      const scope = scopeFor(null, ctx);
+      if (!getSkill(scope, id)) {
+        res.status(404).json({ error: 'skill not found', code: 'skill_not_found' });
+        return;
+      }
+      const runtimes = writeSkillRuntimes(scope, id, readRuntimesInput(req.body));
+      applyToRuntimes(ctx, scope, id);
+      res.json({ ok: true, id, runtimes });
+    } catch (err) {
+      sendSkillError(res, err);
+    }
+  });
+
   // ---- per-workspace scope ----
   app.get('/api/workspaces/:id/skills', (req, res) => {
     const workspace = requireWorkspace(ctx, req.params.id!, res);
@@ -231,7 +285,7 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
     try {
       const scope = scopeFor(workspace, ctx);
       const skills = listSkills(scope).map((skill) =>
-        skillDto(skill, 'workspace', workspace.id),
+        skillDto(skill, 'workspace', workspace.id, readSkillRuntimes(scope, skill.id)),
       );
       res.json({ skills });
     } catch (err) {
@@ -250,7 +304,13 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
         return;
       }
       res.json({
-        skill: skillDetailDto(skill, 'workspace', workspace.id, listSkillFiles(scope, skill.id)),
+        skill: skillDetailDto(
+          skill,
+          'workspace',
+          workspace.id,
+          listSkillFiles(scope, skill.id),
+          readSkillRuntimes(scope, skill.id),
+        ),
       });
     } catch (err) {
       sendSkillError(res, err);
@@ -270,6 +330,7 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
           'workspace',
           workspace.id,
           listSkillFiles(scope, saved.id),
+          readSkillRuntimes(scope, saved.id),
         ),
       });
     } catch (err) {
@@ -289,6 +350,24 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
       }
       removeFromRuntimes(ctx, scope, id);
       res.json({ ok: true, id });
+    } catch (err) {
+      sendSkillError(res, err);
+    }
+  });
+
+  app.put('/api/workspaces/:id/skills/:sid/runtimes', (req, res) => {
+    const workspace = requireWorkspace(ctx, req.params.id!, res);
+    if (!workspace) return;
+    try {
+      const id = req.params.sid!;
+      const scope = scopeFor(workspace, ctx);
+      if (!getSkill(scope, id)) {
+        res.status(404).json({ error: 'skill not found', code: 'skill_not_found' });
+        return;
+      }
+      const runtimes = writeSkillRuntimes(scope, id, readRuntimesInput(req.body));
+      applyToRuntimes(ctx, scope, id);
+      res.json({ ok: true, id, runtimes });
     } catch (err) {
       sendSkillError(res, err);
     }
@@ -353,7 +432,13 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
       });
       applyToRuntimes(ctx, scope, saved.id);
       res.status(201).json({
-        skill: skillDetailDto(saved, 'user', null, listSkillFiles(scope, saved.id)),
+        skill: skillDetailDto(
+          saved,
+          'user',
+          null,
+          listSkillFiles(scope, saved.id),
+          readSkillRuntimes(scope, saved.id),
+        ),
       });
     } catch (err) {
       sendSkillError(res, err);
@@ -378,6 +463,7 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
           'workspace',
           workspace.id,
           listSkillFiles(scope, saved.id),
+          readSkillRuntimes(scope, saved.id),
         ),
       });
     } catch (err) {
