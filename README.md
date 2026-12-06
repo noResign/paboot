@@ -6,7 +6,6 @@
   <a href="https://github.com/noResign/paboot/releases/latest"><img src="https://img.shields.io/github/v/release/noResign/paboot?color=0E9F86&cacheSeconds=3600" alt="Latest release"></a>
   <a href="https://www.npmjs.com/package/@noresign/paboot"><img src="https://img.shields.io/npm/v/@noresign/paboot?color=0E9F86" alt="npm"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0E9F86" alt="License"></a>
-  <a href="https://github.com/noResign/paboot/stargazers"><img src="https://img.shields.io/github/stars/noResign/paboot?color=0E9F86" alt="Stars"></a>
 </p>
 
 <p align="center">
@@ -44,6 +43,7 @@ open source, no account, no data collection; runs execute on your computer.
 | :--- | :--- |
 | Multi-Agent | Claude Code, Codex, DeepSeek Harness and a built-in agent behind one client; define multiple assistants per workspace |
 | Group chat | A session is a room: `@` decides who answers, assistants can summon and report back, and assistants can be shared across machines (desktop today) |
+| Cabinet meeting | **Your personal AI think tank**: several advisors with opposing stances debate an idea in a chaired session — survey → independent proposals → critique → the host converges on a phased implementation plan saved to the workspace (desktop) |
 | Memory | Facts, preferences, relationships and open loops distilled from conversations, deduplicated and injected into context |
 | Knowledge | A verifiable Markdown knowledge base with review status, indexing and context injection |
 | Tools & Skills | Built-in file, Bash, web, question and todo tools, plus MCP servers and skills |
@@ -55,6 +55,107 @@ open source, no account, no data collection; runs execute on your computer.
 | Scheduled tasks | In-daemon scheduling, AI-authored task config, cron triggers and session resume |
 | File changes | Git changes / diffs / directory tree / text and media previews; your index and HEAD are never touched |
 | Anywhere | The desktop app bundles a daemon; npm / Docker deploy to any computer or server |
+
+<br/>
+
+## 👥 Multi-Agent & group chat
+
+paboot makes "which agent answers" composable: a session can have a single lead agent, or pull
+several assistants into the same room.
+
+### Agent runtimes
+
+| Runtime | Integration | Notes |
+| :--- | :--- | :--- |
+| Claude Code | external CLI | install locally and run `claude auth login` |
+| Codex | external CLI (`codex app-server`) | install locally and run `codex login` |
+| DeepSeek Harness | external CLI (`dsh acp`) | install locally and configure model credentials |
+| Built-in agent | inside the daemon process | no CLI, just a model API key |
+
+**The built-in agent works out of the box**: it lives inside the daemon and brings its own tools,
+MCP, skills, image input and context compaction.
+
+### Assistants and rooms
+
+- **Workspace-level assistants**: each workspace can define multiple assistants with their own
+  runtime, model, system definition and read-only ceiling; read-only assistants get no write tools,
+  and a room has at most one writable agent.
+- **Group chat**: `@name` addresses specific members, `@all` broadcasts to available ones, and
+  with no mention the lead agent answers. Tasks in one turn run concurrently, while tasks for the
+  same agent queue serially.
+- **Cross-machine sharing**: expose an assistant through an invite link, and another paboot can
+  `@` it from its own sessions (trusted-network mode, deny by default).
+- **Cabinet meetings — your personal AI think tank**: give an idea and the daemon assembles 2–5
+  advisors with opposing stances. The meeting runs survey → independent proposals → mutual
+  critique → synthesis with every member read-only, and the host saves a phased implementation
+  plan to the workspace, ready to hand to an execution session (desktop; see
+  [panels docs](daemon/docs/panels.md)).
+
+<br/>
+
+## 🧠 Memory & knowledge
+
+### Memory
+
+paboot captures conversations from life sessions (and dev workspaces with memory enabled), then a
+shared LLM extracts facts, preferences, relationships, profiles and open loops in the background.
+After deduplication, conflict resolution and entity merging, memory is injected into context on a
+budget and can also be queried on demand through the memory tool.
+
+- Memory and injection can be toggled per workspace; the Personal workspace is on by default,
+  project workspaces are off by default.
+- Cross-workspace read policy, retrieval ladder, timeline and search, follow-up review and
+  per-item feedback are supported.
+- Clients can view, correct and forget; write tools go through approval.
+
+See [daemon/docs/memory.md](daemon/docs/memory.md).
+
+### Knowledge
+
+Markdown documents in a workspace form a verifiable knowledge base: each entry has a title, body
+and `.meta.json` metadata (source, review status, hash). Confirmed entries are injected into
+context as pointers, their bodies are read on demand, and the whole base can be exported as a zip.
+
+- Organized per workspace, with optional external directories; scanning and indexing happen inside
+  the daemon.
+- Desktop can create, edit, verify and delete; mobile can view and toggle verification. Knowledge
+  changes sync into the memory index.
+- Files are the source of truth; the index is rebuildable.
+
+See [daemon/docs/knowledge.md](daemon/docs/knowledge.md).
+
+<br/>
+
+## 🏛️ Cabinet meeting — your personal AI think tank
+
+Give the cabinet an idea and it debates it for you. The daemon first drafts 2–5 advisors with
+deliberately opposing stances; a chair then runs every member (all read-only) through a structured
+meeting:
+
+1. **Survey** — the chair inspects the workspace and briefs the facts, constraints and impact.
+2. **Diverge** — each advisor proposes a route independently, without seeing the others.
+3. **Critique** — they read each other's positions and revise (2 rounds by default, up to 3).
+4. **Synthesize** — the chair keeps disagreements explicit and converges on a phased plan.
+
+The result is saved to the workspace knowledge base, where you can review the recommended and
+alternative routes and hand it straight to an execution session. You can queue extra requirements
+mid-meeting, and save good advisors as a reusable bench for future meetings.
+
+Desktop only for now; see [panels docs](daemon/docs/panels.md).
+
+<br/>
+
+## 🔧 Tools & skills
+
+The built-in agent ships with its own tools; external agents keep using their own toolchains.
+
+| Category | Contents |
+| :--- | :--- |
+| Files | `Read` / `Write` / `Edit` / `Grep` / `Glob` |
+| Shell | `Bash` (read-only allowlist auto-allowed; writes require approval) |
+| Web | `WebSearch` (provider-hosted) / `WebFetch` (provider-hosted or local direct backend) |
+| Interaction | `AskUserQuestion` (blocking question) / `TodoWrite` |
+| Extension | MCP servers (stdio), skills (`SKILL.md` directories), image input |
 
 <br/>
 
@@ -162,93 +263,16 @@ Module layout and the pure-logic tests (`ios/PabootCore`) live in [ios/README.md
 
 <br/>
 
-## 👥 Multi-Agent & group chat
-
-paboot makes "which agent answers" composable: a session can have a single lead agent, or pull
-several assistants into the same room.
-
-### Agent runtimes
-
-| Runtime | Integration | Notes |
-| :--- | :--- | :--- |
-| Claude Code | external CLI | install locally and run `claude auth login` |
-| Codex | external CLI (`codex app-server`) | install locally and run `codex login` |
-| DeepSeek Harness | external CLI (`dsh acp`) | install locally and configure model credentials |
-| Built-in agent | inside the daemon process | no CLI, just a model API key |
-
-**The built-in agent works out of the box**: it lives inside the daemon and brings its own tools,
-MCP, skills, image input and context compaction.
-
-### Assistants and rooms
-
-- **Workspace-level assistants**: each workspace can define multiple assistants with their own
-  runtime, model, system definition and read-only ceiling; read-only assistants get no write tools,
-  and a room has at most one writable agent.
-- **Group chat**: `@name` addresses specific members, `@all` broadcasts to available ones, and
-  with no mention the lead agent answers. Tasks in one turn run concurrently, while tasks for the
-  same agent queue serially.
-- **Cross-machine sharing**: expose an assistant through an invite link, and another paboot can
-  `@` it from its own sessions (trusted-network mode, deny by default).
-
-<br/>
-
-## 🧠 Memory & knowledge
-
-### Memory
-
-paboot captures conversations from life sessions (and dev workspaces with memory enabled), then a
-shared LLM extracts facts, preferences, relationships, profiles and open loops in the background.
-After deduplication, conflict resolution and entity merging, memory is injected into context on a
-budget and can also be queried on demand through the memory tool.
-
-- Memory and injection can be toggled per workspace; the Personal workspace is on by default,
-  project workspaces are off by default.
-- Cross-workspace read policy, retrieval ladder, timeline and search, follow-up review and
-  per-item feedback are supported.
-- Clients can view, correct and forget; write tools go through approval.
-
-See [daemon/docs/memory.md](daemon/docs/memory.md).
-
-### Knowledge
-
-Markdown documents in a workspace form a verifiable knowledge base: each entry has a title, body
-and `.meta.json` metadata (source, review status, hash). Confirmed entries are injected into
-context as pointers, their bodies are read on demand, and the whole base can be exported as a zip.
-
-- Organized per workspace, with optional external directories; scanning and indexing happen inside
-  the daemon.
-- Desktop can create, edit, verify and delete; mobile can view and toggle verification. Knowledge
-  changes sync into the memory index.
-- Files are the source of truth; the index is rebuildable.
-
-See [daemon/docs/knowledge.md](daemon/docs/knowledge.md).
-
-<br/>
-
-## 🔧 Tools & skills
-
-The built-in agent ships with its own tools; external agents keep using their own toolchains.
-
-| Category | Contents |
-| :--- | :--- |
-| Files | `Read` / `Write` / `Edit` / `Grep` / `Glob` |
-| Shell | `Bash` (read-only allowlist auto-allowed; writes require approval) |
-| Web | `WebSearch` (provider-hosted) / `WebFetch` (provider-hosted or local direct backend) |
-| Interaction | `AskUserQuestion` (blocking question) / `TodoWrite` |
-| Extension | MCP servers (stdio), skills (`SKILL.md` directories), image input |
-
-<br/>
-
 ## 📱 Clients
 
 All three clients are native and share the `daemon/src/types/api.ts` transport contract and the
 `docs/ui/` design system.
 
-| Client | Stack | Implemented |
-| :--- | :--- | :--- |
-| Android | Kotlin + Jetpack Compose | connect / sessions / chat / approvals / files / workspaces / scheduled tasks / knowledge (view / verify) / memory |
-| iOS | UIKit + SwiftPM | connect / sessions / chat / approvals / files / workspaces / scheduled tasks / knowledge (view / verify) / memory |
-| Desktop | Electron + React | all of the above + multi-agent group chat / assistant management / global tasks / cross-machine sharing / skins |
+| Client | Implemented |
+| :--- | :--- |
+| Android | connect / sessions / chat / approvals / files / workspaces / scheduled tasks / knowledge (view / verify) / memory |
+| iOS | connect / sessions / chat / approvals / files / workspaces / scheduled tasks / knowledge (view / verify) / memory |
+| Desktop | all of the above + multi-agent group chat / cabinet meetings & plans / assistant management / global tasks / cross-machine sharing / skins |
 
 ### Mobile UI
 

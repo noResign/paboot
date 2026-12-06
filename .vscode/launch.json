@@ -1,0 +1,68 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Daemon: debug (tsx)",
+      "type": "node",
+      "request": "launch",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["--import", "tsx"],
+      "program": "${workspaceFolder}/daemon/src/index.ts",
+      "cwd": "${workspaceFolder}/daemon",
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "name": "Daemon: debug isolated (:4790)",
+      "type": "node",
+      "request": "launch",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["--import", "tsx"],
+      "program": "${workspaceFolder}/daemon/src/index.ts",
+      "cwd": "${workspaceFolder}/daemon",
+      "console": "integratedTerminal",
+      "env": {
+        "HOME": "${workspaceFolder}/.tmp/debug-home",
+        "USERPROFILE": "${workspaceFolder}/.tmp/debug-home",
+        "PABOOT_HOST": "127.0.0.1",
+        "PABOOT_PORT": "4790",
+        "PABOOT_TOKEN": "devtoken"
+      },
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "name": "Desktop: dev (+inspector ports)",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "pnpm dev -- --inspect 5858 --remoteDebuggingPort 9222 --sourcemap",
+      "cwd": "${workspaceFolder}/desktop"
+    },
+    {
+      "name": "Desktop: attach main (:5858)",
+      "type": "node",
+      "request": "attach",
+      "port": 5858,
+      "cwd": "${workspaceFolder}/desktop",
+      "sourceMaps": true,
+      "outFiles": [
+        "${workspaceFolder}/desktop/out/main/*.js",
+        "${workspaceFolder}/desktop/out/preload/*.js"
+      ],
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "name": "Desktop: attach renderer (:9222)",
+      "type": "chrome",
+      "request": "attach",
+      "port": 9222,
+      "webRoot": "${workspaceFolder}/desktop/src/renderer",
+      "sourceMaps": true
+    }
+  ],
+  "compounds": [
+    {
+      "name": "Desktop: main + renderer",
+      "configurations": ["Desktop: attach main (:5858)", "Desktop: attach renderer (:9222)"]
+    }
+  ]
+}
