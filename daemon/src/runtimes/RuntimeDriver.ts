@@ -36,6 +36,12 @@ export interface RuntimeDriverRequest {
    * not depend on the agent domain.
    */
   agentSkills?: string[];
+  /**
+   * The agent's persona/instructions. A driver decides where it belongs:
+   * builtin renders it as a stable system section; argv/RPC runtimes keep
+   * receiving it through the caller's prompt prelude / systemContext.
+   */
+  agentInstructions?: string;
   prompt: string;
   cwd: string;
   model?: string;

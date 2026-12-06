@@ -60,7 +60,7 @@ import { ToolRegistry } from './tools/registry.js';
 import type { ToolProvider } from './tools/types.js';
 import { McpToolProvider } from './mcp/provider.js';
 import type { AgentProfile, AgentRunContext, PathGrant, ResolvedPathPolicy, ToolDescriptor } from './types.js';
-import type { AgentPromptPreset } from './prompt.js';
+import type { AgentPromptPreset, PromptSectionSpec } from './prompt.js';
 import { generateSessionTitle, titleFromPrompt } from '../../runs/session-title.js';
 import { isBypassAllowed } from '../../permissions/security-profile.js';
 import { parseStructuredAnswers, readAnswerText } from '../../permissions/question-answers.js';
@@ -170,9 +170,21 @@ async function runBuiltin(
     };
     const preset: AgentPromptPreset = { id: 'builtin-default', version: 1 };
     const presets = new Map([[preset.id, preset]]);
+    // The agent persona is stable per agent, so it lives in the cacheable
+    // system channel rather than in the run's prelude.
+    const agentRole: PromptSectionSpec | null = req.agentInstructions
+      ? {
+          id: 'agent.role',
+          order: 100,
+          stability: 'stable',
+          trust: 'agent',
+          template: `## 你的角色\n${req.agentInstructions}`,
+        }
+      : null;
     const contextProfile: AgentContextProfile = {
       agentId,
       promptPreset: preset,
+      ...(agentRole ? { systemSections: [agentRole] } : {}),
       contextSources: [
         new EnvironmentContextSource(),
         // End identity + description/notes: external runtimes get this as a

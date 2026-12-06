@@ -19,6 +19,8 @@ import { createBuiltinDriver } from '../src/runtimes/builtin/driver';
 import { resetTokenCalibration } from '../src/runtimes/builtin/tokens';
 import type { ProductPermissionMode } from '../src/permissions/permission-mode';
 import { createRegistry } from '../src/runtimes/registry';
+import { createAgent } from '../src/agents/service';
+import type { Agent } from '../src/agents/types';
 import type { SseFrame } from '../src/types/api';
 
 const dbs: Db[] = [];
@@ -214,6 +216,7 @@ async function start(h: Harness, options: {
   attachmentIds?: string[];
   frames: SseFrame[];
   onFrame?: (frame: SseFrame) => void;
+  agent?: Agent;
 }) {
   const session = h.db.getSession(h.sessionId)!;
   const workspace = h.db.getWorkspace(h.workspaceId)!;
@@ -228,6 +231,7 @@ async function start(h: Harness, options: {
     modelParameters: null,
     attachmentIds: options.attachmentIds,
     trigger: 'user',
+    ...(options.agent ? { agent: options.agent } : {}),
     sink: sinkFrames(options.frames, options.onFrame),
   });
 }
@@ -866,5 +870,45 @@ describe('builtin driver E2E with fake provider', () => {
     const toolResult = frames.find((frame) => frame.event.type === 'tool_result')?.event;
     expect(toolResult).toMatchObject({ isError: false });
     expect(JSON.stringify(toolResult)).toContain('OUTSIDE_MARKER');
+  });
+
+  it('injects the agent persona into the system prompt on every turn', async () => {
+    const provider = await fakeProvider((_body, _index, res) => finishText(res, 'ok'));
+    setEnv('PABOOT_LLM_PROVIDERS', JSON.stringify({
+      providers: [{
+        id: 'fake',
+        kind: 'openai',
+        baseUrl: provider.url,
+        apiKey: 'fake-key',
+        models: [{ id: 'fake-model', contextWindow: 32_000, supportsTools: true }],
+      }],
+    }));
+    setEnv('PABOOT_LLM_PROVIDERS_FILE', path.join(tempDir('paboot-builtin-empty-'), 'missing.json'));
+
+    const h = harness();
+    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const agent = createAgent(h.db, workspace, {
+      workspaceId: workspace.id,
+      name: 'Advisor',
+      summary: 'reviewer',
+      kind: 'builtin',
+      instructions: 'You are the reviewer. PERSONA_MARKER',
+      readOnly: true,
+      enabled: true,
+    });
+
+    const frames: SseFrame[] = [];
+    await (await start(h, { prompt: 'first turn', frames, agent })).done;
+    await (await start(h, { prompt: 'second turn', frames, agent })).done;
+
+    const messagesOf = (index: number) =>
+      (provider.requests[index] as { messages: Array<{ role: string; content: string }> }).messages;
+    for (const index of [0, 1]) {
+      const system = messagesOf(index)[0]?.content ?? '';
+      expect(system).toContain("You are paboot's builtin agent");
+      expect(system).toContain('PERSONA_MARKER');
+    }
+    const firstUser = messagesOf(0).find((message) => message.role === 'user');
+    expect(firstUser?.content ?? '').not.toContain('PERSONA_MARKER');
   });
 });

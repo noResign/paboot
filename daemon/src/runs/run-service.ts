@@ -423,14 +423,16 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     // recall is appended to *this user message* instead: it changes every turn,
     // and putting it in the system block would invalidate the whole prefix.
     // The agent's own persona belongs with the other stable context: it is the
-    // same every turn for this agent, so it stays cacheable.
+    // same every turn for this agent, so it stays cacheable. Builtin renders it
+    // as a system section from `agentInstructions` instead — sending it twice
+    // would put an unused copy in the debug systemContext.
     const injected = mergePreludes(
       replyStylePrelude(ctx, runtime),
       knowledge,
       ends,
       memory,
       plan,
-      agentPrelude(agent, runtime, readOnlyEnforced),
+      runtime === 'builtin' ? null : agentPrelude(agent, runtime, readOnlyEnforced),
       roomPrelude(input.roomSystem),
     );
     // Per-turn context (room projection, memory recall, referenced plan) rides
@@ -565,6 +567,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
               agentId: agent.id,
               readOnly: agent.readOnly,
               ...(agent.skills ? { agentSkills: agent.skills } : {}),
+              ...(agent.instructions.trim() ? { agentInstructions: agent.instructions.trim() } : {}),
             }
           : {}),
         prompt: promptSent,
