@@ -99,7 +99,9 @@ WORKSPACE.md                    # 工作区说明
   `POST /api/internal/mcp/save-plan`（只认 runId，服务端反查 session/workspace，并校验
   `purpose='cabinet'`）。落盘用 `KnowledgeStore.createAgentDocument`：
   `origin=agent / authority=derived / lastEditedBy=agent`，同时写
-  `sourceSessionId`，并同步 K2 索引。一个内阁会议只成功保存一份方案。
+  `sourceSessionId`，并同步 K2 索引。一个内阁会议只对应一份方案文件：首次创建，会议
+  `done` / `interrupted` 后首辅再次调用会更新同一份（id/路径不变）；只有 `draft` 状态可改，
+  其余状态返回 `409 plan_locked`。
 - 新建按 `kind` 落盘：`requirement → requirements/`、`convention → conventions/`、
   `plan → plans/`（工作区级，带 `endId` 会被拒绝），其余 → `knowledge/`；端级统一
   `ends/<endId>/knowledge/`，目录不存在时自动创建。

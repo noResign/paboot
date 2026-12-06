@@ -65,11 +65,15 @@ function panelIds(ctx: AppContext, panelId: string) {
   return { panel, hostId: config.hostAgentId, advisorId: config.advisorIds[0]! };
 }
 
-async function save(base: string, runId: string) {
+async function save(
+  base: string,
+  runId: string,
+  overrides: { title?: string; body?: string } = {},
+) {
   return fetch(`${base}/api/internal/mcp/save-plan`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ runId, title: 'Ship It', body: '# Ship It\n\nDo it.' }),
+    body: JSON.stringify({ runId, title: 'Ship It', body: '# Ship It\n\nDo it.', ...overrides }),
   });
 }
 
@@ -97,11 +101,46 @@ describe('panel plan linkage', () => {
 
     const response = await save(h.base, 'host-run');
     expect(response.status).toBe(201);
-    expect(h.db.getPanel(created.panelId)?.plan_doc_id).toBeTruthy();
+    const planId = h.db.getPanel(created.panelId)?.plan_doc_id;
+    expect(planId).toBeTruthy();
 
-    const second = await save(h.base, 'host-run');
+    // The meeting is over; the host may still revise the same plan file.
+    h.db.updatePanel(created.panelId, { status: 'done' });
+    const second = await save(h.base, 'host-run', { body: '# Ship It\n\nDo it better.' });
+    expect(second.status).toBe(200);
+    const updated = (await second.json()) as { updated: boolean; document: { id: string } };
+    expect(updated.updated).toBe(true);
+    expect(updated.document.id).toBe(planId);
+    expect(h.ctx.knowledge.get(h.workspace.id, planId!).body).toContain('Do it better.');
+  });
+
+  it('locks a plan once it leaves draft', async () => {
+    const h = await setup();
+    const created = createPanel(h.ctx, {
+      workspace: h.workspace,
+      idea: 'x',
+      advisors,
+      maxRounds: 1,
+    });
+    const { panel, hostId } = panelIds(h.ctx, created.panelId);
+    h.db.updatePanel(created.panelId, { status: 'synthesizing', phase: 'synth' });
+    h.db.createRun({
+      id: 'host-run',
+      sessionId: panel.session_id,
+      runtime: 'builtin',
+      model: null,
+      prompt: 'synth',
+      status: 'running',
+      trigger: 'user',
+      agentId: hostId,
+    });
+    expect((await save(h.base, 'host-run')).status).toBe(201);
+
+    const planId = h.db.getPanel(created.panelId)!.plan_doc_id!;
+    h.ctx.knowledge.setPlanStatus(h.workspace.id, planId, 'implementing');
+    const second = await save(h.base, 'host-run', { body: '# Ship It v2' });
     expect(second.status).toBe(409);
-    expect(((await second.json()) as { code: string }).code).toBe('plan_exists');
+    expect(((await second.json()) as { code: string }).code).toBe('plan_locked');
   });
 
   it('refuses to save before synthesis', async () => {

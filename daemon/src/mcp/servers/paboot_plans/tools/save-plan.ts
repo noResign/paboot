@@ -4,7 +4,7 @@ export const savePlanTool: McpTool = {
   definition: {
     name: 'save_plan',
     description:
-      'Persist the final implementation plan into this workspace knowledge base. Call exactly once after the cabinet meeting has converged; the daemon scopes it to the current run/session/workspace. Provide a complete markdown plan: recommended route, alternatives and tradeoffs, phased steps with acceptance, risks and rollback, tests, and cross-client impact.',
+      'Persist the final implementation plan into this workspace knowledge base. Call once when the cabinet meeting converges; calling it again in the same meeting revises that same plan file (it must still be a draft). The daemon scopes it to the current run/session/workspace. Provide a complete markdown plan: recommended route, alternatives and tradeoffs, phased steps with acceptance, risks and rollback, tests, and cross-client impact.',
     inputSchema: {
       type: 'object',
       properties: {

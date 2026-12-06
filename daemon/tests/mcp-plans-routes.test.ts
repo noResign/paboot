@@ -142,15 +142,40 @@ describe('agent-facing cabinet plan route', () => {
     expect(audit).toHaveBeenCalledWith('plan_save_mcp', expect.stringContaining('cabinet-run'));
   });
 
-  it('rejects a second save for the same meeting', async () => {
+  it('updates the same plan when the host saves again', async () => {
     const h = await setup();
-    expect((await save(h.base)).status).toBe(201);
+    const first = await save(h.base);
+    expect(first.status).toBe(201);
+    const firstBody = (await first.json()) as { document: { id: string } };
 
-    const second = await save(h.base);
+    const second = await save(h.base, {
+      title: 'Ship It v2',
+      body: '# Ship It v2\n\nDo it better.',
+    });
+    expect(second.status).toBe(200);
+    const body = (await second.json()) as {
+      updated: boolean;
+      document: { id: string; title: string; planStatus: string };
+    };
+    expect(body.updated).toBe(true);
+    expect(body.document).toMatchObject({
+      id: firstBody.document.id,
+      title: 'Ship It v2',
+      planStatus: 'draft',
+    });
+    expect(h.knowledge.list(h.workspaceId, { kind: 'plan' })).toHaveLength(1);
+    expect(h.knowledge.get(h.workspaceId, firstBody.document.id).body).toContain('Do it better.');
+  });
+
+  it('refuses to revise a plan that has left draft', async () => {
+    const h = await setup();
+    const first = await save(h.base);
+    const { document } = (await first.json()) as { document: { id: string } };
+    h.knowledge.setPlanStatus(h.workspaceId, document.id, 'done');
+
+    const second = await save(h.base, { body: '# Ship It v2' });
     expect(second.status).toBe(409);
-    const body = (await second.json()) as { code: string; document?: { id: string } };
-    expect(body.code).toBe('plan_exists');
-    expect(body.document?.id).toBeTruthy();
+    expect(((await second.json()) as { code: string }).code).toBe('plan_locked');
   });
 
   it('refuses ordinary chats, scheduled runs, and unknown runs', async () => {

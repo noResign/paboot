@@ -8,6 +8,26 @@ const MAX_SUMMARY_CHARS = 500;
 const MAX_BODY_CHARS = 80_000;
 const MAX_TAGS = 20;
 
+/**
+ * The host may save while converging, and may revise the same plan after the
+ * meeting ends. `pending`/scouting/debating meetings have nothing to save yet.
+ */
+const SAVEABLE_PANEL_STATUSES = new Set<string>(['synthesizing', 'done', 'interrupted']);
+
+/** A revised plan keeps the same file; only draft plans may be rewritten. */
+function findExistingPlan(
+  ctx: AppContext,
+  workspaceId: string,
+  sessionId: string,
+  panel: { plan_doc_id: string | null } | null | undefined,
+) {
+  const plans = ctx.knowledge
+    .list(workspaceId, { kind: 'plan' })
+    .filter((doc) => doc.reviewStatus !== 'missing');
+  const linked = panel?.plan_doc_id ? plans.find((doc) => doc.id === panel.plan_doc_id) : undefined;
+  return linked ?? plans.find((doc) => doc.sourceSessionId === sessionId) ?? null;
+}
+
 function sendError(res: Response, status: number, code: string, message: string): void {
   res.status(status).json({ error: message, code });
 }
@@ -52,14 +72,6 @@ export function registerMcpPlanRoutes(app: Express, ctx: AppContext): void {
     }
 
     const panel = ctx.db.getPanelBySession(scope.session.id);
-    if (panel?.plan_doc_id) {
-      res.status(409).json({
-        error: 'a plan already exists for this cabinet meeting',
-        code: 'plan_exists',
-        document: { id: panel.plan_doc_id },
-      });
-      return;
-    }
     if (panel) {
       let hostAgentId: string | null = null;
       try {
@@ -77,8 +89,13 @@ export function registerMcpPlanRoutes(app: Express, ctx: AppContext): void {
         sendError(res, 403, 'not_cabinet_host', 'only the cabinet host may save the plan');
         return;
       }
-      if (panel.status !== 'synthesizing') {
-        sendError(res, 409, 'not_synthesizing', 'the plan can only be saved during synthesis');
+      if (!SAVEABLE_PANEL_STATUSES.has(panel.status)) {
+        sendError(
+          res,
+          409,
+          'not_synthesizing',
+          'the plan can only be saved while synthesizing or after the meeting has converged',
+        );
         return;
       }
     }
@@ -109,18 +126,48 @@ export function registerMcpPlanRoutes(app: Express, ctx: AppContext): void {
           .slice(0, MAX_TAGS)
       : undefined;
 
-    const existing = ctx.knowledge
-      .list(scope.workspace.id, { kind: 'plan' })
-      .find((doc) => doc.sourceSessionId === scope.session.id);
+    const existing = findExistingPlan(ctx, scope.workspace.id, scope.session.id, panel);
     if (existing) {
-      res.status(409).json({
-        error: 'a plan already exists for this cabinet meeting',
-        code: 'plan_exists',
+      const planStatus = existing.planStatus ?? 'draft';
+      if (planStatus !== 'draft') {
+        res.status(409).json({
+          error: `the plan is ${planStatus}; set it back to draft before revising`,
+          code: 'plan_locked',
+          document: {
+            id: existing.id,
+            path: existing.path,
+            title: existing.title,
+            planStatus,
+          },
+        });
+        return;
+      }
+      const document = ctx.knowledge.updateAgentDocument(scope.workspace.id, existing.id, {
+        title,
+        body: planBody,
+        ...(summary !== undefined ? { summary } : {}),
+        ...(tags !== undefined ? { tags } : {}),
+      });
+      syncKnowledgeIndex(ctx, scope.workspace.id);
+      ctx.db.audit(
+        'plan_update_mcp',
+        JSON.stringify({
+          workspaceId: scope.workspace.id,
+          sessionId: scope.session.id,
+          runId: scope.run.id,
+          id: document.id,
+          path: document.path,
+        }),
+      );
+      res.status(200).json({
+        ok: true,
+        updated: true,
         document: {
-          id: existing.id,
-          path: existing.path,
-          title: existing.title,
-          planStatus: existing.planStatus ?? 'draft',
+          id: document.id,
+          path: document.path,
+          title: document.title,
+          kind: 'plan',
+          planStatus: document.planStatus ?? 'draft',
         },
       });
       return;

@@ -10,7 +10,7 @@ import { TOOLS } from './tools/index.js';
 
 /** Server-level MCP guidance, without touching the agent's own system prompt. */
 const SERVER_INSTRUCTIONS =
-  'Use paboot_plans only to save the final cabinet plan after the meeting has converged. Call save_plan once with a complete plan; do not use it for ordinary notes.';
+  'Use paboot_plans only for the cabinet plan. Call save_plan when the meeting converges; call it again in the same meeting only to revise that same plan (draft plans only). Do not use it for ordinary notes.';
 
 serveStdioMcp({
   name: 'paboot_plans',

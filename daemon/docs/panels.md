@@ -42,6 +42,9 @@
    - 收敛上下文由编排器单独组装（勘察简报 + 各方观点汇总 + 房间投影），不依赖通用投影的 6 条上限；
      观点按最新轮次优先装入 48k 预算，单条 6k，省略时标注条数。
    - 首辅调用 `save_plan` 后，`panels.plan_doc_id` 被写入；编排器据此把会议置 `done`。
+   - 会议结束后（`done` / `interrupted`）用户仍可在同一会话里要求首辅修订：再次调用 `save_plan`
+     会更新同一份方案文件（id/路径不变），只在方案仍为 `draft` 时允许；`implementing` /
+     `done` / `abandoned` 会返回 `plan_locked`，需先把状态改回 `draft`。
    - 失败语义：勘察失败 → `failed`；某一轮全员失败 → `failed`；收敛失败会重试一次（已保存方案则不重试）。
    - 会议失败不影响 turn 的结算：`agent_tasks.source='panel'` 的失败不计入 turn failed。
 4. 会议进行中可 `POST /api/panels/:id/notes` 排队补充要求；下一轮/收敛时消费。
