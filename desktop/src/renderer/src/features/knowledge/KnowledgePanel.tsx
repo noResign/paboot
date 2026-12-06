@@ -6,6 +6,7 @@ import type {
   KnowledgeDocDetailDto,
   KnowledgeDocDto,
   KnowledgeDocumentKind,
+  KnowledgePlanStatus,
 } from '../../../../shared/contract';
 
 interface Props {
@@ -260,6 +261,25 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
     void load();
   }
 
+  async function changePlanStatus(status: KnowledgePlanStatus): Promise<void> {
+    if (!selectedId) return;
+    const id = selectedId;
+    setBusy(true);
+    setError(null);
+    const res = await api.setPlanStatus(workspaceId, id, status);
+    setBusy(false);
+    if (!res.ok) {
+      setError(errorMessage(res.data, res.status));
+      return;
+    }
+    // Patch local state in place (do not re-open) so unsaved body edits survive.
+    setDetail((prev) => (prev && prev.id === id ? { ...prev, planStatus: status } : prev));
+    setDocuments((prev) =>
+      prev.map((doc) => (doc.id === id ? { ...doc, planStatus: status } : doc)),
+    );
+    setNotice('方案状态已更新');
+  }
+
   async function remove(): Promise<void> {
     if (!selectedId) return;
     if (!window.confirm(`删除「${form.title || detail?.title || '这篇知识'}」？此操作不可恢复。`)) return;
@@ -486,6 +506,29 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
                             {kind.label}
                           </option>
                         ))}
+                      </select>
+                    </label>
+                  )}
+                  {detail?.kind === 'plan' && (
+                    <label>
+                      <span>方案状态</span>
+                      <select
+                        value={detail.planStatus ?? 'draft'}
+                        onChange={(event) =>
+                          void changePlanStatus(event.target.value as KnowledgePlanStatus)
+                        }
+                        disabled={busy || detail.reviewStatus === 'missing'}
+                        title={
+                          detail.reviewStatus === 'missing' ? '文件缺失，无法修改状态' : undefined
+                        }
+                      >
+                        {(Object.keys(PLAN_STATUS_LABELS) as KnowledgePlanStatus[]).map(
+                          (status) => (
+                            <option key={status} value={status}>
+                              {PLAN_STATUS_LABELS[status]}
+                            </option>
+                          ),
+                        )}
                       </select>
                     </label>
                   )}
