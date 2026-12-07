@@ -2012,6 +2012,31 @@ export class MemoryStore {
     return this.listLoops(scope, 'open');
   }
 
+  /**
+   * Review view for the panel「跟进」tab: newest-updated first across the given
+   * statuses. Kept separate from `listLoops` so recall / worker ordering is not
+   * affected by a display-only sort.
+   */
+  listLoopsForReview(
+    scope: MemoryScope,
+    statuses: readonly ('open' | 'candidate_done')[],
+  ): { id: string; title: string; detail: string | null; status: 'open' | 'candidate_done' }[] {
+    if (statuses.length === 0) return [];
+    const placeholders = statuses.map(() => '?').join(',');
+    return this.db
+      .prepare(
+        `SELECT id, title, detail, status FROM mem_loops
+         WHERE scope = ? AND status IN (${placeholders})
+         ORDER BY updated_at DESC`,
+      )
+      .all(scope, ...statuses) as unknown as {
+      id: string;
+      title: string;
+      detail: string | null;
+      status: 'open' | 'candidate_done';
+    }[];
+  }
+
   // ---- search (D31) ----
 
   /**

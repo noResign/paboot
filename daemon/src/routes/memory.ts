@@ -1054,14 +1054,13 @@ export function registerMemoryRoutes(app: Express, ctx: AppContext): void {
     }
     const statuses: MemoryLoopStatusDto[] =
       requested === 'all' ? ['open', 'candidate_done'] : [requested];
+    // Newest-updated first across all requested statuses, so the「跟进」tab
+    // surfaces what changed most recently regardless of open / candidate_done.
     const loops: MemoryLoopDto[] = target.policy.scopes.flatMap((readScope) =>
-      statuses.flatMap((status) =>
-        ctx.memory!.listLoops(readScope.scope, status).map((loop) => ({
-          ...loop,
-          scope: readScope.scope,
-          status,
-        })),
-      ),
+      ctx.memory!.listLoopsForReview(readScope.scope, statuses).map((loop) => ({
+        ...loop,
+        scope: readScope.scope,
+      })),
     );
     res.json({ loops } satisfies MemoryLoopsResponse);
   });
