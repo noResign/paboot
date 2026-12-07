@@ -6231,12 +6231,33 @@ a.btn {
   display: flex;
   align-items: center;
   gap: 7px;
+  height: var(--ctl-h);
   margin: 10px 12px 6px;
-  padding: 7px 10px;
+  padding: 0 10px;
   border: 1px solid var(--hairline);
   border-radius: var(--r-control);
   color: var(--text-muted);
   background: var(--surface-solid);
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+.mem-search-wrap:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.mem-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 12px 6px;
+}
+.mem-search-row .mem-search-wrap {
+  flex: 1;
+  margin: 0;
+}
+.mem-search-go {
+  flex: 0 0 auto;
 }
 .mem-search {
   flex: 1;
@@ -6246,6 +6267,9 @@ a.btn {
   background: transparent;
   color: var(--text-primary);
   font-size: 12px;
+}
+.mem-search::placeholder {
+  color: var(--text-muted);
 }
 .mem-groups {
   flex: 1;

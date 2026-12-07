@@ -89,10 +89,12 @@ function validityLabel(claim: MemoryClaimDto): string {
 
 function compareClaims(a: MemoryClaimDto, b: MemoryClaimDto): number {
   const authority = (claim: MemoryClaimDto) => (claim.authority === 'user_confirmed' ? 1 : 0);
+  // Newest edit first; authority / importance only break ties within the same
+  // update time.
   return (
+    b.updatedAt - a.updatedAt ||
     authority(b) - authority(a) ||
-    b.importance - a.importance ||
-    b.updatedAt - a.updatedAt
+    b.importance - a.importance
   );
 }
 
@@ -176,7 +178,9 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
     if (tab !== 'timeline') return;
     void api.memoryTimeline(scope).then((res) => {
       if (res.ok) {
-        const items = (res.data as { items: MemoryTimelineItemDto[] }).items;
+        const items = [...(res.data as { items: MemoryTimelineItemDto[] }).items].sort(
+          (a, b) => b.at - a.at,
+        );
         setTimeline(items);
         setSelectedTimelineId((current) =>
           current && items.some((item) => item.id === current) ? current : items[0]?.id ?? null,
@@ -207,7 +211,11 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
     if (tab !== 'disputes') return;
     void api.memoryDisputes(scope).then((res) => {
       if (res.ok) {
-        const items = res.data.disputes;
+        const items = [...res.data.disputes].sort(
+          (a, b) =>
+            Math.max(b.newClaim.updatedAt, b.oldClaim.updatedAt) -
+            Math.max(a.newClaim.updatedAt, a.oldClaim.updatedAt),
+        );
         setDisputes(items);
         setSelectedDisputeId((current) =>
           current && items.some((item) => item.id === current) ? current : items[0]?.id ?? null,
@@ -220,7 +228,7 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
     async (status: 'active' | 'merged' = 'active') => {
       const res = await api.memoryEntities(scope, status);
       if (!res.ok) return;
-      const items = res.data.entities;
+      const items = [...res.data.entities].sort((a, b) => b.updatedAt - a.updatedAt);
       setEntities(items);
       setSelectedEntityId((current) =>
         current && items.some((item) => item.id === current) ? current : items[0]?.id ?? null,
@@ -567,10 +575,19 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
 
   const groups = useMemo(
     () =>
-      groupSpecs.map((group) => ({
-        ...group,
-        claims: filtered.filter((claim) => claim.kind === group.kind).sort(compareClaims),
-      })).filter((group) => group.claims.length > 0),
+      groupSpecs
+        .map((group) => ({
+          ...group,
+          claims: filtered.filter((claim) => claim.kind === group.kind).sort(compareClaims),
+        }))
+        .filter((group) => group.claims.length > 0)
+        // Groups whose newest claim is more recent float to the top, so the most
+        // recently touched memory is at the top of the panel, not buried.
+        .sort(
+          (a, b) =>
+            Math.max(...b.claims.map((claim) => claim.updatedAt)) -
+            Math.max(...a.claims.map((claim) => claim.updatedAt)),
+        ),
     [filtered, groupSpecs],
   );
 
@@ -921,21 +938,27 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
 
             {tab === 'search' && (
               <>
-                <div className="mem-search-wrap">
-                  <Icon name="search" size={14} />
-                  <input
-                    className="mem-search"
-                    placeholder="搜索全部记忆与知识"
-                    value={serverQuery}
-                    onChange={(event) => setServerQuery(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') void searchMemory();
-                    }}
-                  />
+                <div className="mem-search-row">
+                  <div className="mem-search-wrap">
+                    <Icon name="search" size={14} />
+                    <input
+                      className="mem-search"
+                      placeholder="搜索全部记忆与知识"
+                      value={serverQuery}
+                      onChange={(event) => setServerQuery(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') void searchMemory();
+                      }}
+                    />
+                  </div>
+                  <button
+                    className="btn primary mem-search-go"
+                    onClick={() => void searchMemory()}
+                    disabled={busy || serverQuery.trim() === ''}
+                  >
+                    搜索
+                  </button>
                 </div>
-                <button className="btn" onClick={() => void searchMemory()} disabled={busy}>
-                  搜索
-                </button>
                 <div className="mem-groups">
                   {searchHits.length === 0 ? (
                     <p className="hint">输入关键词后回车。</p>
