@@ -313,10 +313,14 @@ function failTaskBeforeRun(
 ): TaskOutcome {
   const now = Date.now();
   const runId = randomUUID();
+  // Label the run with the agent's own backend. In a multi-runtime room the
+  // session's runtime is the leader's, so using it here made a failed external
+  // task look like it had run on builtin.
+  const failedAgent = getAgent(ctx.db, agentId);
   ctx.db.createRun({
     id: runId,
     sessionId: session.id,
-    runtime: session.runtime,
+    runtime: failedAgent ? backendFor(failedAgent) : session.runtime,
     model: null,
     prompt: task.prompt,
     status: 'failed',

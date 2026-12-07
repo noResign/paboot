@@ -6,6 +6,7 @@ import { hasUnansweredQuestion } from './conversationSegments';
 import { listLiveAnswers } from './liveAnswers';
 import { apiErrorOf, friendlyMessage } from '../../../../shared/errors';
 import { formatMessageTime } from '../../../../shared/format';
+import { RuntimeBadge } from '../../ui/RuntimeIcon';
 import type { ChatMessage, ChatSessionState } from '../../store/chat/types';
 import type {
   AgentProfileDto,
@@ -368,6 +369,10 @@ export function AssistantTab({
               <div className="assistant-member-name">
                 <b>{agentDisplayName(agent)}</b>
                 {agent.role === 'leader' && <span className="badge">主答</span>}
+                {/* The runtime a member actually runs on. The session header
+                    shows the leader's backend, which can hide the fact that a
+                    cabinet advisor is on a different runtime. */}
+                <RuntimeBadge id={agent.backend} />
                 {agent.heavy && <span className="badge">外部 CLI</span>}
                 {live && <span className="badge">正在回答</span>}
                 {!live && queued && <span className="badge">排队中</span>}
