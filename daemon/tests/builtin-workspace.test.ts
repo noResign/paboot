@@ -124,7 +124,7 @@ describe('built-in life workspace', () => {
     expect(await listVisible(base)).toEqual([life.id]);
   });
 
-  it('cannot be deleted or disabled, but can be renamed', async () => {
+  it('cannot be deleted, but can be deactivated and renamed', async () => {
     const db = openDb();
     const life = seedLife(db);
     const base = await startApi(db);
@@ -138,8 +138,8 @@ describe('built-in life workspace', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ enabled: false }),
     });
-    expect(disabled.status).toBe(409);
-    expect(((await disabled.json()) as { code: string }).code).toBe('workspace_is_life');
+    expect(disabled.status).toBe(200);
+    expect(db.getWorkspace(life.id)?.enabled).toBe(0);
 
     const renamed = await fetch(`${base}/api/workspaces/${life.id}`, {
       method: 'PATCH',

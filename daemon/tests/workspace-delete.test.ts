@@ -116,6 +116,27 @@ describe('DELETE /api/workspaces/:id', () => {
     expect(db.getDefaultWorkspace()?.id).toBe(seeded.workspaceId);
   });
 
+  it('honours builtin holdDefault when only built-ins remain', async () => {
+    const db = openDb();
+    const user = db.createWorkspace({ name: 'user', path: '/srv/user', isDefault: true });
+    db.createWorkspace({ name: 'life', path: '/srv/life', builtinKey: 'life', family: 'life' });
+    const held = db.createWorkspace({
+      name: 'held',
+      path: '/srv/held',
+      builtinKey: 'held',
+      builtinHoldDefault: true,
+    });
+    // Make life the most recently used non-default workspace. The old first-enabled
+    // fallback would pick it even though `held` declares itself the default holder.
+    db.touchWorkspace(db.listWorkspaces().find((workspace) => workspace.builtin_key === 'life')!.id);
+    const base = await startApi(db);
+
+    const res = await deleteWorkspace(base, user.id, false);
+
+    expect(res.status).toBe(200);
+    expect(db.getDefaultWorkspace()?.id).toBe(held.id);
+  });
+
   // 没有别的落点时仍然拒删——这条保证「零工作区」不可达。
   it('refuses to delete the last remaining workspace', async () => {
     const db = openDb();

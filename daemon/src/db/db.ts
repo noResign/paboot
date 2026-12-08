@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { WorkspaceSource } from '../app/config.js';
 import type { AttachmentRow, CreateAttachmentInput } from '../types/attachments.js';
 import type { QuestionAnswers } from '../types/api.js';
+import { LIFE_DEFINITION, LIFE_SPACE_KEY, type SpaceDefinition } from '../types/spaces.js';
 import type {
   AppendNativeCompactionInput,
   AppendNativeMessageInput,
@@ -19,6 +20,14 @@ import { serializeModelParameters } from './model-selection.js';
 
 /** Setting key: the `env` / `cwd` startup workspace has already been seeded once. */
 const SEEDED_WORKSPACE_KEY = 'workspace_seeded';
+
+/** Thrown when code tries to delete a managed built-in space. */
+export class WorkspaceBuiltinLockedError extends Error {
+  constructor(readonly workspaceId: string) {
+    super(`built-in workspace cannot be deleted: ${workspaceId}`);
+    this.name = 'WorkspaceBuiltinLockedError';
+  }
+}
 
 /** Setting key: the multi-agent shadow backfill has completed for this database. */
 export const MULTI_AGENT_BACKFILL_KEY = 'multi_agent_backfill_v1';
@@ -295,11 +304,18 @@ export interface WorkspaceRow {
   name: string;
   path: string;
   is_default: number;
-  /** Built-in workspace row. Only the single `family=life` workspace uses this. */
+  /**
+   * Compatibility mirror for old clients. New code reads `builtin_key`: a
+   * non-null key marks a managed built-in space; `null` is a user workspace.
+   */
   is_builtin: number;
   enabled: number;
   /** `dev` | `life`; ends must match it (DB trigger in `ends`). */
   family: string;
+  /** Stable identity of the built-in definition that owns this row. */
+  builtin_key: string | null;
+  /** Whether this built-in space should hold the default over new user spaces. */
+  builtin_hold_default: number;
   /** `off` | `portable` | `full`; only meaningful for life, ignored for dev. */
   profile_mode: string;
   /** dev only: whether life may read this workspace (default off). */
@@ -1220,6 +1236,14 @@ export class Db {
     this.ensureColumn('workspaces', 'life_readable', 'INTEGER NOT NULL DEFAULT 0');
     this.ensureColumn('workspaces', 'default_runtime', 'TEXT');
     this.ensureColumn('workspaces', 'default_permission_mode', 'TEXT');
+    this.ensureColumn('workspaces', 'builtin_key', 'TEXT');
+    this.ensureColumn('workspaces', 'builtin_hold_default', 'INTEGER NOT NULL DEFAULT 0');
+    // Must run after ensureColumn: an old database has no `builtin_key` column
+    // when the initial CREATE TABLE executes.
+    this.db.exec(
+      `CREATE UNIQUE INDEX IF NOT EXISTS ux_workspaces_builtin_key
+         ON workspaces(builtin_key) WHERE builtin_key IS NOT NULL;`,
+    );
     this.ensureColumn('sessions', 'end_id', 'TEXT');
     this.ensureColumn('ends', 'summary', "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn('ends', 'notes', "TEXT NOT NULL DEFAULT ''");
@@ -1967,18 +1991,30 @@ export class Db {
   }
 
   /**
+   * Fallback selection when no explicit default exists.
+   *
+   * User dev spaces come first so that adding a built-in space never silently
+   * takes over a machine that already has real workspaces. A built-in space
+   * only wins through `builtin_hold_default` (fresh install / built-in only).
+   */
+  pickDefaultWorkspace(excludeId?: string): WorkspaceRow | null {
+    const enabled = this.listWorkspaces().filter((w) => w.enabled === 1 && w.id !== excludeId);
+    return (
+      enabled.find((w) => w.family === 'dev' && w.builtin_key == null) ??
+      enabled.find((w) => w.builtin_hold_default === 1) ??
+      enabled[0] ??
+      null
+    );
+  }
+
+  /**
    * Pick a default workspace if none is set and apply startup defaults to
-   * legacy rows. The life workspace is a valid default now that it is the only
-   * built-in workspace: it is the first-run landing surface and the fallback
-   * after the last dev workspace is deleted.
+   * legacy rows. The life workspace is a valid default: it is the first-run
+   * landing surface and the fallback after the last dev workspace is deleted.
    */
   finalizeWorkspaceDefaults(defaultPermissionMode: string): WorkspaceRow | null {
     const currentDefault = this.getDefaultWorkspace();
-    const workspace =
-      currentDefault ??
-      this.listWorkspaces().find((w) => w.family === 'dev' && w.enabled === 1) ??
-      this.listWorkspaces().find((w) => w.enabled === 1) ??
-      null;
+    const workspace = currentDefault ?? this.pickDefaultWorkspace();
     if (workspace && !currentDefault) {
       this.setDefaultWorkspace(workspace.id);
     }
@@ -2032,7 +2068,9 @@ export class Db {
    * built-in workspace".
    */
   migrateLegacyBuiltinFallback(): void {
-    const legacy = this.listWorkspaces().filter((w) => w.family === 'dev' && w.is_builtin === 1);
+    const legacy = this.listWorkspaces().filter(
+      (w) => w.family === 'dev' && w.is_builtin === 1 && w.builtin_key == null,
+    );
     for (const workspace of legacy) {
       const row = this.db
         .prepare(`SELECT COUNT(*) AS count FROM sessions WHERE workspace_id = ?`)
@@ -2058,11 +2096,13 @@ export class Db {
     lifeReadable?: boolean;
     defaultRuntime?: string | null;
     defaultPermissionMode?: string | null;
+    builtinKey?: string | null;
+    builtinHoldDefault?: boolean;
   }): WorkspaceRow {
     const now = Date.now();
     const id = input.id ?? randomUUID();
     const isDefault = input.isDefault ? 1 : 0;
-    const isBuiltin = input.isBuiltin ? 1 : 0;
+    const isBuiltin = input.isBuiltin || input.builtinKey ? 1 : 0;
     const family = input.family ?? 'dev';
     // D35: profile_mode defaults to portable and life writes it explicitly; dev ignores it.
     const profileMode = input.profileMode ?? 'portable';
@@ -2071,8 +2111,9 @@ export class Db {
       .prepare(
         `INSERT INTO workspaces
            (id, name, path, is_default, is_builtin, enabled, family, profile_mode, life_readable,
-            default_runtime, default_permission_mode, created_at, last_used_at)
-         VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
+            default_runtime, default_permission_mode, builtin_key, builtin_hold_default,
+            created_at, last_used_at)
+         VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -2085,6 +2126,8 @@ export class Db {
         lifeReadable,
         input.defaultRuntime ?? null,
         input.defaultPermissionMode ?? null,
+        input.builtinKey ?? null,
+        input.builtinHoldDefault ? 1 : 0,
         now,
         now,
       );
@@ -2094,6 +2137,12 @@ export class Db {
 
   getWorkspace(id: string): WorkspaceRow | undefined {
     return this.db.prepare(`SELECT * FROM workspaces WHERE id = ?`).get(id) as unknown as WorkspaceRow | undefined;
+  }
+
+  getWorkspaceByBuiltinKey(key: string): WorkspaceRow | undefined {
+    return this.db
+      .prepare(`SELECT * FROM workspaces WHERE builtin_key = ?`)
+      .get(key) as unknown as WorkspaceRow | undefined;
   }
 
   getWorkspaceByPath(realPath: string): WorkspaceRow | undefined {
@@ -2154,11 +2203,7 @@ export class Db {
     if (update.enabled !== undefined) {
       this.db.prepare(`UPDATE workspaces SET enabled = ? WHERE id = ?`).run(update.enabled ? 1 : 0, id);
       if (!update.enabled && current.is_default === 1) {
-        const enabled = this.listWorkspaces().filter((w) => w.id !== id && w.enabled === 1);
-        const next =
-          enabled.find((w) => w.family === 'dev' && w.is_builtin !== 1) ??
-          enabled.find((w) => w.family === 'dev') ??
-          enabled[0];
+        const next = this.pickDefaultWorkspace(id);
         if (next) this.setDefaultWorkspace(next.id);
       }
     }
@@ -2219,6 +2264,8 @@ export class Db {
   }
 
   deleteWorkspace(id: string): void {
+    const workspace = this.getWorkspace(id);
+    if (workspace?.builtin_key) throw new WorkspaceBuiltinLockedError(id);
     this.disableScheduledTasksForWorkspace(id, 'workspace_deleted');
     // Workspace deletion is a full cascade. Routes normally delete sessions
     // first, but callers such as migrations/tests may not; make the DB method
@@ -3929,60 +3976,101 @@ export class Db {
   }
 
   /**
-   * Register the built-in life workspace and its single `life` end.
+   * Create or adopt one managed built-in space.
    *
-   * Called once at daemon start. It only creates what is missing, so old
-   * databases need no migration and a second boot is a no-op. `is_builtin=1`
-   * marks the one built-in workspace; unlike the retired dev fallback it is
-   * always visible and can be the default.
+   * Idempotent: it only touches its own row. The life space is adopted from an
+   * existing `family='life'` row when no `builtin_key` exists yet, so old
+   * databases need no separate migration. `is_builtin` is written as a
+   * compatibility mirror for old clients; `builtin_key` is the source of truth.
+   *
+   * `spaces/ensure.ts` owns the multi-definition loop and failure isolation;
+   * this method is the single-row primitive it (and the life wrapper) share.
    */
-  ensureLifeWorkspace(lifePath: string): { workspace: WorkspaceRow; end: EndRow } {
-    fs.mkdirSync(lifePath, { recursive: true });
-    const realPath = fs.realpathSync(path.resolve(lifePath));
-    let workspace = this.db
-      .prepare(`SELECT * FROM workspaces WHERE family = 'life' ORDER BY created_at ASC LIMIT 1`)
-      .get() as unknown as WorkspaceRow | undefined;
+  ensureBuiltinWorkspace(
+    def: SpaceDefinition,
+    opts: { dataDir: string },
+  ): { workspace: WorkspaceRow; end: EndRow | null } {
+    const cwd = path.resolve(opts.dataDir, def.cwd.path);
+    fs.mkdirSync(cwd, { recursive: true });
+    const realPath = fs.realpathSync(cwd);
+    const base = path.join(opts.dataDir, 'spaces', def.key);
+    const relative = path.relative(base, realPath);
+    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+      throw new Error(`space "${def.key}" cwd escapes its runtime home: ${realPath}`);
+    }
+
+    let workspace = this.getWorkspaceByBuiltinKey(def.key);
+    if (!workspace && def.key === LIFE_SPACE_KEY) {
+      workspace = this.db
+        .prepare(`SELECT * FROM workspaces WHERE family = 'life' ORDER BY created_at ASC LIMIT 1`)
+        .get() as unknown as WorkspaceRow | undefined;
+    }
 
     if (!workspace) {
       workspace = this.createWorkspace({
-        name: '个人空间',
+        name: def.name,
         path: realPath,
         isBuiltin: true,
-        family: 'life',
-        profileMode: 'portable',
+        builtinKey: def.key,
+        builtinHoldDefault: def.holdDefault,
+        family: def.family,
+        profileMode: def.family === 'life' ? 'portable' : undefined,
       });
     } else {
-      // Migrate the old default display name, but never overwrite a name the
-      // user chose themselves.
-      const oldDefaultName = workspace.name === '' || workspace.name === '生活';
-      if (workspace.is_builtin !== 1 || workspace.path !== realPath || oldDefaultName) {
-        this.db
-          .prepare(`UPDATE workspaces SET is_builtin = 1, path = ?, name = ? WHERE id = ?`)
-          .run(realPath, oldDefaultName ? '个人空间' : workspace.name, workspace.id);
-        workspace = this.getWorkspace(workspace.id) as WorkspaceRow;
-      }
+      const legacyNames = def.legacyNames ?? [];
+      // Never overwrite a name the user chose; only migrate well-known legacy
+      // defaults (life used to be called 生活).
+      const nextName = legacyNames.includes(workspace.name) || !workspace.name ? def.name : workspace.name;
+      this.db
+        .prepare(
+          `UPDATE workspaces
+             SET is_builtin = 1, builtin_key = ?, builtin_hold_default = ?, path = ?, name = ?
+           WHERE id = ?`,
+        )
+        .run(
+          def.key,
+          def.holdDefault ? 1 : 0,
+          realPath,
+          nextName,
+          workspace.id,
+        );
+      workspace = this.getWorkspace(workspace.id) as WorkspaceRow;
     }
 
-    let end = this.db
-      .prepare(`SELECT * FROM ends WHERE workspace_id = ? AND family = 'life' LIMIT 1`)
-      .get(workspace.id) as unknown as EndRow | undefined;
-    if (!end) {
-      end = this.createEnd({
-        workspaceId: workspace.id,
-        family: 'life',
-        kind: 'life',
-        name: '个人空间',
-        status: 'active',
-      });
-    } else {
-      if (end.status !== 'active' || end.name === '' || end.name === '生活') {
+    let end: EndRow | null = null;
+    if (def.end) {
+      end =
+        (this.db
+          .prepare(`SELECT * FROM ends WHERE workspace_id = ? AND family = ? LIMIT 1`)
+          .get(workspace.id, def.family) as unknown as EndRow | undefined) ?? null;
+      if (!end) {
+        end = this.createEnd({
+          workspaceId: workspace.id,
+          family: def.family,
+          kind: def.end.kind,
+          name: def.end.name,
+          status: def.end.status,
+        });
+      } else if (end.status !== 'active' || !end.name || end.name === '生活') {
         this.db
           .prepare(`UPDATE ends SET status = 'active', archived_at = NULL, name = ? WHERE id = ?`)
-          .run(end.name === '' || end.name === '生活' ? '个人空间' : end.name, end.id);
+          .run(!end.name || end.name === '生活' ? def.end.name : end.name, end.id);
         end = this.getEnd(end.id) as EndRow;
       }
     }
     return { workspace, end };
+  }
+
+  /**
+   * Single-space helper used by tests and legacy callers: ensures the life
+   * definition under `dataDir`. The runtime home is always
+   * `<dataDir>/spaces/life/workspace` — the argument is not the workspace path.
+   */
+  ensureLifeWorkspace(dataDir: string): { workspace: WorkspaceRow; end: EndRow } {
+    const result = this.ensureBuiltinWorkspace(LIFE_DEFINITION, {
+      dataDir: path.resolve(dataDir),
+    });
+    return { workspace: result.workspace, end: result.end! };
   }
 
   // ---- workspace dirs (额外允许 agent 访问的目录, 工作区级) ----

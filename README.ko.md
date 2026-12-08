@@ -209,7 +209,8 @@ daemon은 HTTP/SSE로 노출되는 헤드리스 백엔드이므로 임의의 머
 npm install -g @noresign/paboot      # 전역 명령 이름은 paboot
 
 paboot --workspace /path/to/your/project
-# --workspace를 생략하면 내장 "퍼스널" 워크스페이스(~/.paboot/life)로 들어갑니다
+# --workspace를 생략하면 내장 "퍼스널" 워크스페이스
+# (~/.paboot/spaces/life/workspace)로 들어갑니다
 ```
 
 - token은 `~/.paboot/token`에 저장됩니다(파일을 삭제하면 회전). `--token`으로 직접 지정할

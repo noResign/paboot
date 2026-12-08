@@ -12,7 +12,7 @@
 daemon 的职责是 **spawn 本机已安装的 agent CLI 并给它 shell 权限**。放进容器后：
 
 - agent 只能看到容器里的世界。默认进入内置「个人空间」工作区
-  `/home/paboot/.paboot/life`（落在 `paboot-data` 卷里），**不碰宿主机项目**；
+  `/home/paboot/.paboot/spaces/life/workspace`（落在 `paboot-data` 卷里），**不碰宿主机项目**；
   要改宿主机项目，才显式挂载；
 - 三个 CLI 的**登录态**在容器里默认不存在：在容器内登录一次（凭据存命名卷），
   或直接用 API key；也可以手动挂载宿主机已有登录态；
@@ -158,7 +158,7 @@ curl http://127.0.0.1:4780/api/health
 
 ### 情况一：不挂宿主机目录（默认）
 
-- 默认进入容器里的 `/home/paboot/.paboot/life` 个人空间，位于 `paboot-data` 卷，
+- 默认进入容器里的 `/home/paboot/.paboot/spaces/life/workspace` 个人空间，位于 `paboot-data` 卷，
   重建容器不丢，但**宿主机看不到里面的文件**；
 - 适合试用、让 agent 从零建项目、或只做代码审查；
 - 客户端里「添加工作区」浏览到的也是容器内目录。你可以填别的容器路径，但**不在卷上的目录

@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   allocateDocumentPathForKind,
   assertEndId,
+  assertWorkspaceId,
   documentDirForKind,
   ensureKnowledgeRoot,
   knowledgeRoot,
@@ -41,6 +42,26 @@ interface WriteActor {
 const USER_WRITE: WriteActor = { origin: 'user', authority: 'curated', lastEditedBy: 'user' };
 const AGENT_WRITE: WriteActor = { origin: 'agent', authority: 'derived', lastEditedBy: 'agent' };
 
+/** Minimal workspace view the knowledge root needs; avoids a db/ import. */
+export interface WorkspaceRootLookup {
+  (workspaceId: string): { builtinKey: string | null; path: string } | undefined;
+}
+
+/**
+ * Production factory: built-in spaces keep knowledge inside their fixed cwd
+ * (which is also the agent's workspace), user workspaces keep the isolated
+ * `<dataDir>/workspaces/<id>` root. Use this everywhere a real Db exists so the
+ * layout can never diverge between entry points.
+ */
+export function createKnowledgeStore(dataDir: string, lookup: WorkspaceRootLookup): KnowledgeStore {
+  return new KnowledgeStore(dataDir, {
+    rootForWorkspace: (workspaceId) => {
+      const workspace = lookup(workspaceId);
+      return workspace?.builtinKey ? workspace.path : undefined;
+    },
+  });
+}
+
 /**
  * File-backed knowledge store.
  *
@@ -51,10 +72,14 @@ const AGENT_WRITE: WriteActor = { origin: 'agent', authority: 'derived', lastEdi
  * which also covers duplicate fs events without a watcher.
  */
 export class KnowledgeStore {
-  constructor(private readonly dataDir: string) {}
+  constructor(
+    private readonly dataDir: string,
+    private readonly options: { rootForWorkspace?: (workspaceId: string) => string | undefined } = {},
+  ) {}
 
   root(workspaceId: string): string {
-    return knowledgeRoot(this.dataDir, workspaceId);
+    assertWorkspaceId(workspaceId);
+    return this.options.rootForWorkspace?.(workspaceId) ?? knowledgeRoot(this.dataDir, workspaceId);
   }
 
   /**

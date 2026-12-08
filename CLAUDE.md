@@ -208,16 +208,22 @@ paboot/
   **读（`Read`/`Grep`）不门控**——读工作区外不审批、不加目录；工作区边界只约束写入。
 - **工作空间**：显式 `--workspace` 是**权威值**——每次启动都确保该目录存在并设为默认 Workspace；
   `PABOOT_WORKSPACE` 只在首次安装注册一次，删掉的工作区不会在重启后回来。无显式目录时
-  默认进入内置「个人空间」工作区（`<dataDir>/life`）；桌面端启动本机 daemon 不传 `--workspace`。
+  默认进入内置「个人空间」工作区（`<dataDir>/spaces/life/workspace`）；
+  桌面端启动本机 daemon 不传 `--workspace`。
   客户端可新增/切换 Workspace。
   删工作区默认只删注册信息，`?cascade=1` 才连它的 Session 一起删；**默认工作区可删**——先把默认切给
-  另一个启用的工作区，没有就切给内置「个人空间」；个人空间本身不可删/停用，
+  另一个启用的工作区，没有就切给内置「个人空间」；个人空间本身不可删，但可以取消激活，
   顺带保证最后一个工作区删不掉。Session 绑定 `workspace_id + cwd`，cwd 必须位于所属 Workspace 内。
   客户端**不展示「设为默认」**：打开时按本机上次选择的工作区（Android/iOS/桌面都本地持久化，
   桌面按 `serverId` 存 localStorage），daemon 的 `is_default` 只作为「客户端没指定工作区」时的兜底。
-  **`workspaces.family = dev | life`**：life 是唯一的 built-in 工作区（cwd `<dataDir>/life/`，
-  不可删/停用，可作为默认），客户端渲染为「个人空间」入口；family 互斥由 `ends` trigger 保证，
-  end 只做上下文 / 记忆标签，不做记忆隔离。
+  **`workspaces.family = dev | life`**：个人空间是第一个随包内置空间
+  （`spaces/life/space.json`，`order=0`），`family=life` 驱动客户端「个人空间」语义，cwd 固定
+  `<dataDir>/spaces/life/workspace/`；其他内置空间也用 `spaces/<key>/space.json` 随包分发并在安装后自动加载，
+  规则和文档一并 seed。dev 内置空间主目录固定在使用者数据目录 `<dataDir>/spaces/<key>/`，
+  用户只能添加附加目录；空间规则 seed 为知识目录下可编辑的 `WORKSPACE.md`，cwd 根目录的
+  `CLAUDE.md` + `AGENTS.md` 用相对 `@.../WORKSPACE.md` 指向它，分别供 Claude 和
+  Codex/DeepSeek 原生加载。受管空间不可删，但每个内置空间都可以在设置页激活 / 取消激活。
+  family 互斥由 `ends` trigger 保证，end 只做上下文 / 记忆标签，不做记忆隔离。
 - **多 agent 并发 + 断线续传**：run 与连接解耦；`/api/chat` 客户端断开后 run 继续跑，
   事件按 `(run_id, seq)` 持久化，`GET /api/runs/:id/stream?after=` 回放+续直播，显式停止用
   `POST /api/runs/:id/cancel`。

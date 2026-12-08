@@ -69,6 +69,7 @@ final class SessionListViewModel {
 
     /// Switching is local state plus one sessions fetch; the workspace list itself is reused.
     func selectWorkspace(_ workspace: WorkspaceDto) async {
+        guard workspace.enabled else { return }
         guard workspace.id != state.selectedWorkspaceID else { return }
 
         WorkspaceSelection.shared.select(id: workspace.id, path: workspace.path)
@@ -133,15 +134,16 @@ final class SessionListViewModel {
     }
 
     private func resolveWorkspace(from snapshot: WorkspaceSnapshot) -> WorkspaceDto? {
+        let enabled = snapshot.workspaces.filter { $0.enabled }
         if let saved = WorkspaceSelection.shared.selectedId,
-           let match = snapshot.workspaces.first(where: { $0.id == saved }) {
+           let match = enabled.first(where: { $0.id == saved }) {
             return match
         }
         if let defaultId = snapshot.defaultWorkspaceId,
-           let match = snapshot.workspaces.first(where: { $0.id == defaultId }) {
+           let match = enabled.first(where: { $0.id == defaultId }) {
             return match
         }
-        return snapshot.workspaces.first(where: { $0.isDefault }) ?? snapshot.workspaces.first
+        return enabled.first(where: { $0.isDefault }) ?? enabled.first
     }
 
     private func handleLoadError(_ error: Error) {

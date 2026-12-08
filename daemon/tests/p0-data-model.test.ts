@@ -86,19 +86,20 @@ describe('P0.2 data model', () => {
 
   it('ensures exactly one built-in life workspace and one life end', () => {
     const db = openDb();
-    const lifePath = path.join(tmpRoot(), 'life');
+    const dataDir = tmpRoot();
 
-    const first = db.ensureLifeWorkspace(lifePath);
+    const first = db.ensureLifeWorkspace(dataDir);
     expect(first.workspace.family).toBe('life');
     expect(first.workspace.name).toBe('个人空间');
     expect(first.workspace.is_builtin).toBe(1);
     expect(first.workspace.profile_mode).toBe('portable');
-    expect(first.workspace.path).toBe(fs.realpathSync(lifePath));
+    const runtimePath = path.join(dataDir, 'spaces', 'life', 'workspace');
+    expect(first.workspace.path).toBe(fs.realpathSync(runtimePath));
     expect(first.end.family).toBe('life');
     expect(first.end.kind).toBe('life');
     expect(first.end.status).toBe('active');
 
-    const second = db.ensureLifeWorkspace(lifePath);
+    const second = db.ensureLifeWorkspace(dataDir);
     expect(second.workspace.id).toBe(first.workspace.id);
     expect(second.end.id).toBe(first.end.id);
     expect(db.listEnds(first.workspace.id)).toHaveLength(1);
@@ -186,7 +187,7 @@ describe('P0.2 data model', () => {
     );
   });
 
-  it('allows the life workspace to be default but protects it from disable and delete', async () => {
+  it('allows the life workspace to be default and deactivated, but protects it from delete', async () => {
     const db = openDb();
     const life = db.ensureLifeWorkspace(path.join(tmpRoot(), 'life'));
     const base = await startApi(db);
@@ -211,14 +212,16 @@ describe('P0.2 data model', () => {
         body: JSON.stringify(body),
       });
 
-    expect((await patch({ enabled: false })).status).toBe(409);
+    expect((await patch({ enabled: false })).status).toBe(200);
+    expect(db.getWorkspace(life.workspace.id)?.enabled).toBe(0);
+    expect((await patch({ enabled: true })).status).toBe(200);
     expect((await patch({ isDefault: true })).status).toBe(200);
     expect((await patch({ name: '个人空间' })).status).toBe(200);
 
     expect((await fetch(`${base}/api/workspaces/${life.workspace.id}`, { method: 'DELETE' })).status).toBe(409);
 
     // Extra dirs are allowed for life too: they widen the same access the dev
-    // workspaces get; only the workspace lifecycle (delete/disable/default) is restricted.
+    // workspaces get; only deletion is restricted once the space exists.
     const extra = tmpDir('extra');
     const addDir = await fetch(`${base}/api/workspaces/${life.workspace.id}/dirs`, {
       method: 'POST',

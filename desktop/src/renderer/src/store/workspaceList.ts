@@ -23,20 +23,40 @@ export function setWorkspaceDirs(list: WorkspaceDto[], id: string, dirs: string[
   return list.map((item) => (item.id === id ? { ...item, dirs } : item));
 }
 
-/** What the shell falls back to when the chosen workspace is gone. */
-export function fallbackWorkspaceId(list: WorkspaceDto[]): string | null {
-  return (list.find((item) => item.isDefault) ?? list[0])?.id ?? null;
+/** Spaces selectable from navigation surfaces; Settings keeps the full list. */
+export function activeWorkspaces(list: WorkspaceDto[]): WorkspaceDto[] {
+  return list.filter((workspace) => workspace.enabled);
 }
 
-/** Workspaces the management page edits: dev only. Life is reset-only. */
+/** What the shell falls back to when the chosen workspace is gone. */
+export function fallbackWorkspaceId(list: WorkspaceDto[]): string | null {
+  const enabled = activeWorkspaces(list);
+  return (enabled.find((item) => item.isDefault) ?? enabled[0])?.id ?? null;
+}
+
+/** Workspaces the management page edits. Built-in spaces omit delete, not activation. */
 export function manageableWorkspaces(list: WorkspaceDto[]): WorkspaceDto[] {
-  return list.filter((workspace) => workspace.family !== 'life');
+  return list;
+}
+
+/** Managed built-in space: undeletable and owned by a definition. */
+export function isBuiltinSpace(workspace: Pick<WorkspaceDto, 'builtinKey' | 'isBuiltin'>): boolean {
+  return Boolean(workspace.builtinKey) || workspace.isBuiltin;
+}
+
+/**
+ * Personal-space semantics (label, welcome page, hidden home dir, life-only
+ * cards). This is `family`, not `builtinKey`: a built-in dev space must keep
+ * its dev behaviour.
+ */
+export function isPersonalSpace(workspace: Pick<WorkspaceDto, 'family'>): boolean {
+  return workspace.family === 'life';
 }
 
 /** User-facing workspace name. */
 export function workspaceLabel(workspace: WorkspaceDto | null | undefined): string | null {
   if (!workspace) return null;
-  if (workspace.family === 'life') return workspace.name || '个人空间';
+  if (isPersonalSpace(workspace)) return workspace.name || '个人空间';
   return workspace.name || workspace.path;
 }
 
@@ -46,7 +66,12 @@ export function workspaceLabel(workspace: WorkspaceDto | null | undefined): stri
  * against the list so a workspace deleted elsewhere is not requested.
  */
 export function initialWorkspaceId(list: WorkspaceDto[], remembered: string | null): string | null {
-  if (remembered && list.some((workspace) => workspace.id === remembered)) return remembered;
+  if (
+    remembered &&
+    list.some((workspace) => workspace.id === remembered && workspace.enabled)
+  ) {
+    return remembered;
+  }
   return fallbackWorkspaceId(list);
 }
 

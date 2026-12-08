@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  activeWorkspaces,
   directoryName,
   directoryStats,
   fallbackWorkspaceId,
@@ -60,11 +61,28 @@ describe('setWorkspaceDirs', () => {
   });
 });
 
+describe('activeWorkspaces', () => {
+  it('returns only spaces available for navigation', () => {
+    const list = [ws('on'), ws('off', { enabled: false })];
+    expect(activeWorkspaces(list).map((workspace) => workspace.id)).toEqual(['on']);
+  });
+});
+
 describe('fallbackWorkspaceId', () => {
   it('prefers the default, else the first, else null', () => {
     expect(fallbackWorkspaceId([ws('a'), ws('b', { isDefault: true })])).toBe('b');
     expect(fallbackWorkspaceId([ws('a'), ws('b')])).toBe('a');
     expect(fallbackWorkspaceId([])).toBeNull();
+  });
+
+  it('ignores inactive workspaces', () => {
+    const list = [
+      ws('off-default', { isDefault: true, enabled: false }),
+      ws('off', { enabled: false }),
+      ws('on', { enabled: true }),
+    ];
+    expect(fallbackWorkspaceId(list)).toBe('on');
+    expect(fallbackWorkspaceId(list.filter((workspace) => !workspace.enabled))).toBeNull();
   });
 });
 
@@ -88,12 +106,20 @@ describe('initialWorkspaceId', () => {
     const list = [ws('life', { family: 'life', isBuiltin: true, isDefault: true })];
     expect(initialWorkspaceId(list, null)).toBe('life');
   });
+
+  it('does not restore a remembered inactive workspace', () => {
+    const list = [
+      ws('inactive', { enabled: false }),
+      ws('active', { enabled: true }),
+    ];
+    expect(initialWorkspaceId(list, 'inactive')).toBe('active');
+  });
 });
 
 describe('manageableWorkspaces', () => {
-  it('excludes the reset-only life workspace', () => {
+  it('includes built-in spaces so their activation can be managed', () => {
     const list = [ws('real'), ws('life', { isBuiltin: true, family: 'life' })];
-    expect(manageableWorkspaces(list).map((w) => w.id)).toEqual(['real']);
+    expect(manageableWorkspaces(list).map((w) => w.id)).toEqual(['real', 'life']);
   });
 });
 

@@ -310,7 +310,7 @@ final class SessionsViewController: UIViewController {
         let selectedWorkspace = state.workspaces.first(where: { $0.id == state.selectedWorkspaceID })
         let workspaceTitle: String
         if let workspace = selectedWorkspace {
-            if workspace.family == "life" {
+            if workspace.isPersonalSpace {
                 workspaceTitle = workspace.name.isEmpty ? "个人空间" : workspace.name
             } else {
                 workspaceTitle = workspace.name.isEmpty ? "工作区" : workspace.name
@@ -466,7 +466,7 @@ final class SessionsViewController: UIViewController {
     }
 
     private func updateWorkspaceSwitcher(_ state: SessionListViewModel.State) {
-        let shown = state.workspaces
+        let shown = state.workspaces.filter { $0.enabled }
         guard !shown.isEmpty else {
             navigationItem.rightBarButtonItem = nil
             return
@@ -476,7 +476,7 @@ final class SessionsViewController: UIViewController {
 
     @objc private func openWorkspaceSwitcher() {
         let state = viewModel.state
-        let shown = state.workspaces
+        let shown = state.workspaces.filter { $0.enabled }
         guard !shown.isEmpty else { return }
 
         let switcher = WorkspaceSwitcherViewController(

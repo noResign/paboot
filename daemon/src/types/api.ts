@@ -296,8 +296,13 @@ export interface WorkspaceDto {
    */
   shortcutDirs: string[];
   isDefault: boolean;
-  /** Built-in workspace. Only the `family=life` workspace uses this now. */
+  /**
+   * Compatibility mirror for old clients. New clients read `builtinKey`; this
+   * stays until every supported client version has switched.
+   */
   isBuiltin: boolean;
+  /** Stable identity of the built-in definition; `null` = user workspace. */
+  builtinKey?: string | null;
   /** `dev` | `life`; absent on older daemons (treated as `dev`). */
   family?: 'dev' | 'life';
   /** `off` | `portable` | `full`; life only (D35 default `portable`). */

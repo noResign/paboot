@@ -191,7 +191,8 @@ daemon 是无界面的后端，通过 HTTP/SSE 对外，因此可以装在任意
 npm install -g @noresign/paboot      # 全局命令名是 paboot
 
 paboot --workspace /path/to/your/project
-# 不传 --workspace 时，默认进入内置「个人空间」工作区（~/.paboot/life）
+# 不传 --workspace 时，默认进入内置「个人空间」工作区
+# （~/.paboot/spaces/life/workspace）
 ```
 
 - token 持久化在 `~/.paboot/token`，删掉即轮换；也可以用 `--token` 自己指定

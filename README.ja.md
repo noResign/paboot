@@ -212,7 +212,8 @@ daemon は HTTP/SSE で公開されるヘッドレスなバックエンドなの
 npm install -g @noresign/paboot      # グローバルコマンド名は paboot
 
 paboot --workspace /path/to/your/project
-# --workspace を省略すると、組み込みの「パーソナル」ワークスペース（~/.paboot/life）に入ります
+# --workspace を省略すると、組み込みの「パーソナル」ワークスペース
+# （~/.paboot/spaces/life/workspace）に入ります
 ```
 
 - token は `~/.paboot/token` に保存されます（ファイルを削除するとローテーション）。`--token`

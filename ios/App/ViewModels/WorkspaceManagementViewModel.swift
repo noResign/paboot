@@ -56,6 +56,7 @@ final class WorkspaceManagementViewModel {
 
     /// Switching is client-side only; the daemon is not told.
     func select(_ workspace: WorkspaceDto) {
+        guard workspace.enabled else { return }
         state.selectedWorkspaceId = workspace.id
         WorkspaceSelection.shared.select(id: workspace.id, path: workspace.path)
     }
@@ -139,14 +140,15 @@ final class WorkspaceManagementViewModel {
     }
 
     private func resolveWorkspace(_ workspaces: [WorkspaceDto], defaultId: String?) -> WorkspaceDto? {
+        let enabled = workspaces.filter { $0.enabled }
         if let saved = WorkspaceSelection.shared.selectedId,
-           let match = workspaces.first(where: { $0.id == saved }) {
+           let match = enabled.first(where: { $0.id == saved }) {
             return match
         }
-        if let defaultId, let match = workspaces.first(where: { $0.id == defaultId }) {
+        if let defaultId, let match = enabled.first(where: { $0.id == defaultId }) {
             return match
         }
-        return workspaces.first(where: { $0.isDefault }) ?? workspaces.first
+        return enabled.first(where: { $0.isDefault }) ?? enabled.first
     }
 
     private func message(_ error: Error) -> String {

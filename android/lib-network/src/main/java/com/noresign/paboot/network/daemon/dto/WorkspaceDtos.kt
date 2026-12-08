@@ -18,8 +18,10 @@ data class WorkspaceDto(
      */
     val shortcutDirs: List<String> = emptyList(),
     val isDefault: Boolean = false,
-    /** 唯一内置的「个人空间」工作区；不可删/不可停用，但可作为默认。 */
+    /** 旧客户端的兼容镜像；新代码用 [builtinKey] 判断受管空间。 */
     val isBuiltin: Boolean = false,
+    /** 内置空间定义的身份；null = 用户自建工作区。 */
+    val builtinKey: String? = null,
     /** `dev` | `life`；旧 daemon 不发时按 dev 处理。 */
     val family: String = "dev",
     /** `off` | `portable` | `full`；只有 life 有意义。 */

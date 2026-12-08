@@ -47,10 +47,10 @@
 | `GET /api/health` | 否 | 存活 + 版本 + 默认 workspace 根目录 + `serverId`（见下） |
 | `GET /api/config` | 是 | 全局默认权限模式、默认 Workspace、只读/重启级配置；`workspaces` 与 `defaultWorkspaceId` 都只反映可见工作区 |
 | `PATCH /api/config` | 是 | 更新 `defaultPermissionMode` / `defaultWorkspaceId`（任何启用的工作区都可设为默认，包括 life） |
-| `GET /api/workspaces` | 是 | 工作区列表（含 `family` / `profileMode` / `lifeReadable` / `defaultRuntime` / `defaultPermissionMode`、sessionCount 与附加目录 `dirs`）。所有工作区都会返回；`family=life` 是唯一内置工作区，客户端必须渲染成「个人空间」入口 |
+| `GET /api/workspaces` | 是 | 工作区列表（含 `builtinKey` / `family` / `profileMode` / `lifeReadable` / `defaultRuntime` / `defaultPermissionMode`、sessionCount 与附加目录 `dirs`）。所有工作区都会返回；存在 `builtinKey` 表示受定义管理的内置空间，`family=life` 渲染成「个人空间」入口 |
 | `POST /api/workspaces` | 是 | 新增工作区，`{name?, path}`，校验目录存在且路径未重复（允许嵌套，如根目录工作区下再建子目录工作区）。第一条真实工作区自动成为默认 |
-| `PATCH /api/workspaces/:id` | 是 | 重命名 / 启停 / 设为默认 / 设置新建会话默认 `defaultRuntime` / `defaultPermissionMode`（`null` 清除 = 跟随全局）。life 工作区可改名、配置和设为默认；停用 → 409 `workspace_is_life` |
-| `DELETE /api/workspaces/:id` | 是 | 删除工作区（只删注册信息，磁盘不动；级联清附加目录与书签）。`?cascade=1` 时连它的 Session 一起删，否则有 Session 就 409 `workspace_not_empty`。删除默认工作区时先把默认切给另一个启用的工作区，没有就切给「个人空间」；个人空间不可删（409 `workspace_is_life`），因此「零工作区」不可达 |
+| `PATCH /api/workspaces/:id` | 是 | 重命名 / 激活状态 / 设为默认 / 设置新建会话默认 `defaultRuntime` / `defaultPermissionMode`（`null` 清除 = 跟随全局）。所有内置空间都可切换 `enabled`，但不可删除；主目录不可修改（`path` → 409 `workspace_path_locked`）；需要扩大访问范围时添加附加目录 |
+| `DELETE /api/workspaces/:id` | 是 | 删除工作区（只删注册信息，磁盘不动；级联清附加目录与书签）。`?cascade=1` 时连它的 Session 一起删，否则有 Session 就 409 `workspace_not_empty`。删除默认工作区时先把默认切给另一个启用的工作区，没有就切给「个人空间」；受定义管理的内置空间不可删（409 `workspace_is_builtin`），因此「零工作区」不可达 |
 | `POST /api/workspaces/:id/dirs` | 是 | 添加附加目录，`{path}`；校验存在 + 是目录，拒绝「等于主目录」/「已存在」。dev / life 都适用 |
 | `DELETE /api/workspaces/:id/dirs` | 是 | 移除附加目录，`{path}`（body；Retrofit 用 `@HTTP` 绕过 `@DELETE` 无 body 的限制） |
 | `POST /api/workspaces/:id/shortcuts` | 是 | 加一个浏览书签，`{path}`；去重（主目录/附加目录/已有书签都算重复 → 409 `shortcut_exists`） |
@@ -132,11 +132,23 @@
 鉴权失败返回 `401 unauthorized`；同一来源连续失败触发冷却时返回 `429 too_many_attempts`，
 并带 `Retry-After`（秒）。触发条件与时长见 [configuration.md](configuration.md) 的「登录失败冷却」。
 
+**内置空间定义**：随 daemon 包分发的 `spaces/<key>/space.json` 声明内置空间，安装后无需用户
+创建。`life` 是第一个内置空间（`order: 0`），其他空间为 dev。定义里的 `cwd` 对 dev 空间是
+相对运行时空间目录的路径，默认 `workspace`，daemon 会在 `<dataDir>/spaces/<key>/` 下创建；
+life 也固定为 `<dataDir>/spaces/life/workspace`。主目录不接受用户改绑；用户需要访问其他项目时通过
+`POST /api/workspaces/:id/dirs` 添加附加目录。
+
+规则源文件是定义中的 `content/WORKSPACE.md`，首次 seed 到工作区知识目录且允许用户修改。
+cwd 根目录只生成 `CLAUDE.md` 与 `AGENTS.md`，正文是相对路径 `@.../WORKSPACE.md`，分别供
+Claude 与 Codex/DeepSeek 原生加载并自行读取规范正文。`conventions/*.md` 和
+`knowledge/*.md` 也进入工作区知识目录。
+
 **附加目录（`workspace_dirs`）与 `--add-dir`**：一个工作区 = 主目录 + N 个附加目录。
 `workspace_dirs` 现在只有**一个来源**：手机在「工作区管理」里手动增删（早期版本还会在批准越界读取时
 自动写入，该机制已随读取门控一并移除，见 [permissions.md](permissions.md) 的「读取不门控」）。
 
-运行时还会把 **dev 工作区的知识根** `<dataDir>/workspaces/<id>/` 自动加入本次 run 的附加目录
+运行时还会把**用户 dev 工作区的知识根** `<dataDir>/workspaces/<id>/` 自动加入本次 run 的附加目录；
+内置空间的知识根就是固定 cwd，不会重复加入附加目录
 （`run-service.extraDirsForRun`）。它不是 `workspace_dirs` 行，不出现在工作区目录管理里；
 支持的 runtime 直接据此 Read/Write，DeepSeek 因 ACP 不接受 `additionalDirectories` 走提权审批。
 

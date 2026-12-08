@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { Express } from 'express';
 import type { AppContext } from '../app/context.js';
-import type { WorkspaceRow } from '../db/db.js';
+import { WorkspaceBuiltinLockedError, type WorkspaceRow } from '../db/db.js';
 import { canonicalizeExistingDirectory, existingDirs, WorkspaceValidationError } from '../workspaces/workspace-service.js';
 import { scaffoldWorkspaceKnowledge } from '../knowledge/scaffold.js';
 import { listActiveRuns } from '../runtimes/active-runs.js';
@@ -29,6 +29,7 @@ function workspaceDto(
     shortcutDirs,
     isDefault: w.is_default === 1,
     isBuiltin: w.is_builtin === 1,
+    builtinKey: w.builtin_key ?? null,
     family: w.family === 'life' ? 'life' : 'dev',
     profileMode: w.profile_mode,
     lifeReadable: w.life_readable === 1,
@@ -87,10 +88,17 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
         return;
       }
       const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : path.basename(realPath) || realPath;
-      // The first real workspace becomes the default. The life workspace is
-      // the fallback before that and can be made default again at any time.
-      const hasUserWorkspace = workspaces.some((w) => w.is_builtin !== 1 && w.enabled === 1);
-      const created = ctx.db.createWorkspace({ name, path: realPath, isDefault: !hasUserWorkspace });
+      // The first real workspace becomes the default. Built-in spaces are the
+      // fallback before that, unless the current default explicitly holds it.
+      const hasUserWorkspace = workspaces.some((w) => w.builtin_key == null && w.enabled === 1);
+      const currentDefault = ctx.db.getDefaultWorkspace();
+      const heldDefault =
+        currentDefault?.builtin_key != null && currentDefault.builtin_hold_default === 1;
+      const created = ctx.db.createWorkspace({
+        name,
+        path: realPath,
+        isDefault: !hasUserWorkspace && !heldDefault,
+      });
       ctx.db.audit('create_workspace', JSON.stringify({ id: created.id, path: created.path }));
       // Universal docs (description / hard rules / knowledge) start as editable
       // placeholders; they are not injected until the user gives them content.
@@ -113,11 +121,13 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
       enabled?: unknown;
       defaultRuntime?: unknown;
       defaultPermissionMode?: unknown;
+      path?: unknown;
     };
-    // The life workspace is reset-only: it may be renamed, configured and made
-    // the default, but it cannot be disabled.
-    if (workspace.family === 'life' && body.enabled === false) {
-      res.status(409).json({ error: 'life workspace cannot be disabled', code: 'workspace_is_life' });
+    if (body.path !== undefined) {
+      res.status(409).json({
+        error: 'workspace primary directory is fixed; add another directory instead',
+        code: 'workspace_path_locked',
+      });
       return;
     }
     const update: {
@@ -340,8 +350,7 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
       return;
     }
     if (workspace.is_default === 1) {
-      const enabled = ctx.db.listWorkspaces().filter((w) => w.id !== workspace.id && w.enabled === 1);
-      const fallback = enabled.find((w) => w.is_builtin !== 1) ?? enabled[0];
+      const fallback = ctx.db.pickDefaultWorkspace(workspace.id);
       if (!fallback) {
         res.status(409).json({
           error: 'default workspace cannot be deleted',
@@ -376,7 +385,15 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
     } catch (err) {
       log.warn(`failed to delete knowledge store for ${workspace.id}: ${String(err)}`);
     }
-    ctx.db.deleteWorkspace(workspace.id);
+    try {
+      ctx.db.deleteWorkspace(workspace.id);
+    } catch (err) {
+      if (err instanceof WorkspaceBuiltinLockedError) {
+        res.status(409).json({ error: 'built-in workspace cannot be deleted', code: 'workspace_is_builtin' });
+        return;
+      }
+      throw err;
+    }
     ctx.db.audit(
       'delete_workspace',
       JSON.stringify({ id: workspace.id, cascade, sessions: visibleSessions.length }),

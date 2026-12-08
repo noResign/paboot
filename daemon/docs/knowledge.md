@@ -14,7 +14,8 @@ daemon 只维护 `.meta.json` 治理状态，**不建 memory.db / FTS**（K2 再
 ## 1. 磁盘布局
 
 ```
-<dataDir>/workspaces/<workspaceId>/
+内置空间：<workspace.path>/
+用户工作区：<dataDir>/workspaces/<workspaceId>/
   WORKSPACE.md
   conventions/*.md
   knowledge/*.md
@@ -24,11 +25,12 @@ daemon 只维护 `.meta.json` 治理状态，**不建 memory.db / FTS**（K2 再
   plans/*.md                    # workspace-level implementation plans
 ```
 
-- 目录用稳定的 `workspaceId`，不用工作区名；life 也复用该布局（K0 UI 暂不展示）。
+- 内置空间（含 life）的知识根就是其固定 cwd；用户自建工作区的知识根仍使用稳定的
+  `<dataDir>/workspaces/<workspaceId>/`，避免污染真实代码仓库。
 - 扫描只认上面这些路径；忽略隐藏文件，不跟随 symlink（旧 `_trash/` 也会被忽略）。
 - 路径 containment 拒绝 `..`、绝对路径、反斜杠和 symlink 逃逸（`knowledge/paths.ts`）。
-- `dev` 工作区的知识根会作为该 run 的**附加目录**传给 runtime（见 §5「AI 读写知识」），
-  它不是 `workspace_dirs` 里的一行，也不参与工作区目录管理 UI。
+- 用户 `dev` 工作区的知识根会作为该 run 的**附加目录**传给 runtime（见 §5「AI 读写知识」）；
+  内置空间的知识根等于 cwd，不会重复加入附加目录。它不是 `workspace_dirs` 里的一行。
 
 ## 2. 治理状态（`.meta.json`）
 
@@ -125,7 +127,7 @@ WORKSPACE.md                    # 工作区说明
 - 普通会话也可以在单个 turn 上带 `planId` 临时引用方案：只影响该轮的 run，不改
   `sessions.plan_id`、不改 `planStatus`、不新建会话（桌面端 `/implement` 用这个入口）。
 
-- 删除工作区时整个知识根（`<dataDir>/workspaces/<id>/`）**永久删除**；代码目录不动。
+- 删除用户工作区时整个知识根（`<dataDir>/workspaces/<id>/`）**永久删除**；内置空间不可删。
   删除不可恢复，需要保留就先导出 ZIP。
 - 导出 ZIP 用内置 store-only writer（`knowledge/zip.ts`），不引入新依赖。
 
@@ -158,7 +160,8 @@ WORKSPACE.md                    # 工作区说明
 
 ### AI 读写知识（附加目录）
 
-- `dev` 工作区的知识根 `<dataDir>/workspaces/<id>/` 会作为该 run 的 **extraDir** 传给 runtime：
+- 用户 `dev` 工作区的知识根 `<dataDir>/workspaces/<id>/` 会作为该 run 的 **extraDir** 传给 runtime；
+  内置空间知识已位于 cwd：
   - Claude：`--add-dir`（能力探测通过时）；
   - Codex：进 `writableRoots`；
   - builtin：pathPolicy 的 read/write/list grant；

@@ -27,6 +27,7 @@
   },
   "files": [
     "dist",
+    "spaces",
     "docs",
     ".env.example"
   ],

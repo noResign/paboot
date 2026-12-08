@@ -81,6 +81,18 @@ export interface ResolvedPathPolicy {
   mode: PathPolicyMode;
   grants: PathGrant[];
   denyRoots: string[];
+  /**
+   * Read/list exceptions inside `denyRoots`. The builtin agent needs to read
+   * its own workspace knowledge (WORKSPACE.md / knowledge docs) even though the
+   * rest of `<dataDir>/workspaces` is denied.
+   */
+  allowRoots: string[];
+  /**
+   * Full-capability exceptions inside `denyRoots`. Peer runs deny the whole
+   * data dir, but a shared built-in space lives there; its cwd must still be
+   * usable. Grants (and the peer tool policy) still decide writes.
+   */
+  unrestrictedRoots: string[];
 }
 
 export interface SessionSnapshot {

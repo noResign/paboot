@@ -57,6 +57,7 @@ class SessionListViewModel(
 
     /** 切换工作区：只改全局选择，选中项变化会触发 session 重新拉取。 */
     fun selectWorkspace(workspace: WorkspaceDto) {
+        if (!workspace.enabled) return
         if (WorkspaceSelection.current() == workspace.id) return
         WorkspaceSelection.select(workspace.id, workspace.path, workspace.family)
     }
@@ -70,11 +71,12 @@ class SessionListViewModel(
         when (val r = workspaceRepository.listWorkspaces()) {
             is NetworkResult.Success -> {
                 _workspaces.value = r.data
-                // 没有选择或选中的工作区已被删除时，落到默认工作区（与 iOS 一致）。
+                // 没有选择、选中的工作区已被删除或取消激活时，落到启用的默认或首个工作区。
                 val selected = WorkspaceSelection.current()
-                val resolved = r.data.firstOrNull { it.id == selected }
-                    ?: r.data.firstOrNull { it.isDefault }
-                    ?: r.data.firstOrNull()
+                val enabled = r.data.filter { it.enabled }
+                val resolved = enabled.firstOrNull { it.id == selected }
+                    ?: enabled.firstOrNull { it.isDefault }
+                    ?: enabled.firstOrNull()
                 if (resolved != null) {
                     // family 也要比：老版本只存了 id/path，升级后必须补一次，
                     // 否则个人空间的目录路径还会被当成普通工作区展示。

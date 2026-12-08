@@ -206,7 +206,8 @@ client.
 npm install -g @noresign/paboot      # the global command is `paboot`
 
 paboot --workspace /path/to/your/project
-# without --workspace the daemon opens the built-in Personal workspace (~/.paboot/life)
+# without --workspace the daemon opens the built-in Personal workspace
+# (~/.paboot/spaces/life/workspace)
 ```
 
 - The token is persisted at `~/.paboot/token` (delete the file to rotate); pass

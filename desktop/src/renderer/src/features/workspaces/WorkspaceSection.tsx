@@ -3,7 +3,7 @@ import { Icon } from '../../ui/Icon';
 import { useConnection } from '../../store/connection';
 import { useScope, useSessions, type WorkspaceMutation } from '../../store/sessions';
 import { ContextMenu, useContextMenu, type MenuItem } from '../../ui/ContextMenu';
-import { manageableWorkspaces } from '../../store/workspaceList';
+import { isBuiltinSpace, isPersonalSpace, manageableWorkspaces } from '../../store/workspaceList';
 import { api } from '../../ipc/client';
 import {
   clampPermissionMode,
@@ -56,7 +56,6 @@ export function WorkspaceSection() {
   const [memoryBusyId, setMemoryBusyId] = useState<string | null>(null);
 
   const workspacePaths = useMemo(() => scope.workspaces.map((item) => item.path), [scope.workspaces]);
-  // The life workspace is reset-only, so it never gets an editable card here.
   const managedWorkspaces = useMemo(() => manageableWorkspaces(scope.workspaces), [scope.workspaces]);
 
   useEffect(() => {
@@ -185,29 +184,31 @@ export function WorkspaceSection() {
   }
 
   function menuFor(workspace: WorkspaceDto): MenuItem[] {
-    return [
+    const items: MenuItem[] = [
       {
         id: 'toggle',
-        label: workspace.enabled ? '禁用' : '启用',
+        label: workspace.enabled ? '取消激活' : '激活',
         run: () =>
           mutate(
             workspace.id,
             (cid) => updateWorkspace(cid, workspace.id, { enabled: !workspace.enabled }),
-            workspace.enabled ? '已禁用' : '已启用',
+            workspace.enabled ? '已取消激活' : '已激活',
           ),
       },
       { id: 'rename', label: '重命名', run: () => { setRename(workspace); setRenameText(workspace.name); } },
       { id: 'add-dir', label: '添加附加目录', run: () => openPicker({ mode: 'add-dir', workspaceId: workspace.id }) },
-      {
-        id: 'delete',
-        label: '删除',
-        danger: true,
-        run: () => {
-          setCascade(false);
-          setRemoving(workspace);
-        },
-      },
     ];
+    if (isBuiltinSpace(workspace)) return items;
+    items.push({
+      id: 'delete',
+      label: '删除',
+      danger: true,
+      run: () => {
+        setCascade(false);
+        setRemoving(workspace);
+      },
+    });
+    return items;
   }
 
   return (
@@ -241,23 +242,27 @@ export function WorkspaceSection() {
             <div className="ws-card-head">
               <div className="ws-card-title">
                 <b>{workspace.name || workspace.path}</b>
-                {!workspace.enabled && <span className="badge warn">已禁用</span>}
+                {!workspace.enabled && <span className="badge warn">未激活</span>}
               </div>
-              <button
-                className="btn ghost tiny ws-delete"
-                onClick={() => {
-                  setCascade(false);
-                  setRemoving(workspace);
-                }}
-              >
-                删除
-              </button>
+              {!isBuiltinSpace(workspace) && (
+                <button
+                  className="btn ghost tiny ws-delete"
+                  onClick={() => {
+                    setCascade(false);
+                    setRemoving(workspace);
+                  }}
+                >
+                  删除
+                </button>
+              )}
             </div>
 
-            <div className="mono ws-card-path" title={workspace.path}>
-              <span className="badge">主目录</span>
-              {workspace.path}
-            </div>
+            {!isPersonalSpace(workspace) && (
+              <div className="mono ws-card-path" title={workspace.path}>
+                <span className="badge">主目录</span>
+                {workspace.path}
+              </div>
+            )}
             <div className="hint" style={{ marginTop: 4 }}>
               {workspace.sessionCount} 个会话
             </div>
@@ -367,19 +372,22 @@ export function WorkspaceSection() {
               </div>
 
               <div className="ws-card-actions">
-                <button
-                  className="btn tiny"
-                  disabled={busyId === workspace.id}
-                  onClick={() =>
-                    mutate(
-                      workspace.id,
-                      (cid) => updateWorkspace(cid, workspace.id, { enabled: !workspace.enabled }),
-                      workspace.enabled ? '已禁用' : '已启用',
-                    )
-                  }
-                >
-                  {workspace.enabled ? '禁用' : '启用'}
-                </button>
+                <label className="switch">
+                  <input
+                    type="checkbox"
+                    checked={workspace.enabled}
+                    disabled={busyId === workspace.id}
+                    onChange={(event) =>
+                      mutate(
+                        workspace.id,
+                        (cid) =>
+                          updateWorkspace(cid, workspace.id, { enabled: event.target.checked }),
+                        event.target.checked ? '已激活' : '已取消激活',
+                      )
+                    }
+                  />
+                  <span>激活</span>
+                </label>
                 <button
                   className="btn tiny"
                   onClick={() => {

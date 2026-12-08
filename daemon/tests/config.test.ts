@@ -46,7 +46,7 @@ describe('loadConfig', () => {
     const dir = tempHome();
     const config = loadConfig({}, { port: 4780 });
 
-    expect(config.workspace).toBe(path.join(dir, '.paboot', 'life'));
+    expect(config.workspace).toBe(path.join(dir, '.paboot', 'spaces', 'life', 'workspace'));
     expect(config.workspaceSource).toBe('default');
     expect(fs.statSync(config.workspace).isDirectory()).toBe(true);
   });

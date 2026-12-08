@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useConnection } from '../../store/connection';
 import { useScope, useSessions, visiblePeerSessions, visibleSessions } from '../../store/sessions';
 import {
+  activeWorkspaces,
   fallbackWorkspaceId,
   initialWorkspaceId,
+  isPersonalSpace,
   workspaceLabel,
 } from '../../store/workspaceList';
 import { lastWorkspaceIdentity, readLastWorkspace, writeLastWorkspace } from '../../store/lastWorkspace';
@@ -165,7 +167,9 @@ export function AppShell() {
     Boolean(connectionId) &&
     !personalWelcomeDone &&
     !hasDevWorkspace &&
-    selectedWorkspace?.family === 'life' &&
+    selectedWorkspace !== undefined &&
+    selectedWorkspace !== null &&
+    isPersonalSpace(selectedWorkspace) &&
     sessionsLoaded &&
     sessions.length === 0 &&
     !scope.loading;
@@ -275,11 +279,12 @@ export function AppShell() {
     void openSession(connectionId, remembered);
   }, [connectionId, sessionMemoryKey, selectedId, scope.loading, sessions, openSession]);
 
-  // The chosen workspace can disappear under us (deleted from the 工作区 page, or
-  // by another device) — fall back rather than showing an empty rail forever.
+  // The chosen workspace can disappear or be deactivated under us — fall back to
+  // another enabled workspace rather than keeping a dead selection.
   useEffect(() => {
     if (!workspaceId || scope.workspaces.length === 0) return;
-    if (scope.workspaces.some((workspace) => workspace.id === workspaceId)) return;
+    const current = scope.workspaces.find((workspace) => workspace.id === workspaceId);
+    if (current?.enabled) return;
     setWorkspaceId(fallbackWorkspaceId(scope.workspaces) ?? '');
     setSelectedId(null);
     useChat.getState().leave();
@@ -368,7 +373,9 @@ export function AppShell() {
 
   // Every daemon workspace is user-visible now: the life workspace is the
   // built-in first-run space and all dev workspaces are explicit choices.
-  const shownWorkspaces = scope.workspaces;
+  // Inactive spaces stay in Settings for reactivation, but are not switchable
+  // from the session page.
+  const shownWorkspaces = activeWorkspaces(scope.workspaces);
   const currentIsVisible = shownWorkspaces.some((workspace) => workspace.id === workspaceId);
   const showWorkspaceSelect =
     shownWorkspaces.length > 1 || (shownWorkspaces.length === 1 && !currentIsVisible);
@@ -444,6 +451,7 @@ export function AppShell() {
   }
 
   function switchWorkspace(id: string): void {
+    if (!shownWorkspaces.some((workspace) => workspace.id === id)) return;
     setWorkspaceId(id);
     setSelectedId(null);
     setOverviewOpen(false);
@@ -882,7 +890,7 @@ export function AppShell() {
           <CabinetPage
             connectionId={connectionId}
             currentWorkspaceId={workspaceId || null}
-            workspaces={scope.workspaces}
+            workspaces={shownWorkspaces}
             onSwitchWorkspace={switchWorkspace}
             onOpenSession={select}
           />

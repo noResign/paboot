@@ -25,7 +25,7 @@
 |---|---|---|
 | `--host <host>` | `0.0.0.0` | 监听地址；`127.0.0.1` = 仅本机 |
 | `--port <port>` | `4780` | 端口（1–65535） |
-| `--workspace <path>` | `~/.paboot/life` | 初始项目 Workspace 根目录。**显式传入时是权威值**：每次启动都确保该目录存在并设为默认 Workspace；不传时进入内置「个人空间」工作区 |
+| `--workspace <path>` | `~/.paboot/spaces/life/workspace` | 初始项目 Workspace 根目录。**显式传入时是权威值**：每次启动都确保该目录存在并设为默认 Workspace；不传时进入内置「个人空间」工作区 |
 | `--token <token>` | 自动生成并持久化 | **operator** Bearer token；客户端连接时输入的就是它 |
 | `--print-operator-token` | — | 打印 operator token 后退出；可在 daemon 已运行时使用，不抢数据目录锁 |
 | `--permission-mode <mode>` | `default` | 初始 Workspace 默认权限模式 seed（见下） |
@@ -39,7 +39,7 @@
 |---|---|---|
 | `PABOOT_HOST` | `0.0.0.0` | 监听地址 |
 | `PABOOT_PORT` | `4780` | 端口 |
-| `PABOOT_WORKSPACE` | `~/.paboot/life` | 初始项目 Workspace 根目录（**首次启动注册一次**为默认 Workspace；显式 `--workspace` 才是每次生效的权威值） |
+| `PABOOT_WORKSPACE` | `~/.paboot/spaces/life/workspace` | 初始项目 Workspace 根目录（**首次启动注册一次**为默认 Workspace；显式 `--workspace` 才是每次生效的权威值） |
 | `PABOOT_TOKEN` | 自动生成 | operator Bearer token（客户端连接用） |
 | `PABOOT_AUTH_MAX_FAILURES` | `5` | 同一来源连续认证失败多少次后进入冷却；`0` = 关闭冷却 |
 | `PABOOT_AUTH_LOCKOUT_SECONDS` | `60` | 首次冷却时长（秒）；同一来源再次触发翻倍，上限 15 分钟 |
@@ -56,9 +56,18 @@
 
 ### 内置「个人空间」工作区
 
-不带 `--workspace` / `PABOOT_WORKSPACE` 时，daemon 默认进入 `<dataDir>/life`
-（即 `~/.paboot/life`）的内置「个人空间」工作区。它是唯一内置工作区，客户端始终渲染为「个人空间」；
-不可删除或停用，但可以设为默认、改名和管理附加目录。旧的 `<dataDir>/defaultworkspace`
+不带 `--workspace` / `PABOOT_WORKSPACE` 时，daemon 默认进入
+`<dataDir>/spaces/life/workspace`（即 `~/.paboot/spaces/life/workspace`）的内置「个人空间」工作区。
+客户端始终把它渲染为「个人空间」；
+不可删除，但可以激活 / 取消激活、设为默认、改名和管理附加目录。所有内置空间都可以取消激活；
+若全部取消，默认工作区为空，需要先激活一个或新建工作区。个人空间本身也是第一个随包分发的内置
+空间；其他内置空间的定义、规则和文档也随 daemon 包分发，安装后自动加载。dev 空间主目录位于
+用户可写的 `<dataDir>/spaces/<key>/` 并由定义固定，用户只能添加附加目录。
+内置空间的规则首次 seed 为 cwd 下可编辑的 `WORKSPACE.md`；`CLAUDE.md` 与
+`AGENTS.md` 写入一句「完整规则在 `<相对路径>`，需要时自行读取」，不依赖各 runtime 的 `@` 导入语义。
+用户工作区的知识根仍是 `<dataDir>/workspaces/<id>/`；内置空间的知识根就是自己的 cwd，
+因此不需要跨目录读取。
+旧的 `<dataDir>/defaultworkspace`
 fallback 已移除：启动时若发现空的历史行会清理，若该行仍有会话则降级为普通 dev 工作区以保留历史。
 
 ### 权限模式
@@ -279,7 +288,7 @@ projectDocsTokens = min(ceil(runtimeTokens × shareOfRuntimeContext), projectDoc
 
 | | `local`（默认，单用户本机） | `server-strict`（服务器部署） |
 |---|---|---|
-| 读 | 不受路径限制、不审批（OS 权限边界） | 仅 workspace 根 + 知识根 |
+| 读 | 不受路径限制、不审批（OS 权限边界） | 仅 workspace 根 + 用户工作区知识根 |
 | 写/执行 | 仅 workspace 根 + 附加目录（dev 知识根也作为附加目录）；**按 session 权限模式审批**（ask 询问 / acceptEdits 放行编辑 / bypass 放行） | 同左，且仅限授权根 |
 | workspace 外写入 | 路径拒绝（除非 bypass 被允许并被选中） | 路径拒绝（除非 allowServerBypass=true 且选中 bypass） |
 | `bypass` | 受 `allowLocalBypass` 控制（默认允许） | 受 `allowServerBypass` 控制（默认**静默降级为 `acceptEdits`**） |

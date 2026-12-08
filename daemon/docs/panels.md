@@ -71,7 +71,7 @@
 - 会议时间是普通房间时间线；客户端仍走 room SSE，不需要额外事件类型。
 - 首辅/阁员只读；唯一写操作是 `mcp__paboot_plans__save_plan`（见 [permissions.md](permissions.md)）。
   内部端点只信 runId，并校验 session `purpose='cabinet'`、调用者是会议首辅。
-- 方案文件落到 `<dataDir>/workspaces/<id>/plans/`，不写代码工作区。
+- 内置空间的方案落到其 cwd 的 `plans/`；用户工作区落到 `<dataDir>/workspaces/<id>/plans/`。
 - 重启时 `panels.status` 处于运行态的会被标记 `interrupted`；v1 不自动续跑。
 - v1 预算只强制轮数与墙上时钟；token 预算、轮间暂停、运行中完整 steering 留到后续。
 - **v1 客户端只有桌面端**：移动端群聊尚未实现，内阁依赖房间/群聊链路，暂不接入；

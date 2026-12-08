@@ -107,12 +107,13 @@ fun SessionListScreen(
     val refreshing by viewModel.refreshing.collectAsState()
     val selectedWorkspaceId by WorkspaceSelection.selectedId.collectAsState()
     val workspaces by viewModel.workspaces.collectAsState()
-    val shownWorkspaces = workspaces
+    // 设置页保留全部空间用于重新激活；会话页只展示已激活空间。
+    val shownWorkspaces = workspaces.filter { it.enabled }
     val selectedWorkspace = workspaces.find { it.id == selectedWorkspaceId }
     // The title carries the workspace name only; the switcher is icon-only, so
     // the directory path no longer appears in the top bar.
     val workspaceTitle = selectedWorkspace?.let { workspace ->
-        workspace.name.ifBlank { if (workspace.family == "life") "个人空间" else "工作区" }
+        workspace.name.ifBlank { if (workspace.isPersonalSpace()) "个人空间" else "工作区" }
     } ?: "会话"
     var workspaceMenuOpen by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }

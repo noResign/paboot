@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import type { AppContext } from '../app/context.js';
 import type { Agent, AgentThread } from '../agents/index.js';
 import type { SessionRow, WorkspaceRow } from '../db/db.js';
@@ -204,7 +205,10 @@ export function extraDirsForRun(
   );
   if (workspace.family === 'dev' || includeKnowledgeRoot) {
     try {
-      wanted.push(ensureKnowledgeRoot(ctx.knowledge.root(workspace.id)));
+      const knowledgeRoot = ensureKnowledgeRoot(ctx.knowledge.root(workspace.id));
+      // Built-in spaces keep knowledge inside their fixed cwd, so it is already
+      // one of the run roots and must not be passed again as an extra dir.
+      if (path.resolve(knowledgeRoot) !== path.resolve(runCwd)) wanted.push(knowledgeRoot);
     } catch (err) {
       log.warn(`run ${session.id}: could not prepare knowledge root`, err);
     }

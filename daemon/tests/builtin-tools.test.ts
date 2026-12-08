@@ -20,6 +20,7 @@ import {
   type ToolPermissionDecision,
   type ToolResult,
 } from '../src/runtimes/builtin/index';
+import { hardDenyRoots } from '../src/runtimes/builtin/security/deny-roots';
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -52,6 +53,8 @@ function makeAgent(options: {
       mode: options.policyMode ?? 'server-strict',
       grants: [{ root: options.root, capabilities: ['read', 'write', 'list'] }],
       denyRoots: [],
+      allowRoots: [],
+      unrestrictedRoots: [],
     },
     permissionMode: options.permissionMode ?? 'ask',
     readOnly: options.readOnly,
@@ -198,6 +201,135 @@ describe('PathPolicy', () => {
         capability: 'read',
       }),
     ).toThrow(/denied/);
+  });
+
+  it('allows reading its own whole workspace data root inside the daemon deny roots', () => {
+    const root = tempDir();
+    const dataDir = tempDir();
+    const own = path.join(dataDir, 'workspaces', 'ws-own');
+    const other = path.join(dataDir, 'workspaces', 'ws-other');
+    const ownFiles = [
+      'WORKSPACE.md',
+      path.join('conventions', 'branch.md'),
+      path.join('knowledge', 'notes.md'),
+      path.join('ends', 'e1', 'NOTES.md'),
+      '.paboot-space.json',
+    ];
+    for (const relative of ownFiles) {
+      const file = path.join(own, relative);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `${relative}\n`);
+    }
+    fs.mkdirSync(other, { recursive: true });
+    fs.writeFileSync(path.join(other, 'WORKSPACE.md'), '# other\n');
+    const agent = makeAgent({ root, policyMode: 'local' });
+    agent.pathPolicy.denyRoots = hardDenyRoots(dataDir);
+    agent.pathPolicy.allowRoots = [own];
+
+    for (const relative of ownFiles) {
+      expect(
+        resolvePathAccess({
+          policy: agent.pathPolicy,
+          cwd: root,
+          requestedPath: path.join(own, relative),
+          capability: 'read',
+        }).path,
+      ).toBe(fs.realpathSync(path.join(own, relative)));
+    }
+
+    expect(() =>
+      resolvePathAccess({
+        policy: agent.pathPolicy,
+        cwd: root,
+        requestedPath: path.join(other, 'WORKSPACE.md'),
+        capability: 'read',
+      }),
+    ).toThrow(/denied/);
+
+    expect(() =>
+      resolvePathAccess({
+        policy: agent.pathPolicy,
+        cwd: root,
+        requestedPath: path.join(own, 'WORKSPACE.md'),
+        capability: 'write',
+      }),
+    ).toThrow(/denied/);
+
+    fs.symlinkSync(path.join(other, 'WORKSPACE.md'), path.join(own, 'link.md'));
+    expect(() =>
+      resolvePathAccess({
+        policy: agent.pathPolicy,
+        cwd: root,
+        requestedPath: path.join(own, 'link.md'),
+        capability: 'read',
+      }),
+    ).toThrow(/denied/);
+  });
+
+  it('lets a shared peer workspace live inside the denied data dir', () => {
+    const dataDir = tempDir();
+    const shared = path.join(dataDir, 'spaces', 'demo', 'workspace');
+    const other = path.join(dataDir, 'spaces', 'other', 'workspace');
+    fs.mkdirSync(shared, { recursive: true });
+    fs.mkdirSync(other, { recursive: true });
+    fs.writeFileSync(path.join(shared, 'file.txt'), 'shared\n');
+    fs.writeFileSync(path.join(other, 'file.txt'), 'other\n');
+    const agent = makeAgent({ root: shared, policyMode: 'local' });
+    // Peer runs deny the whole data dir, including other spaces.
+    agent.pathPolicy.denyRoots = [...hardDenyRoots(dataDir), dataDir];
+    agent.pathPolicy.unrestrictedRoots = [shared];
+
+    expect(
+      resolvePathAccess({
+        policy: agent.pathPolicy,
+        cwd: shared,
+        requestedPath: 'file.txt',
+        capability: 'read',
+      }).path,
+    ).toBe(fs.realpathSync(path.join(shared, 'file.txt')));
+    expect(() =>
+      resolvePathAccess({
+        policy: agent.pathPolicy,
+        cwd: shared,
+        requestedPath: 'new.txt',
+        capability: 'write',
+      }),
+    ).not.toThrow();
+    expect(() =>
+      resolvePathAccess({
+        policy: agent.pathPolicy,
+        cwd: shared,
+        requestedPath: path.join(other, 'file.txt'),
+        capability: 'read',
+      }),
+    ).toThrow(/denied/);
+  });
+
+  it('honours the daemon hard deny roots under the local profile', () => {
+    const root = tempDir();
+    const dataDir = tempDir();
+    const otherWorkspace = path.join(dataDir, 'workspaces', 'other');
+    const memory = path.join(dataDir, 'memory', 'memory.db');
+    fs.mkdirSync(otherWorkspace, { recursive: true });
+    fs.mkdirSync(path.dirname(memory), { recursive: true });
+    fs.writeFileSync(path.join(otherWorkspace, 'WORKSPACE.md'), '# other\n');
+    fs.writeFileSync(memory, '');
+    const agent = makeAgent({ root, policyMode: 'local' });
+    agent.pathPolicy.denyRoots = hardDenyRoots(dataDir);
+
+    for (const requestedPath of [
+      path.join(otherWorkspace, 'WORKSPACE.md'),
+      memory,
+    ]) {
+      expect(() =>
+        resolvePathAccess({
+          policy: agent.pathPolicy,
+          cwd: root,
+          requestedPath,
+          capability: 'read',
+        }),
+      ).toThrow(/denied/);
+    }
   });
 });
 

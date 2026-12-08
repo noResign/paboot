@@ -338,8 +338,8 @@ extension WorkspaceManagementViewController: UITableViewDelegate {
     ) -> UISwipeActionsConfiguration? {
         guard indexPath.row < visibleWorkspaces.count else { return nil }
         let workspace = visibleWorkspaces[indexPath.row]
-        // Life is reset-only: no swipe-to-delete.
-        if workspace.family == "life" { return nil }
+        // Built-in spaces are managed by their definition: no swipe-to-delete.
+        if workspace.isManagedBuiltinSpace { return nil }
 
         let delete = UIContextualAction(style: .destructive, title: "删除") { [weak self] _, _, completion in
             self?.confirmDelete(workspace)
@@ -532,7 +532,7 @@ private final class WorkspaceCell: UITableViewCell {
     }
 
     private func configureActionRow() {
-        configureSmallButton(toggleEnabledButton, title: "禁用")
+        configureSmallButton(toggleEnabledButton, title: "取消激活")
         configureSmallButton(renameButton, title: "重命名")
         configureSmallButton(addDirButton, title: "+ 附加目录")
 
@@ -570,7 +570,7 @@ private final class WorkspaceCell: UITableViewCell {
         radioView.image = UIImage(systemName: selected ? "largecircle.fill.circle" : "circle")
         radioView.tintColor = selected ? Theme.Colors.primary : Theme.Colors.textMuted
         nameLabel.text = workspace.name.isEmpty ? workspace.path : workspace.name
-        disabledBadge.text = "已禁用"
+        disabledBadge.text = "未激活"
         disabledBadge.isHidden = workspace.enabled
         sessionCountLabel.text = "\(workspace.sessionCount) 个会话"
         defaultsLabel.text = "新建会话默认：\(workspace.defaultRuntime ?? "跟随全局") · " +
@@ -581,8 +581,7 @@ private final class WorkspaceCell: UITableViewCell {
             primaryPathButton.setTitle("主目录 · \(visiblePath)", for: .normal)
         }
 
-        toggleEnabledButton.setTitle(workspace.enabled ? "禁用" : "启用", for: .normal)
-        toggleEnabledButton.isHidden = workspace.family == "life"
+        toggleEnabledButton.setTitle(workspace.enabled ? "取消激活" : "激活", for: .normal)
 
         rebuildDirs(workspace.dirs)
         updateCardAppearance(selected: selected)

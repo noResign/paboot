@@ -78,9 +78,16 @@ await build({
 
 fs.copyFileSync(path.join(repo, 'daemon', 'package.json'), path.join(outRoot, 'package.json'));
 
+const bundledSpaces = path.join(repo, 'daemon', 'spaces');
+if (!fs.existsSync(bundledSpaces)) {
+  console.error(`缺少 ${bundledSpaces}——内置空间定义应与 daemon 一起打包`);
+  process.exit(1);
+}
+fs.cpSync(bundledSpaces, path.join(outRoot, 'spaces'), { recursive: true });
+
 const sizes = entries
   .map((entry) => ({ entry, file: path.join(outDir, entry) }))
   .filter(({ file }) => fs.existsSync(file))
   .map(({ entry, file }) => `${entry} ${(fs.statSync(file).size / 1024).toFixed(0)}K`)
   .join(', ');
-console.log(`==> daemon bundled → build/daemon/dist (${sizes}) + package.json`);
+console.log(`==> daemon bundled → build/daemon (${sizes}) + package.json + spaces`);

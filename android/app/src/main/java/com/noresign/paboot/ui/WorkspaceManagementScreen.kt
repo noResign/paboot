@@ -112,7 +112,7 @@ fun WorkspaceManagementScreen(
                 OutlinedButton(onClick = viewModel::load) { Text("重试") }
             }
             is SettingsUiState.Ready -> {
-                // 所有工作区都可查看；life 允许改名 / 管目录（不可删 / 停用）。
+                // 所有工作区都可查看、激活、改名和管理目录；内置空间不可删。
                 val shownWorkspaces = state.workspaces
                 if (shownWorkspaces.isEmpty()) {
                     Box(
@@ -146,12 +146,11 @@ fun WorkspaceManagementScreen(
                                     openedId = null
                                     deleteTarget = workspace
                                 },
-                                deletable = workspace.family != "life",
+                                deletable = !workspace.isBuiltinSpace(),
                             ) {
                                 WorkspaceCard(
                                     workspace = workspace,
                                     selected = workspace.id == selectedWorkspaceId,
-                                    canToggleEnabled = workspace.family != "life",
                                     // 滑开时点卡片是「收起」，不是切换当前工作区。
                                     onSelect = {
                                         if (revealed) openedId = null else viewModel.selectWorkspace(workspace.id)
@@ -384,7 +383,6 @@ private fun SwipeRevealCard(
 private fun WorkspaceCard(
     workspace: WorkspaceDto,
     selected: Boolean,
-    canToggleEnabled: Boolean = true,
     onSelect: () -> Unit,
     onToggleEnabled: () -> Unit,
     onRename: () -> Unit,
@@ -416,7 +414,7 @@ private fun WorkspaceCard(
                         if (!workspace.enabled) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                "已禁用",
+                                "未激活",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.error,
                             )
@@ -473,10 +471,12 @@ private fun WorkspaceCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 val tight = PaddingValues(horizontal = 4.dp)
-                if (canToggleEnabled) {
-                    TextButton(onClick = onToggleEnabled, contentPadding = tight) {
-                        Text(if (workspace.enabled) "禁用" else "启用", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                TextButton(onClick = onToggleEnabled, contentPadding = tight) {
+                    Text(
+                        if (workspace.enabled) "取消激活" else "激活",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 TextButton(onClick = onRename, contentPadding = tight) {
                     Text("重命名", maxLines = 1, overflow = TextOverflow.Ellipsis)

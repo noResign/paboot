@@ -47,26 +47,39 @@ export function resolvePathAccess(request: PathAccessRequest): PathAccessResult 
     return { path: canonicalizeForAccess(absolute) };
   }
 
+  const canonical = canonicalizeForAccess(absolute);
+  const readLike = request.capability === 'read' || request.capability === 'list';
+  // Workspace knowledge lives under a denied root; reads there stay allowed.
+  const allowRead = readLike && matchesAny(request.policy.allowRoots ?? [], absolute, canonical);
+  if (allowRead) return { path: canonical };
+
+  // Peer runs deny the whole data dir, but the shared workspace itself lives
+  // there for built-in spaces. `unrestrictedRoots` bypasses that deny for every
+  // capability; grants still decide whether a write is allowed.
+  const denyExempt = matchesAny(
+    request.policy.unrestrictedRoots ?? [],
+    absolute,
+    canonical,
+  );
+
   // Deny roots are absolute: they apply even under `local`, where reads are
   // otherwise ungated. Peer runs use this to keep `~/.paboot` out of reach.
-  const lexicalDenied = request.policy.denyRoots.some((root) =>
-    isInside(path.resolve(root), absolute),
-  );
-  if (lexicalDenied) throw new PathPolicyError('path is denied by policy', 'denied_root');
+  if (!denyExempt) {
+    const lexicalDenied = request.policy.denyRoots.some((root) =>
+      isInside(path.resolve(root), absolute),
+    );
+    if (lexicalDenied) throw new PathPolicyError('path is denied by policy', 'denied_root');
 
-  const canonical = canonicalizeForAccess(absolute);
-  const resolvedDenied = request.policy.denyRoots.some((root) => {
-    const canonicalRoot = canonicalizeRoot(root);
-    return isInside(canonicalRoot, canonical);
-  });
-  if (resolvedDenied) throw new PathPolicyError('path is denied by policy', 'denied_root');
+    const resolvedDenied = request.policy.denyRoots.some((root) => {
+      const canonicalRoot = canonicalizeRoot(root);
+      return isInside(canonicalRoot, canonical);
+    });
+    if (resolvedDenied) throw new PathPolicyError('path is denied by policy', 'denied_root');
+  }
 
   // Local product semantics (`builtin.json` securityProfile=local): reads are not
   // gated, matching Claude/Codex; mutations stay inside the granted roots.
-  if (
-    request.policy.mode === 'local' &&
-    (request.capability === 'read' || request.capability === 'list')
-  ) {
+  if (request.policy.mode === 'local' && readLike) {
     return { path: canonical };
   }
 
@@ -120,6 +133,14 @@ function canonicalizeRoot(root: string): string {
   } catch {
     return absolute;
   }
+}
+
+function matchesAny(roots: readonly string[], absolute: string, canonical: string): boolean {
+  return roots.some((root) => {
+    const lexicalRoot = path.resolve(root);
+    const canonicalRoot = canonicalizeRoot(root);
+    return isInside(lexicalRoot, absolute) && isInside(canonicalRoot, canonical);
+  });
 }
 
 function isInside(root: string, candidate: string): boolean {

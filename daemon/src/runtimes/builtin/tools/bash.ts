@@ -122,7 +122,16 @@ export function createBashTool(options: BashToolOptions = {}): ToolImplementatio
           'read_only',
         );
       }
-      if (commandHitsDenyRoot(args.command, context.agent.pathPolicy.denyRoots)) {
+      if (
+        commandHitsDenyRoot(
+          args.command,
+          context.agent.pathPolicy.denyRoots,
+          [
+            ...(context.agent.pathPolicy.allowRoots ?? []),
+            ...(context.agent.pathPolicy.unrestrictedRoots ?? []),
+          ],
+        )
+      ) {
         throw new ToolError('command references a path denied by policy', 'denied_root');
       }
       if (context.signal.aborted) {
@@ -292,14 +301,24 @@ function parseBashArgs(input: unknown, defaultTimeout: number, maxTimeout: numbe
 }
 
 /** Best-effort check: shells make absolute sandboxing impossible at this layer. */
-function commandHitsDenyRoot(command: string, denyRoots: readonly string[]): boolean {
+function commandHitsDenyRoot(
+  command: string,
+  denyRoots: readonly string[],
+  exemptRoots: readonly string[] = [],
+): boolean {
   if (denyRoots.length === 0) return false;
+  // Remove exempt paths first: workspace knowledge escapes `<dataDir>/workspaces`
+  // and a shared space's cwd escapes the peer-run data-dir deny.
+  let masked = command;
+  for (const root of exemptRoots) {
+    if (root) masked = masked.split(root).join('');
+  }
   const home = os.homedir();
   for (const root of denyRoots) {
-    if (root && command.includes(root)) return true;
+    if (root && masked.includes(root)) return true;
     if (root.startsWith(`${home}/`)) {
       const suffix = root.slice(home.length);
-      if (command.includes(`~${suffix}`) || command.includes(`$HOME${suffix}`)) return true;
+      if (masked.includes(`~${suffix}`) || masked.includes(`$HOME${suffix}`)) return true;
     }
   }
   return false;

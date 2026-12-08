@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "key": "life",
+  "name": "个人空间",
+  "order": 0,
+  "family": "life",
+  "cwd": "workspace",
+  "version": "1.0.0",
+  "holdDefault": false,
+  "legacyNames": [
+    "",
+    "生活"
+  ],
+  "content": {
+    "workspace": "content/WORKSPACE.md",
+    "conventions": "content/conventions",
+    "knowledge": "content/knowledge"
+  },
+  "end": {
+    "kind": "life",
+    "name": "个人空间",
+    "status": "active"
+  }
+}

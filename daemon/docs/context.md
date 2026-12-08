@@ -45,7 +45,8 @@ system prompt / developer instructions 传入；没有原生注入通道的 Deep
 首条用户消息前导（resume 不重复）；builtin 走 `runtime` 段的 `workspace-knowledge`
 source（每个模型 step）。
 
-知识根 `<dataDir>/workspaces/<id>/` 同时作为 dev run 的附加目录传给 runtime
+内置空间的知识根就是 cwd；用户 dev 工作区的知识根 `<dataDir>/workspaces/<id>/`
+作为该 run 的附加目录传给 runtime
 （`run-service.extraDirsForRun`），因此需要正文时模型可以直接 Read/Write，而不是依赖注入正文。
 
 ### 3.1 端上下文（`end` 段）

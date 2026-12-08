@@ -509,7 +509,6 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
       sendError(res, 400, 'bad_request', 'invalid target');
       return;
     }
-
     const sessionId = session?.id ?? null;
     if (taskLimitReached(ctx, sessionId, workspace.id)) {
       sendError(res, 409, 'task_limit_reached', 'too many scheduled tasks');

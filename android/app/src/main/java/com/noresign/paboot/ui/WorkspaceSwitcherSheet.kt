@@ -188,7 +188,7 @@ private fun WorkspaceRow(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val life = workspace.family == "life"
+    val life = workspace.isPersonalSpace()
     Card(
         modifier = Modifier
             .fillMaxWidth()

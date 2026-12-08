@@ -7,7 +7,7 @@ import com.noresign.paboot.network.daemon.dto.WorkspaceDto
  */
 fun workspaceDisplayName(workspace: WorkspaceDto?): String? {
     if (workspace == null) return null
-    if (workspace.family == "life") return workspace.name.ifBlank { "个人空间" }
+    if (workspace.isPersonalSpace()) return workspace.name.ifBlank { "个人空间" }
     return workspace.name.ifBlank { workspace.path }
 }
 
@@ -16,6 +16,6 @@ fun workspaceDisplayName(workspace: WorkspaceDto?): String? {
  * （`<dataDir>/life`），任何页面都不展示它。
  */
 fun workspaceVisiblePath(workspace: WorkspaceDto?): String? {
-    if (workspace == null || workspace.family == "life") return null
+    if (workspace == null || workspace.isPersonalSpace()) return null
     return workspace.path
 }

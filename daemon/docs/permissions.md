@@ -42,6 +42,16 @@ lookahead 排除 `mcp__paboot_memory__*`（该 server 自己 gate，见下文）
 > 安全提示：这意味着 agent 可无审批读取本机任意文件（含密钥、配置）。从客户端驱动一个带 shell
 > 的 agent 时，这是刻意的取舍——之前那套「越界读取→审批→目录授权」的机制已整体移除
 > （`permission-paths.ts`、hook 的离线放行、`PABOOT_ALLOWED_DIRS` 均已删除）。
+>
+> **内置空间之间不隔离读取**：外部 runtime 的读取不门控；builtin 的 hard deny 覆盖
+> `workspaces/`、`memory/` 等 daemon 内部数据，但**不包含 `<dataDir>/spaces`**（空间 cwd 与
+> skill 与内置空间知识在那里）。用户工作区的知识根 `<dataDir>/workspaces/<id>/` 仍通过
+> `allowRoots` 单独放行只读；内置空间的 `WORKSPACE.md`、conventions、knowledge、ends 都在自己的
+> cwd 下。一个空间里的 agent 仍可能读到其他运行时空间；需要隔离时另做 per-space deny。
+>
+> **分享 / peer run**：peer 会 deny 整个 `dataDir`，但把被分享工作区的 `workspace.path` 放进
+> `unrestrictedRoots`，因此内置空间 cwd 可读写；写仍受 grant 与 peer tool policy（暂停分享 /
+> auto_deny）约束，其它空间和其它 daemon 数据仍被 deny。
 
 **MCP 工具**（`mcp__<server>__<tool>`）和 **WebSearch / WebFetch** 与 Bash/Write/Edit 是平级的顶层
 工具，不属于其中任何一类，但**在 `ask` 和 `acceptEdits` 下都纳入客户端审批**（内置
@@ -124,11 +134,12 @@ claude 要执行工具 → hook(dist/permission-hook.js) → POST /api/internal/
   `allowLocalBypass` / `allowServerBypass` 对所有 runtime 生效；只有当前档位的开关起作用。
   `server-strict` 默认把 `bypass` 静默降级为 `acceptEdits`；只有显式 `allowServerBypass: true`
   才恢复。降级统一发生在 `startSessionRun`，chat / 定时任务 /
-  run-now 走同一条路径。`local` 下读不受路径限制，写仍限制在工作区 + 附加目录，并按 Session
-  权限模式审批；`server-strict` 的读写都只允许授权根，并硬拒绝 daemon 敏感文件。详见
+  run-now 走同一条路径。`local` 下读取默认不受路径限制，但仍硬拒 daemon 敏感文件；写限制在
+  工作区 + 附加目录，并按 Session 权限模式审批；`server-strict` 的读写都只允许授权根，并硬拒绝
+  daemon 敏感文件。详见
   [configuration.md](configuration.md) 的「安全档位」。
 - **工作目录**：显式 `--workspace` 每次启动都生效（权威值）；`PABOOT_WORKSPACE` / 无参
-  （默认进入 `<dataDir>/life` 的个人空间；显式项目目录只在首次安装时作为一次性种子）之后不再
+  （默认进入 `<dataDir>/spaces/life/workspace` 的个人空间；显式项目目录只在首次安装时作为一次性种子）之后不再
   自动重建——用户删掉的工作区不会在重启后自己回来，目录不存在也不会让启动抛错；缺工作区时
   客户端可随时新增。
   每个 Session 绑定 `workspace_id + cwd`，续接和导入都要校验 cwd 位于该 Session 所属 Workspace 内，
@@ -140,9 +151,9 @@ claude 要执行工具 → hook(dist/permission-hook.js) → POST /api/internal/
   `~/.claude/projects/<cwd>/<id>.jsonl`——那是 Claude Code 自己的会话记录，删了会破坏电脑上的续接。
 - **默认工作区可以删**：删除时 daemon 先把默认切给另一个启用的真实工作区，没有就切给内置
   「个人空间」工作区；两者都没有才 409 `workspace_is_default`。内置个人空间
-  本身不可删、不可停用（409 `workspace_is_life`），因此「零工作区」这个状态仍然不可达，
+  本身不可删；内置空间可通过激活开关隐藏或恢复，但不会删除数据，因此「零工作区」这个状态仍然不可达，
   `resolveWorkspaceForRequest` 不会拿到 null。
-- **内置「个人空间」工作区**：桌面端首次启动直接落在 `<dataDir>/life`，daemon 把它标记
+- **内置「个人空间」工作区**：桌面端首次启动直接落在 `<dataDir>/spaces/life/workspace`，daemon 把它标记
   为内置。它始终出现在列表里；没有启用的真实工作区时它是默认，添加第一个真实工作区后会先让位，
   但用户随时可以把它切回默认。
 - **Workspace 嵌套**：允许父子包含关系（典型场景：daemon `--workspace` 指向根目录，之后把其下的

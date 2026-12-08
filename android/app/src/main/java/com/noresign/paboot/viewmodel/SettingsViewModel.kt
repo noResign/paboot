@@ -106,13 +106,14 @@ class SettingsViewModel(
                 return@launch
             }
             val workspaceList = (workspaces as NetworkResult.Success).data
+            val enabledWorkspaces = workspaceList.filter { it.enabled }
             val configData = (config as NetworkResult.Success).data
             val selected = _selectedWorkspaceId.value
-                ?.takeIf { id -> workspaceList.any { it.id == id } }
+                ?.takeIf { id -> enabledWorkspaces.any { it.id == id } }
                 ?: configData.defaultWorkspaceId
-                    ?.takeIf { id -> workspaceList.any { it.id == id } }
-                ?: workspaceList.firstOrNull { it.isDefault }?.id
-                ?: workspaceList.firstOrNull()?.id
+                    ?.takeIf { id -> enabledWorkspaces.any { it.id == id } }
+                ?: enabledWorkspaces.firstOrNull { it.isDefault }?.id
+                ?: enabledWorkspaces.firstOrNull()?.id
             _selectedWorkspaceId.value = selected
             val selectedWorkspace = workspaceList.find { it.id == selected }
             WorkspaceSelection.select(selected, selectedWorkspace?.path, selectedWorkspace?.family)
@@ -133,8 +134,10 @@ class SettingsViewModel(
 
     fun selectWorkspace(workspaceId: String) {
         val workspace = (_uiState.value as? SettingsUiState.Ready)?.workspaces?.find { it.id == workspaceId }
+            ?: return
+        if (!workspace.enabled) return
         _selectedWorkspaceId.value = workspaceId
-        WorkspaceSelection.select(workspaceId, workspace?.path, workspace?.family)
+        WorkspaceSelection.select(workspaceId, workspace.path, workspace.family)
     }
 
     fun setDefaultPermissionMode(mode: String) {

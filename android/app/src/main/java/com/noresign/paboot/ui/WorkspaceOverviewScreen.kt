@@ -111,8 +111,8 @@ fun WorkspaceOverviewScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     WorkspaceHero(workspace, dirs, totalSessions)
-                    DirectorySection(dirs, hidePrimaryPath = workspace.family == "life")
-                    if (workspace.family != "life") {
+                    DirectorySection(dirs, hidePrimaryPath = workspace.isPersonalSpace())
+                    if (!workspace.isPersonalSpace()) {
                         KnowledgeCard(workspace, onOpenKnowledge)
                         EndsCard(endState)
                     }
@@ -213,7 +213,7 @@ private fun WorkspaceHero(
 @Composable
 private fun WorkspaceKindBadge(workspace: WorkspaceDto) {
     val label = when {
-        workspace.family == "life" -> "个人空间"
+        workspace.isPersonalSpace() -> "个人空间"
         else -> null
     }
     if (label != null) {
@@ -509,7 +509,7 @@ private fun MemoryCard(workspace: WorkspaceDto, onOpenMemory: (String) -> Unit) 
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                val life = workspace.family == "life"
+                val life = workspace.isPersonalSpace()
                 Text(
                     "记忆",
                     style = MaterialTheme.typography.titleSmall,

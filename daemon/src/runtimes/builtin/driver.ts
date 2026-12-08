@@ -63,6 +63,7 @@ import type { AgentProfile, AgentRunContext, PathGrant, ResolvedPathPolicy, Tool
 import type { AgentPromptPreset, PromptSectionSpec } from './prompt.js';
 import { generateSessionTitle, titleFromPrompt } from '../../runs/session-title.js';
 import { isBypassAllowed } from '../../permissions/security-profile.js';
+import { hardDenyRoots } from './security/deny-roots.js';
 import { parseStructuredAnswers, readAnswerText } from '../../permissions/question-answers.js';
 import { resolveReadPolicy } from '../../memory/read-policy.js';
 import { isMemoryInjectionEnabled } from '../../memory/settings.js';
@@ -106,12 +107,22 @@ async function runBuiltin(
     const builtinConfig = ctx.builtinConfig ?? DEFAULT_BUILTIN_CONFIG;
     const budget = resolveContextBudget(builtinConfig, resolved.snapshot.contextWindow);
     const denyRoots = [
-      ...(builtinConfig.securityProfile === 'server-strict'
-        ? serverStrictDenyRoots(ctx.config.dataDir)
-        : []),
+      // Daemon internals are off-limits under every profile. Memory goes through
+      // its MCP server; knowledge is injected, but the agent may still follow a
+      // pointer and read its own knowledge root, so that one root is allowed.
+      ...hardDenyRoots(ctx.config.dataDir),
       // Peer runs must not read the daemon's own secrets even under `local`.
       ...(req.denyRoots ?? []),
     ];
+    // The agent may follow a pointer into its own workspace data root
+    // (`<dataDir>/workspaces/<id>`: WORKSPACE.md, conventions, knowledge, ends).
+    // Read/list only — writes still require a grant.
+    const allowRoots = ctx.knowledge ? [ctx.knowledge.root(workspace.id)] : [];
+    // Peer runs deny the whole data dir, but a shared built-in space lives
+    // there. Exempt only built-in spaces (validated under `dataDir/spaces/`);
+    // never widen a user workspace that happens to sit inside the data dir.
+    const unrestrictedRoots =
+      req.peerToolPolicy && workspace.builtin_key ? [workspace.path] : [];
     const calibrator = createTokenCalibrator(resolved.modelId);
     const measure = calibrator.measure;
     const attachments = (req.attachmentIds ?? []).map((id) => {
@@ -235,6 +246,8 @@ async function runBuiltin(
       securityProfile: builtinConfig.securityProfile,
       allowBypass: isBypassAllowed(builtinConfig),
       denyRoots,
+      allowRoots,
+      unrestrictedRoots,
     });
     const permissionBroker = createPermissionBroker({
       permissions: ctx.permissions,
@@ -594,6 +607,8 @@ function makeAgentContext(input: {
   securityProfile: 'server-strict' | 'local';
   allowBypass: boolean;
   denyRoots: string[];
+  allowRoots: string[];
+  unrestrictedRoots: string[];
 }): AgentRunContext {
   const roots = unique([input.req.cwd, ...(input.req.extraDirs ?? [])]);
   const grants: PathGrant[] = roots.map((root) => ({
@@ -603,11 +618,13 @@ function makeAgentContext(input: {
   const bypass =
     input.req.permissionMode === 'bypass' && input.allowBypass;
   const pathPolicy: ResolvedPathPolicy = bypass
-    ? { mode: 'bypass', grants: [], denyRoots: [] }
+    ? { mode: 'bypass', grants: [], denyRoots: [], allowRoots: [], unrestrictedRoots: [] }
     : {
         mode: input.securityProfile,
         grants,
         denyRoots: input.denyRoots,
+        allowRoots: input.allowRoots,
+        unrestrictedRoots: input.unrestrictedRoots,
       };
   return {
     runId: input.req.runId,
@@ -638,23 +655,6 @@ function makeAgentContext(input: {
   };
 }
 
-/**
- * Hard denies for server-strict runs. Grants normally exclude these paths, but
- * an overlapping workspace (for example `~/.paboot` itself) must not expose the
- * daemon's credentials, database or attachment store.
- */
-function serverStrictDenyRoots(dataDir: string): string[] {
-  return [
-    path.join(dataDir, 'token'),
-    path.join(dataDir, 'paboot.sqlite'),
-    path.join(dataDir, 'paboot.sqlite-wal'),
-    path.join(dataDir, 'paboot.sqlite-shm'),
-    path.join(dataDir, 'providers.json'),
-    path.join(dataDir, 'builtin.json'),
-    path.join(dataDir, 'paboot.lock'),
-    path.join(dataDir, 'attachments'),
-  ];
-}
 
 function skillRoots(ctx: AppContext, workspace: WorkspaceRow) {
   return skillRootsFor({ workspacePath: workspace.path, dataDir: ctx.config.dataDir });

@@ -8,7 +8,7 @@ import { acquireDataDirLock, lockPath } from './app/data-dir-lock.js';
 import { log } from './platform/log.js';
 import { syncAllSkills } from './skills/apply.js';
 import { listLocalAddresses } from './platform/network.js';
-import { KnowledgeStore } from './knowledge/store.js';
+import { createKnowledgeStore } from './knowledge/store.js';
 import { scaffoldWorkspaceKnowledge } from './knowledge/scaffold.js';
 import { MemoryKnowledgeIndexer } from './memory/knowledge-index.js';
 import { configuredMemoryModel, resolveMemoryModel } from './memory/model.js';
@@ -31,6 +31,10 @@ import { createRegistry } from './runtimes/registry.js';
 import { clearRuntimeInfo, startHeartbeat, writeRuntimeInfo } from './app/runtime-info.js';
 import { startServer } from './app/server.js';
 import { resolveServerId } from './db/server-id.js';
+import { LIFE_DEFINITION, LIFE_SPACE_KEY } from './spaces/definitions.js';
+import { BUNDLED_SPACES_DIR } from './spaces/bundled.js';
+import { ensureBuiltinSpaces } from './spaces/ensure.js';
+import { loadSpaceDefinitions } from './spaces/load.js';
 
 /**
  * Load a `.env` file into `process.env` (never overrides an already-set env
@@ -122,11 +126,24 @@ async function main(): Promise<void> {
   // (and don't print Node's experimental-sqlite warning on stderr).
   const { Db } = await import('./db/db.js');
   const db = new Db(path.join(config.dataDir, 'paboot.sqlite'));
+  const knowledge = createKnowledgeStore(config.dataDir, (workspaceId) => {
+    const workspace = db.getWorkspace(workspaceId);
+    return workspace
+      ? { builtinKey: workspace.builtin_key, path: workspace.path }
+      : undefined;
+  });
   const workspacePathsBeforeSeed = new Set(db.listWorkspaces().map((workspace) => workspace.path));
-  // The life workspace is the built-in first-run space and the fallback after
-  // the last dev workspace is deleted. Ensure it before selecting a default so
-  // a bare `paboot` has a real, visible workspace to land on.
-  db.ensureLifeWorkspace(path.join(config.dataDir, 'life'));
+  // Built-in spaces are product assets shipped with the daemon. Their
+  // definitions/content are read-only package files; their fixed cwd is created
+  // below `<dataDir>/spaces/<key>/` so installed packages need no write access.
+  const spaceDefinitions = loadSpaceDefinitions([BUNDLED_SPACES_DIR]);
+  const builtinDefinitions = spaceDefinitions.some((definition) => definition.key === LIFE_SPACE_KEY)
+    ? spaceDefinitions
+    : [LIFE_DEFINITION, ...spaceDefinitions];
+  ensureBuiltinSpaces(db, builtinDefinitions, {
+    dataDir: config.dataDir,
+    knowledge,
+  });
   // Remove the retired `defaultworkspace` fallback. Empty rows disappear; the
   // rare old row that still owns sessions is demoted to a normal workspace so
   // history is never silently destroyed.
@@ -219,7 +236,7 @@ async function main(): Promise<void> {
   const ctx: AppContext = {
     config,
     db,
-    knowledge: new KnowledgeStore(config.dataDir),
+    knowledge,
     memory,
     attachments: new AttachmentStore(db, config.dataDir),
     providers: new ProviderManager({

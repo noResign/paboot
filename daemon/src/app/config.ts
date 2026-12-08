@@ -220,11 +220,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Conf
   const dataDir = path.join(os.homedir(), '.paboot');
   fs.mkdirSync(dataDir, { recursive: true });
 
-  // With no explicit --workspace / PABOOT_WORKSPACE the only workspace is the
-  // built-in life workspace. Keeping that path here means a bare `paboot` never
-  // registers wherever it happened to be launched from.
+  // With no explicit --workspace / PABOOT_WORKSPACE the built-in life space uses
+  // the same runtime-home layout as every other built-in space.
   const workspace = path.resolve(
-    expandHome(overrides.workspace ?? env.PABOOT_WORKSPACE ?? path.join(dataDir, 'life')),
+    expandHome(
+      overrides.workspace ??
+        env.PABOOT_WORKSPACE ??
+        path.join(dataDir, 'spaces', 'life', 'workspace'),
+    ),
   );
   const workspaceSource: WorkspaceSource =
     overrides.workspace !== undefined ? 'flag' : env.PABOOT_WORKSPACE?.trim() ? 'env' : 'default';
