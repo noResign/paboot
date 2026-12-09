@@ -36,6 +36,7 @@ import { memoryContext } from './memory-context.js';
 import { memoryRecall } from './memory-recall.js';
 import { planContext } from './plan-context.js';
 import { generateSessionTitle, titleFromPrompt } from './session-title.js';
+import { spaceRunEnv } from '../spaces/run-env.js';
 
 /** Claude's resume failure when the conversation is gone from its own storage. */
 const MISSING_NATIVE_SESSION_RE = /No conversation found with session ID/i;
@@ -553,6 +554,11 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
       systemContext: nativeSystemPrompt && injected ? injected.prefix : null,
     });
 
+    // A built-in space may ship commands. The runtime gets them via an
+    // appended PATH entry that exists only for this spawned process; the
+    // daemon's own environment and every other session stay untouched.
+    const runEnv = spaceRunEnv(ctx.spaces, workspace.builtin_key);
+
     const images = (input.attachmentIds ?? []).flatMap((id) => {
       const row = ctx.attachments.get(id);
       return row
@@ -594,6 +600,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
         peerToolPolicy: input.peerToolPolicy,
         attachmentIds: input.attachmentIds,
         images,
+        env: runEnv,
         systemContext: nativeSystemPrompt && injected ? injected.prefix : undefined,
         toolServers,
         // The service owns the terminal frame: provider errors may arrive before

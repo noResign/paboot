@@ -35,6 +35,7 @@ import { LIFE_DEFINITION, LIFE_SPACE_KEY } from './spaces/definitions.js';
 import { BUNDLED_SPACES_DIR } from './spaces/bundled.js';
 import { ensureBuiltinSpaces } from './spaces/ensure.js';
 import { loadSpaceDefinitions } from './spaces/load.js';
+import { SpaceRegistry } from './spaces/registry.js';
 
 /**
  * Load a `.env` file into `process.env` (never overrides an already-set env
@@ -140,6 +141,9 @@ async function main(): Promise<void> {
   const builtinDefinitions = spaceDefinitions.some((definition) => definition.key === LIFE_SPACE_KEY)
     ? spaceDefinitions
     : [LIFE_DEFINITION, ...spaceDefinitions];
+  // Keep definitions for the life of the process: runs and routes resolve a
+  // workspace's shipped commands (bin PATH) and other assets through it.
+  const spaces = new SpaceRegistry(builtinDefinitions);
   ensureBuiltinSpaces(db, builtinDefinitions, {
     dataDir: config.dataDir,
     knowledge,
@@ -245,6 +249,7 @@ async function main(): Promise<void> {
     builtinConfig: builtinConfig.config,
     spill,
     registry,
+    spaces,
     permissions: new PermissionManager(
       config.permissionTimeoutMs,
       (req) => {

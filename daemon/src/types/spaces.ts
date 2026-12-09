@@ -27,6 +27,12 @@ export interface SpaceDefinition {
   end?: { kind: string; name: string; status: string };
   /** Files shipped with the definition, relative to its directory. */
   content?: { workspace?: string; conventions?: string; knowledge?: string };
+  /**
+   * Shipped commands. Sessions in this space get the directory appended to
+   * PATH for the spawned runtime only; system commands always win. Absolute
+   * after loading; undefined = the space ships no commands.
+   */
+  bin?: string;
   /** Absolute definition directory; set by the loader, never by the JSON. */
   sourceDir?: string;
 }

@@ -87,6 +87,12 @@ export interface RuntimeDriverRequest {
   systemContext?: string;
   /** MCP servers this run may use. The service assembles them once per run. */
   toolServers?: ToolServerSpec[];
+  /**
+   * Environment for the spawned runtime. Set only when a built-in space ships
+   * commands (PATH gets its bin dir appended); absent = inherit the daemon's.
+   * Scoped to this process, so it vanishes when the run exits.
+   */
+  env?: NodeJS.ProcessEnv;
   onEvent: (ev: NormalizedEvent) => void;
 }
 

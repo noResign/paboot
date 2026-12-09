@@ -146,6 +146,28 @@ describe('P1 space definitions', () => {
     );
   });
 
+  it('loads a shipped command directory and rejects unsafe ones', () => {
+    const source = tmpRoot();
+    const demoDir = writeDefinition(source, 'demo', { bin: 'bin' });
+    fs.mkdirSync(path.join(demoDir, 'bin'), { recursive: true });
+    writeDefinition(source, 'plain');
+    writeDefinition(source, 'missing-bin', { bin: 'bin' });
+    writeDefinition(source, 'escape-bin', { bin: '../bin' });
+    writeDefinition(source, 'file-bin', { bin: 'space.json' });
+
+    const definitions = load(source);
+    expect(definitions.find((definition) => definition.key === 'demo')?.bin).toBe(
+      fs.realpathSync(path.join(demoDir, 'bin')),
+    );
+    // A definition without `bin` ships no commands.
+    expect(definitions.find((definition) => definition.key === 'plain')?.bin).toBeUndefined();
+    expect(definitions.some((definition) => definition.key === 'missing-bin')).toBe(false);
+    expect(definitions.some((definition) => definition.key === 'escape-bin')).toBe(false);
+    expect(definitions.some((definition) => definition.key === 'file-bin')).toBe(false);
+    const bundled = loadSpaceDefinitions([BUNDLED_SPACES_DIR]);
+    expect(bundled[0]?.bin).toBeUndefined();
+  });
+
   it('seeds shipped documents once and never overwrites a user edit', () => {
     const source = tmpRoot();
     const dataDir = tmpRoot();

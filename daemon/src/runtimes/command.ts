@@ -38,7 +38,7 @@ export function createCommandDriver(options: { idleTimeoutMs?: number } = {}): R
       const shell = resolveShell();
       const child = spawnExecutable(shell.command, shell.args(req.prompt), {
         cwd: req.cwd,
-        env: process.env,
+        env: req.env ?? process.env,
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: process.platform !== 'win32',
         ...(shell.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),

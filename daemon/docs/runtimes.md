@@ -44,6 +44,11 @@ Read / Grep / Glob / TodoWrite 免审批，Bash 的只读命令自动放行，�
 只读 agent（`readOnly`）不挂 Write / Edit；Bash 仍然可用，但只放行同一份只读白名单，
 任何可能修改状态的命令直接拒绝（而不是询问）。
 
+**内置空间的命令（`bin`）**：定义里的 `space.json` 可声明 `bin`（相对定义目录）。属于该空间的
+会话在 spawn 时把该目录**追加**到 PATH —— 只写进本次 run 的子进程环境，系统命令始终优先，
+daemon 自身 `process.env`、shell 配置和其它会话都不变，run 结束即消失。builtin 的 Bash 与
+Claude / Codex / DeepSeek 的 spawn 共用同一份 per-run env（`RuntimeDriverRequest.env`）。
+
 `WebFetch` 后端可插拔，两个实现共用同一接口：
 
 - **provider 后端**（`auto` 优先 / `provider`）：用当前模型 provider 的地址推导

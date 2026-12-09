@@ -24,6 +24,7 @@ interface RawDefinition {
   legacyNames?: unknown;
   end?: { kind?: unknown; name?: unknown; status?: unknown };
   content?: { workspace?: unknown; conventions?: unknown; knowledge?: unknown };
+  bin?: unknown;
 }
 
 /**
@@ -108,6 +109,10 @@ function loadOne(dir: string): SpaceDefinition | null {
   }
   const cwd = resolveRuntimeCwd(raw.key, raw.cwd ?? 'workspace');
   if (!cwd) return reject('cwd must be a safe absolute-dataDir or relative-space path');
+  const bin = resolveBinDir(realDir, raw.bin);
+  if (raw.bin !== undefined && bin === null) {
+    return reject('bin must be a directory inside the definition');
+  }
   const end = resolveEnd(raw.end, family);
   if (raw.end !== undefined && !end) return reject('end is invalid');
   const legacyNames = resolveLegacyNames(raw.legacyNames);
@@ -124,6 +129,7 @@ function loadOne(dir: string): SpaceDefinition | null {
     holdDefault: raw.holdDefault === true,
     ...(legacyNames ? { legacyNames } : {}),
     ...(end ? { end } : {}),
+    ...(bin ? { bin } : {}),
     content: {
       workspace: content.workspace,
       conventions: content.conventions,
@@ -131,6 +137,20 @@ function loadOne(dir: string): SpaceDefinition | null {
     },
     sourceDir: realDir,
   };
+}
+
+/** Commands shipped with the definition; an existing directory inside it. */
+function resolveBinDir(root: string, value: unknown): string | null {
+  if (value === undefined) return null;
+  const resolved = resolveInside(root, value);
+  if (!resolved) return null;
+  const real = realOrNull(resolved);
+  if (!real || !isInside(root, real)) return null;
+  try {
+    return fs.statSync(real).isDirectory() ? real : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

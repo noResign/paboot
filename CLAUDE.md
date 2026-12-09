@@ -221,8 +221,9 @@ paboot/
   `<dataDir>/spaces/life/workspace/`；其他内置空间也用 `spaces/<key>/space.json` 随包分发并在安装后自动加载，
   规则和文档一并 seed。dev 内置空间主目录固定在使用者数据目录 `<dataDir>/spaces/<key>/`，
   用户只能添加附加目录；空间规则 seed 为知识目录下可编辑的 `WORKSPACE.md`，cwd 根目录的
-  `CLAUDE.md` + `AGENTS.md` 用相对 `@.../WORKSPACE.md` 指向它，分别供 Claude 和
-  Codex/DeepSeek 原生加载。受管空间不可删，但每个内置空间都可以在设置页激活 / 取消激活。
+  `CLAUDE.md` + `AGENTS.md` 写一句指向它（不依赖各 runtime 的 `@` 导入语义）。
+  定义可用 `bin` 随包分发命令：只对该空间会话的 run 子进程**追加** PATH（系统命令优先、结束即消失，
+  不写 daemon 环境）。受管空间不可删，但每个内置空间都可以在设置页激活 / 取消激活。
   family 互斥由 `ends` trigger 保证，end 只做上下文 / 记忆标签，不做记忆隔离。
 - **多 agent 并发 + 断线续传**：run 与连接解耦；`/api/chat` 客户端断开后 run 继续跑，
   事件按 `(run_id, seq)` 持久化，`GET /api/runs/:id/stream?after=` 回放+续直播，显式停止用

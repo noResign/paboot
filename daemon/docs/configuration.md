@@ -65,6 +65,8 @@
 用户可写的 `<dataDir>/spaces/<key>/` 并由定义固定，用户只能添加附加目录。
 内置空间的规则首次 seed 为 cwd 下可编辑的 `WORKSPACE.md`；`CLAUDE.md` 与
 `AGENTS.md` 写入一句「完整规则在 `<相对路径>`，需要时自行读取」，不依赖各 runtime 的 `@` 导入语义。
+定义还可以随包带一个 `bin/` 命令目录（`space.json` 的 `bin`）：该空间会话的 run 会把它**追加**到
+子进程 `PATH`，系统命令优先、只对该 run 生效、结束即消失，daemon 自身环境不变。
 用户工作区的知识根仍是 `<dataDir>/workspaces/<id>/`；内置空间的知识根就是自己的 cwd，
 因此不需要跨目录读取。
 旧的 `<dataDir>/defaultworkspace`

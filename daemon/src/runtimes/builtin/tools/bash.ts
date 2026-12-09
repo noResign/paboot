@@ -16,28 +16,32 @@ const MAX_TIMEOUT_MS = 600_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 32 * 1024;
 const KILL_GRACE_MS = 3_000;
 
-const BASE_ENV = new Set([
-  'PATH',
-  'HOME',
-  'SHELL',
-  'TERM',
-  'LANG',
-  'TMPDIR',
-  'TMP',
-  'TEMP',
-  'USERPROFILE',
-  'SystemRoot',
-  'windir',
-  'ComSpec',
-  'PATHEXT',
-  'APPDATA',
-  'LOCALAPPDATA',
-  'PROGRAMDATA',
-  'PROGRAMFILES',
-  'PROGRAMFILES(X86)',
-  'NUMBER_OF_PROCESSORS',
-  'PROCESSOR_ARCHITECTURE',
-]);
+// Upper-case because Windows often reports `Path`, `SystemRoot`, `ComSpec`, …
+// and env names are case-insensitive there.
+const BASE_ENV = new Set(
+  [
+    'PATH',
+    'HOME',
+    'SHELL',
+    'TERM',
+    'LANG',
+    'TMPDIR',
+    'TMP',
+    'TEMP',
+    'USERPROFILE',
+    'SystemRoot',
+    'windir',
+    'ComSpec',
+    'PATHEXT',
+    'APPDATA',
+    'LOCALAPPDATA',
+    'PROGRAMDATA',
+    'PROGRAMFILES',
+    'PROGRAMFILES(X86)',
+    'NUMBER_OF_PROCESSORS',
+    'PROCESSOR_ARCHITECTURE',
+  ].map((key) => key.toUpperCase()),
+);
 
 export interface BashToolOptions {
   defaultTimeoutMs?: number;
@@ -45,6 +49,12 @@ export interface BashToolOptions {
   maxOutputBytes?: number;
   /** Extra environment variables the operator explicitly allows through. */
   envAllow?: readonly string[];
+  /**
+   * Base environment for the shell. A built-in space run passes its own env so
+   * shipped commands resolve through the appended PATH; absent = the daemon's.
+   * The allowlist below still applies, so provider keys never reach the shell.
+   */
+  env?: NodeJS.ProcessEnv;
   /** Full-output sink for oversize results; omitted = truncate only. */
   spill?: SpillStore;
   /** Test seam; the product resolves the host shell. */
@@ -170,7 +180,7 @@ export function createBashTool(options: BashToolOptions = {}): ToolImplementatio
       try {
         child = spawnExecutable(shell.command, shell.args(args.command), {
           cwd: context.agent.cwd,
-          env: sanitizeEnv(process.env, envAllow),
+          env: sanitizeEnv(options.env ?? process.env, envAllow),
           stdio: ['ignore', 'pipe', 'pipe'],
           detached: platform !== 'win32',
           windowsVerbatimArguments: shell.windowsVerbatimArguments,
@@ -329,7 +339,10 @@ function sanitizeEnv(source: NodeJS.ProcessEnv, extra: ReadonlySet<string>): Nod
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(source)) {
     if (value === undefined) continue;
-    if (BASE_ENV.has(key) || key.startsWith('LC_') || extra.has(key)) env[key] = value;
+    const normalized = key.toUpperCase();
+    if (BASE_ENV.has(normalized) || normalized.startsWith('LC_') || extra.has(key)) {
+      env[key] = value;
+    }
   }
   return env;
 }

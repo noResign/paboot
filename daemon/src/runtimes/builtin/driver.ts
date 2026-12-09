@@ -344,6 +344,7 @@ async function runBuiltin(
         maxTimeoutMs: builtinConfig.tools.bash.maxTimeoutMs,
         maxOutputBytes: builtinConfig.tools.bash.maxOutputBytes,
         envAllow: builtinConfig.tools.bash.envAllow,
+        ...(req.env ? { env: req.env } : {}),
         ...(ctx.spill ? { spill: ctx.spill } : {}),
         ...(agent.readOnly ? { readOnly: true } : {}),
       }),
