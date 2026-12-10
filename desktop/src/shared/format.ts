@@ -71,6 +71,32 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
+/** One cabinet round/meeting's best-effort cost summary. */
+export interface PanelUsageLike {
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number | null;
+  ms: number;
+}
+
+export function formatPanelUsage(usage: PanelUsageLike): string {
+  const parts = [`${usage.calls} 次调用`];
+  const tokens = usage.inputTokens + usage.outputTokens;
+  if (tokens > 0) parts.push(`${formatTokens(tokens)} tokens`);
+  if (typeof usage.costUsd === 'number') parts.push(`$${usage.costUsd.toFixed(3)}`);
+  if (usage.ms > 0) parts.push(formatDuration(usage.ms));
+  return parts.join(' · ');
+}
+
+function formatDuration(ms: number): string {
+  if (ms < 1_000) return `${Math.round(ms)}ms`;
+  const seconds = Math.round(ms / 1_000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m ${seconds % 60}s`;
+}
+
 /** File sizes for the file tree and the "not previewed" notices. */
 export function formatBytes(n: number): string {
   if (!Number.isFinite(n) || n < 0) return '—';

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, formatContextUsage, formatMessageTime, formatTokens } from './format';
+import {
+  formatBytes,
+  formatContextUsage,
+  formatMessageTime,
+  formatPanelUsage,
+  formatTokens,
+} from './format';
 
 /** Local-time fixture: 2026-11-01 15:30. */
 const now = new Date(2026, 10, 1, 15, 30).getTime();
@@ -24,6 +30,26 @@ describe('formatMessageTime', () => {
   it('returns an empty string for missing timestamps', () => {
     expect(formatMessageTime(0, now)).toBe('');
     expect(formatMessageTime(Number.NaN, now)).toBe('');
+  });
+});
+
+describe('formatPanelUsage', () => {
+  it('summarises calls, tokens, cost and duration', () => {
+    expect(
+      formatPanelUsage({
+        calls: 3,
+        inputTokens: 1_000,
+        outputTokens: 500,
+        costUsd: 0.0123,
+        ms: 42_000,
+      }),
+    ).toBe('3 次调用 · 1.5k tokens · $0.012 · 42s');
+  });
+
+  it('omits unknown cost and zero duration', () => {
+    expect(
+      formatPanelUsage({ calls: 1, inputTokens: 0, outputTokens: 0, costUsd: null, ms: 0 }),
+    ).toBe('1 次调用');
   });
 });
 

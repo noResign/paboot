@@ -1,6 +1,9 @@
 import type { Express, Response } from 'express';
 import type { AppContext } from '../app/context.js';
+import { parsePlanProgress } from '../knowledge/progress.js';
+import { KnowledgeError } from '../knowledge/types.js';
 import { log } from '../platform/log.js';
+import { workspaceHead } from '../workspaces/git-head.js';
 import { resolveScope } from './mcp-tasks.js';
 
 const MAX_TITLE_CHARS = 200;
@@ -126,6 +129,7 @@ export function registerMcpPlanRoutes(app: Express, ctx: AppContext): void {
           .slice(0, MAX_TAGS)
       : undefined;
 
+    const baseCommit = workspaceHead(scope.workspace.path);
     const existing = findExistingPlan(ctx, scope.workspace.id, scope.session.id, panel);
     if (existing) {
       const planStatus = existing.planStatus ?? 'draft';
@@ -148,6 +152,7 @@ export function registerMcpPlanRoutes(app: Express, ctx: AppContext): void {
         ...(summary !== undefined ? { summary } : {}),
         ...(tags !== undefined ? { tags } : {}),
       });
+      ctx.knowledge.setPlanBaseCommit(scope.workspace.id, existing.id, baseCommit);
       syncKnowledgeIndex(ctx, scope.workspace.id);
       ctx.db.audit(
         'plan_update_mcp',
@@ -182,6 +187,7 @@ export function registerMcpPlanRoutes(app: Express, ctx: AppContext): void {
       planMeta: {
         sourceSessionId: scope.session.id,
         panelId: panel?.id ?? null,
+        baseCommit,
       },
     });
     if (panel) ctx.db.updatePanel(panel.id, { planDocId: document.id });
@@ -206,5 +212,69 @@ export function registerMcpPlanRoutes(app: Express, ctx: AppContext): void {
         planStatus: document.planStatus ?? 'draft',
       },
     });
+  });
+
+  /**
+   * Implementation-agent endpoint behind `update_plan_task`. Only the run id is
+   * trusted; the plan comes from `sessions.plan_id`, never from the agent.
+   */
+  app.post('/api/internal/mcp/update-plan-task', (req, res) => {
+    const body = (req.body ?? {}) as { runId?: unknown; index?: unknown; done?: unknown };
+    const scope = resolveScope(ctx, typeof body.runId === 'string' ? body.runId : undefined);
+    if (!scope.ok) {
+      sendError(res, scope.status, scope.code, scope.message);
+      return;
+    }
+    const planId = scope.session.plan_id;
+    if (!planId) {
+      sendError(res, 409, 'not_plan_session', 'this session is not implementing a plan');
+      return;
+    }
+    if (
+      typeof body.index !== 'number' ||
+      !Number.isInteger(body.index) ||
+      body.index < 0 ||
+      typeof body.done !== 'boolean'
+    ) {
+      sendError(res, 400, 'bad_request', 'index and done are required');
+      return;
+    }
+    try {
+      const document = ctx.knowledge.setPlanTaskState(
+        scope.workspace.id,
+        planId,
+        body.index,
+        body.done,
+      );
+      syncKnowledgeIndex(ctx, scope.workspace.id);
+      const progress = parsePlanProgress(document.body);
+      ctx.db.audit(
+        'plan_task_update',
+        JSON.stringify({
+          workspaceId: scope.workspace.id,
+          sessionId: scope.session.id,
+          runId: scope.run.id,
+          id: document.id,
+          index: body.index,
+          done: body.done,
+        }),
+      );
+      res.json({
+        ok: true,
+        document: {
+          id: document.id,
+          path: document.path,
+          title: document.title,
+          planStatus: document.planStatus ?? 'draft',
+        },
+        progress: progress ? { done: progress.done, total: progress.total } : null,
+      });
+    } catch (err) {
+      if (err instanceof KnowledgeError) {
+        sendError(res, err.status, err.code, err.message);
+        return;
+      }
+      throw err;
+    }
   });
 }

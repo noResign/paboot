@@ -31,6 +31,15 @@ import {
   type PlanStatus,
   type UpdateKnowledgeInput,
 } from './types.js';
+import { log } from '../platform/log.js';
+import { togglePlanTask } from './progress.js';
+import {
+  listPlanVersions as listVersionSummaries,
+  pinPlanVersion as pinVersionSummary,
+  readPlanVersion as readVersionSummary,
+  recordPlanVersion,
+  type PlanVersionSummary,
+} from './versions.js';
 import { createZip, type ZipEntry } from './zip.js';
 
 interface WriteActor {
@@ -267,10 +276,28 @@ export class KnowledgeStore {
       meta.planStatus = 'draft';
       meta.sourceSessionId = planMeta?.sourceSessionId ?? null;
       meta.panelId = planMeta?.panelId ?? null;
+      meta.baseCommit = planMeta?.baseCommit ?? null;
     }
     manifest.documents[relative] = meta;
     writeManifest(root, manifest);
+    if (kind === 'plan') this.recordVersion(root, meta.id, body, title, actor.lastEditedBy);
     return this.get(workspaceId, meta.id);
+  }
+
+  private recordVersion(
+    root: string,
+    docId: string,
+    body: string,
+    title: string,
+    actor: LastEditedBy,
+  ): void {
+    if (actor === 'scan') return;
+    try {
+      recordPlanVersion(root, docId, { body, title, author: actor });
+    } catch (err) {
+      // History is important but must never fail the plan write itself.
+      log.warn(`plan version write failed for ${docId}`, err);
+    }
   }
 
   update(workspaceId: string, id: string, input: UpdateKnowledgeInput): KnowledgeDocumentDetail {
@@ -341,14 +368,124 @@ export class KnowledgeStore {
       if (!updated.planStatus) updated.planStatus = 'draft';
       if (updated.sourceSessionId === undefined) updated.sourceSessionId = null;
       if (updated.panelId === undefined) updated.panelId = null;
+      if (updated.baseCommit === undefined) updated.baseCommit = null;
     } else {
       delete updated.planStatus;
       delete updated.sourceSessionId;
       delete updated.panelId;
+      delete updated.baseCommit;
     }
     manifest.documents[relative] = updated;
     writeManifest(root, manifest);
+    // Only content/title edits create a version; tag or summary-only edits do not.
+    if (kind === 'plan' && (body !== oldBody || title !== meta.title)) {
+      this.recordVersion(root, updated.id, body, title, actor.lastEditedBy);
+    }
     return this.get(workspaceId, updated.id);
+  }
+
+  private findPlan(
+    workspaceId: string,
+    id: string,
+  ): { root: string; relative: string; meta: KnowledgeDocumentMeta } {
+    const root = this.root(workspaceId);
+    this.reconcile(workspaceId);
+    const manifest = readManifest(root);
+    const found = findByDocumentId(manifest.documents, id);
+    if (!found) {
+      throw new KnowledgeError('knowledge document not found', 'knowledge_doc_not_found', 404);
+    }
+    const [relative, meta] = found;
+    if (meta.kind !== 'plan') {
+      throw new KnowledgeError('only plan documents are versioned', 'knowledge_not_plan', 400);
+    }
+    return { root, relative, meta };
+  }
+
+  /** Newest first. */
+  listPlanVersions(workspaceId: string, id: string): PlanVersionSummary[] {
+    const { root } = this.findPlan(workspaceId, id);
+    return listVersionSummaries(root, id);
+  }
+
+  getPlanVersion(
+    workspaceId: string,
+    id: string,
+    versionId: string,
+  ): { summary: PlanVersionSummary; body: string } {
+    const { root } = this.findPlan(workspaceId, id);
+    const version = readVersionSummary(root, id, versionId);
+    if (!version) {
+      throw new KnowledgeError('plan version not found', 'knowledge_version_not_found', 404);
+    }
+    return version;
+  }
+
+  /** Revert = write the old content as a new version; history is never deleted. */
+  revertPlan(workspaceId: string, id: string, versionId: string): KnowledgeDocumentDetail {
+    const { root } = this.findPlan(workspaceId, id);
+    const version = readVersionSummary(root, id, versionId);
+    if (!version) {
+      throw new KnowledgeError('plan version not found', 'knowledge_version_not_found', 404);
+    }
+    return this.update(workspaceId, id, {
+      ...(version.summary.title ? { title: version.summary.title } : {}),
+      body: version.body,
+    });
+  }
+
+  pinPlanVersion(workspaceId: string, id: string, versionId?: string): boolean {
+    const { root } = this.findPlan(workspaceId, id);
+    return pinVersionSummary(root, id, versionId);
+  }
+
+  /**
+   * Toggle one plan stage for a user or implementation agent. Deliberately
+   * preserves authority/review status: ticking a box is not a re-verification.
+   */
+  setPlanTaskState(
+    workspaceId: string,
+    id: string,
+    index: number,
+    done: boolean,
+    editedBy: 'user' | 'agent' = 'agent',
+  ): KnowledgeDocumentDetail {
+    const { root, relative, meta } = this.findPlan(workspaceId, id);
+    const absolute = resolveDocumentFile(root, relative);
+    const body = readBodySafely(absolute);
+    const next = togglePlanTask(body, index, done);
+    if (next === null) {
+      throw new KnowledgeError('plan task not found', 'plan_task_not_found', 404);
+    }
+    writeFileAtomically(absolute, next);
+    const manifest = readManifest(root);
+    const current = findByDocumentId(manifest.documents, id);
+    if (!current) {
+      throw new KnowledgeError('knowledge document not found', 'knowledge_doc_not_found', 404);
+    }
+    const [, updated] = current;
+    updated.contentHash = hashContent(next);
+    updated.summary = summaryFromContent(next);
+    updated.updatedAt = Date.now();
+    updated.lastEditedBy = editedBy;
+    writeManifest(root, manifest);
+    this.recordVersion(root, id, next, updated.title, editedBy);
+    return this.get(workspaceId, id);
+  }
+
+  /** Remember which commit the plan was written against (null clears it). */
+  setPlanBaseCommit(workspaceId: string, id: string, commit: string | null): void {
+    const root = this.root(workspaceId);
+    this.reconcile(workspaceId);
+    const manifest = readManifest(root);
+    const found = findByDocumentId(manifest.documents, id);
+    if (!found) throw new KnowledgeError('knowledge document not found', 'knowledge_doc_not_found', 404);
+    const [, meta] = found;
+    if (meta.kind !== 'plan') {
+      throw new KnowledgeError('only plan documents carry a base commit', 'knowledge_not_plan', 400);
+    }
+    meta.baseCommit = commit;
+    writeManifest(root, manifest);
   }
 
   /** Toggle the human-verification marker without touching the file. */

@@ -183,6 +183,7 @@ export async function dispatchTurn(
     attachmentIds.length > 0 ? await imageSupportByAgent(ctx, workspace.id) : null;
 
   let created;
+  const memberCountBefore = ctx.db.listSessionAgents(session.id).length;
   try {
     created = createTurn(ctx.db, {
       session,
@@ -220,6 +221,10 @@ export async function dispatchTurn(
       throw new TurnHttpError(status, err.code, err.message);
     }
     throw err;
+  }
+  // An explicit `@` may have upgraded the session by admitting new members.
+  if (ctx.db.listSessionAgents(session.id).length !== memberCountBefore) {
+    ctx.sessionNotifier?.publish(session.id, { type: 'members_changed', sessionId: session.id });
   }
 
   // Own the uploads as soon as the turn exists. The per-run bind below adds a

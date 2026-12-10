@@ -135,7 +135,30 @@ sealed class SessionEventDto {
     @Serializable
     @SerialName("session_updated")
     data class SessionUpdated(val sessionId: String, val title: String? = null) : SessionEventDto()
+
+    @Serializable
+    @SerialName("panel_updated")
+    data class PanelUpdated(
+        val sessionId: String,
+        val panel: PanelSummaryDto,
+    ) : SessionEventDto()
+
+    @Serializable
+    @SerialName("members_changed")
+    data class MembersChanged(val sessionId: String) : SessionEventDto()
 }
+
+/** 把默认应答角色移交给房间成员（移动端暂无入口，仅同步类型）。 */
+@Serializable
+data class SetSessionLeaderRequest(
+    val agentId: String,
+)
+
+@Serializable
+data class SetSessionLeaderResponse(
+    val ok: Boolean = true,
+    val leaderId: String = "",
+)
 
 /** 会话提示流里一条 run 的最小快照。 */
 @Serializable

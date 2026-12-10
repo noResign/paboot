@@ -1,3 +1,4 @@
+import type { PanelSummaryDto } from '../../../shared/contract';
 import type { NotifyInput } from '../../../shared/ipc';
 import type { PendingPermission } from '../store/chat/types';
 
@@ -79,6 +80,31 @@ export function finishNotification(
     id: runNotificationId(runId),
     title: outcome === 'settled' ? '任务已结束' : '任务完成',
     body: name,
+    sessionId: session.id,
+  };
+}
+
+/**
+ * A cabinet meeting's terminal state. One meeting finishes once, so the panel
+ * id alone is the stable identity (never the session: a meeting may share its
+ * session with later chats).
+ */
+export function panelNotificationId(panel: PanelSummaryDto): string {
+  return `panel:${panel.id}`;
+}
+
+export function panelNotification(
+  panel: PanelSummaryDto,
+  session: { id: string | null; title: string | null },
+): NotifyInput {
+  const done = panel.status === 'done';
+  const name = panel.title || session.title || '内阁会议';
+  return {
+    id: panelNotificationId(panel),
+    title: done ? '内阁会议完成' : '内阁会议失败',
+    body: done
+      ? `${name}${panel.planDocId ? ' · 方案已生成' : ''}`
+      : `${name} · ${panel.error ?? '会议未产出方案'}`,
     sessionId: session.id,
   };
 }

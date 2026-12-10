@@ -471,6 +471,9 @@ final class ChatViewModel {
         case .runStarted(let eventSessionId, let run),
              .runFinished(let eventSessionId, let run):
             appendExternalRun(sid: sid, eventSessionId: eventSessionId, run: run)
+        case .panelUpdated, .membersChanged:
+            // Cabinet meetings / roster hints have no mobile consumer yet.
+            break
         case .unknown:
             break
         }

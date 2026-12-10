@@ -487,6 +487,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     const toolServers = perRunToolServers(ctx, runId, runtime, session.id, {
       userServers: enabledUserToolServers(ctx.db),
       purpose: session.purpose,
+      planId: session.plan_id,
     });
 
     // [debug] Capture what paboot is about to inject before the driver

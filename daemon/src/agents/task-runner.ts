@@ -352,15 +352,20 @@ export const MAX_SUMMONS = 3;
 /** At most this many leader replies can be created under one turn. */
 export const MAX_LEADER_REPLIES = 3;
 
+/** Hard cap across every task in one turn (leader, mentions, summons, replies). */
+export const MAX_TASKS_PER_TURN = 8;
+
 /**
  * Create bounded follow-up tasks after an answer commits.
  *
- * Two edges are allowed:
- *   user/leader_default → leader summons members (`summon`)
- *   member (`summon`)   → member replies once to the leader (`reply`)
+ * Allowed edges, depth 2 at most:
+ *   user/leader_default → leader summons members (`summon`, ≤3)
+ *   member (`summon`, parent not a summon) → member replies once to the leader
+ *     (`reply`) **and/or** summons one member who has not spoken this turn
+ *   second-level summon (parent is a summon) → terminal
  *
- * A `reply` task cannot create anything else. That source check is the loop
- * breaker: leader→member→leader is the full chain, by construction.
+ * The parent-source check is the loop breaker: leader→member→member is the
+ * full chain, and both follow-ups still count against {@link MAX_TASKS_PER_TURN}.
  */
 function summonSupplements(
   ctx: AppContext,
@@ -381,7 +386,13 @@ function summonSupplements(
   // stays local, so this cannot make the remote machine drive our room.
   if (input.agent.kind === 'peer' && input.task.source !== 'summon') return;
   if (input.task.source === 'summon') {
+    const parent = input.task.parent_task_id
+      ? ctx.db.getTask(input.task.parent_task_id)
+      : undefined;
+    // Depth 2 is terminal: a second-level summon may not reply or summon again.
+    if (!parent || parent.source === 'summon') return;
     replyToLeader(ctx, deps, input, text);
+    summonSecondLevel(ctx, deps, input, text);
     return;
   }
   if (input.task.source !== 'leader_default') return;
@@ -390,16 +401,17 @@ function summonSupplements(
   if (!ctx.db.getSession(input.session.id)) return;
 
   // Nobody who is already answering this turn, and nobody who cannot run.
-  const already = new Set(
-    ctx.db.listTasksByTurn(input.task.turn_id).map((task) => task.agent_id),
-  );
+  const turnTasks = ctx.db.listTasksByTurn(input.task.turn_id);
+  const budget = MAX_TASKS_PER_TURN - turnTasks.length;
+  if (budget <= 0) return;
+  const already = new Set(turnTasks.map((task) => task.agent_id));
   const members = listSessionAgents(ctx.db, input.session.id)
     .map((row) => row.agent)
     .filter(
       (member) =>
         member.id !== input.agent.id && !already.has(member.id) && canRunAgent(ctx, member),
     );
-  const chosen = findSummonMentions(text, members).slice(0, MAX_SUMMONS);
+  const chosen = findSummonMentions(text, members).slice(0, Math.min(MAX_SUMMONS, budget));
   if (chosen.length === 0) return;
 
   // Created after the leader's answer is committed, so the supplement's
@@ -445,6 +457,72 @@ function summonSupplements(
 }
 
 /**
+ * A leader-summoned member may bring in at most one member who has not spoken
+ * in this turn. The new task's parent is a `summon`, so it is depth 2 and
+ * terminal: its own `@` lines create nothing.
+ */
+function summonSecondLevel(
+  ctx: AppContext,
+  deps: TaskRunnerDeps,
+  input: {
+    session: SessionRow;
+    workspace: WorkspaceRow;
+    task: AgentTaskRow;
+    agent: Agent;
+  },
+  text: string,
+): void {
+  const tasks = ctx.db.listTasksByTurn(input.task.turn_id);
+  if (tasks.length >= MAX_TASKS_PER_TURN) return;
+  // One second-level handoff per summoned answer.
+  if (
+    tasks.some(
+      (task) => task.source === 'summon' && task.parent_task_id === input.task.id,
+    )
+  ) {
+    return;
+  }
+  const already = new Set(tasks.map((task) => task.agent_id));
+  const members = listSessionAgents(ctx.db, input.session.id)
+    .map((row) => row.agent)
+    .filter(
+      (member) =>
+        member.id !== input.agent.id && !already.has(member.id) && canRunAgent(ctx, member),
+    );
+  const target = findSummonMentions(text, members)[0];
+  if (!target) return;
+
+  const snapshotSeq = ctx.db.maxCommittedSeq(input.session.id);
+  const now = Date.now();
+  const id = `task_${randomUUID()}`;
+  ctx.db.createTask({
+    id,
+    sessionId: input.session.id,
+    turnId: input.task.turn_id,
+    agentId: target.id,
+    source: 'summon',
+    parentTaskId: input.task.id,
+    prompt: `请根据房间上下文中 ${input.agent.name} 的请求补充你负责的部分。`,
+    needsWrite: target.kind === 'peer' ? false : !target.readOnly,
+    snapshotSeq,
+    now,
+  });
+  const created = ctx.db.getTask(id);
+  if (!created) return;
+  log.info(
+    `turn ${input.task.turn_id}: ${input.agent.name} handed off to ${target.name} (depth 2)`,
+  );
+  void runTask(ctx, deps, { session: input.session, workspace: input.workspace, task: created })
+    .then(() => {
+      ctx.db.finishTurnIfSettled(created.turn_id, Date.now());
+    })
+    .catch((error) => {
+      log.warn(`second-level summon task ${created.id} crashed`, error);
+      ctx.db.finishTurnIfSettled(created.turn_id, Date.now());
+    });
+}
+
+/**
  * Let a summoned member notify the leader once.
  *
  * The leader is the only valid recipient. `reply` tasks are terminal in the
@@ -469,6 +547,7 @@ function replyToLeader(
   if (!ctx.db.getSession(input.session.id)) return;
 
   const tasks = ctx.db.listTasksByTurn(input.task.turn_id);
+  if (tasks.length >= MAX_TASKS_PER_TURN) return;
   if (tasks.some((task) => task.source === 'reply' && task.parent_task_id === input.task.id)) {
     return;
   }

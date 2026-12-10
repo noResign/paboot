@@ -59,7 +59,13 @@ import type {
   DraftPanelResponse,
   ImplementPlanResponse,
   PanelDetailResponse,
+  PanelOpResponse,
+  PanelOpsResponse,
   PanelsResponse,
+  PlanDiffDto,
+  PlanResponse,
+  PlanVersionDetailResponse,
+  PlanVersionsResponse,
   PlansResponse,
   SessionPanelResponse,
   EndImpactResponse,
@@ -119,6 +125,7 @@ import type {
   CreateSessionResponse,
   SessionDetailResponse,
   SessionsResponse,
+  SetSessionLeaderResponse,
   UpdateSessionModelResponse,
   SseFrame,
   WorkspaceDirsResponse,
@@ -517,6 +524,12 @@ export const api = {
       method: 'POST',
       path: ROUTES.taskCancel(taskId),
     }),
+  setSessionLeader: (sessionId: string, agentId: string) =>
+    request<SetSessionLeaderResponse>({
+      method: 'POST',
+      path: ROUTES.sessionLeader(sessionId),
+      body: { agentId },
+    }),
   addSessionAgent: (sessionId: string, agentId: string) =>
     request<{ ok: boolean }>({
       method: 'POST',
@@ -683,8 +696,24 @@ export const api = {
     request<PanelDetailResponse>({ method: 'GET', path: ROUTES.panel(id) }),
   cancelPanel: (id: string) =>
     request<{ ok: true }>({ method: 'POST', path: ROUTES.panelCancel(id) }),
-  panelNotes: (id: string, text: string) =>
-    request<{ ok: true }>({ method: 'POST', path: ROUTES.panelNotes(id), body: { text } }),
+  panelNotes: (id: string, text: string, agentId?: string | null) =>
+    request<PanelOpResponse>({
+      method: 'POST',
+      path: ROUTES.panelNotes(id),
+      body: { text, ...(agentId ? { agentId } : {}) },
+    }),
+  panelOps: (id: string) =>
+    request<PanelOpsResponse>({ method: 'GET', path: ROUTES.panelOps(id) }),
+  updatePanelOp: (id: string, opId: string, body: { text?: string; agentId?: string | null }) =>
+    request<PanelOpResponse>({ method: 'PATCH', path: ROUTES.panelOp(id, opId), body }),
+  deletePanelOp: (id: string, opId: string) =>
+    request<{ ok: true; id: string }>({ method: 'DELETE', path: ROUTES.panelOp(id, opId) }),
+  convergePanel: (id: string) =>
+    request<PanelOpResponse>({ method: 'POST', path: ROUTES.panelConverge(id) }),
+  extendPanel: (id: string) =>
+    request<PanelOpResponse>({ method: 'POST', path: ROUTES.panelExtend(id) }),
+  rerunAdvisor: (id: string, agentId: string) =>
+    request<PanelOpResponse>({ method: 'POST', path: ROUTES.panelAdvisorRerun(id, agentId) }),
   plans: (workspaceId: string) =>
     request<PlansResponse>({ method: 'GET', path: ROUTES.plans(workspaceId) }),
   implementPlan: (
@@ -697,6 +726,34 @@ export const api = {
       method: 'POST',
       path: ROUTES.planImplement(workspaceId, planId),
       body: { confirm, ...(runtime ? { runtime } : {}) },
+    }),
+  planVersions: (workspaceId: string, planId: string) =>
+    request<PlanVersionsResponse>({
+      method: 'GET',
+      path: ROUTES.planVersions(workspaceId, planId),
+    }),
+  planVersion: (workspaceId: string, planId: string, versionId: string) =>
+    request<PlanVersionDetailResponse>({
+      method: 'GET',
+      path: ROUTES.planVersion(workspaceId, planId, versionId),
+    }),
+  planDiff: (workspaceId: string, planId: string, from: string, to?: string | null) =>
+    request<PlanDiffDto>({
+      method: 'GET',
+      path: ROUTES.planDiff(workspaceId, planId),
+      query: { from, ...(to ? { to } : {}) },
+    }),
+  revertPlan: (workspaceId: string, planId: string, versionId: string) =>
+    request<PlanResponse>({
+      method: 'POST',
+      path: ROUTES.planRevert(workspaceId, planId),
+      body: { versionId },
+    }),
+  updatePlanTask: (workspaceId: string, planId: string, index: number, done: boolean) =>
+    request<PlanResponse>({
+      method: 'POST',
+      path: ROUTES.planTasks(workspaceId, planId),
+      body: { index, done },
     }),
   memoryBrief: (scope: string) =>
     request<MemoryBriefDto>({ method: 'GET', path: ROUTES.memoryBrief, query: { scope } }),

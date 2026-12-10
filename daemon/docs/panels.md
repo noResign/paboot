@@ -10,8 +10,9 @@
 
 - **`panels`**：`session_id`（唯一）、`workspace_id`、`turn_id`（用户想法所在的 turn）、`idea`、
   `status`（pending/scouting/debating/synthesizing/done/failed/cancelled/interrupted）、`phase`
-  （scout/diverge/critique/synth）、`round`、`max_rounds`、`config_json`（主持人/阁员 id 与快照）、
-  `pending_notes`（排队给下一轮的补充要求）、`plan_doc_id`、`error`。
+  （scout/diverge/critique/synth；`digest` 只用于任务标记）、`round`、`max_rounds`、
+  `config_json`（主持人/阁员 id 与快照、`digest` 开关）、`pending_notes`（轮间 ops 队列，
+  见 §2.4）、`plan_doc_id`、`error`。
 - **`agents.panel_id`**：本场会议的临时阁员。普通助手列表 / `@` 候选 / peer 暴露都过滤
   `panel_id` 非空；会议结束后随会话删除。
 - **`agent_tasks.panel_id / panel_phase / panel_round`**：编排器直接创建的任务，
@@ -37,7 +38,18 @@
      用户在会话里发第一条消息时（`POST /turns`）由 `beginPendingPanel` 建 turn 并把内容作为
      首轮补充要求排队，随后启动编排器。这条首消息不能带附件。
 3. 编排：`scout`（首辅只读勘察）→ `diverge`（阁员独立提案）→ `critique`（互评修订，
-   默认 2 轮、最多 3 轮）→ `synth`（首辅收敛并调用 `save_plan`）。
+   默认 2 轮、创建时最多 3 轮）→ `synth`（首辅收敛并调用 `save_plan`）。
+   - **每轮摘要**：每个 debate 轮结束、至少一位阁员完成后，首辅生成一条 `phase='digest'`
+     的轻量任务，用 1–3 句概括分歧 / 失败 / 下一轮关注点。摘要作为 host 消息提交；
+     60s 超时或失败只丢摘要，不影响会议。创建时 `digest=false`（快速档）可关闭。
+   - **用户延长**：`extend` op 每次给当前会议加一轮，硬上限 **5 轮**；`converge` op 在当前轮
+     结束后跳过剩余轮直接收敛。两者都在轮间生效，不打断当前轮。
+   - **用量**：`GET /api/panels/:id` 的每轮带 `usage`（calls / inputTokens / outputTokens /
+     costUsd / ms），由各 run 持久化的最终 `usage` 帧聚合；`PanelDto.usage` 是整场汇总。
+     runtime 不上报时为缺省值，前端只显示已有字段。
+   - **会议纪要**：方案落库、会议置 `done` 前，best-effort 写入一篇 `kind='note'` 的
+     「会议纪要 · <想法>」知识文档：参与者、方案、每轮摘要、会话链接。写失败只记日志，
+     不影响会议结果。
    - 每一轮由服务端创建任务、控制顺序；房间上下文让每个成员看到上一轮别人已提交的发言。
    - 收敛上下文由编排器单独组装（勘察简报 + 各方观点汇总 + 房间投影），不依赖通用投影的 6 条上限；
      观点按最新轮次优先装入 48k 预算，单条 6k，省略时标注条数。
@@ -47,7 +59,13 @@
      `done` / `abandoned` 会返回 `plan_locked`，需先把状态改回 `draft`。
    - 失败语义：勘察失败 → `failed`；某一轮全员失败 → `failed`；收敛失败会重试一次（已保存方案则不重试）。
    - 会议失败不影响 turn 的结算：`agent_tasks.source='panel'` 的失败不计入 turn failed。
-4. 会议进行中可 `POST /api/panels/:id/notes` 排队补充要求；下一轮/收敛时消费。
+4. **轮间 ops 队列**（`panels.pending_notes`，最多 20 条；旧版纯字符串按 note 兼容解析）：
+   - `note`：可定向到某位参与人（`agentId`），下轮只进该成员的 prompt；无目标时进所有阁员，
+     收敛时统一注入。可 `PATCH` 编辑、`DELETE` 撤回。
+   - `rerun`：在当前轮结束、进入收敛前，为重跑指定阁员追加一次任务（同一 phase/round）。
+   - `converge`：本轮结束后提前收敛（仅 debating 可排队）。
+   - `extend`：会议延长一轮（仅 scouting/debating；受 5 轮上限约束）。
+   - 所有 op 只在轮间消费；`synthesizing` 后拒绝新的 ops（409 `panel_not_running`）。
 5. `POST /api/panels/:id/cancel` 取消会议及其运行中的任务。
 
 ## 3. API
@@ -60,19 +78,31 @@
 | POST | `/api/workspaces/:id/advisors/from-agent` | `{agentId}`：把一位会议成员（或工作区助手）复制为班子模板，按 `source_agent_id` 关联/更新 |
 | DELETE | `/api/workspaces/:id/advisors/:aid` | 删除班子模板 |
 | POST | `/api/workspaces/:id/panels/draft` | `{idea, count?, includeWorkspace?}` → `{advisors}` |
-| POST | `/api/workspaces/:id/panels` | `{idea, advisors, maxRounds?}` → `{panelId, sessionId}` |
-| GET | `/api/workspaces/:id/panels` | 当前工作区会议列表 |
-| GET | `/api/panels/:id` | 会议详情 + 参与者 |
+| POST | `/api/workspaces/:id/panels` | `{idea, advisors, maxRounds?, digest?, autoStart?}` → `{panelId, sessionId}` |
+| GET | `/api/workspaces/:id/panels` | 当前工作区会议列表（`PanelSummaryDto.error` 可展示失败原因） |
+| GET | `/api/panels/:id` | 会议详情 + 参与者 + `rounds`（每轮分隔/摘要/成败）+ `failures` |
 | POST | `/api/panels/:id/cancel` | 取消会议与在跑任务 |
-| POST | `/api/panels/:id/notes` | `{text}` 排队到下一轮 |
+| GET | `/api/panels/:id/ops` | 未消费的轮间 ops |
+| POST | `/api/panels/:id/notes` | `{text, agentId?}` → `{op}` 排队到下一轮 |
+| PATCH | `/api/panels/:id/ops/:opId` | 编辑 note 的正文/目标 |
+| DELETE | `/api/panels/:id/ops/:opId` | 撤回任意未消费 op |
+| POST | `/api/panels/:id/converge` | 本轮结束后提前收敛（仅 debating） |
+| POST | `/api/panels/:id/extend` | 再议一轮（仅 scouting/debating，硬上限 5 轮） |
+| POST | `/api/panels/:id/advisors/:aid/rerun` | 收敛前重跑某位阁员（仅 debating） |
 
 ## 4. 边界
 
-- 会议时间是普通房间时间线；客户端仍走 room SSE，不需要额外事件类型。
+- 会议时间是普通房间时间线；客户端仍走 room SSE。会话 hint 额外发布
+  `panel_updated`（status/phase/round/planDocId 变化时）与 `members_changed`（加人/移出/
+  移交主答）；桌面端用前者刷新会议状态并触发完成/失败通知，用后者刷新名册。
+  重连仍以 `state` 快照为准；`useSessionPanel` 仅在收不到 hint 的旧 daemon 上走 10s 兜底轮询。
+- 反趋同：critique prompt 要求引用具体理由、禁止空泛同意；组阁时若全部阁员同一 runtime，
+  桌面会提示混搭。
 - 首辅/阁员只读；唯一写操作是 `mcp__paboot_plans__save_plan`（见 [permissions.md](permissions.md)）。
   内部端点只信 runId，并校验 session `purpose='cabinet'`、调用者是会议首辅。
 - 内置空间的方案落到其 cwd 的 `plans/`；用户工作区落到 `<dataDir>/workspaces/<id>/plans/`。
 - 重启时 `panels.status` 处于运行态的会被标记 `interrupted`；v1 不自动续跑。
-- v1 预算只强制轮数与墙上时钟；token 预算、轮间暂停、运行中完整 steering 留到后续。
+- 预算只强制轮数与墙上时钟；token 预算、**全暂停 / 逐 token steering** 留到后续。
+  轮间轻量 steering（补充、定向补充、提前收敛、再议一轮、单阁员重跑）已实现。
 - **v1 客户端只有桌面端**：移动端群聊尚未实现，内阁依赖房间/群聊链路，暂不接入；
   Android/iOS 目前只同步了 wire DTO，不做页面。

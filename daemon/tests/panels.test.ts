@@ -5,8 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../src/app/context';
 import { Db } from '../src/db/db';
 import { KnowledgeStore } from '../src/knowledge/store';
+import { addOp, newOpId } from '../src/panels/ops';
 import { runPanel } from '../src/panels/orchestrator';
 import { beginPendingPanel, cancelPanel, createPanel } from '../src/panels/service';
+import { SessionNotifier } from '../src/runs/session-notifier';
 import { PanelError } from '../src/panels/types';
 import { dispatchTurn, TurnHttpError } from '../src/rooms/dispatch-turn';
 
@@ -23,15 +25,17 @@ function setup() {
   const db = new Db(':memory:');
   const workspace = db.seedDefaultWorkspace(dir, 'ask')!;
   const knowledge = new KnowledgeStore(dataDir);
+  const sessionNotifier = new SessionNotifier();
   const ctx = {
     db,
     knowledge,
+    sessionNotifier,
     registry: {
       driver: (id: string) =>
         id === 'builtin' || id === 'claude' ? { id, internal: false } : undefined,
     },
   } as unknown as AppContext;
-  return { db, workspace, knowledge, ctx };
+  return { db, workspace, knowledge, sessionNotifier, ctx };
 }
 
 const advisors = [
@@ -525,5 +529,229 @@ describe('cabinet panels', () => {
     expect(new Set(secondNames).size).toBe(4);
     expect([...firstNames].sort()).toEqual([...secondNames].sort());
     expect(firstNames.filter((name) => name === '首辅')).toHaveLength(1);
+  });
+});
+
+describe('cabinet round visibility and steering', () => {
+  function makeRunner(
+    h: ReturnType<typeof setup>,
+    options: { failFirstFor?: string } = {},
+  ) {
+    let failed = false;
+    return async ({
+      session,
+      task,
+    }: {
+      session: { id: string };
+      task: {
+        id: string;
+        agent_id: string;
+        turn_id: string;
+        prompt: string;
+        panel_phase: string | null;
+        panel_round: number | null;
+      };
+    }) => {
+      if (
+        options.failFirstFor &&
+        task.agent_id === options.failFirstFor &&
+        task.panel_phase === 'diverge' &&
+        !failed
+      ) {
+        failed = true;
+        h.db.updateTask(task.id, { status: 'failed', endedAt: Date.now(), error: 'boom' });
+        return {
+          taskId: task.id,
+          agentId: task.agent_id,
+          status: 'failed' as const,
+          messageId: null,
+          error: 'boom',
+        };
+      }
+      const messageId = h.db.addCommittedMessage({
+        sessionId: session.id,
+        role: 'assistant',
+        content: `${task.panel_phase}:${task.panel_round}:${task.agent_id}`,
+        agentId: task.agent_id,
+        turnId: task.turn_id,
+        taskId: task.id,
+      });
+      h.db.updateTask(task.id, { status: 'done', endedAt: Date.now(), messageId });
+      if (task.panel_phase === 'synth') {
+        const panel = h.db.getPanelBySession(session.id)!;
+        const plan = h.knowledge.createAgentDocument(h.workspace.id, {
+          title: 'Steering Plan',
+          body: '# Steering Plan',
+          kind: 'plan',
+          planMeta: { sourceSessionId: session.id, panelId: panel.id },
+        });
+        h.db.updatePanel(panel.id, { planDocId: plan.id });
+      }
+      return {
+        taskId: task.id,
+        agentId: task.agent_id,
+        status: 'done' as const,
+        messageId,
+        error: null,
+      };
+    };
+  }
+
+  it('creates a digest task per debate round by default', async () => {
+    const h = setup();
+    const created = createPanel(h.ctx, {
+      workspace: h.workspace,
+      idea: '每轮摘要',
+      advisors,
+      maxRounds: 2,
+    });
+    const turnId = h.db.getPanel(created.panelId)!.turn_id!;
+    await runPanel(h.ctx, created.panelId, { runTask: makeRunner(h) as never });
+    expect(h.db.listTasksByTurn(turnId).filter((task) => task.panel_phase === 'digest'))
+      .toHaveLength(2);
+  });
+
+  it('skips digest when the meeting disables it', async () => {
+    const h = setup();
+    const created = createPanel(h.ctx, {
+      workspace: h.workspace,
+      idea: '快速档',
+      advisors,
+      maxRounds: 2,
+      digest: false,
+    });
+    const turnId = h.db.getPanel(created.panelId)!.turn_id!;
+    await runPanel(h.ctx, created.panelId, { runTask: makeRunner(h) as never });
+    expect(h.db.listTasksByTurn(turnId).filter((task) => task.panel_phase === 'digest'))
+      .toHaveLength(0);
+  });
+
+  it('converges after the current round when a converge op is queued', async () => {
+    const h = setup();
+    const created = createPanel(h.ctx, {
+      workspace: h.workspace,
+      idea: '提前收敛',
+      advisors,
+      maxRounds: 3,
+      digest: false,
+    });
+    addOp(h.ctx.db, created.panelId, { id: newOpId(), kind: 'converge', createdAt: Date.now() });
+    const turnId = h.db.getPanel(created.panelId)!.turn_id!;
+    await runPanel(h.ctx, created.panelId, { runTask: makeRunner(h) as never });
+    const tasks = h.db.listTasksByTurn(turnId);
+    expect(tasks.filter((task) => task.panel_phase === 'critique')).toHaveLength(0);
+    expect(tasks.filter((task) => task.panel_phase === 'synth')).toHaveLength(1);
+    expect(h.db.getPanel(created.panelId)?.status).toBe('done');
+  });
+
+  it('adds one round per queued extend op', async () => {
+    const h = setup();
+    const created = createPanel(h.ctx, {
+      workspace: h.workspace,
+      idea: '再议两轮',
+      advisors,
+      maxRounds: 1,
+      digest: false,
+    });
+    addOp(h.ctx.db, created.panelId, { id: newOpId(), kind: 'extend', createdAt: Date.now() });
+    addOp(h.ctx.db, created.panelId, { id: newOpId(), kind: 'extend', createdAt: Date.now() });
+    const turnId = h.db.getPanel(created.panelId)!.turn_id!;
+    await runPanel(h.ctx, created.panelId, { runTask: makeRunner(h) as never });
+    const tasks = h.db.listTasksByTurn(turnId);
+    expect(tasks.filter((task) => task.panel_phase === 'diverge')).toHaveLength(3);
+    expect(tasks.filter((task) => task.panel_phase === 'critique')).toHaveLength(6);
+    expect(h.db.getPanel(created.panelId)?.max_rounds).toBe(3);
+  });
+
+  it('reruns a failed advisor before synthesis', async () => {
+    const h = setup();
+    const created = createPanel(h.ctx, {
+      workspace: h.workspace,
+      idea: '重跑阁员',
+      advisors,
+      maxRounds: 1,
+      digest: false,
+    });
+    const panel = h.db.getPanel(created.panelId)!;
+    const advisorId = (JSON.parse(panel.config_json!) as { advisorIds: string[] }).advisorIds[0]!;
+    addOp(h.ctx.db, created.panelId, {
+      id: newOpId(),
+      kind: 'rerun',
+      agentId: advisorId,
+      createdAt: Date.now(),
+    });
+    const turnId = panel.turn_id!;
+    await runPanel(h.ctx, created.panelId, {
+      runTask: makeRunner(h, { failFirstFor: advisorId }) as never,
+    });
+    const diverge = h.db
+      .listTasksByTurn(turnId)
+      .filter((task) => task.panel_phase === 'diverge' && task.agent_id === advisorId);
+    expect(diverge).toHaveLength(2);
+    expect(h.db.getPanel(created.panelId)?.status).toBe('done');
+  });
+
+  it('writes a durable meeting minutes note when the plan lands', async () => {
+    const h = setup();
+    const created = createPanel(h.ctx, {
+      workspace: h.workspace,
+      idea: '写会议纪要',
+      advisors,
+      maxRounds: 1,
+    });
+    await runPanel(h.ctx, created.panelId, { runTask: makeRunner(h) as never });
+    const notes = h.knowledge.list(h.workspace.id, { kind: 'note' });
+    expect(notes).toHaveLength(1);
+    const document = h.knowledge.get(h.workspace.id, notes[0]!.id);
+    expect(document.title).toContain('会议纪要');
+    expect(document.body).toContain('主持人');
+    expect(document.body).toContain('每轮小结');
+    expect(document.body).toContain('第 1 轮');
+  });
+
+  it('publishes panel state hints at terminal transitions', async () => {
+    const h = setup();
+    const created = createPanel(h.ctx, {
+      workspace: h.workspace,
+      idea: '状态事件',
+      advisors,
+      maxRounds: 1,
+      digest: false,
+    });
+    const events: Array<{ type: string; panel?: { status: string } }> = [];
+    h.sessionNotifier.subscribe(created.sessionId, (event) => events.push(event));
+    await runPanel(h.ctx, created.panelId, { runTask: makeRunner(h) as never });
+    expect(
+      events.some((event) => event.type === 'panel_updated' && event.panel?.status === 'done'),
+    ).toBe(true);
+  });
+
+  it('injects a targeted note only into that advisor prompt', async () => {
+    const h = setup();
+    const created = createPanel(h.ctx, {
+      workspace: h.workspace,
+      idea: '定向补充',
+      advisors,
+      maxRounds: 1,
+      digest: false,
+    });
+    const panel = h.db.getPanel(created.panelId)!;
+    const advisorIds = (JSON.parse(panel.config_json!) as { advisorIds: string[] }).advisorIds;
+    const target = advisorIds[1]!;
+    addOp(h.ctx.db, created.panelId, {
+      id: newOpId(),
+      kind: 'note',
+      text: '只给架构的补充',
+      agentId: target,
+      createdAt: Date.now(),
+    });
+    const turnId = panel.turn_id!;
+    await runPanel(h.ctx, created.panelId, { runTask: makeRunner(h) as never });
+    const diverge = h.db
+      .listTasksByTurn(turnId)
+      .filter((task) => task.panel_phase === 'diverge');
+    for (const task of diverge) {
+      expect(task.prompt.includes('只给架构的补充')).toBe(task.agent_id === target);
+    }
   });
 });

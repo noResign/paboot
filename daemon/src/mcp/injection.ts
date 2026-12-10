@@ -102,8 +102,10 @@ export function memoryToolServer(
 export interface PerRunToolServerOptions {
   /** Enabled user-managed servers, appended after the internal ones. */
   userServers?: readonly ToolServerSpec[];
-  /** Cabinet meetings get the plan tool; ordinary chats must not. */
+  /** Cabinet meetings get the plan tools; ordinary chats must not. */
   purpose?: string | null;
+  /** Implementation sessions (bound to a plan) also get the plan tools. */
+  planId?: string | null;
 }
 
 /**
@@ -121,7 +123,9 @@ export function perRunToolServers(
   if (ctx.mcpServerPath) servers.push(taskToolServer(ctx, runId));
   if (ctx.todoMcpServerPath) servers.push(todoToolServer(ctx, runId));
   if (ctx.memoryMcpServerPath) servers.push(memoryToolServer(ctx, runId, sessionId, runtime));
-  if (ctx.planMcpServerPath && options.purpose === 'cabinet') servers.push(planToolServer(ctx, runId));
+  if (ctx.planMcpServerPath && (options.purpose === 'cabinet' || options.planId)) {
+    servers.push(planToolServer(ctx, runId));
+  }
   // Internal names always win; a user row cannot shadow paboot_* (validation
   // also rejects the prefix, this is the second line of defense).
   const taken = new Set(servers.map((server) => server.name));

@@ -1,11 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import type { Express } from 'express';
-import { adoptLeader, backendFor, getAgent } from '../agents/index.js';
+import {
+  addToSession,
+  AgentValidationError,
+  adoptLeader,
+  backendFor,
+  getAgent,
+  ROOM_MAX_MEMBERS,
+} from '../agents/index.js';
 import type { AppContext } from '../app/context.js';
 import type { EndRow, SessionRow } from '../db/db.js';
 import { resolveSessionEndsScope } from '../ends/scope.js';
 import { endDto } from './ends.js';
-import type { SessionDto, SessionEndsResponse, SessionEvent } from '../types/api.js';
+import type {
+  SessionDto,
+  SessionEndsResponse,
+  SessionEvent,
+  SetSessionLeaderResponse,
+} from '../types/api.js';
 import {
   getDefaultPermissionMode,
   isProductPermissionMode,
@@ -104,6 +116,8 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
       workspaceId?: unknown;
       runtime?: unknown;
       agentId?: unknown;
+      /** Extra room members; requires `agentId` as the leader. */
+      memberAgentIds?: unknown;
       permissionMode?: unknown;
       model?: unknown;
       modelParameters?: unknown;
@@ -151,6 +165,61 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
       res.status(400).json({ error: 'agent belongs to another workspace', code: 'cross_workspace' });
       return;
     }
+    // Group creation is validated before any row is written: a bad member list
+    // must not leave a half-created room behind.
+    let memberAgentIds: string[] = [];
+    if (body.memberAgentIds !== undefined) {
+      if (
+        !Array.isArray(body.memberAgentIds) ||
+        body.memberAgentIds.some((value) => typeof value !== 'string')
+      ) {
+        res.status(400).json({
+          error: 'memberAgentIds must be an array of agent ids',
+          code: 'bad_request',
+        });
+        return;
+      }
+      const seen = new Set<string>();
+      const members = [];
+      for (const raw of body.memberAgentIds) {
+        const id = (raw as string).trim();
+        if (!id || id === agent?.id || seen.has(id)) continue;
+        seen.add(id);
+        const member = getAgent(ctx.db, id);
+        if (!member || !member.enabled) {
+          res.status(404).json({ error: `agent not found or disabled: ${id}`, code: 'agent_not_found' });
+          return;
+        }
+        if (member.workspaceId !== workspace.id) {
+          res.status(400).json({ error: 'agent belongs to another workspace', code: 'cross_workspace' });
+          return;
+        }
+        members.push(member);
+      }
+      if (members.length > ROOM_MAX_MEMBERS - 1) {
+        res.status(400).json({
+          error: `a room holds at most ${ROOM_MAX_MEMBERS} agents including the leader`,
+          code: 'room_full',
+        });
+        return;
+      }
+      // Without an explicit assistant the runtime's implicit agent is the
+      // leader, and that stand-in is writable. Members must then be read-only.
+      const writers = [...(agent ? [agent] : []), ...members].filter(
+        (item) => !item.readOnly && item.kind !== 'peer',
+      );
+      const writerCount = writers.length + (agent ? 0 : 1);
+      if (writerCount > 1) {
+        res.status(400).json({
+          error: agent
+            ? `this room would have multiple writable agents: ${writers.map((item) => item.name).join(', ')}`
+            : 'the selected runtime answers as the writable leader; invite read-only assistants or choose a writable assistant as the main answer',
+          code: 'writable_agent_exists',
+        });
+        return;
+      }
+      memberAgentIds = members.map((item) => item.id);
+    }
     const requestedRuntime =
       typeof body.runtime === 'string' && body.runtime ? body.runtime : undefined;
     const runtime = agent ? backendFor(agent) : resolveNewSessionRuntime(workspace, requestedRuntime);
@@ -191,6 +260,20 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
       title: promptTitle.trim() ? titleFromPrompt(promptTitle) : null,
     });
     if (agent) adoptLeader(ctx.db, { id: session.id, workspaceId: workspace.id }, agent);
+    if (memberAgentIds.length > 0) {
+      try {
+        for (const id of memberAgentIds) {
+          addToSession(ctx.db, { id: session.id, workspaceId: workspace.id }, id);
+        }
+      } catch (err) {
+        ctx.db.deleteSession(session.id);
+        if (err instanceof AgentValidationError) {
+          res.status(400).json({ error: err.message, code: err.code });
+          return;
+        }
+        throw err;
+      }
+    }
 
     // Optional first message: create-and-send in one round trip. Omitted by
     // older clients (and by "create a blank session" flows), which then send
@@ -231,6 +314,75 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
       ),
     });
   }));
+
+  /**
+   * Hand the default-answer role to an existing member. Reverses the original
+   * "leader is fixed" rule; a running cabinet meeting stays on its host so the
+   * orchestrator's routing cannot drift mid-meeting.
+   */
+  app.post('/api/sessions/:id/leader', (req, res) => {
+    const session = visibleSession(ctx, req.params.id);
+    if (!session) {
+      res.status(404).json({ error: 'session not found', code: 'session_not_found' });
+      return;
+    }
+    if (session.kind !== 'chat') {
+      res.status(400).json({ error: 'only chat sessions have a leader', code: 'bad_request' });
+      return;
+    }
+    const body = (req.body ?? {}) as { agentId?: unknown };
+    const agentId = typeof body.agentId === 'string' ? body.agentId.trim() : '';
+    if (!agentId) {
+      res.status(400).json({ error: 'agentId is required', code: 'bad_request' });
+      return;
+    }
+    const agent = getAgent(ctx.db, agentId);
+    if (!agent || !agent.enabled) {
+      res.status(404).json({ error: 'agent not found or disabled', code: 'agent_not_found' });
+      return;
+    }
+    if (session.workspace_id && agent.workspaceId !== session.workspace_id) {
+      res.status(400).json({ error: 'agent belongs to another workspace', code: 'cross_workspace' });
+      return;
+    }
+    const roster = ctx.db.listSessionAgents(session.id);
+    if (!roster.some((row) => row.agent_id === agent.id)) {
+      res.status(409).json({
+        error: 'the new leader must already be a room member',
+        code: 'agent_not_member',
+      });
+      return;
+    }
+    if (ctx.db.getSessionLeader(session.id)?.agent_id === agent.id) {
+      res.json({ ok: true, leaderId: agent.id } satisfies SetSessionLeaderResponse);
+      return;
+    }
+    const panel = ctx.db.getPanelBySession(session.id);
+    if (
+      panel &&
+      (panel.status === 'pending' ||
+        panel.status === 'scouting' ||
+        panel.status === 'debating' ||
+        panel.status === 'synthesizing')
+    ) {
+      res.status(409).json({
+        error: 'the leader cannot change while the meeting is running',
+        code: 'panel_running',
+      });
+      return;
+    }
+    try {
+      adoptLeader(ctx.db, { id: session.id, workspaceId: session.workspace_id }, agent);
+    } catch (err) {
+      if (err instanceof AgentValidationError) {
+        res.status(400).json({ error: err.message, code: err.code });
+        return;
+      }
+      throw err;
+    }
+    ctx.sessionNotifier?.publish(session.id, { type: 'members_changed', sessionId: session.id });
+    res.json({ ok: true, leaderId: agent.id } satisfies SetSessionLeaderResponse);
+  });
 
   app.get('/api/sessions/:id', (req, res) => {
     const s = visibleSession(ctx, req.params.id);

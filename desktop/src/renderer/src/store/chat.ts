@@ -33,10 +33,12 @@ import { useSessions } from './sessions';
 import {
   closePermissionNotification,
   closeQuestionNotification,
+  notifyPanelFinished,
   notifyPermission,
   notifyQuestion,
   notifyRunFinished,
 } from '../notify/notifier';
+import { publishMembersChanged, publishPanelUpdate } from './sessionBus';
 
 /**
  * Chat state, keyed by `connectionId::sessionId`. M1 shows one conversation at
@@ -97,6 +99,8 @@ export interface NewSessionOptions {
   permissionMode: string;
   /** Chat directly with this workspace assistant; it becomes the leader. */
   agentId?: string | null;
+  /** Extra room members (requires `agentId`). */
+  memberAgentIds?: string[];
 }
 
 interface ChatStore {
@@ -328,6 +332,9 @@ export const useChat = create<ChatStore>((set, get) => ({
             workspaceId: pending?.workspaceId ?? current?.workspaceId ?? undefined,
             runtime: pending?.runtime ?? current?.runtime ?? undefined,
             ...(pending?.agentId ? { agentId: pending.agentId } : {}),
+            ...(pending?.memberAgentIds?.length
+              ? { memberAgentIds: pending.memberAgentIds }
+              : {}),
             permissionMode: (pending?.permissionMode ?? current?.permissionMode ?? 'ask') as ProductPermissionMode,
             model: current?.model ?? null,
             modelParameters:
@@ -1049,7 +1056,9 @@ export const useChat = create<ChatStore>((set, get) => ({
             : state.failedIds.filter((value) => value !== id),
         }));
       }
-      if (event.outcome !== 'cancelled') {
+      // A cabinet meeting has its own terminal notification (panel_updated);
+      // announcing every advisor/synth run would bury it in noise.
+      if (event.outcome !== 'cancelled' && chat.purpose !== 'cabinet') {
         notifyRunFinished(event.outcome, runIdBeforeClose, { id: chat.sessionId, title: chat.title }, chat.error);
       }
       // Refresh the batch the rail is showing (running/title just changed).
@@ -1579,6 +1588,19 @@ function applySessionEvent(
 
   if (event.type === 'session_updated') {
     patchSessionTitle(set, get, key, event.title);
+    return;
+  }
+
+  if (event.type === 'panel_updated') {
+    publishPanelUpdate(event.sessionId, event.panel);
+    if (event.panel.status === 'done' || event.panel.status === 'failed') {
+      notifyPanelFinished(event.panel, { id: chat.sessionId, title: chat.title });
+    }
+    return;
+  }
+
+  if (event.type === 'members_changed') {
+    publishMembersChanged(event.sessionId);
     return;
   }
 

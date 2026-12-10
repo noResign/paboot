@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { describeToolGroup, segmentBlocks, toolGroupStatus, toolSummary } from './segments';
 import { conversationSegments, hasTraceSegments, questionInteractive } from './conversationSegments';
 import { splitSummonLines } from './summonLines';
@@ -8,10 +8,11 @@ import { useToolGroups } from './toolGroups';
 import { ToolIcon } from '../../ui/ToolIcon';
 import { Icon } from '../../ui/Icon';
 import { ContextMenu, useContextMenu } from '../../ui/ContextMenu';
-import { formatMessageTime, formatTokens } from '../../../../shared/format';
-import type { RunDto } from '../../../../shared/contract';
+import { formatMessageTime, formatPanelUsage, formatTokens } from '../../../../shared/format';
+import type { PanelRoundDto, RunDto } from '../../../../shared/contract';
 import type { ChatMessage, ContentBlock, UsageInfo } from '../../store/chat/types';
 import { AttachmentThumbs } from './AttachmentThumbs';
+import { roundDividerTitle } from './roundDivider';
 
 type ToolBlock = Extract<ContentBlock, { kind: 'tool' }>;
 
@@ -45,9 +46,12 @@ export function Transcript({
   onResend,
   resendDisabled = false,
   interactive = true,
+  rounds,
 }: {
   messages: ChatMessage[];
   scrollRef: React.RefObject<HTMLDivElement | null>;
+  /** Cabinet rounds; dividers anchor on the run that opened each round. */
+  rounds?: PanelRoundDto[];
   /** The session's runs, so a question can be matched to the run that answered it. */
   runs: RunDto[];
   /** agentId → name, used for labels, avatars and summon parsing. */
@@ -118,6 +122,13 @@ export function Transcript({
   const lastUserTurnId = lastUser?.kind === 'user' ? (lastUser.turnId ?? null) : null;
   const offset = messages.length - shown.length;
 
+  const roundByRun = new Map<string, PanelRoundDto>();
+  const summaryRuns = new Set<string>();
+  for (const round of rounds ?? []) {
+    if (round.firstRunId) roundByRun.set(round.firstRunId, round);
+    if (round.summaryRunId) summaryRuns.add(round.summaryRunId);
+  }
+
   return (
     <div className="transcript">
       {hidden > 0 && (
@@ -126,43 +137,65 @@ export function Transcript({
         </button>
       )}
       {shown.map((message, index) => {
-        if (message.kind === 'user') {
-          return (
-            <UserRow
-              key={message.id}
-              id={message.id}
-              text={message.text}
-              attachmentIds={message.attachmentIds}
-              at={message.at}
-              onQuote={onQuote}
-              onResend={onResend}
-              resendDisabled={resendDisabled}
-            />
-          );
-        }
-        const run = message.runId ? runs.find((r) => r.id === message.runId) : undefined;
+        const runId = message.kind === 'assistant' ? (message.runId ?? null) : null;
+        const round = runId ? roundByRun.get(runId) : undefined;
+        // The digest is rendered inside the divider, not as a second bubble.
+        const hideSummary = runId ? summaryRuns.has(runId) : false;
         return (
-          <AssistantRow
-            key={message.id}
-            message={message}
-            agentNames={agentNames}
-            showSpeakerName={showSpeakerName}
-            leaderAgentId={leaderAgentId}
-            textOnly
-            interactive={
-              interactive &&
-              questionInteractive({
-                index: offset + index,
-                lastUserIndex,
-                runTurnId: run?.turnId ?? null,
-                lastUserTurnId,
-              })
-            }
-            onOpenTrace={onOpenTrace}
-            onQuote={onQuote}
-          />
+          <Fragment key={message.id}>
+            {round && <RoundDivider round={round} />}
+            {!hideSummary &&
+              (message.kind === 'user' ? (
+                <UserRow
+                  id={message.id}
+                  text={message.text}
+                  attachmentIds={message.attachmentIds}
+                  at={message.at}
+                  onQuote={onQuote}
+                  onResend={onResend}
+                  resendDisabled={resendDisabled}
+                />
+              ) : (
+                <AssistantRow
+                  message={message}
+                  agentNames={agentNames}
+                  showSpeakerName={showSpeakerName}
+                  leaderAgentId={leaderAgentId}
+                  textOnly
+                  interactive={
+                    interactive &&
+                    questionInteractive({
+                      index: offset + index,
+                      lastUserIndex,
+                      runTurnId: runs.find((run) => run.id === message.runId)?.turnId ?? null,
+                      lastUserTurnId,
+                    })
+                  }
+                  onOpenTrace={onOpenTrace}
+                  onQuote={onQuote}
+                />
+              ))}
+          </Fragment>
         );
       })}
+    </div>
+  );
+}
+
+/** Round separator in a cabinet meeting; the digest lives here, not in a bubble. */
+function RoundDivider({ round }: { round: PanelRoundDto }) {
+  const title = roundDividerTitle(round);
+  return (
+    <div className="cabinet-round-divider" data-round={round.round}>
+      <span className="cabinet-round-divider-title">{title}</span>
+      <span className="cabinet-round-divider-meta">
+        {round.done}/{round.total} 完成
+        {round.failed > 0 ? ` · ${round.failed} 人失败` : ''}
+      </span>
+      {round.usage && (
+        <span className="cabinet-round-divider-usage">{formatPanelUsage(round.usage)}</span>
+      )}
+      {round.summary && <div className="cabinet-round-summary">{round.summary}</div>}
     </div>
   );
 }
@@ -291,8 +324,10 @@ export function AssistantRow({
   const speaker =
     message.agentName ?? (message.agentId ? agentNames?.get(message.agentId) : undefined);
   const memberNames = agentNames ? [...agentNames.values()] : [];
+  // Any member in a room may hand off with a line-start @ (leader → member,
+  // member → member at depth 2); in a 1:1 the single speaker keeps the old rule.
   const split =
-    textOnly && message.agentId === leaderAgentId
+    textOnly && (message.agentId === leaderAgentId || memberNames.length > 1)
       ? splitSummonLines(text, memberNames)
       : { body: text, summons: [] as string[] };
   const nonTextSegments = visibleSegments.filter((segment) => segment.kind !== 'text');

@@ -49,6 +49,7 @@ export const ROUTES = {
   knowledgeExport: (id: string) =>
     `/api/workspaces/${encodeURIComponent(id)}/knowledge/export`,
   sessionPanel: (id: string) => `/api/sessions/${encodeURIComponent(id)}/panel`,
+  sessionLeader: (id: string) => `/api/sessions/${encodeURIComponent(id)}/leader`,
   panels: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/panels`,
   advisors: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/advisors`,
   advisor: (workspaceId: string, advisorId: string) =>
@@ -60,9 +61,26 @@ export const ROUTES = {
   panel: (id: string) => `/api/panels/${encodeURIComponent(id)}`,
   panelCancel: (id: string) => `/api/panels/${encodeURIComponent(id)}/cancel`,
   panelNotes: (id: string) => `/api/panels/${encodeURIComponent(id)}/notes`,
+  panelOps: (id: string) => `/api/panels/${encodeURIComponent(id)}/ops`,
+  panelOp: (id: string, opId: string) =>
+    `/api/panels/${encodeURIComponent(id)}/ops/${encodeURIComponent(opId)}`,
+  panelConverge: (id: string) => `/api/panels/${encodeURIComponent(id)}/converge`,
+  panelExtend: (id: string) => `/api/panels/${encodeURIComponent(id)}/extend`,
+  panelAdvisorRerun: (id: string, agentId: string) =>
+    `/api/panels/${encodeURIComponent(id)}/advisors/${encodeURIComponent(agentId)}/rerun`,
   plans: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/plans`,
   planImplement: (workspaceId: string, kid: string) =>
     `/api/workspaces/${encodeURIComponent(workspaceId)}/plans/${encodeURIComponent(kid)}/implement`,
+  planVersions: (workspaceId: string, kid: string) =>
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/plans/${encodeURIComponent(kid)}/versions`,
+  planVersion: (workspaceId: string, kid: string, vid: string) =>
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/plans/${encodeURIComponent(kid)}/versions/${encodeURIComponent(vid)}`,
+  planDiff: (workspaceId: string, kid: string) =>
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/plans/${encodeURIComponent(kid)}/diff`,
+  planRevert: (workspaceId: string, kid: string) =>
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/plans/${encodeURIComponent(kid)}/revert`,
+  planTasks: (workspaceId: string, kid: string) =>
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/plans/${encodeURIComponent(kid)}/tasks`,
   memoryBrief: '/api/memory/brief',
   memoryClaims: '/api/memory/claims',
   memoryClaim: (id: string) => `/api/memory/claims/${encodeURIComponent(id)}`,

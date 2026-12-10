@@ -97,6 +97,7 @@ function agentSummaryDto(agent: Agent, availability: AgentAvailability): AgentPr
     enabled: agent.enabled,
     online: availability.online,
     available: availability.available,
+    readOnly: agent.readOnly,
     isImplicit: agent.isImplicit,
   };
 }
@@ -471,6 +472,7 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
       const agent = getAgent(ctx.db, agentId);
       if (agent) assertWritableSlotFree(ctx.db, session.id, agent);
       addToSession(ctx.db, { id: session.id, workspaceId: session.workspace_id }, agentId);
+      ctx.sessionNotifier?.publish(session.id, { type: 'members_changed', sessionId: session.id });
       res.status(204).end();
     } catch (err) {
       sendAgentError(res, err);
@@ -483,17 +485,17 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
       res.status(404).json({ error: 'session not found', code: 'session_not_found' });
       return;
     }
-    // The leader is fixed when the session is created (choosing the runtime is
-    // choosing its agent). There is deliberately no "hand over" API, so the
-    // original agent cannot be removed from its own session — start a new one.
+    // The leader still cannot be removed directly: hand the role to another
+    // member first, then this row becomes an ordinary member.
     if (ctx.db.getSessionLeader(session.id)?.agent_id === req.params.agentId) {
       res.status(409).json({
-        error: 'this agent is the room leader and cannot be removed; start a new session instead',
+        error: 'this agent is the room leader; transfer leadership before removing it',
         code: 'leader_required',
       });
       return;
     }
     ctx.db.deleteSessionAgent(session.id, req.params.agentId!);
+    ctx.sessionNotifier?.publish(session.id, { type: 'members_changed', sessionId: session.id });
     res.status(204).end();
   });
 

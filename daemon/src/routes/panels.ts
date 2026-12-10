@@ -4,12 +4,23 @@ import type { AdvisorTemplateRow, PanelRow, WorkspaceRow } from '../db/db.js';
 import {
   DefinitionDraftError,
   draftPanelFromIdea,
+  getAgent,
   listSessionAgents,
 } from '../agents/index.js';
+import { buildPanelRounds, sumPanelUsage } from '../panels/rounds.js';
+import { toPanelSummary } from '../panels/serialize.js';
 import { asyncRoute } from '../http/async-route.js';
 import { cancelPanel, createPanel } from '../panels/service.js';
 import { runPanel } from '../panels/orchestrator.js';
-import { MAX_PENDING_NOTES, type AdvisorDraft } from '../panels/types.js';
+import {
+  addOp,
+  MAX_NOTE_CHARS,
+  newOpId,
+  patchNote,
+  readOps,
+  removeOp,
+} from '../panels/ops.js';
+import { MAX_USER_ROUNDS, type AdvisorDraft } from '../panels/types.js';
 import { PanelError as PanelFailure } from '../panels/types.js';
 import type {
   AdvisorTemplateDto,
@@ -19,15 +30,13 @@ import type {
   DraftPanelResponse,
   PanelDetailResponse,
   PanelDto,
+  PanelOpResponse,
+  PanelOpsResponse,
   PanelParticipantDto,
-  PanelPhase,
   PanelsResponse,
-  PanelStatus,
-  PanelSummaryDto,
   SessionPanelResponse,
 } from '../types/api.js';
 
-const MAX_NOTE_CHARS = 2_000;
 const MAX_ADVISOR_NAME_CHARS = 40;
 const MAX_ADVISOR_SUMMARY_CHARS = 40;
 const MAX_ADVISOR_INSTRUCTIONS_CHARS = 20_000;
@@ -70,23 +79,6 @@ function panelOr404(ctx: AppContext, id: string, res: Response): PanelRow | null
   return panel;
 }
 
-function toSummary(ctx: AppContext, panel: PanelRow): PanelSummaryDto {
-  const session = ctx.db.getSession(panel.session_id);
-  return {
-    id: panel.id,
-    sessionId: panel.session_id,
-    title: session?.title ?? panel.idea.slice(0, 80),
-    idea: panel.idea,
-    status: panel.status as PanelStatus,
-    phase: panel.phase as PanelPhase,
-    round: panel.round,
-    maxRounds: panel.max_rounds,
-    planDocId: panel.plan_doc_id,
-    createdAt: panel.created_at,
-    updatedAt: panel.updated_at,
-  };
-}
-
 function toDetail(ctx: AppContext, panel: PanelRow): PanelDto {
   const participants: PanelParticipantDto[] = listSessionAgents(ctx.db, panel.session_id).map(
     (row) => ({
@@ -96,11 +88,25 @@ function toDetail(ctx: AppContext, panel: PanelRow): PanelDto {
       role: row.role,
     }),
   );
+  const tasks = panel.turn_id ? ctx.db.listTasksByTurn(panel.turn_id) : [];
+  const usageByRun = ctx.db.usageForRuns(
+    tasks.map((task) => task.run_id).filter((id): id is string => Boolean(id)),
+  );
+  const { rounds, failures } = buildPanelRounds({
+    panelId: panel.id,
+    tasks,
+    messageFor: (taskId) => ctx.db.getTaskMessage(taskId),
+    agentName: (agentId) => getAgent(ctx.db, agentId)?.name ?? agentId,
+    runUsage: (runId) => usageByRun.get(runId),
+  });
+  const usage = sumPanelUsage(rounds);
   return {
-    ...toSummary(ctx, panel),
+    ...toPanelSummary(ctx, panel),
     workspaceId: panel.workspace_id,
-    error: panel.error,
     participants,
+    rounds,
+    failures,
+    ...(usage ? { usage } : {}),
   };
 }
 
@@ -401,6 +407,7 @@ export function registerPanelRoutes(
       advisors?: unknown;
       maxRounds?: unknown;
       autoStart?: unknown;
+      digest?: unknown;
     };
     const advisors = parseAdvisors(body.advisors);
     if (!advisors) {
@@ -415,6 +422,7 @@ export function registerPanelRoutes(
         advisors,
         maxRounds: typeof body.maxRounds === 'number' ? body.maxRounds : undefined,
         autoStart,
+        digest: typeof body.digest === 'boolean' ? body.digest : undefined,
       });
       // A pending meeting starts on its first user message instead.
       if (autoStart) startPanel(ctx, created.panelId);
@@ -431,7 +439,7 @@ export function registerPanelRoutes(
   app.get('/api/workspaces/:id/panels', (req, res) => {
     const workspace = workspaceOr404(ctx, req.params.id!, res);
     if (!workspace) return;
-    const panels = ctx.db.listPanels(workspace.id).map((panel) => toSummary(ctx, panel));
+    const panels = ctx.db.listPanels(workspace.id).map((panel) => toPanelSummary(ctx, panel));
     res.json({ panels } satisfies PanelsResponse);
   });
 
@@ -458,18 +466,32 @@ export function registerPanelRoutes(
     res.json({ ok: true });
   });
 
+  /** Notes and ops are only meaningful between debate rounds. */
+  const canQueue = (panel: PanelRow): boolean =>
+    panel.status === 'scouting' || panel.status === 'debating';
+  const notRunning = (res: Response): void => {
+    res.status(409).json({
+      error: 'the meeting is past its debate rounds; instructions cannot be queued',
+      code: 'panel_not_running',
+    });
+  };
+  const participantIds = (panel: PanelRow): Set<string> =>
+    new Set(listSessionAgents(ctx.db, panel.session_id).map((row) => row.agent.id));
+
+  app.get('/api/panels/:id/ops', (req, res) => {
+    const panel = panelOr404(ctx, req.params.id!, res);
+    if (!panel) return;
+    res.json({ ops: readOps(ctx.db, panel.id) } satisfies PanelOpsResponse);
+  });
+
   app.post('/api/panels/:id/notes', (req, res) => {
     const panel = panelOr404(ctx, req.params.id!, res);
     if (!panel) return;
-    // Synthesis is the last phase; a note queued now would never be read.
-    if (panel.status !== 'scouting' && panel.status !== 'debating') {
-      res.status(409).json({
-        error: 'the meeting is past its debate rounds; notes cannot be queued',
-        code: 'panel_not_running',
-      });
+    if (!canQueue(panel)) {
+      notRunning(res);
       return;
     }
-    const body = (req.body ?? {}) as { text?: unknown };
+    const body = (req.body ?? {}) as { text?: unknown; agentId?: unknown };
     const text = typeof body.text === 'string' ? body.text.trim() : '';
     if (!text || text.length > MAX_NOTE_CHARS) {
       res.status(400).json({
@@ -478,19 +500,141 @@ export function registerPanelRoutes(
       });
       return;
     }
-    let notes: string[] = [];
-    try {
-      const parsed = JSON.parse(panel.pending_notes) as unknown;
-      if (Array.isArray(parsed)) {
-        notes = parsed.filter((item): item is string => typeof item === 'string');
-      }
-    } catch {
-      notes = [];
+    const agentId =
+      typeof body.agentId === 'string' && body.agentId.trim() ? body.agentId.trim() : null;
+    if (agentId && !participantIds(panel).has(agentId)) {
+      res.status(400).json({ error: 'agent is not in this meeting', code: 'agent_not_member' });
+      return;
     }
-    notes.push(text);
-    ctx.db.updatePanel(panel.id, {
-      pendingNotes: JSON.stringify(notes.slice(-MAX_PENDING_NOTES)),
+    const op = addOp(ctx.db, panel.id, {
+      id: newOpId(),
+      kind: 'note',
+      text,
+      agentId,
+      createdAt: Date.now(),
     });
-    res.json({ ok: true });
+    res.json({ op } satisfies PanelOpResponse);
+  });
+
+  app.patch('/api/panels/:id/ops/:opId', (req, res) => {
+    const panel = panelOr404(ctx, req.params.id!, res);
+    if (!panel) return;
+    if (!canQueue(panel)) {
+      notRunning(res);
+      return;
+    }
+    const body = (req.body ?? {}) as { text?: unknown; agentId?: unknown };
+    let text: string | undefined;
+    if (body.text !== undefined) {
+      if (typeof body.text !== 'string') {
+        res.status(400).json({ error: 'text must be a string', code: 'bad_request' });
+        return;
+      }
+      text = body.text.trim();
+      if (!text || text.length > MAX_NOTE_CHARS) {
+        res.status(400).json({
+          error: `text is required (max ${MAX_NOTE_CHARS} chars)`,
+          code: 'bad_request',
+        });
+        return;
+      }
+    }
+    let agentId: string | null | undefined;
+    if (body.agentId !== undefined) {
+      agentId =
+        typeof body.agentId === 'string' && body.agentId.trim() ? body.agentId.trim() : null;
+      if (agentId && !participantIds(panel).has(agentId)) {
+        res.status(400).json({ error: 'agent is not in this meeting', code: 'agent_not_member' });
+        return;
+      }
+    }
+    const op = patchNote(ctx.db, panel.id, req.params.opId!, {
+      ...(text !== undefined ? { text } : {}),
+      ...(agentId !== undefined ? { agentId } : {}),
+    });
+    if (!op) {
+      res.status(404).json({ error: 'note not found', code: 'op_not_found' });
+      return;
+    }
+    res.json({ op } satisfies PanelOpResponse);
+  });
+
+  app.delete('/api/panels/:id/ops/:opId', (req, res) => {
+    const panel = panelOr404(ctx, req.params.id!, res);
+    if (!panel) return;
+    if (!canQueue(panel)) {
+      notRunning(res);
+      return;
+    }
+    if (!removeOp(ctx.db, panel.id, req.params.opId!)) {
+      res.status(404).json({ error: 'op not found', code: 'op_not_found' });
+      return;
+    }
+    res.json({ ok: true, id: req.params.opId! });
+  });
+
+  app.post('/api/panels/:id/converge', (req, res) => {
+    const panel = panelOr404(ctx, req.params.id!, res);
+    if (!panel) return;
+    if (panel.status !== 'debating') {
+      res.status(409).json({
+        error: 'early convergence is only available during the debate rounds',
+        code: 'panel_not_running',
+      });
+      return;
+    }
+    const existing = readOps(ctx.db, panel.id).find((op) => op.kind === 'converge');
+    const op =
+      existing ??
+      addOp(ctx.db, panel.id, { id: newOpId(), kind: 'converge', createdAt: Date.now() });
+    res.json({ op } satisfies PanelOpResponse);
+  });
+
+  app.post('/api/panels/:id/extend', (req, res) => {
+    const panel = panelOr404(ctx, req.params.id!, res);
+    if (!panel) return;
+    if (!canQueue(panel)) {
+      notRunning(res);
+      return;
+    }
+    const pendingExtends = readOps(ctx.db, panel.id).filter((op) => op.kind === 'extend').length;
+    if (panel.max_rounds + pendingExtends >= MAX_USER_ROUNDS) {
+      res.status(409).json({
+        error: `the meeting cannot exceed ${MAX_USER_ROUNDS} rounds`,
+        code: 'round_limit',
+      });
+      return;
+    }
+    const op = addOp(ctx.db, panel.id, { id: newOpId(), kind: 'extend', createdAt: Date.now() });
+    res.json({ op } satisfies PanelOpResponse);
+  });
+
+  app.post('/api/panels/:id/advisors/:aid/rerun', (req, res) => {
+    const panel = panelOr404(ctx, req.params.id!, res);
+    if (!panel) return;
+    if (panel.status !== 'debating') {
+      notRunning(res);
+      return;
+    }
+    const member = listSessionAgents(ctx.db, panel.session_id).find(
+      (row) => row.agent.id === req.params.aid && row.role === 'member',
+    );
+    if (!member) {
+      res.status(404).json({ error: 'advisor not found', code: 'advisor_not_found' });
+      return;
+    }
+    const aid = member.agent.id;
+    const existing = readOps(ctx.db, panel.id).find(
+      (op) => op.kind === 'rerun' && op.agentId === aid,
+    );
+    const op =
+      existing ??
+      addOp(ctx.db, panel.id, {
+        id: newOpId(),
+        kind: 'rerun',
+        agentId: aid,
+        createdAt: Date.now(),
+      });
+    res.json({ op } satisfies PanelOpResponse);
   });
 }

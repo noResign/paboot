@@ -19,11 +19,11 @@ type Preset = 'quick' | 'standard' | 'deep';
 
 const PRESETS: Record<
   Preset,
-  { name: string; meta: string; count: number; rounds: number }
+  { name: string; meta: string; count: number; rounds: number; digest: boolean }
 > = {
-  quick: { name: '快速', meta: '2 位阁员 · 1 轮', count: 2, rounds: 1 },
-  standard: { name: '标准', meta: '3 位阁员 · 2 轮', count: 3, rounds: 2 },
-  deep: { name: '深度', meta: '4 位阁员 · 3 轮', count: 4, rounds: 3 },
+  quick: { name: '快速', meta: '2 位阁员 · 1 轮 · 不含摘要', count: 2, rounds: 1, digest: false },
+  standard: { name: '标准', meta: '3 位阁员 · 2 轮', count: 3, rounds: 2, digest: true },
+  deep: { name: '深度', meta: '4 位阁员 · 3 轮', count: 4, rounds: 3, digest: true },
 };
 
 function errorMessage(data: unknown, status: number): string {
@@ -51,6 +51,9 @@ export function CreatePanelDialog({ workspaceId, workspaceName, onClose, onCreat
   const [savedName, setSavedName] = useState<string | null>(null);
 
   const config = PRESETS[preset];
+  const homogeneousRuntime =
+    advisors.length >= 2 &&
+    new Set(advisors.map((advisor) => advisor.runtime ?? 'builtin')).size === 1;
 
   useEffect(() => {
     let live = true;
@@ -178,6 +181,7 @@ export function CreatePanelDialog({ workspaceId, workspaceName, onClose, onCreat
         runtime: advisor.runtime ?? null,
       })),
       maxRounds: config.rounds,
+      digest: config.digest,
       autoStart: !manualStart,
     });
     setStarting(false);
@@ -328,7 +332,15 @@ export function CreatePanelDialog({ workspaceId, workspaceName, onClose, onCreat
           </div>
 
           {advisors.length > 0 && (
-            <div className="cabinet-section-title">班子 · {advisors.length} 位阁员</div>
+            <>
+              <div className="cabinet-section-title">班子 · {advisors.length} 位阁员</div>
+              {homogeneousRuntime && (
+                <div className="hint">
+                  阁员目前都使用同一个 runtime，容易趋同；建议至少一位换成不同 runtime（例如
+                  builtin + Claude）。
+                </div>
+              )}
+            </>
           )}
 
           {advisors.length > 0 && (

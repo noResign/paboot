@@ -71,7 +71,7 @@
 | `GET /api/agent` | 是 | 探测 Claude Code（版本/认证/能力/models） |
 | `GET /api/agents` | 是 | 已注册运行时列表 `{agents:[{id,name,bin,available}]}`（`available` = 本机是否装上） |
 | `GET /api/agents/:id/models` | 是 | 某运行时的模型目录 `{models:[{id,label,parameters?,supportsImages?}]}`。`parameters` 是该模型支持的可调参数（如 `{id:"reasoningEffort",label,values,defaultId?}`）；`supportsImages=false` 表示不能接收图片。Claude 用静态别名（**探测到 `--effort` 才带 reasoningEffort**）；Codex 短启 app-server 调 `model/list`（映射 `supportedReasoningEfforts`）；DeepSeek 用默认路由的静态目录（ACP 不透明选择器 + `off/low/high/max`）。Registry 缓存 5 分钟（失败 30 秒） |
-| `POST /api/sessions` | 是 | 创建会话；**可选**在同一请求里发出首条 turn。body `{workspaceId?, runtime?, agentId?, permissionMode?, model?, modelParameters?, title?, prompt?, mentions?, commandId?, attachmentIds?}`；`agentId` 表示直接和这个助手对话（它成为 leader，`runtime` 由它决定，peer 也可作为 1:1 leader 但不召唤其他助手）。不带 `prompt` → 只建会话，返回 `{session}`；带 `prompt` → 复用 `/turns` 的校验与派发，返回 `{session, turn}`（`turn` 形状同 `/turns` 的 202）。首条 turn 被拒时回滚该会话并返回对应 4xx。老 daemon 会忽略 `prompt`，客户端据此回退到 `/turns` |
+| `POST /api/sessions` | 是 | 创建会话；**可选**在同一请求里发出首条 turn。body `{workspaceId?, runtime?, agentId?, memberAgentIds?, permissionMode?, model?, modelParameters?, title?, prompt?, mentions?, commandId?, attachmentIds?}`；`agentId` 表示直接和这个助手对话（它成为 leader，`runtime` 由它决定，peer 也可作为 1:1 leader 但不召唤其他助手）。`memberAgentIds` 把额外的已有助手直接加入房间（最多 7 个，含 leader 共 8）。不指定 `agentId` 时由所选 runtime 的隐式 agent 担任主答，它是可写者，因此成员必须是只读助手；指定 `agentId` 时 leader + 成员里最多一个可写本地助手（peer 不占写槽）。不带 `prompt` → 只建会话，返回 `{session}`；带 `prompt` → 复用 `/turns` 的校验与派发，返回 `{session, turn}`（`turn` 形状同 `/turns` 的 202）。首条 turn 被拒时回滚该会话并返回对应 4xx。老 daemon 会忽略 `prompt` 与 `memberAgentIds`，客户端据此回退到 `/turns` / `@` 拉人 |
 | `PATCH /api/sessions/:id/model` | 是 | 切换该会话后续 run 使用的模型/参数，body `{model?: string\|null, modelParameters?: object\|null}`（至少给一个；`null` = 回到默认）。省略的字段保持原值。正在运行的 run 不受影响，返回 `{ok, effective:"next_run", session}` |
 | `POST /api/deploy` | 是 | 提交部署任务，`{channel:'test'|'prod', target?:'auto'|'daemon'|'android'|'desktop'|'all'}` |
 | `GET /api/deploy` | 是 | 最近部署任务列表 |
@@ -86,7 +86,7 @@
 | `GET /api/sessions` | 是 | 会话列表（`?workspaceId=` 过滤；含 `running`/`runningRunId`） |
 | `GET /api/sessions/:id/ends` | 是 | 会话端集合（primaryEndId + ends，含 role/summary） |
 | `PUT /api/sessions/:id/ends` | 是 | `{endIds: string[] \| null}`；收窄端集合，空/null 回到工作区默认 |
-| `GET /api/sessions/:id/events` | 是 | SSE：会话级提示流。首帧 `state`（含 `runningRunId`）后推 `run_started` / `run_finished` / `session_updated`（标题变化）。不持久化，重连以 `state` 为准 |
+| `GET /api/sessions/:id/events` | 是 | SSE：会话级提示流。首帧 `state`（含 `runningRunId`）后推 `run_started` / `run_finished` / `session_updated`（标题变化）/ `panel_updated`（内阁状态）/ `members_changed`（名册变化）。不持久化，重连以 `state` 为准 |
 | `GET /api/sessions/:id` | 是 | 会话 + 消息 + 运行 |
 | `PATCH /api/sessions/:id` | 是 | 重命名（body `{title}`） |
 | `DELETE /api/sessions/:id` | 是 | 删除会话（先取消进行中的 run，级联删） |
@@ -213,6 +213,8 @@ tool_result | usage | turn_end | context_compacted | error | permission_request 
 | `run_started` | `run: SessionRunBrief` | 该会话在别处开始了 run：若本地没在跑，追加用户消息 + 助手占位并 attach 到 `run.id` |
 | `run_finished` | `run: SessionRunBrief` | 结束提示；已 attach 到该 run 时以 run 流终局为准 |
 | `session_updated` | `sessionId, title` | 标题变化（首轮自动生成或另一端重命名），原地更新标题/会话列表 |
+| `panel_updated` | `sessionId, panel: PanelSummaryDto` | 内阁会议状态/轮次/方案变化；桌面端刷新会议条并触发完成/失败通知 |
+| `members_changed` | `sessionId` | 房间加人/移出/移交主答（含 `@` 拉人升级）；客户端重取名册 |
 
 自动标题在会话首轮生成：builtin 用本次 run 的模型，直连 runtime 用后台模型
 （`memory_model`）。本流只是把结果推给所有打开该会话的客户端。
@@ -297,7 +299,10 @@ content 说明未返回结果）。客户端因此可以把「没有配对的 to
 
 一个 Session 是一个房间：多个 agent 各自拥有 runtime / 工作目录 / 模型 / provider 会话
 （`agent_threads`），共用一条时间线。房间的 leader 是「用户建会话时选择的 runtime 所对应的
-agent」，**创建后不可更换**，也没有换 leader 的端点；要换主答就新建会话。
+agent」，可以**移交给已在房间里的成员**（`POST /api/sessions/:id/leader`）；移交会同步
+`sessions.runtime`。内阁会议运行期间（pending/scouting/debating/synthesizing）禁止移交；
+会议结束后允许。leader 本身仍不能直接删除，需先移交。peer 也可以当 leader，但 leader
+召唤本机助手的接力会失效。
 
 - **归属**：`/api/chat` 与 turn 的答案在定稿时就把 `agent_id` / `turn_id` / `task_id` /
   `committed_seq` 一起写入 `messages`，不存在「先写后认领」的竞态；`runs.agent_id` 记录实际
@@ -309,11 +314,14 @@ agent」，**创建后不可更换**，也没有换 leader 的端点；要换主
   `dropped`，**不会**回落给 leader——静默换人回答比不回答更糟。
 - **并发**：同一 turn 的 tasks 同时开跑（turn 不是屏障），但同一 `(session, agent)` 的 run
   串行排队：同一个 agent 的两轮若并发，会同时 `--resume` 同一个 provider 会话。
-- **有限接力**：leader 可在回答最后用行首 `@成员` 召唤最多 3 个助手（task source=`summon`），
-  包括在线 peer；peer 的 summon 任务固定 `needsWrite=false`，不占本房间写槽。被召唤的助手
-  完成后可以行首 `@leader` / `@主答` 回报一次，最多生成 3 个 `reply` task。
-  `reply` 是链路终点，不能再召唤别人，因此 `leader → summon → reply` 之后一定停止，避免
-  来回 @ 形成循环。
+- **有限接力（深度 2）**：leader 可在回答最后用行首 `@成员` 召唤最多 3 个助手
+  （task source=`summon`），包括在线 peer；peer 的 summon 任务固定 `needsWrite=false`，
+  不占本房间写槽。被召唤的助手完成后可以：
+  - 行首 `@leader` / `@主答` 回报一次（生成 `reply` task，最多 3 个）；
+  - **再行首 `@` 一个本 turn 尚未发言的成员**（生成一条二级 `summon`，parent 是被召唤任务）。
+  二级 `summon` 的 parent 本身是 `summon`，因此它是终点：不再回报、不再召唤。
+  每个 turn 的所有任务（leader / mention / summon / reply）合计 **≤ 8**，超出预算的接力
+  直接丢弃；这同时封住了循环与成本。
 - **上下文投影**：每个成员只看到其他成员的 committed 消息，默认保留最近 6 条、总预算
   24,000 字符。超出总预算时优先丢更早的消息；最新一条即使很长也优先完整保留，只有单条
   本身超过总预算时才截断，并在文本中明确标注 `（已截断）`。
@@ -330,6 +338,9 @@ agent」，**创建后不可更换**，也没有换 leader 的端点；要换主
   - `GET|PATCH|DELETE /api/agent-profiles/:id`
   - `GET|POST /api/sessions/:id/agents`、`DELETE /api/sessions/:id/agents/:agentId`、
     `POST /api/sessions/:id/agents/:agentId/reset-context`
+  - `POST /api/sessions/:id/leader` `{agentId}`：把默认应答角色移交给**已在房间里的**成员，
+    同步 `sessions.runtime`；目标不在房间 → 409 `agent_not_member`；内阁会议运行中 →
+    409 `panel_running`。删除 leader 仍返回 409 `leader_required`（提示先移交）。
   - `GET /api/sessions/:id/agents/:agentId`：助手 tab 的**展开态**——当前任务（queued/running
     与已等待/已运行时长）、最近一次已提交发言、以及它的对话信息（`cwd` / backend / model；
     builtin 另给 native 消息数与压缩次数）。成员不在会话里 → 404 `agent_not_in_session`

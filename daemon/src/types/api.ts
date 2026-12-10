@@ -253,6 +253,11 @@ export interface CreateSessionRequest {
   runtime?: string;
   /** Chat directly with this workspace assistant; it becomes the room leader. */
   agentId?: string;
+  /**
+   * Extra room members (max 7 including the leader). Requires an explicit
+   * `agentId`: a group without a chosen leader is rejected.
+   */
+  memberAgentIds?: string[];
   permissionMode?: ProductPermissionMode;
   model?: string | null;
   modelParameters?: Record<string, string> | null;
@@ -438,7 +443,11 @@ export type SessionEvent =
   | { type: 'state'; session: SessionDto }
   | { type: 'run_started'; sessionId: string; run: SessionRunBrief }
   | { type: 'run_finished'; sessionId: string; run: SessionRunBrief }
-  | { type: 'session_updated'; sessionId: string; title: string | null };
+  | { type: 'session_updated'; sessionId: string; title: string | null }
+  /** Cabinet status/round changed; drives meeting notifications. */
+  | { type: 'panel_updated'; sessionId: string; panel: PanelSummaryDto }
+  /** A member joined/left or the leader changed; refetch the roster. */
+  | { type: 'members_changed'; sessionId: string };
 
 export type PermissionDecision = 'allow' | 'deny';
 
@@ -848,6 +857,11 @@ export interface DeleteKnowledgeDocResponse {
 }
 
 /** One plan in `GET /api/workspaces/:id/plans`. */
+export interface PlanProgressDto {
+  done: number;
+  total: number;
+}
+
 export interface PlanSummaryDto {
   id: string;
   title: string;
@@ -859,11 +873,64 @@ export interface PlanSummaryDto {
   sourceSessionId: string | null;
   /** Existing implementation session, when one was already started. */
   implementationSessionId: string | null;
+  /** Commit the plan was written against; absent on older plans. */
+  baseCommit?: string | null;
+  /** HEAD moved since the plan was written. */
+  stale?: boolean;
+  /** Parsed `- [ ]` / `- [x]` stages; absent when the body has none. */
+  progress?: PlanProgressDto;
+  /** All stages are done while the plan is `implementing`. */
+  readyToClose?: boolean;
   updatedAt: number;
 }
 
 export interface PlansResponse {
   plans: PlanSummaryDto[];
+}
+
+export interface PlanVersionDto {
+  id: string;
+  version: number;
+  at: number;
+  author: 'user' | 'agent';
+  title: string;
+  bytes: number;
+  pinned: boolean;
+}
+
+export interface PlanVersionsResponse {
+  versions: PlanVersionDto[];
+}
+
+export interface PlanVersionDetailResponse {
+  version: PlanVersionDto;
+  body: string;
+}
+
+export interface PlanDiffHunkDto {
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  /** Lines include their ` ` / `-` / `+` prefix. */
+  lines: string[];
+}
+
+export interface PlanDiffDto {
+  /** Version id; null means "the current file". */
+  from: string | null;
+  to: string | null;
+  additions: number;
+  deletions: number;
+  hunks: PlanDiffHunkDto[];
+}
+
+export interface PlanRevertResponse {
+  plan: PlanSummaryDto;
+}
+
+export interface PlanResponse {
+  plan: PlanSummaryDto;
 }
 
 /** `POST /api/workspaces/:id/plans/:kid/implement`. */
@@ -893,7 +960,7 @@ export type PanelStatus =
   | 'cancelled'
   | 'interrupted';
 
-export type PanelPhase = 'scout' | 'diverge' | 'critique' | 'synth';
+export type PanelPhase = 'scout' | 'diverge' | 'critique' | 'synth' | 'digest';
 
 export interface AdvisorDraftDto {
   name: string;
@@ -925,6 +992,11 @@ export interface CreatePanelRequest {
    * meeting starts when the user sends its first message.
    */
   autoStart?: boolean;
+  /**
+   * Defaults to true. A digest task has the host summarise each debate round
+   * in 1-3 sentences; failed digests never fail the meeting.
+   */
+  digest?: boolean;
 }
 
 export interface CreatePanelResponse {
@@ -942,6 +1014,7 @@ export interface PanelSummaryDto {
   round: number;
   maxRounds: number;
   planDocId: string | null;
+  error: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -953,10 +1026,65 @@ export interface PanelParticipantDto {
   role: 'leader' | 'member';
 }
 
+/** Best-effort cost summary; runtimes that do not report usage leave zeros. */
+export interface PanelUsageDto {
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number | null;
+  /** Wall-clock milliseconds for the round (or the whole meeting). */
+  ms: number;
+}
+
+/** One debate round, derived from panel tasks; round 0 is the scout survey. */
+export interface PanelRoundDto {
+  round: number;
+  phase: PanelPhase;
+  /**
+   * Run that produced the round's first committed message. Clients anchor the
+   * divider on `message.runId`; DB message ids never reach the timeline.
+   */
+  firstRunId: string | null;
+  /** Run that produced the host's round digest, when one exists. */
+  summaryRunId: string | null;
+  summary: string | null;
+  done: number;
+  failed: number;
+  total: number;
+  startedAt: number;
+  endedAt: number | null;
+  usage?: PanelUsageDto;
+}
+
+export interface PanelFailureDto {
+  agentId: string;
+  name: string;
+  taskId: string;
+  error: string;
+}
+
+/** Queued between-round instruction; consumed by the orchestrator at a boundary. */
+export type PanelOpDto =
+  | { id: string; kind: 'note'; text: string; agentId: string | null; createdAt: number }
+  | { id: string; kind: 'rerun'; agentId: string; createdAt: number }
+  | { id: string; kind: 'converge'; createdAt: number }
+  | { id: string; kind: 'extend'; createdAt: number };
+
+export interface PanelOpsResponse {
+  ops: PanelOpDto[];
+}
+
+export interface PanelOpResponse {
+  op: PanelOpDto;
+}
+
 export interface PanelDto extends PanelSummaryDto {
   workspaceId: string;
-  error: string | null;
   participants: PanelParticipantDto[];
+  rounds?: PanelRoundDto[];
+  failures?: PanelFailureDto[];
+  /** Sum of the round costs; absent when no runtime reported usage. */
+  usage?: PanelUsageDto;
 }
 
 export interface PanelsResponse {
@@ -1369,6 +1497,11 @@ export interface AgentProfileDto {
   online: boolean;
   /** `enabled && online` —— 唯一能真正被 @ 起任务的状态。 */
   available: boolean;
+  /**
+   * Read-only helpers do not take the room's single write slot. Absent on older
+   * daemons; treat unknown as writable when validating group membership.
+   */
+  readOnly?: boolean;
   /** Synthesized room leader ("默认"): shown in the roster, not an @ candidate. */
   isImplicit?: boolean;
 }
@@ -1424,6 +1557,16 @@ export interface SessionAgentsResponse {
   agents: SessionAgentDto[];
   /** Room capacity, so clients grey out "add" instead of hardcoding the limit. */
   capacity?: { used: number; max: number };
+}
+
+/** `POST /api/sessions/:id/leader` — hand the default-answer role to a member. */
+export interface SetSessionLeaderRequest {
+  agentId: string;
+}
+
+export interface SetSessionLeaderResponse {
+  ok: true;
+  leaderId: string;
 }
 
 /** One open task owned by a member (`GET /sessions/:id/agents/:agentId`). */

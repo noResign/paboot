@@ -11,8 +11,9 @@ import {
 import { getActiveRun } from '../runtimes/active-runs.js';
 import { titleFromPrompt } from '../runs/session-title.js';
 import { HOST_INSTRUCTIONS } from './prompts.js';
+import { addOp, newOpId } from './ops.js';
+import { updatePanelWithHint } from './serialize.js';
 import {
-  MAX_PENDING_NOTES,
   PanelError,
   type CreatePanelInput,
   type CreatedPanel,
@@ -186,6 +187,7 @@ export function createPanel(ctx: AppContext, input: CreatePanelInput): CreatedPa
       })),
       maxRounds,
       budget: { wallClockMs: DEFAULT_WALL_CLOCK_MS },
+      digest: input.digest !== false,
     };
     ctx.db.createPanel({
       id: panelId,
@@ -258,23 +260,19 @@ export function beginPendingPanel(
     turnId,
     taskId: null,
   });
-  let notes: string[] = [];
-  try {
-    const parsed = JSON.parse(panel.pending_notes) as unknown;
-    if (Array.isArray(parsed)) {
-      notes = parsed.filter((item): item is string => typeof item === 'string');
-    }
-  } catch {
-    notes = [];
-  }
-  notes.push(text);
+  addOp(ctx.db, panelId, {
+    id: newOpId(),
+    kind: 'note',
+    text,
+    agentId: null,
+    createdAt: now,
+  });
   // Flip the status synchronously so a second send cannot start it again.
-  ctx.db.updatePanel(panelId, {
+  updatePanelWithHint(ctx, panelId, {
     status: 'scouting',
     phase: 'scout',
     round: 0,
     turnId,
-    pendingNotes: JSON.stringify(notes.slice(-MAX_PENDING_NOTES)),
   });
   return { turnId };
 }
@@ -286,7 +284,7 @@ export function cancelPanel(ctx: AppContext, panelId: string): boolean {
   // A finished meeting must keep its real outcome; cancelling it would hide the
   // plan it produced or overwrite a failure.
   if (!CANCELLABLE_STATUSES.has(panel.status)) return true;
-  ctx.db.updatePanel(panelId, { status: 'cancelled', error: null });
+  updatePanelWithHint(ctx, panelId, { status: 'cancelled', error: null });
   const session = ctx.db.getSession(panel.session_id);
   if (!session) return true;
 

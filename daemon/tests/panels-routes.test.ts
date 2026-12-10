@@ -300,6 +300,123 @@ describe('panel routes', () => {
     expect(listed.advisors.map((advisor) => advisor.name)).toContain(agent.name);
   });
 
+  it('queues, edits, and withdraws targeted ops', async () => {
+    const h = await setup();
+    const created = (await (
+      await fetch(`${h.base}/api/workspaces/${h.workspace.id}/panels`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idea: '定向补充', advisors }),
+      })
+    ).json()) as { panelId: string; sessionId: string };
+    const member = h.db
+      .listSessionAgents(created.sessionId)
+      .find((row) => row.role === 'member')!;
+
+    const noteRes = await fetch(`${h.base}/api/panels/${created.panelId}/notes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '只给架构', agentId: member.agent_id }),
+    });
+    expect(noteRes.status).toBe(200);
+    const note = (await noteRes.json()) as {
+      op: { id: string; kind: string; agentId: string | null };
+    };
+    expect(note.op).toMatchObject({ kind: 'note', agentId: member.agent_id });
+
+    const listed = (await (
+      await fetch(`${h.base}/api/panels/${created.panelId}/ops`)
+    ).json()) as { ops: Array<{ id: string; kind: string; text?: string }> };
+    expect(listed.ops).toHaveLength(1);
+
+    const patched = await fetch(`${h.base}/api/panels/${created.panelId}/ops/${note.op.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '改过的补充' }),
+    });
+    expect(patched.status).toBe(200);
+
+    const removed = await fetch(`${h.base}/api/panels/${created.panelId}/ops/${note.op.id}`, {
+      method: 'DELETE',
+    });
+    expect(removed.status).toBe(200);
+    const empty = (await (
+      await fetch(`${h.base}/api/panels/${created.panelId}/ops`)
+    ).json()) as { ops: unknown[] };
+    expect(empty.ops).toHaveLength(0);
+  });
+
+  it('rejects a note targeted at a non-member', async () => {
+    const h = await setup();
+    const created = (await (
+      await fetch(`${h.base}/api/workspaces/${h.workspace.id}/panels`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idea: '越界目标', advisors }),
+      })
+    ).json()) as { panelId: string };
+    const response = await fetch(`${h.base}/api/panels/${created.panelId}/notes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'x', agentId: 'agent_missing' }),
+    });
+    expect(response.status).toBe(400);
+  });
+
+  it('gates converge, extend, and rerun by meeting phase', async () => {
+    const h = await setup();
+    const created = (await (
+      await fetch(`${h.base}/api/workspaces/${h.workspace.id}/panels`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idea: '轮间控制', advisors, maxRounds: 3 }),
+      })
+    ).json()) as { panelId: string; sessionId: string };
+
+    // Scout phase: convergence has no positions yet.
+    const early = await fetch(`${h.base}/api/panels/${created.panelId}/converge`, {
+      method: 'POST',
+    });
+    expect(early.status).toBe(409);
+
+    h.db.updatePanel(created.panelId, { status: 'debating', phase: 'critique', round: 1 });
+    const converge = await fetch(`${h.base}/api/panels/${created.panelId}/converge`, {
+      method: 'POST',
+    });
+    expect(converge.status).toBe(200);
+    const converged = (await converge.json()) as { op: { id: string; kind: string } };
+    expect(converged.op.kind).toBe('converge');
+    const again = (await (
+      await fetch(`${h.base}/api/panels/${created.panelId}/converge`, { method: 'POST' })
+    ).json()) as { op: { id: string } };
+    expect(again.op.id).toBe(converged.op.id);
+
+    // maxRounds 3 + two pending extends = the 5-round cap.
+    expect(
+      (await fetch(`${h.base}/api/panels/${created.panelId}/extend`, { method: 'POST' })).status,
+    ).toBe(200);
+    expect(
+      (await fetch(`${h.base}/api/panels/${created.panelId}/extend`, { method: 'POST' })).status,
+    ).toBe(200);
+    expect(
+      (await fetch(`${h.base}/api/panels/${created.panelId}/extend`, { method: 'POST' })).status,
+    ).toBe(409);
+
+    const member = h.db
+      .listSessionAgents(created.sessionId)
+      .find((row) => row.role === 'member')!;
+    const rerun = await fetch(
+      `${h.base}/api/panels/${created.panelId}/advisors/${member.agent_id}/rerun`,
+      { method: 'POST' },
+    );
+    expect(rerun.status).toBe(200);
+    const missing = await fetch(
+      `${h.base}/api/panels/${created.panelId}/advisors/agent_missing/rerun`,
+      { method: 'POST' },
+    );
+    expect(missing.status).toBe(404);
+  });
+
   it('404s unknown panels', async () => {
     const h = await setup();
     expect((await fetch(`${h.base}/api/panels/panel_missing`)).status).toBe(404);

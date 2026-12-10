@@ -184,6 +184,8 @@ function normalizeMeta(value: unknown): KnowledgeDocumentMeta | null {
     meta.sourceSessionId =
       typeof value.sourceSessionId === 'string' && value.sourceSessionId ? value.sourceSessionId : null;
     meta.panelId = typeof value.panelId === 'string' && value.panelId ? value.panelId : null;
+    meta.baseCommit =
+      typeof value.baseCommit === 'string' && value.baseCommit ? value.baseCommit : null;
   }
   return meta;
 }

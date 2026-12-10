@@ -115,12 +115,27 @@ WORKSPACE.md                    # 工作区说明
 ### 方案（plan）列表与实现
 
 - `GET /api/workspaces/:id/plans`：列出 `kind='plan'` 的文档，附 `planStatus`、
-  来源会议 `sourceSessionId`、实现会话 `implementationSessionId`。
-- `POST /api/workspaces/:id/plans/:kid/implement`：未核验 / 已关闭的方案需要
-  `{ confirm: true }`，否则 409 `plan_needs_confirmation`；可带 `runtime` 指定实现会话的
+  来源会议 `sourceSessionId`、实现会话 `implementationSessionId`、`baseCommit` / `stale`、
+  `progress`（`done/total`，来自正文 checkbox）与 `readyToClose`。
+- `POST /api/workspaces/:id/plans/:kid/implement`：未核验 / 已关闭 / **代码已变化（stale）**
+  的方案需要 `{ confirm: true }`，否则 409 `plan_needs_confirmation`（`reasons` 含
+  `unverified` / `closed` / `stale`）；可带 `runtime` 指定实现会话的
   runtime（缺省用工作区默认），未知 runtime 返回 400 `unknown_runtime`；通过后创建（已有绑定会话则复用）
   一个 `sessions.plan_id` 指向该方案的普通会话，把方案置 `implementing`，并通过同一 turn
-  管线起首轮 run。
+  管线起首轮 run。实现时当前版本会被 `pin`，不受版本清理影响。
+
+- **版本**：`plans/.versions/<docId>.json` 存清单、`plans/.versions/<docId>/<vid>.md` 存正文
+  （隐藏目录，扫描忽略）。每次正文/标题写入产生一个版本（`author=user|agent`）；状态/标签/摘要
+  变更不产生。保留最近 20 个未 `pin` 版本，`pin` 的永久保留。
+  - `GET .../plans/:kid/versions`、`GET .../versions/:vid`；
+  - `GET .../plans/:kid/diff?from=&to=`（`to` 缺省为当前正文，行级 unified hunks）；
+  - `POST .../plans/:kid/revert {versionId}`：把旧正文写成**新版本**，保留历史。
+- **阶段进度**：正文里的 `- [ ]` / `- [x]` 被解析为阶段进度。
+  - `POST .../plans/:kid/tasks {index, done}` 由用户勾选（走用户写入，产生版本）；
+  - 实现会话额外挂载 `update_plan_task` MCP 工具（`POST /api/internal/mcp/update-plan-task`），
+    只认 runId 并取 `sessions.plan_id`；勾选**保留** authority/reviewStatus，不降级核验。
+- **`baseCommit`**：`save_plan` 创建/修订时记录工作区当前 `git rev-parse HEAD`；列表读取时与
+  当前 HEAD 比较，不一致即 `stale`（非 git 工作区不判陈旧）。
 - plan-bound 会话只注入**方案指针**（id / 状态 / 标题 / 绝对路径），正文不随 prompt 下发；
   Agent 动手前用 Read 打开该文件。外部 runtime 走 `runs/plan-context.ts`，builtin 走
   `PlanContextSource`；引用方案时知识根会作为附加目录传给 run，保证文件可读。

@@ -8,8 +8,11 @@ vi.mock('./sessions', () => ({
 }));
 vi.mock('../notify/notifier', () => ({
   notifyRunFinished: vi.fn(),
+  notifyPanelFinished: vi.fn(),
   notifyPermission: vi.fn(),
   closePermissionNotification: vi.fn(),
+  notifyQuestion: vi.fn(),
+  closeQuestionNotification: vi.fn(),
 }));
 import { connectionApi } from '../ipc/client';
 import { useChat } from './chat';

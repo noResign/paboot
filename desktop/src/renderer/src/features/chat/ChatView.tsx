@@ -31,6 +31,7 @@ import { PermissionDialog, InlinePermissionCard } from '../permissions/Permissio
 import { AssistantTab } from './AssistantTab';
 import { CabinetStatusStrip } from '../cabinet/CabinetStatusStrip';
 import { useSessionPanel } from '../cabinet/useSessionPanel';
+import { subscribeMembersChanged } from '../../store/sessionBus';
 import { RunTracePane } from './RunTracePane';
 import { SessionPermissionsDialog } from '../permissions/SessionPermissionsDialog';
 import { TranscriptSkeleton } from '../../ui/Skeleton';
@@ -152,6 +153,18 @@ export function ChatView({
     });
     refreshMentionAgents();
   }
+
+  // A member added/removed or the leader handed over on another client or tab.
+  useEffect(() => {
+    const sessionId = chat?.sessionId;
+    if (!sessionId) return undefined;
+    return subscribeMembersChanged((changed) => {
+      if (changed === sessionId) refreshAgents();
+    });
+    // `refreshAgents` closes over the same session id; re-subscribing on every
+    // render would churn the listener set without changing behavior.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chat?.sessionId]);
 
   /** Clear one member's context from its `@` row (the row itself never selects). */
   async function clearMentionContext(agent: MentionAgent): Promise<void> {
@@ -466,6 +479,7 @@ export function ChatView({
             scrollRef={scrollRef}
             interactive={!readOnly}
             runs={chat.runs}
+            rounds={panel?.rounds}
             agentNames={
               sessionAgents.length > 0
                 ? new Map(sessionAgents.map((agent) => [agent.id, agentDisplayName(agent)]))

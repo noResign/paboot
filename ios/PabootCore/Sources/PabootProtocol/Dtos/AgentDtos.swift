@@ -128,6 +128,9 @@ public struct AgentProfileDto: Decodable, Equatable, Identifiable, Sendable {
     public let online: Bool
     /// enabled ∧ online —— 唯一能真正被 @ 起任务的状态。
     public let available: Bool
+    /// Read-only helpers do not take the room's write slot. Old daemons omit it;
+    /// default to writable so a client never offers an invalid group member.
+    public let readOnly: Bool
     /// Synthesized leader ("默认"): roster-only, never an @ candidate.
     public let isImplicit: Bool
 
@@ -144,12 +147,13 @@ public struct AgentProfileDto: Decodable, Equatable, Identifiable, Sendable {
         // 旧 daemon 不发这两个字段：缺省成 true，否则所有助手都会被置灰。
         online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? true
         available = try c.decodeIfPresent(Bool.self, forKey: .available) ?? true
+        readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
         isImplicit = try c.decodeIfPresent(Bool.self, forKey: .isImplicit) ?? false
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, summary, avatar, kind, backend, heavy, enabled, online, available
-        case isImplicit
+        case readOnly, isImplicit
     }
 }
 

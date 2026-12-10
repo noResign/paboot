@@ -1,11 +1,13 @@
 import {
   finishNotification,
+  panelNotification,
   permissionNotification,
   permissionNotificationId,
   questionNotification,
   questionNotificationId,
   type FinishedOutcome,
 } from './notifications';
+import type { PanelSummaryDto } from '../../../shared/contract';
 import type { PendingPermission } from '../store/chat/types';
 
 /**
@@ -43,6 +45,10 @@ export function notifyRunFinished(
 ): void {
   const payload = finishNotification(outcome, runId, session, error);
   if (payload) void window.paboot.notify(payload);
+}
+
+export function notifyPanelFinished(panel: PanelSummaryDto, session: SessionRef): void {
+  void window.paboot.notify(panelNotification(panel, session));
 }
 
 /**

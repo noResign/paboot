@@ -198,4 +198,83 @@ describe('plan routes', () => {
     const missing = await implement(h.base, h.workspace.id, 'kn_missing', true);
     expect(missing.status).toBe(404);
   });
+
+  it('lists, diffs, and reverts plan versions', async () => {
+    const h = await setup();
+    h.knowledge.update(h.workspace.id, h.plan.id, { body: '# Ship It\n\nDo it better.' });
+
+    const versions = (await (
+      await fetch(`${h.base}/api/workspaces/${h.workspace.id}/plans/${h.plan.id}/versions`)
+    ).json()) as { versions: Array<{ id: string; version: number; author: string }> };
+    expect(versions.versions).toHaveLength(2);
+    const first = versions.versions.find((version) => version.version === 1)!;
+    expect(first.author).toBe('agent');
+
+    const diff = (await (
+      await fetch(
+        `${h.base}/api/workspaces/${h.workspace.id}/plans/${h.plan.id}/diff?from=${first.id}`,
+      )
+    ).json()) as { additions: number; deletions: number; hunks: unknown[] };
+    expect(diff.additions).toBeGreaterThan(0);
+    expect(diff.deletions).toBeGreaterThan(0);
+    expect(diff.hunks.length).toBeGreaterThan(0);
+
+    const reverted = await fetch(
+      `${h.base}/api/workspaces/${h.workspace.id}/plans/${h.plan.id}/revert`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ versionId: first.id }),
+      },
+    );
+    expect(reverted.status).toBe(200);
+    expect(h.knowledge.get(h.workspace.id, h.plan.id).body).toContain('Do it.');
+    expect(h.knowledge.listPlanVersions(h.workspace.id, h.plan.id)).toHaveLength(3);
+  });
+
+  it('toggles plan stages and reports progress', async () => {
+    const h = await setup();
+    const stages = h.knowledge.createAgentDocument(h.workspace.id, {
+      title: 'Stages',
+      body: '# Stages\n\n- [ ] one\n- [ ] two\n',
+      kind: 'plan',
+    });
+
+    const toggled = await fetch(
+      `${h.base}/api/workspaces/${h.workspace.id}/plans/${stages.id}/tasks`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ index: 1, done: true }),
+      },
+    );
+    expect(toggled.status).toBe(200);
+    const body = (await toggled.json()) as {
+      plan: { progress?: { done: number; total: number } };
+    };
+    expect(body.plan.progress).toEqual({ done: 1, total: 2 });
+    const updated = h.knowledge.get(h.workspace.id, stages.id);
+    expect(updated.body).toContain('- [x] two');
+    // Finishing a stage is progress, not human verification of the plan.
+    expect(updated.authority).toBe('derived');
+    expect(updated.lastEditedBy).toBe('user');
+
+    const missing = await fetch(
+      `${h.base}/api/workspaces/${h.workspace.id}/plans/${stages.id}/tasks`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ index: 9, done: true }),
+      },
+    );
+    expect(missing.status).toBe(404);
+
+    const listed = (await (
+      await fetch(`${h.base}/api/workspaces/${h.workspace.id}/plans`)
+    ).json()) as { plans: Array<{ id: string; progress?: { done: number; total: number } }> };
+    expect(listed.plans.find((plan) => plan.id === stages.id)?.progress).toEqual({
+      done: 1,
+      total: 2,
+    });
+  });
 });

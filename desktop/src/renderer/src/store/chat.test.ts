@@ -15,6 +15,7 @@ vi.mock('../ipc/client', () => ({
 vi.mock('./sessions', () => ({ useSessions: { getState: () => ({ refreshCurrent: vi.fn() }) } }));
 vi.mock('../notify/notifier', () => ({
   notifyRunFinished: vi.fn(),
+  notifyPanelFinished: vi.fn(),
   notifyPermission: vi.fn(),
   closePermissionNotification: vi.fn(),
   notifyQuestion: vi.fn(),

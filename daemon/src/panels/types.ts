@@ -1,7 +1,7 @@
 import type { WorkspaceRow } from '../db/db.js';
 
-/** Queue bound for "补充要求"; the oldest notes drop off. */
-export const MAX_PENDING_NOTES = 20;
+/** Hard cap for user-triggered extra rounds (`extend`). */
+export const MAX_USER_ROUNDS = 5;
 
 export interface AdvisorDraft {
   name: string;
@@ -19,6 +19,8 @@ export interface CreatePanelInput {
   maxRounds?: number;
   /** False keeps the meeting in `pending` until the user's first message. */
   autoStart?: boolean;
+  /** False disables the per-round host digest (saves one call per round). */
+  digest?: boolean;
 }
 
 export interface CreatedPanel {
@@ -43,6 +45,8 @@ export interface PanelConfig {
   }[];
   maxRounds: number;
   budget: { wallClockMs: number };
+  /** Per-round host digest; absent means enabled (older meetings). */
+  digest?: boolean;
 }
 
 export class PanelError extends Error {

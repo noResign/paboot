@@ -378,6 +378,9 @@ class ChatViewModel(
             }
             is SessionEventDto.RunStarted -> appendExternalRun(sid, event.sessionId, event.run)
             is SessionEventDto.RunFinished -> appendExternalRun(sid, event.sessionId, event.run)
+            // 内阁会议在移动端没有页面；类型同步即可。
+            is SessionEventDto.PanelUpdated -> Unit
+            is SessionEventDto.MembersChanged -> Unit
         }
     }
 

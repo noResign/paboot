@@ -116,14 +116,15 @@ export function CabinetPage({
     }
     setLoadedOnce(false);
     void loadPanels();
-    const timer = setInterval(() => void loadPanels(), 4_000);
+    // The dashboard is a background list; the open meeting itself is event-driven.
+    const timer = setInterval(() => void loadPanels(), 15_000);
     return () => clearInterval(timer);
   }, [currentWorkspaceId, loadPanels]);
 
   useEffect(() => {
     if (tab !== 'plans' || !currentWorkspaceId) return undefined;
     void loadPlans();
-    const timer = setInterval(() => void loadPlans(), 6_000);
+    const timer = setInterval(() => void loadPlans(), 15_000);
     return () => clearInterval(timer);
   }, [tab, currentWorkspaceId, loadPlans]);
 
@@ -227,6 +228,11 @@ export function CabinetPage({
                       </span>
                       {panel.round > 0 && <span>第 {panel.round}/{panel.maxRounds} 轮</span>}
                       {panel.planDocId && <span>已产出方案</span>}
+                      {panel.status === 'failed' && panel.error && (
+                        <span className="cabinet-row-error" title={panel.error}>
+                          {panel.error}
+                        </span>
+                      )}
                       <span>{when(panel.updatedAt)}</span>
                     </div>
                   </div>

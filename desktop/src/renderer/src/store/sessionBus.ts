@@ -1,0 +1,44 @@
+import type { PanelSummaryDto } from '../../../shared/contract';
+
+/**
+ * In-renderer fan-out for session hints that the chat store receives.
+ *
+ * The chat store owns the single session stream; components that need the same
+ * hint (the meeting strip, the roster) subscribe here instead of opening a
+ * second stream or polling.
+ */
+type PanelListener = (sessionId: string, panel: PanelSummaryDto) => void;
+const panelListeners = new Set<PanelListener>();
+
+export function publishPanelUpdate(sessionId: string, panel: PanelSummaryDto): void {
+  for (const listener of panelListeners) {
+    try {
+      listener(sessionId, panel);
+    } catch {
+      // A broken subscriber must not break the chat store.
+    }
+  }
+}
+
+export function subscribePanelUpdates(listener: PanelListener): () => void {
+  panelListeners.add(listener);
+  return () => panelListeners.delete(listener);
+}
+
+type MembersListener = (sessionId: string) => void;
+const membersListeners = new Set<MembersListener>();
+
+export function publishMembersChanged(sessionId: string): void {
+  for (const listener of membersListeners) {
+    try {
+      listener(sessionId);
+    } catch {
+      // Same isolation as above.
+    }
+  }
+}
+
+export function subscribeMembersChanged(listener: MembersListener): () => void {
+  membersListeners.add(listener);
+  return () => membersListeners.delete(listener);
+}

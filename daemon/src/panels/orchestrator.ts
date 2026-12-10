@@ -5,8 +5,22 @@ import type { AgentTaskRow, PanelRow, SessionRow, WorkspaceRow } from '../db/db.
 import { log } from '../platform/log.js';
 import { taskRunnerDeps } from '../rooms/session-events.js';
 import { getActiveRun } from '../runtimes/active-runs.js';
-import { CRITIQUE_PROMPT, DIVERGE_PROMPT, SCOUT_PROMPT, SYNTH_PROMPT } from './prompts.js';
-import type { PanelConfig } from './types.js';
+import {
+  consumeControl,
+  consumeNotesForAdvisees,
+  consumeRemainingNotes,
+  consumeReruns,
+} from './ops.js';
+import {
+  CRITIQUE_PROMPT,
+  DIGEST_PROMPT,
+  DIVERGE_PROMPT,
+  SCOUT_PROMPT,
+  SYNTH_PROMPT,
+} from './prompts.js';
+import { buildPanelRounds } from './rounds.js';
+import { updatePanelWithHint } from './serialize.js';
+import { MAX_USER_ROUNDS, type PanelConfig } from './types.js';
 
 export interface PanelRunDeps {
   /** Injected by tests; production uses the normal room task runner. */
@@ -41,30 +55,17 @@ function parseConfig(panel: PanelRow): PanelConfig | null {
             ? parsed.budget.wallClockMs
             : 20 * 60 * 1000,
       },
+      digest: parsed.digest !== false,
     };
   } catch {
     return null;
   }
 }
 
-function takeNotes(ctx: AppContext, panelId: string): string {
-  const panel = ctx.db.getPanel(panelId);
-  if (!panel) return '';
-  let notes: string[] = [];
-  try {
-    const parsed = JSON.parse(panel.pending_notes) as unknown;
-    if (Array.isArray(parsed)) {
-      notes = parsed
-        .filter((item): item is string => typeof item === 'string')
-        .map((item) => item.trim())
-        .filter(Boolean);
-    }
-  } catch {
-    notes = [];
-  }
-  if (notes.length === 0) return '';
-  ctx.db.updatePanel(panelId, { pendingNotes: '[]' });
-  return `## 用户补充要求\n${notes.map((note) => `- ${note}`).join('\n')}`;
+function notesSection(notes: { text: string }[]): string {
+  const texts = notes.map((note) => note.text.trim()).filter(Boolean);
+  if (texts.length === 0) return '';
+  return `## 用户补充要求\n${texts.map((note) => `- ${note}`).join('\n')}`;
 }
 
 function block(title: string, text: string | null | undefined): string {
@@ -95,6 +96,7 @@ function positionsText(
   panelId: string,
   turnId: string,
   upToRound?: number,
+  fromRound?: number,
 ): { text: string; omitted: number } {
   const tasks = ctx.db
     .listTasksByTurn(turnId)
@@ -102,7 +104,8 @@ function positionsText(
       (task) =>
         task.panel_id === panelId &&
         (task.panel_phase === 'diverge' || task.panel_phase === 'critique') &&
-        (upToRound === undefined || (task.panel_round ?? 0) <= upToRound),
+        (upToRound === undefined || (task.panel_round ?? 0) <= upToRound) &&
+        (fromRound === undefined || (task.panel_round ?? 0) >= fromRound),
     );
   const ordered = [...tasks].sort(
     (a, b) => (b.panel_round ?? 0) - (a.panel_round ?? 0) || b.created_at - a.created_at,
@@ -132,6 +135,73 @@ function positionsText(
   return { text: parts.reverse().join('\n\n'), omitted };
 }
 
+/** Persist a durable meeting record; a failure must not change the meeting outcome. */
+function writeMeetingMinutes(
+  ctx: AppContext,
+  input: {
+    panel: PanelRow;
+    session: SessionRow;
+    workspace: WorkspaceRow;
+    host: { name: string };
+    advisors: { name: string }[];
+    turnId: string;
+    planDocId: string;
+  },
+): void {
+  try {
+    const rounds = buildPanelRounds({
+      panelId: input.panel.id,
+      tasks: ctx.db.listTasksByTurn(input.turnId),
+      messageFor: (taskId) => ctx.db.getTaskMessage(taskId),
+      agentName: (agentId) => getAgent(ctx.db, agentId)?.name ?? agentId,
+    }).rounds;
+    let planTitle = input.planDocId;
+    try {
+      planTitle = ctx.knowledge.get(input.workspace.id, input.planDocId).title;
+    } catch {
+      // Keep the id as the best available reference.
+    }
+    const roundLines: string[] = [];
+    for (const round of rounds) {
+      if (!round.summary) continue;
+      const label =
+        round.round === 0
+          ? '勘察'
+          : round.phase === 'diverge'
+            ? `第 ${round.round} 轮 · 独立提案`
+            : `第 ${round.round} 轮 · 互评`;
+      const failed = round.failed > 0 ? `（${round.failed} 人未完成）` : '';
+      roundLines.push(`### ${label}${failed}`, round.summary, '');
+    }
+    const body = [
+      `# 会议纪要 · ${input.panel.idea}`,
+      '',
+      `- 想法：${input.panel.idea}`,
+      `- 主持人：${input.host.name}`,
+      `- 阁员：${input.advisors.map((advisor) => advisor.name).join('、')}`,
+      `- 方案：${planTitle}`,
+      '',
+      '## 每轮小结',
+      roundLines.length > 0 ? roundLines.join('\n').trimEnd() : '（本次会议未开启每轮摘要）',
+      '',
+      '## 时间线',
+      `会话：${input.session.title ?? input.panel.idea}（${input.session.id}）`,
+    ].join('\n');
+    ctx.knowledge.createAgentDocument(input.workspace.id, {
+      title: `会议纪要 · ${input.panel.idea.slice(0, 80)}`,
+      body,
+      kind: 'note',
+    });
+    try {
+      ctx.knowledgeIndex?.syncWorkspace(input.workspace.id);
+    } catch (err) {
+      log.warn(`knowledge index sync failed after meeting minutes for ${input.panel.id}`, err);
+    }
+  } catch (err) {
+    log.warn(`panel ${input.panel.id}: failed to write meeting minutes`, err);
+  }
+}
+
 /**
  * Drive one cabinet meeting: scout → diverge → critique → synth.
  *
@@ -158,7 +228,7 @@ export async function runPanel(
     : [];
   const turnId = panel.turn_id;
   if (!config || !session || !workspace || !host || !turnId) {
-    ctx.db.updatePanel(panelId, {
+    updatePanelWithHint(ctx, panelId, {
       status: 'failed',
       error: 'panel is missing its session, host, or turn',
     });
@@ -224,8 +294,12 @@ export async function runPanel(
    * an external runtime waiting on an approval nobody is watching — would hang
    * the whole meeting, since the wall-clock check only runs between rounds.
    */
-  const runWithDeadline = async (task: AgentTaskRow): Promise<TaskOutcome> => {
-    const ms = config.budget.wallClockMs - (Date.now() - startedAt);
+  const runWithDeadline = async (
+    task: AgentTaskRow,
+    timeoutOverride?: number,
+  ): Promise<TaskOutcome> => {
+    const remaining = config.budget.wallClockMs - (Date.now() - startedAt);
+    const ms = Math.min(remaining, timeoutOverride ?? remaining);
     if (ms <= 0) {
       cancelTaskRun(task.id, 'panel wall clock exceeded');
       return timedOut(task, 'panel wall clock exceeded');
@@ -244,19 +318,42 @@ export async function runPanel(
       if (timer) clearTimeout(timer);
     }
   };
-  const runAll = async (tasks: AgentTaskRow[]): Promise<TaskOutcome[]> =>
-    Promise.all(tasks.map(runWithDeadline));
+  const runAll = async (
+    tasks: AgentTaskRow[],
+    timeoutOverride?: number,
+  ): Promise<TaskOutcome[]> =>
+    Promise.all(tasks.map((task) => runWithDeadline(task, timeoutOverride)));
+
+  /** Host's per-round summary; failure is cosmetic and must not fail the meeting. */
+  const digestRound = async (round: number, outcomes: TaskOutcome[]): Promise<void> => {
+    const failedNames = outcomes
+      .filter((outcome) => outcome.status !== 'done')
+      .map((outcome) => getAgent(ctx.db, outcome.agentId)?.name ?? outcome.agentId);
+    const prompt = [
+      DIGEST_PROMPT,
+      block('想法', panel.idea),
+      positionsSection('本轮观点', positionsText(ctx, panelId, turnId, round, round)),
+      failedNames.length ? `## 本轮失败\n${failedNames.join('、')} 未完成` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const task = createTask(host.id, 'digest', round, prompt);
+    const [outcome] = await runAll([task], 60_000);
+    if (outcome?.status !== 'done') {
+      log.warn(`panel ${panelId}: round ${round} digest failed; continuing without a summary`);
+    }
+  };
 
   const fail = (message: string): void => {
     log.warn(`panel ${panelId} failed: ${message}`);
-    ctx.db.updatePanel(panelId, { status: 'failed', error: message });
+    updatePanelWithHint(ctx, panelId, { status: 'failed', error: message });
     finish();
   };
 
   try {
     // Scout: one read-only survey by the host. A meeting without facts would
     // only converge on the idea itself, so a failed survey fails the meeting.
-    ctx.db.updatePanel(panelId, { status: 'scouting', phase: 'scout', round: 0, error: null });
+    updatePanelWithHint(ctx, panelId, { status: 'scouting', phase: 'scout', round: 0, error: null });
     const scoutTask = createTask(
       host.id,
       'scout',
@@ -272,30 +369,40 @@ export async function runPanel(
     }
     const scoutText = ctx.db.getTaskMessage(scoutTask.id)?.content ?? '';
 
-    // Diverge (round 1) then critique/revision (rounds 2..N).
-    for (let round = 1; round <= config.maxRounds; round += 1) {
+    // Diverge (round 1) then critique/revision (rounds 2..N). The bound is read
+    // from the panel each pass so a user `extend` op can add a round.
+    const advisorIds = new Set(advisors.map((advisor) => advisor!.id));
+    let lastDebate: { round: number; phase: string; prompt: string } | null = null;
+    for (let round = 1; ; round += 1) {
       if (cancelled()) return;
+      const currentMax = ctx.db.getPanel(panelId)?.max_rounds ?? config.maxRounds;
+      if (round > currentMax) break;
       if (Date.now() - startedAt > config.budget.wallClockMs) {
         log.warn(`panel ${panelId}: wall clock exceeded; converging with current positions`);
         break;
       }
       const phase = round === 1 ? 'diverge' : 'critique';
-      ctx.db.updatePanel(panelId, { status: 'debating', phase, round });
-      const notes = takeNotes(ctx, panelId);
+      updatePanelWithHint(ctx, panelId, { status: 'debating', phase, round });
+      const roundNotes = consumeNotesForAdvisees(ctx.db, panelId, advisorIds);
+      const globalNotes = roundNotes.filter((note) => note.agentId === null);
+      const notesFor = (agentId: string): string =>
+        notesSection([...globalNotes, ...roundNotes.filter((note) => note.agentId === agentId)]);
       const previous =
         round > 1
           ? positionsSection('上一轮观点', positionsText(ctx, panelId, turnId, round - 1))
           : '';
-      const prompt = [
+      const basePrompt = [
         round === 1 ? DIVERGE_PROMPT : CRITIQUE_PROMPT,
         block('想法', panel.idea),
         block('勘察简报', scoutText),
         previous,
-        notes,
       ]
         .filter(Boolean)
         .join('\n\n');
-      const tasks = advisors.map((advisor) => createTask(advisor!.id, phase, round, prompt));
+      const tasks = advisors.map((advisor) =>
+        createTask(advisor!.id, phase, round, [basePrompt, notesFor(advisor!.id)].filter(Boolean).join('\n\n')),
+      );
+      lastDebate = { round, phase, prompt: basePrompt };
       const outcomes = await runAll(tasks);
       if (cancelled()) return;
       const done = outcomes.filter((outcome) => outcome.status === 'done').length;
@@ -304,12 +411,45 @@ export async function runPanel(
         fail(`no advisor completed round ${round}`);
         return;
       }
+      // Round-boundary controls: a converge wins over an extend queued together.
+      // Checked before the digest so "stop after this round" is not delayed by a
+      // summary call the user no longer wants.
+      const control = consumeControl(ctx.db, panelId);
+      if (control.converge) {
+        log.info(`panel ${panelId}: converging early after round ${round}`);
+        break;
+      }
+      if (control.extendCount > 0) {
+        const max = ctx.db.getPanel(panelId)?.max_rounds ?? currentMax;
+        const next = Math.min(MAX_USER_ROUNDS, max + control.extendCount);
+        if (next > max) {
+          updatePanelWithHint(ctx, panelId, { maxRounds: next });
+          log.info(`panel ${panelId}: user extended the meeting to ${next} rounds`);
+        }
+      }
+      if (config.digest) {
+        await digestRound(round, outcomes);
+        if (cancelled()) return;
+      }
     }
 
     // Synthesize; the host must call save_plan, which links the panel.
     if (cancelled()) return;
-    ctx.db.updatePanel(panelId, { status: 'synthesizing', phase: 'synth' });
-    const notes = takeNotes(ctx, panelId);
+    updatePanelWithHint(ctx, panelId, { status: 'synthesizing', phase: 'synth' });
+    const reruns = consumeReruns(ctx.db, panelId);
+    const debate = lastDebate;
+    if (reruns.length > 0 && debate) {
+      const targets = advisors.filter((advisor) => reruns.includes(advisor!.id));
+      const rerunTasks = targets.map((advisor) =>
+        createTask(advisor!.id, debate.phase, debate.round, debate.prompt),
+      );
+      log.info(`panel ${panelId}: rerunning ${rerunTasks.length} advisor(s) before synthesis`);
+      const outcomes = await runAll(rerunTasks);
+      if (cancelled()) return;
+      const done = outcomes.filter((outcome) => outcome.status === 'done').length;
+      log.info(`panel ${panelId}: rerun ${done}/${outcomes.length} done; continuing`);
+    }
+    const notes = notesSection(consumeRemainingNotes(ctx.db, panelId));
     const positions = positionsText(ctx, panelId, turnId);
     const synthPrompt = [
       SYNTH_PROMPT,
@@ -326,18 +466,28 @@ export async function runPanel(
       return outcome ?? null;
     };
 
-    let synthOutcome = await runSynth(config.maxRounds + 1);
+    const synthRound = (ctx.db.getPanel(panelId)?.max_rounds ?? config.maxRounds) + 1;
+    let synthOutcome = await runSynth(synthRound);
     if (cancelled()) return;
     // One retry, and only when the failed attempt did not already save a plan.
     if (synthOutcome?.status !== 'done' && !ctx.db.getPanel(panelId)?.plan_doc_id) {
       log.warn(`panel ${panelId}: synthesis failed; retrying once`);
-      synthOutcome = await runSynth(config.maxRounds + 2);
+      synthOutcome = await runSynth(synthRound + 1);
       if (cancelled()) return;
     }
 
     const latest = ctx.db.getPanel(panelId);
     if (latest?.plan_doc_id) {
-      ctx.db.updatePanel(panelId, { status: 'done', error: null });
+      writeMeetingMinutes(ctx, {
+        panel,
+        session,
+        workspace,
+        host,
+        advisors,
+        turnId,
+        planDocId: latest.plan_doc_id,
+      });
+      updatePanelWithHint(ctx, panelId, { status: 'done', error: null });
       log.info(`panel ${panelId}: done -> ${latest.plan_doc_id}`);
     } else if (synthOutcome?.status !== 'done') {
       fail(synthOutcome?.error ?? 'the host failed to synthesize');
@@ -350,7 +500,7 @@ export async function runPanel(
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     log.warn(`panel ${panelId} failed: ${message}`);
-    ctx.db.updatePanel(panelId, { status: 'failed', error: message });
+    updatePanelWithHint(ctx, panelId, { status: 'failed', error: message });
     finish();
   }
 }

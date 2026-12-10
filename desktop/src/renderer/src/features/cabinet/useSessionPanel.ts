@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../ipc/client';
+import { subscribePanelUpdates } from '../../store/sessionBus';
 import type { PanelDto } from '../../../../shared/contract';
 
-/** The cabinet meeting bound to a room, if any; polled while the room is open. */
+/** The cabinet meeting bound to a room, if any. */
 export function useSessionPanel(sessionId: string | null): { panel: PanelDto | null } {
   const [panel, setPanel] = useState<PanelDto | null>(null);
 
@@ -20,9 +21,15 @@ export function useSessionPanel(sessionId: string | null): { panel: PanelDto | n
       setPanel(res.ok ? res.data.panel : null);
     };
     void load();
-    const timer = setInterval(() => void load(), 3_000);
+    // The hint carries a summary; rounds/participants need the detail endpoint,
+    // so use it as a trigger instead of painting a partial panel.
+    const unsubscribe = subscribePanelUpdates((changed) => {
+      if (live && changed === sessionId) void load();
+    });
+    const timer = setInterval(() => void load(), 10_000);
     return () => {
       live = false;
+      unsubscribe();
       clearInterval(timer);
     };
   }, [sessionId]);

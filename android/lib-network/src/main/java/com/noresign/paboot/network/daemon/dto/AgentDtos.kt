@@ -83,6 +83,8 @@ data class AgentProfileDto(
     val online: Boolean = true,
     /** enabled ∧ online —— 唯一能真正被 @ 起任务的状态。 */
     val available: Boolean = true,
+    /** 只读助手不占房间的写槽；旧 daemon 缺省为 false（按可写处理）。 */
+    val readOnly: Boolean = false,
     /** 会话隐式主答（名字为「默认」）：进名册，但不作为 @ 候选。 */
     val isImplicit: Boolean = false,
 )

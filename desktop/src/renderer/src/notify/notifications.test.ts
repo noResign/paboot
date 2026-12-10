@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   finishNotification,
+  panelNotification,
+  panelNotificationId,
   permissionNotification,
   permissionNotificationId,
   questionNotification,
@@ -9,6 +11,25 @@ import {
   summarizeTool,
 } from './notifications';
 import type { PendingPermission } from '../store/chat/types';
+import type { PanelSummaryDto } from '../../../shared/contract';
+
+function panel(over: Partial<PanelSummaryDto> = {}): PanelSummaryDto {
+  return {
+    id: 'panel_1',
+    sessionId: 's1',
+    title: '认证重构',
+    idea: '重构认证中间件',
+    status: 'done',
+    phase: 'synth',
+    round: 2,
+    maxRounds: 2,
+    planDocId: 'kn_1',
+    error: null,
+    createdAt: 0,
+    updatedAt: 0,
+    ...over,
+  };
+}
 
 function permission(over: Partial<PendingPermission> = {}): PendingPermission {
   return {
@@ -26,6 +47,26 @@ describe('notification identity', () => {
     // Two concurrent approvals in one session must not overwrite each other.
     expect(permissionNotificationId('a')).not.toBe(permissionNotificationId('b'));
     expect(runNotificationId('r1')).not.toBe(permissionNotificationId('r1'));
+  });
+});
+
+describe('panelNotification', () => {
+  const session = { id: 's1', title: '认证重构' };
+
+  it('announces a finished meeting and its plan', () => {
+    expect(panelNotification(panel(), session)).toMatchObject({
+      title: '内阁会议完成',
+      body: '认证重构 · 方案已生成',
+      sessionId: 's1',
+    });
+  });
+
+  it('keys by meeting so a retried notification replaces the old one', () => {
+    const done = panelNotification(panel(), session);
+    const failed = panelNotification(panel({ status: 'failed', error: '收敛失败' }), session);
+    expect(failed.id).toBe(done.id);
+    expect(failed.body).toContain('收敛失败');
+    expect(panelNotificationId(panel())).toBe(done.id);
   });
 });
 

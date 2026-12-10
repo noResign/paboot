@@ -55,6 +55,7 @@ export function AssistantTab({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState<SessionAgentDto | null>(null);
+  const [confirmLeader, setConfirmLeader] = useState<SessionAgentDto | null>(null);
   const [savingAgentId, setSavingAgentId] = useState<string | null>(null);
   /** Meeting members whose definitions already have a bench template. */
   const [savedAgentIds, setSavedAgentIds] = useState<ReadonlySet<string>>(new Set());
@@ -433,6 +434,23 @@ export function AssistantTab({
                 <button
                   className="btn ghost"
                   disabled={busy}
+                  title={
+                    agent.kind === 'peer'
+                      ? '远端助手主答后不能召唤本机助手'
+                      : '不 @ 任何人时默认由它回答'
+                  }
+                  onClick={() => {
+                    if (agent.kind === 'peer') setConfirmLeader(agent);
+                    else void run(() => api.setSessionLeader(sessionId, agent.id));
+                  }}
+                >
+                  设为主答
+                </button>
+              )}
+              {agent.role !== 'leader' && sessionId && (
+                <button
+                  className="btn ghost"
+                  disabled={busy}
                   onClick={() => void run(() => api.removeSessionAgent(sessionId, agent.id))}
                 >
                   移出
@@ -542,6 +560,40 @@ export function AssistantTab({
       )}
 
       {error && <div className="error-text">{error}</div>}
+
+      {confirmLeader && sessionId && (
+        <div className="modal-scrim" onClick={() => setConfirmLeader(null)}>
+          <div
+            className="modal reset-context-modal"
+            role="dialog"
+            aria-modal="true"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-head">
+              <span>让「{agentDisplayName(confirmLeader)}」主答？</span>
+            </div>
+            <p className="reset-context-desc">
+              它是远端助手：之后这个房间的默认回答由它承担，但它不能召唤本机助手；被 @ 的成员仍会回答。
+            </p>
+            <div className="modal-actions">
+              <button className="btn" onClick={() => setConfirmLeader(null)}>
+                取消
+              </button>
+              <button
+                className="btn primary"
+                disabled={busy}
+                onClick={() => {
+                  const target = confirmLeader;
+                  setConfirmLeader(null);
+                  void run(() => api.setSessionLeader(sessionId, target.id));
+                }}
+              >
+                移交
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {confirmReset && sessionId && (
         <div className="modal-scrim" onClick={() => setConfirmReset(null)}>

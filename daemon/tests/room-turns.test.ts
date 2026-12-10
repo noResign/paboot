@@ -289,6 +289,8 @@ describe('POST /api/sessions/:id/turns', () => {
       readOnly: true,
     });
     expect(h.db.listSessionAgents(sessionId).some((row) => row.agent_id === recorder.id)).toBe(false);
+    const hints: Array<{ type: string }> = [];
+    h.ctx.sessionNotifier.subscribe(sessionId, (event) => hints.push(event));
 
     const response = await turns(h, sessionId, { prompt: '记一下', mentions: [recorder.id] });
     expect(response.status).toBe(202);
@@ -299,6 +301,7 @@ describe('POST /api/sessions/:id/turns', () => {
     expect(h.db.listSessionAgents(sessionId).some((row) => row.agent_id === recorder.id)).toBe(
       true,
     );
+    expect(hints.some((event) => event.type === 'members_changed')).toBe(true);
     const tasks = h.db.listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id);
     expect(tasks).toHaveLength(1);
     expect(tasks[0]!.agent_id).toBe(recorder.id);
@@ -1065,6 +1068,63 @@ describe('leader summon', () => {
     expect(h.starts.filter((start) => start.agent?.id === peer.id)).toHaveLength(0);
   });
 
+  it('lets a summoned member hand off to one unspoken member (depth 2)', async () => {
+    const h = await startApi();
+    const sessionId = seedRoom(h, ['甲', '乙']);
+    const leader = getLeader(h.db, sessionId)!;
+    const byName = new Map(
+      h.db
+        .listSessionAgents(sessionId)
+        .map((row) => [h.db.getAgent(row.agent_id)!.name, row.agent_id] as const),
+    );
+    h.replies.set('claude', '先给结论。\n@甲 补充');
+    h.replies.set('codex', '@乙 也看一下');
+
+    await turns(h, sessionId, { prompt: '一起判断' });
+    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+
+    const turn = h.db.listTurns(sessionId, null, 1)[0]!;
+    const tasks = h.db.listTasksByTurn(turn.id);
+    expect(tasks.map((task) => task.source).sort()).toEqual([
+      'leader_default',
+      'summon',
+      'summon',
+    ]);
+    const main = tasks.find((task) => task.source === 'leader_default')!;
+    const first = tasks.find(
+      (task) => task.source === 'summon' && task.parent_task_id === main.id,
+    )!;
+    const second = tasks.find((task) => task.source === 'summon' && task.id !== first.id)!;
+    expect(first.agent_id).toBe(byName.get('甲'));
+    expect(second.agent_id).toBe(byName.get('乙'));
+    expect(second.parent_task_id).toBe(first.id);
+    // 乙's own @乙 line is depth 3 and must not create anything else.
+    expect(h.db.getTask(second.id)?.status).not.toBe('failed');
+  });
+
+  it('caps every task created in one turn at eight', async () => {
+    const h = await startApi();
+    const sessionId = seedRoom(h, ['A', 'B', 'C', 'D', 'E', 'F']);
+    const leader = getLeader(h.db, sessionId)!;
+    // Leader summons three; each summoned member replies AND hands off to one
+    // of D/E/F. That is 10 potential tasks, so the 8-task cap must bite.
+    h.replies.set('claude', '先看结论。\n@A @B @C 各自补充');
+    h.replies.set('codex', `@${leader.name} 收到\n@D\n@E\n@F`);
+
+    await turns(h, sessionId, { prompt: '一起看' });
+    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => {
+      const running = h.db
+        .listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id)
+        .some((task) => task.status === 'running' || task.status === 'queued');
+      return !running;
+    });
+
+    const tasks = h.db.listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id);
+    expect(tasks).toHaveLength(8);
+    expect(tasks.filter((task) => task.status === 'queued')).toHaveLength(0);
+  });
+
   it('lets a summoned agent reply to the leader exactly once', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, ['审阅']);
@@ -1384,5 +1444,156 @@ describe('POST /api/sessions with a first prompt', () => {
     expect(((await res.json()) as { code: string }).code).toBe('attachments_unsupported_agent');
     expect(h.db.listAllSessions(h.workspaceId)).toHaveLength(before);
     expect(h.starts).toHaveLength(0);
+  });
+});
+
+describe('group creation and leader handover', () => {
+  function makeAgent(h: Harness, name: string, readOnly: boolean, runtime = 'claude') {
+    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    return createAgent(h.db, workspace, {
+      workspaceId: h.workspaceId,
+      name,
+      kind: 'runtime',
+      runtime,
+      readOnly,
+    });
+  }
+
+  async function createGroup(
+    h: Harness,
+    leaderId: string,
+    memberIds: string[],
+  ): Promise<Response> {
+    return h.request('POST', '/api/sessions', {
+      workspaceId: h.workspaceId,
+      agentId: leaderId,
+      memberAgentIds: memberIds,
+    });
+  }
+
+  it('creates a room with a leader and explicit members', async () => {
+    const h = await startApi();
+    const leader = makeAgent(h, '主答', false);
+    const review = makeAgent(h, '审阅', true);
+    const risk = makeAgent(h, '风险', true);
+
+    const res = await createGroup(h, leader.id, [review.id, risk.id]);
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { session: { id: string } };
+    const roster = h.db.listSessionAgents(body.session.id);
+    expect(roster).toHaveLength(3);
+    expect(roster.find((row) => row.role === 'leader')?.agent_id).toBe(leader.id);
+    expect(h.db.getSession(body.session.id)?.runtime).toBe('claude');
+  });
+
+  it('uses the runtime implicit leader when no assistant is chosen', async () => {
+    const h = await startApi();
+    const member = makeAgent(h, '成员', true);
+    const res = await h.request('POST', '/api/sessions', {
+      workspaceId: h.workspaceId,
+      memberAgentIds: [member.id],
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { session: { id: string } };
+    const roster = h.db.listSessionAgents(body.session.id);
+    expect(roster).toHaveLength(2);
+    const leader = getLeader(h.db, body.session.id)!;
+    expect(leader.isImplicit).toBe(true);
+    expect(leader.runtime).toBe(h.db.getSession(body.session.id)!.runtime);
+    expect(roster.some((row) => row.role === 'member' && row.agent_id === member.id)).toBe(true);
+  });
+
+  it('rejects a writable member under the implicit runtime leader', async () => {
+    const h = await startApi();
+    const member = makeAgent(h, '可写成员', false);
+    const res = await h.request('POST', '/api/sessions', {
+      workspaceId: h.workspaceId,
+      memberAgentIds: [member.id],
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { code: string }).code).toBe('writable_agent_exists');
+    expect(h.db.listAllSessions(h.workspaceId)).toHaveLength(0);
+  });
+
+  it('lets a read-only leader invite one writable member', async () => {
+    const h = await startApi();
+    const leader = makeAgent(h, '只读主答', true);
+    const writer = makeAgent(h, '可写成员', false);
+    const res = await createGroup(h, leader.id, [writer.id]);
+    expect(res.status).toBe(201);
+  });
+
+  it('rejects more than one writable member', async () => {
+    const h = await startApi();
+    const leader = makeAgent(h, '主答', false);
+    const writer = makeAgent(h, '另一个写者', false);
+    const res = await createGroup(h, leader.id, [writer.id]);
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { code: string }).code).toBe('writable_agent_exists');
+    expect(h.db.listAllSessions(h.workspaceId)).toHaveLength(0);
+  });
+
+  it('hands the default-answer role to a member', async () => {
+    const h = await startApi();
+    const leader = makeAgent(h, '主答', false);
+    const review = makeAgent(h, '审阅', true, 'codex');
+    const created = (await (await createGroup(h, leader.id, [review.id])).json()) as {
+      session: { id: string };
+    };
+    const sessionId = created.session.id;
+    const hints: Array<{ type: string }> = [];
+    h.ctx.sessionNotifier.subscribe(sessionId, (event) => hints.push(event));
+
+    const res = await h.request('POST', `/api/sessions/${sessionId}/leader`, {
+      agentId: review.id,
+    });
+    expect(res.status).toBe(200);
+    expect(hints.some((event) => event.type === 'members_changed')).toBe(true);
+    expect(getLeader(h.db, sessionId)?.id).toBe(review.id);
+    // The mirror follows the new leader's backend for the scheduler/old readers.
+    expect(h.db.getSession(sessionId)?.runtime).toBe('codex');
+
+    // The old leader is now an ordinary member and can be removed.
+    const removed = await h.request(
+      'DELETE',
+      `/api/sessions/${sessionId}/agents/${leader.id}`,
+    );
+    expect(removed.status).toBe(204);
+
+    // The current leader cannot be removed without another handover.
+    const blocked = await h.request(
+      'DELETE',
+      `/api/sessions/${sessionId}/agents/${review.id}`,
+    );
+    expect(blocked.status).toBe(409);
+    expect(((await blocked.json()) as { code: string }).code).toBe('leader_required');
+  });
+
+  it('refuses to change the leader while a cabinet meeting is running', async () => {
+    const h = await startApi();
+    const leader = makeAgent(h, '主答', false);
+    const review = makeAgent(h, '审阅', true);
+    const created = (await (await createGroup(h, leader.id, [review.id])).json()) as {
+      session: { id: string };
+    };
+    const sessionId = created.session.id;
+    h.db.createPanel({
+      id: 'panel_test',
+      sessionId,
+      workspaceId: h.workspaceId,
+      turnId: null,
+      idea: 'x',
+      status: 'debating',
+      phase: 'diverge',
+      round: 1,
+      maxRounds: 2,
+      now: Date.now(),
+    });
+
+    const res = await h.request('POST', `/api/sessions/${sessionId}/leader`, {
+      agentId: review.id,
+    });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { code: string }).code).toBe('panel_running');
   });
 });

@@ -197,7 +197,10 @@ describe('agent API', () => {
       agents: Record<string, unknown>[];
     };
     const row = list.agents.find((item) => item.name === 'secretive')!;
-    for (const hidden of ['readOnly', 'permissionCeiling', 'instructions']) {
+    // `readOnly` is part of the picker contract (group composition needs it);
+    // instructions and the permission ceiling stay owner-only.
+    expect(row.readOnly).toBe(true);
+    for (const hidden of ['permissionCeiling', 'instructions']) {
       expect(row).not.toHaveProperty(hidden);
     }
     // ...but the detail endpoint is the owner's view and does show them.

@@ -263,6 +263,14 @@ const NATIVE_MESSAGE_COLUMNS = `
   source_key AS sourceKey, run_id AS runId, step, provider, model, usage,
   format_version AS formatVersion, created_at AS createdAt`;
 
+function firstNumber(record: Record<string, unknown>, keys: readonly string[]): number | null {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return null;
+}
+
 export interface SessionRow {
   id: string;
   runtime: string;
@@ -384,6 +392,14 @@ export interface MessageRow {
   committed_seq?: number | null;
   /** `'peer'` when the text came from another daemon; NULL for local/legacy. */
   source?: string | null;
+}
+
+/** Cumulative usage reported by a run's final usage frame (best effort). */
+export interface RunUsage {
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number | null;
+  durationMs: number | null;
 }
 
 export interface RunRow {
@@ -3154,6 +3170,7 @@ export class Db {
       status?: string;
       phase?: string;
       round?: number;
+      maxRounds?: number;
       turnId?: string | null;
       planDocId?: string | null;
       error?: string | null;
@@ -3167,13 +3184,15 @@ export class Db {
     const now = patch.now ?? Date.now();
     this.db
       .prepare(
-        `UPDATE panels SET status = ?, phase = ?, round = ?, turn_id = ?, plan_doc_id = ?, error = ?,
-           pending_notes = ?, config_json = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE panels SET status = ?, phase = ?, round = ?, max_rounds = ?, turn_id = ?,
+           plan_doc_id = ?, error = ?, pending_notes = ?, config_json = ?, updated_at = ?
+         WHERE id = ?`,
       )
       .run(
         patch.status ?? current.status,
         patch.phase ?? current.phase,
         patch.round ?? current.round,
+        patch.maxRounds ?? current.max_rounds,
         patch.turnId !== undefined ? patch.turnId : current.turn_id,
         patch.planDocId !== undefined ? patch.planDocId : current.plan_doc_id,
         patch.error !== undefined ? patch.error : current.error,
@@ -4569,6 +4588,57 @@ export class Db {
       .run(sessionId, roomSeq, runId, seq);
     if (Number(updated.changes) > 0) return;
     this.appendEvent(runId, seq, type, payload, { sessionId, roomSeq });
+  }
+
+  /**
+   * Latest cumulative usage per run, from the persisted `usage` frames.
+   *
+   * Every runtime emits a final usage frame (builtin / Claude / Codex include
+   * input/output tokens and cost; DeepSeek may only report cost/context). The
+   * frame is cumulative, so the last non-null value wins rather than summing.
+   */
+  usageForRuns(runIds: readonly string[]): Map<string, RunUsage> {
+    const result = new Map<string, RunUsage>();
+    const unique = [...new Set(runIds)].filter(Boolean);
+    if (unique.length === 0) return result;
+    const placeholders = unique.map(() => '?').join(',');
+    const rows = this.db
+      .prepare(
+        `SELECT run_id AS runId, payload FROM events
+         WHERE run_id IN (${placeholders}) AND type = 'usage'
+         ORDER BY run_id ASC, seq ASC`,
+      )
+      .all(...unique) as unknown as Array<{ runId: string; payload: string }>;
+    for (const row of rows) {
+      let frame: unknown;
+      try {
+        frame = JSON.parse(row.payload);
+      } catch {
+        continue;
+      }
+      if (!frame || typeof frame !== 'object') continue;
+      const record = frame as Record<string, unknown>;
+      const current = result.get(row.runId) ?? {
+        inputTokens: 0,
+        outputTokens: 0,
+        costUsd: null,
+        durationMs: null,
+      };
+      const usage = record['usage'];
+      if (usage && typeof usage === 'object') {
+        const usageRecord = usage as Record<string, unknown>;
+        const input = firstNumber(usageRecord, ['input_tokens', 'inputTokens', 'prompt_tokens', 'promptTokens']);
+        const output = firstNumber(usageRecord, ['output_tokens', 'outputTokens', 'completion_tokens', 'completionTokens']);
+        if (input !== null) current.inputTokens = input;
+        if (output !== null) current.outputTokens = output;
+      }
+      const cost = firstNumber(record, ['costUsd']);
+      if (cost !== null) current.costUsd = cost;
+      const duration = firstNumber(record, ['durationMs']);
+      if (duration !== null) current.durationMs = duration;
+      result.set(row.runId, current);
+    }
+    return result;
   }
 
   listEvents(runId: string, afterSeq = 0): EventRow[] {

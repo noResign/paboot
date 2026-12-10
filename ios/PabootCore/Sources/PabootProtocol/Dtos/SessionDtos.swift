@@ -235,3 +235,26 @@ public struct SessionResponse: Decodable, Equatable, Sendable {
         case ok, session
     }
 }
+
+/// `POST /api/sessions/:id/leader` — hand the default-answer role to a member.
+/// Mobile has no entry point yet; the types are synced with the protocol.
+public struct SetSessionLeaderRequest: Encodable, Equatable, Sendable {
+    public let agentId: String
+
+    public init(agentId: String) {
+        self.agentId = agentId
+    }
+}
+
+public struct SetSessionLeaderResponse: Decodable, Equatable, Sendable {
+    public let ok: Bool
+    public let leaderId: String
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try container.decodeIfPresent(Bool.self, forKey: .ok) ?? true
+        leaderId = try container.decodeIfPresent(String.self, forKey: .leaderId) ?? ""
+    }
+
+    private enum CodingKeys: String, CodingKey { case ok, leaderId }
+}

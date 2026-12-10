@@ -191,6 +191,8 @@ export interface ChatSessionState {
     permissionMode: string;
     /** Direct chat: the assistant that becomes the room leader. */
     agentId?: string | null;
+    /** Extra room members; the daemon requires an explicit leader too. */
+    memberAgentIds?: string[];
   } | null;
 }
 

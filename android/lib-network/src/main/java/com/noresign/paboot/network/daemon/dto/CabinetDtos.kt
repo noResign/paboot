@@ -81,6 +81,8 @@ data class CreatePanelRequest(
     val idea: String,
     val advisors: List<AdvisorDraftDto> = emptyList(),
     val maxRounds: Int? = null,
+    /** 默认 true；快速档可关掉每轮摘要，省一次调用。 */
+    val digest: Boolean? = null,
 )
 
 @Serializable
@@ -97,11 +99,12 @@ data class PanelSummaryDto(
     val idea: String = "",
     /** pending | scouting | debating | synthesizing | done | failed | cancelled | interrupted */
     val status: String = "",
-    /** scout | diverge | critique | synth */
+    /** scout | diverge | critique | synth | digest */
     val phase: String = "",
     val round: Int = 0,
     val maxRounds: Int = 0,
     val planDocId: String? = null,
+    val error: String? = null,
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
 )
@@ -113,6 +116,63 @@ data class PanelParticipantDto(
     val summary: String = "",
     /** leader | member */
     val role: String = "",
+)
+
+/** 轮/整场会议的模型调用统计（尽力而为）。 */
+@Serializable
+data class PanelUsageDto(
+    val calls: Int = 0,
+    val inputTokens: Int = 0,
+    val outputTokens: Int = 0,
+    val costUsd: Double? = null,
+    val ms: Long = 0,
+)
+
+/** 一轮会议，由 panel tasks 推导；round 0 是勘察。 */
+@Serializable
+data class PanelRoundDto(
+    val round: Int = 0,
+    val phase: String = "",
+    /** 本轮首条已提交消息所属 run；客户端据此插分隔条。 */
+    val firstRunId: String? = null,
+    /** 每轮摘要消息所属 run。 */
+    val summaryRunId: String? = null,
+    val summary: String? = null,
+    val done: Int = 0,
+    val failed: Int = 0,
+    val total: Int = 0,
+    val startedAt: Long = 0,
+    val endedAt: Long? = null,
+    val usage: PanelUsageDto? = null,
+)
+
+@Serializable
+data class PanelFailureDto(
+    val agentId: String = "",
+    val name: String = "",
+    val taskId: String = "",
+    val error: String = "",
+)
+
+/** 轮间排队的指令；kind 决定哪些字段有值。 */
+@Serializable
+data class PanelOpDto(
+    val id: String = "",
+    /** note | rerun | converge | extend */
+    val kind: String = "",
+    val text: String? = null,
+    val agentId: String? = null,
+    val createdAt: Long = 0,
+)
+
+@Serializable
+data class PanelOpsResponse(
+    val ops: List<PanelOpDto> = emptyList(),
+)
+
+@Serializable
+data class PanelOpResponse(
+    val op: PanelOpDto? = null,
 )
 
 @Serializable
@@ -131,6 +191,9 @@ data class PanelDto(
     val workspaceId: String = "",
     val error: String? = null,
     val participants: List<PanelParticipantDto> = emptyList(),
+    val rounds: List<PanelRoundDto> = emptyList(),
+    val failures: List<PanelFailureDto> = emptyList(),
+    val usage: PanelUsageDto? = null,
 )
 
 @Serializable
@@ -151,6 +214,14 @@ data class SessionPanelResponse(
 @Serializable
 data class PanelNotesRequest(
     val text: String,
+    /** 定向补充；null = 所有阁员。 */
+    val agentId: String? = null,
+)
+
+@Serializable
+data class PlanProgressDto(
+    val done: Int = 0,
+    val total: Int = 0,
 )
 
 @Serializable
@@ -165,12 +236,62 @@ data class PlanSummaryDto(
     val reviewStatus: String = "confirmed",
     val sourceSessionId: String? = null,
     val implementationSessionId: String? = null,
+    val baseCommit: String? = null,
+    val stale: Boolean = false,
+    val progress: PlanProgressDto? = null,
+    val readyToClose: Boolean = false,
     val updatedAt: Long = 0,
 )
 
 @Serializable
 data class PlansResponse(
     val plans: List<PlanSummaryDto> = emptyList(),
+)
+
+@Serializable
+data class PlanVersionDto(
+    val id: String = "",
+    val version: Int = 0,
+    val at: Long = 0,
+    /** user | agent */
+    val author: String = "user",
+    val title: String = "",
+    val bytes: Long = 0,
+    val pinned: Boolean = false,
+)
+
+@Serializable
+data class PlanVersionsResponse(
+    val versions: List<PlanVersionDto> = emptyList(),
+)
+
+@Serializable
+data class PlanVersionDetailResponse(
+    val version: PlanVersionDto? = null,
+    val body: String = "",
+)
+
+@Serializable
+data class PlanDiffHunkDto(
+    val oldStart: Int = 0,
+    val oldLines: Int = 0,
+    val newStart: Int = 0,
+    val newLines: Int = 0,
+    val lines: List<String> = emptyList(),
+)
+
+@Serializable
+data class PlanDiffDto(
+    val from: String? = null,
+    val to: String? = null,
+    val additions: Int = 0,
+    val deletions: Int = 0,
+    val hunks: List<PlanDiffHunkDto> = emptyList(),
+)
+
+@Serializable
+data class PlanResponse(
+    val plan: PlanSummaryDto? = null,
 )
 
 @Serializable

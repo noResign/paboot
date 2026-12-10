@@ -59,6 +59,8 @@ export interface KnowledgeDocumentMeta {
   sourceSessionId?: string | null;
   /** Cabinet meeting that produced the plan. */
   panelId?: string | null;
+  /** Workspace commit the plan was written against; drives the stale hint. */
+  baseCommit?: string | null;
 }
 
 /** One `.meta.json` for the whole workspace; keys are POSIX relative paths. */
@@ -103,6 +105,7 @@ export interface UpdateKnowledgeInput {
 export interface PlanMetaInput {
   sourceSessionId?: string | null;
   panelId?: string | null;
+  baseCommit?: string | null;
 }
 
 /** Agent-authored document: origin=agent, authority=derived by construction. */
