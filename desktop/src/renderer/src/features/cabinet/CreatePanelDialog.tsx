@@ -386,6 +386,8 @@ export function CreatePanelDialog({ workspaceId, workspaceName, onClose, onCreat
                       <option value="builtin">内置（builtin）</option>
                       {runtimes
                         .filter((runtime) => runtime.id !== 'builtin')
+                        // Only installed runtimes, but never hide the current value.
+                        .filter((runtime) => runtime.available || runtime.id === advisor.runtime)
                         .map((runtime) => (
                           <option key={runtime.id} value={runtime.id} disabled={!runtime.available}>
                             {runtimeIdentity(runtime.id).displayName}

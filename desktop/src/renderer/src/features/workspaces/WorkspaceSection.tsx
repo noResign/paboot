@@ -9,6 +9,7 @@ import {
   clampPermissionMode,
   permissionModeOptions,
   PERMISSION_MODE_LABEL,
+  sortRuntimes,
 } from '../../../../shared/runtime-identity';
 import { bypassAllowedOf, useConfig } from '../../store/config';
 import { DirectoryPickerDialog } from './DirectoryPickerDialog';
@@ -331,7 +332,13 @@ export function WorkspaceSection() {
                       }
                     >
                       <option value="">跟随全局</option>
-                      {agents.map((agent) => (
+                      {sortRuntimes(
+                        agents
+                          // Only installed runtimes, but never hide the current default.
+                          .filter(
+                            (agent) => agent.available || agent.id === workspace.defaultRuntime,
+                          ),
+                      ).map((agent) => (
                         <option key={agent.id} value={agent.id} disabled={!agent.available}>
                           {agent.name}
                           {agent.available ? '' : '（未安装）'}

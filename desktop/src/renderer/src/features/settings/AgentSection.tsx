@@ -3,6 +3,7 @@ import { api } from '../../ipc/client';
 import { useConnection } from '../../store/connection';
 import { useScope } from '../../store/sessions';
 import { apiErrorOf, friendlyMessage } from '../../../../shared/errors';
+import { sortRuntimes } from '../../../../shared/runtime-identity';
 import type {
   AgentProfileDetailDto,
   AgentProfileDto,
@@ -838,7 +839,11 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
               value={draft.runtime}
               onChange={(event) => setDraft((current) => ({ ...current, runtime: event.target.value }))}
             >
-              {runtimes.map((runtime) => (
+              {sortRuntimes(
+                runtimes
+                  // Only installed runtimes, but never hide the current value.
+                  .filter((runtime) => runtime.available || runtime.id === draft.runtime),
+              ).map((runtime) => (
                 <option key={runtime.id} value={runtime.id} disabled={!runtime.available}>
                   {runtime.name}
                   {runtime.available ? '' : '（不可用）'}

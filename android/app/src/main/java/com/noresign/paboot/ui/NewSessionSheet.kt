@@ -98,39 +98,32 @@ fun NewSessionSheet(
                         }
 
                         item { Text("Agent", style = MaterialTheme.typography.labelLarge) }
-                        items(state.agents, key = { it.id }) { agent ->
-                            // 没装的 Agent 仍列出来（用户能知道它存在），但置灰不可选：
-                            // 选中它只会在发送时换回一个 503。
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(enabled = agent.available) { viewModel.selectAgent(agent.id) }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(
-                                    selected = selectedAgent == agent.id,
-                                    onClick = { viewModel.selectAgent(agent.id) },
-                                    enabled = agent.available,
+                        if (state.agents.isEmpty()) {
+                            item {
+                                Text(
+                                    "本机没有可用的 Agent，请先在电脑上安装并登录。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
+                            }
+                        } else {
+                            items(state.agents, key = { it.id }) { agent ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { viewModel.selectAgent(agent.id) }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    RadioButton(
+                                        selected = selectedAgent == agent.id,
+                                        onClick = { viewModel.selectAgent(agent.id) },
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         agent.name.ifBlank { agent.id },
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = if (agent.available) {
-                                            MaterialTheme.colorScheme.onSurface
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
                                     )
-                                    if (!agent.available) {
-                                        Text(
-                                            "未安装",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -174,6 +167,7 @@ fun NewSessionSheet(
                         ),
                     )
                 },
+                enabled = selectedAgent != null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)

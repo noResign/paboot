@@ -164,7 +164,11 @@ final class NewSessionViewController: UIViewController {
                 let agents = try await agentsRequest.agents
                 let config = try await configRequest
 
-                self.agents = agents
+                // Only runtimes this machine can start; builtin leads.
+                let available = agents.filter { $0.available }
+                let builtin = available.filter { $0.id == "builtin" }
+                let rest = available.filter { $0.id != "builtin" }
+                self.agents = builtin + rest
 
                 selectedWorkspace = workspaces.first(where: {
                     $0.id == WorkspaceSelection.shared.selectedId
@@ -223,7 +227,6 @@ final class NewSessionViewController: UIViewController {
             let identity = RuntimeIdentity.resolve(id: agent.id, fallbackName: agent.name)
             return UIAction(
                 title: identity.displayName,
-                attributes: agent.available ? [] : .disabled,
                 state: agent.id == selectedAgent?.id ? .on : .off
             ) { [weak self] _ in
                 guard let self else { return }

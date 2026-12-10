@@ -7,6 +7,7 @@ import {
   defaultAgentId,
   permissionModeOptions,
   PERMISSION_MODE_LABEL,
+  sortRuntimes,
 } from '../../../../shared/runtime-identity';
 import { bypassAllowedOf, useConfig } from '../../store/config';
 import type { AgentDto, AgentProfileDto, ProductPermissionMode } from '../../../../shared/contract';
@@ -138,7 +139,7 @@ export function NewSessionDialog({
     return () => window.removeEventListener('keydown', handler);
   });
 
-  const available = agents?.filter((agent) => agent.available) ?? [];
+  const available = sortRuntimes(agents?.filter((agent) => agent.available) ?? []);
   const noneAvailable = agents !== null && available.length === 0;
   const selectedAgent = assistants.find((agent) => agent.id === agentId) ?? null;
   const effectiveRuntime = selectedAgent ? selectedAgent.backend : runtime;
@@ -256,19 +257,21 @@ export function NewSessionDialog({
             <label>运行时</label>
             {agents === null ? (
             <div className="hint">正在读取 Agent 列表…</div>
+          ) : available.length === 0 ? (
+            <div className="hint">
+              本机没有可用的运行时，请先安装并登录 Claude Code、Codex 或 DeepSeek Harness。
+            </div>
           ) : (
             <div className="agent-picker">
-              {agents.map((agent) => (
+              {available.map((agent) => (
                 <button
                   key={agent.id}
                   className={`agent-option${agent.id === runtime ? ' active' : ''}`}
-                  disabled={!agent.available}
-                  title={agent.available ? agent.bin : '未安装或不在 PATH 上'}
+                  title={agent.bin}
                   onClick={() => setRuntime(agent.id)}
                 >
                   <RuntimeIcon id={agent.id} size={16} />
                   <span>{agent.name}</span>
-                  {!agent.available && <span className="badge">未安装</span>}
                 </button>
               ))}
             </div>
@@ -367,11 +370,6 @@ export function NewSessionDialog({
           </div>
         )}
 
-        {!selectedAgent && noneAvailable && (
-          <div className="error-text">
-            本机没有可用的 agent，请先在电脑上安装并登录 Claude Code、Codex 或 DeepSeek Harness。
-          </div>
-        )}
         {error && <div className="error-text">{error}</div>}
 
         <div className="modal-actions">

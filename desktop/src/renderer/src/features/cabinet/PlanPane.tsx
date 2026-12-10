@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../../ipc/client';
-import { runtimeIdentity } from '../../../../shared/runtime-identity';
+import { runtimeIdentity, sortRuntimes } from '../../../../shared/runtime-identity';
 import { Markdown } from '../chat/Markdown';
 import { parsePlanTasks } from './planTasks';
 import { PLAN_STATUS_LABELS } from './planStatus';
@@ -473,12 +473,16 @@ export function PlanPane({
                         onChange={(event) => setRuntime(event.target.value)}
                       >
                         <option value="">默认 runtime</option>
-                        {runtimes.map((item) => (
-                          <option key={item.id} value={item.id} disabled={!item.available}>
-                            {runtimeIdentity(item.id).displayName}
-                            {item.available ? '' : '（不可用）'}
-                          </option>
-                        ))}
+                        {sortRuntimes(
+                          runtimes
+                            // Only installed runtimes, but never hide the current value.
+                            .filter((item) => item.available || item.id === runtime),
+                        ).map((item) => (
+                            <option key={item.id} value={item.id} disabled={!item.available}>
+                              {runtimeIdentity(item.id).displayName}
+                              {item.available ? '' : '（不可用）'}
+                            </option>
+                          ))}
                       </select>
                     )}
                     <button

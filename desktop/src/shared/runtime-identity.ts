@@ -40,6 +40,19 @@ export function defaultAgentId(agents: AgentDto[]): string | null {
   return agents.find((agent) => agent.available)?.id ?? null;
 }
 
+/**
+ * Builtin is the zero-setup option, so every runtime picker lists it first.
+ * Array#sort is stable, which keeps the registry order for everything else.
+ */
+export function sortRuntimes<T extends { id: string }>(items: readonly T[]): T[] {
+  return [...items].sort((a, b) => {
+    if (a.id === b.id) return 0;
+    if (a.id === 'builtin') return -1;
+    if (b.id === 'builtin') return 1;
+    return 0;
+  });
+}
+
 export interface PermissionModeOption {
   mode: ProductPermissionMode;
   description: string;

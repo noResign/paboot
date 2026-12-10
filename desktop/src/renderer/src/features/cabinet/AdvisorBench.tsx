@@ -268,6 +268,8 @@ export function AdvisorBench({ workspaceId }: Props) {
                   <option value="builtin">内置（builtin）</option>
                   {runtimes
                     .filter((runtime) => runtime.id !== 'builtin')
+                    // Only installed runtimes, but never hide the current value.
+                    .filter((runtime) => runtime.available || runtime.id === draft.runtime)
                     .map((runtime) => (
                       <option key={runtime.id} value={runtime.id} disabled={!runtime.available}>
                         {runtimeIdentity(runtime.id).displayName}

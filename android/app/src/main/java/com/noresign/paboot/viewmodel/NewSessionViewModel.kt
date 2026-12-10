@@ -108,8 +108,13 @@ class NewSessionViewModel(
             } else if (_selectedAgent.value == null) {
                 _selectedAgent.value = defaultAgentId(agentList)
             }
+            // The picker only offers runtimes this machine can actually start;
+            // builtin (zero setup) leads, the rest keep registry order.
+            val visibleAgents = agentList
+                .filter { it.available }
+                .sortedBy { if (it.id == "builtin") 0 else 1 }
             _uiState.value = NewSessionUiState.Ready(
-                agents = agentList,
+                agents = visibleAgents,
                 workspaces = workspaceList,
                 bypassAllowed = bypassAllowed,
             )
