@@ -408,22 +408,7 @@ export function registerPanelRoutes(
       maxRounds?: unknown;
       autoStart?: unknown;
       digest?: unknown;
-      sourceSessionId?: unknown;
     };
-    const sourceSessionId =
-      typeof body.sourceSessionId === 'string' && body.sourceSessionId.trim()
-        ? body.sourceSessionId.trim()
-        : null;
-    if (sourceSessionId) {
-      const source = ctx.db.getSession(sourceSessionId);
-      if (!source || source.kind !== 'chat' || source.workspace_id !== workspace.id) {
-        res.status(400).json({
-          error: 'sourceSessionId must be a chat session in this workspace',
-          code: 'bad_request',
-        });
-        return;
-      }
-    }
     const advisors = parseAdvisors(body.advisors);
     if (!advisors) {
       res.status(400).json({ error: 'advisors must be an array of {name, instructions}', code: 'bad_request' });
@@ -438,7 +423,6 @@ export function registerPanelRoutes(
         maxRounds: typeof body.maxRounds === 'number' ? body.maxRounds : undefined,
         autoStart,
         digest: typeof body.digest === 'boolean' ? body.digest : undefined,
-        sourceSessionId,
       });
       // A pending meeting starts on its first user message instead.
       if (autoStart) startPanel(ctx, created.panelId);

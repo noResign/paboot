@@ -21,8 +21,6 @@ export interface CreatePanelInput {
   autoStart?: boolean;
   /** False disables the per-round host digest (saves one call per round). */
   digest?: boolean;
-  /** Chat session the meeting was launched from; its recent turns seed scouting. */
-  sourceSessionId?: string | null;
 }
 
 export interface CreatedPanel {
@@ -49,8 +47,6 @@ export interface PanelConfig {
   budget: { wallClockMs: number };
   /** Per-round host digest; absent means enabled (older meetings). */
   digest?: boolean;
-  /** Origin chat session for `/cabinet` launches; null for idea-only meetings. */
-  sourceSessionId?: string | null;
 }
 
 export class PanelError extends Error {

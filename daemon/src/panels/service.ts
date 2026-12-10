@@ -188,7 +188,6 @@ export function createPanel(ctx: AppContext, input: CreatePanelInput): CreatedPa
       maxRounds,
       budget: { wallClockMs: DEFAULT_WALL_CLOCK_MS },
       digest: input.digest !== false,
-      sourceSessionId: input.sourceSessionId ?? null,
     };
     ctx.db.createPanel({
       id: panelId,

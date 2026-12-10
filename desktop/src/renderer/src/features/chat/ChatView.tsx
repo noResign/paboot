@@ -23,8 +23,6 @@ import { QuestionDialog, askerName } from './QuestionDialog';
 import { Composer, type SlashCommand } from './Composer';
 import { PlanPickerDialog } from '../cabinet/PlanPickerDialog';
 import { PlanViewerDialog } from '../cabinet/PlanViewerDialog';
-import { CreatePanelDialog } from '../cabinet/CreatePanelDialog';
-import { parseCabinetCommand } from './cabinetCommand';
 import { useStickToBottom } from './useStickToBottom';
 import { TabBar, TabPanels, type TabItem } from '../../ui/Tabs';
 import { transcriptSignature } from './transcriptSignature';
@@ -62,8 +60,6 @@ interface Props {
   onCollapseChat(): void;
   /** Open the Tasks page filtered to this session. */
   onOpenTasks?: (sessionId: string, title: string | null) => void;
-  /** Navigate to a session this view just created (`/cabinet`). */
-  onOpenSession?: (sessionId: string) => void;
 }
 
 export function ChatView({
@@ -73,7 +69,6 @@ export function ChatView({
   onToggleAside,
   onCollapseChat,
   onOpenTasks,
-  onOpenSession,
 }: Props) {
   const chat = useChat((state) => (state.activeKey ? state.byKey[state.activeKey] : undefined));
   const { panel } = useSessionPanel(chat?.sessionId ?? null);
@@ -101,35 +96,6 @@ export function ChatView({
   const [planPickerOpen, setPlanPickerOpen] = useState(false);
   const [previewPlanId, setPreviewPlanId] = useState<string | null>(null);
   const [planRef, setPlanRef] = useState<{ id: string; title: string } | null>(null);
-  const [cabinetOpen, setCabinetOpen] = useState(false);
-  const [cabinetIdea, setCabinetIdea] = useState('');
-
-  // `/cabinet` only makes sense from an existing (non-cabinet) conversation.
-  const slashCommands = useMemo((): readonly SlashCommand[] | undefined => {
-    if (!workspaceId) return undefined;
-    const commands: SlashCommand[] = [...PLAN_COMMANDS];
-    if (chat?.sessionId && chat.purpose !== 'cabinet') {
-      commands.unshift({
-        id: 'cabinet',
-        label: '/cabinet',
-        description: '从当前会话发起内阁会议',
-      });
-    }
-    return commands;
-  }, [workspaceId, chat?.sessionId, chat?.purpose]);
-
-  function openCabinet(rawIdea?: string): void {
-    const lastUser = chat
-      ? [...chat.messages].reverse().find((message) => message.kind === 'user')
-      : undefined;
-    const suggested =
-      rawIdea?.trim() ||
-      (lastUser?.kind === 'user' ? lastUser.text.trim().slice(0, 300) : '') ||
-      chat?.title ||
-      '';
-    setCabinetIdea(suggested);
-    setCabinetOpen(true);
-  }
   /**
    * Questions the user waved away. A blocking question opens the dialog once;
    * re-opening it on every re-render would fight the user, and the status strip
@@ -848,13 +814,6 @@ export function ChatView({
           void setSessionSelection(chat.model, next);
         }}
         onSend={(text, attachmentIds, mentionIds, planId) => {
-          // `/cabinet [idea]` starts a meeting instead of sending this turn;
-          // the origin session travels along for the scout brief.
-          const cabinet = parseCabinetCommand(text);
-          if (cabinet) {
-            openCabinet(cabinet.idea);
-            return;
-          }
           // One interactive path: create the session lazily if needed, open the
           // room stream, then POST a turn. Single-agent sessions simply route
           // that turn to the leader.
@@ -865,11 +824,8 @@ export function ChatView({
         mentionAgents={mentionAgentList}
         quote={quote}
         onClearQuote={() => setQuote(null)}
-        slashCommands={slashCommands}
-        onSlashCommand={(id) => {
-          if (id === 'cabinet') openCabinet();
-          else setPlanPickerOpen(true);
-        }}
+        slashCommands={workspaceId ? PLAN_COMMANDS : undefined}
+        onSlashCommand={() => setPlanPickerOpen(true)}
         planRef={planRef}
         onClearPlanRef={() => setPlanRef(null)}
         onClearAgentContext={(agent) => void clearMentionContext(agent)}
@@ -883,20 +839,6 @@ export function ChatView({
             setPlanPickerOpen(false);
           }}
           onClose={() => setPlanPickerOpen(false)}
-        />
-      )}
-
-      {cabinetOpen && workspaceId && (
-        <CreatePanelDialog
-          workspaceId={workspaceId}
-          workspaceName={workspaceName}
-          initialIdea={cabinetIdea}
-          sourceSessionId={chat?.sessionId ?? null}
-          onClose={() => setCabinetOpen(false)}
-          onCreated={(sessionId) => {
-            setCabinetOpen(false);
-            onOpenSession?.(sessionId);
-          }}
         />
       )}
 

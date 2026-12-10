@@ -997,11 +997,6 @@ export interface CreatePanelRequest {
    * in 1-3 sentences; failed digests never fail the meeting.
    */
   digest?: boolean;
-  /**
-   * Origin chat session (`/cabinet` from an existing conversation). Its recent
-   * turns are added to the scout brief; it must live in the same workspace.
-   */
-  sourceSessionId?: string | null;
 }
 
 export interface CreatePanelResponse {

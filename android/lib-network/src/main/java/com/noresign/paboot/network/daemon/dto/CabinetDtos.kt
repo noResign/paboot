@@ -83,8 +83,6 @@ data class CreatePanelRequest(
     val maxRounds: Int? = null,
     /** 默认 true；快速档可关掉每轮摘要，省一次调用。 */
     val digest: Boolean? = null,
-    /** `/cabinet` 发起时带上来源会话，勘察阶段会读它的最近对话。 */
-    val sourceSessionId: String? = null,
 )
 
 @Serializable
