@@ -30,7 +30,8 @@
 ## 2. 创建与编排
 
 1. `POST /api/workspaces/:id/panels/draft`：按想法生成 2–5 位立场互斥的阁员草稿（不落库）。
-2. `POST /api/workspaces/:id/panels`：用用户审阅后的阁员创建会话：
+2. `POST /api/workspaces/:id/panels`：用用户审阅后的阁员创建会话（可带
+   `sourceSessionId`：同一工作区的 chat 会话，供桌面端 `/cabinet` 从当前会话发起会议）：
    - 首辅（固定系统提示词）+ 阁员（生成的系统提示词），全部 builtin / readOnly；
    - 用户想法作为**唯一一条用户消息**提交并创建 turn；
    - 写入 `panels` 行，异步启动编排器。
@@ -50,6 +51,8 @@
    - **会议纪要**：方案落库、会议置 `done` 前，best-effort 写入一篇 `kind='note'` 的
      「会议纪要 · <想法>」知识文档：参与者、方案、每轮摘要、会话链接。写失败只记日志，
      不影响会议结果。
+   - 带 `sourceSessionId` 时，scout prompt 附带来源会话最近 12 条消息的摘要（单条 ≤2k、
+     总 ≤8k 字符），只作背景，不替代本场勘察。
    - 每一轮由服务端创建任务、控制顺序；房间上下文让每个成员看到上一轮别人已提交的发言。
    - 收敛上下文由编排器单独组装（勘察简报 + 各方观点汇总 + 房间投影），不依赖通用投影的 6 条上限；
      观点按最新轮次优先装入 48k 预算，单条 6k，省略时标注条数。
@@ -78,7 +81,7 @@
 | POST | `/api/workspaces/:id/advisors/from-agent` | `{agentId}`：把一位会议成员（或工作区助手）复制为班子模板，按 `source_agent_id` 关联/更新 |
 | DELETE | `/api/workspaces/:id/advisors/:aid` | 删除班子模板 |
 | POST | `/api/workspaces/:id/panels/draft` | `{idea, count?, includeWorkspace?}` → `{advisors}` |
-| POST | `/api/workspaces/:id/panels` | `{idea, advisors, maxRounds?, digest?, autoStart?}` → `{panelId, sessionId}` |
+| POST | `/api/workspaces/:id/panels` | `{idea, advisors, maxRounds?, digest?, autoStart?, sourceSessionId?}` → `{panelId, sessionId}` |
 | GET | `/api/workspaces/:id/panels` | 当前工作区会议列表（`PanelSummaryDto.error` 可展示失败原因） |
 | GET | `/api/panels/:id` | 会议详情 + 参与者 + `rounds`（每轮分隔/摘要/成败）+ `failures` |
 | POST | `/api/panels/:id/cancel` | 取消会议与在跑任务 |

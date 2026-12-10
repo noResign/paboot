@@ -56,6 +56,10 @@ function parseConfig(panel: PanelRow): PanelConfig | null {
             : 20 * 60 * 1000,
       },
       digest: parsed.digest !== false,
+      sourceSessionId:
+        typeof parsed.sourceSessionId === 'string' && parsed.sourceSessionId.trim()
+          ? parsed.sourceSessionId.trim()
+          : null,
     };
   } catch {
     return null;
@@ -133,6 +137,49 @@ function positionsText(
   if (parts.length === 0) return { text: '', omitted };
   // Restore chronological order for the model, with the omission notice up top.
   return { text: parts.reverse().join('\n\n'), omitted };
+}
+
+const SOURCE_CONTEXT_MAX_CHARS = 8_000;
+const SOURCE_CONTEXT_PER_MESSAGE = 2_000;
+const SOURCE_CONTEXT_LAST = 12;
+
+/**
+ * Recent turns of the chat that launched `/cabinet`. The meeting gets a compact
+ * brief instead of the whole transcript; scouting still does the fact-finding.
+ */
+function sourceContext(ctx: AppContext, sessionId: string | null): string {
+  if (!sessionId) return '';
+  const session = ctx.db.getSession(sessionId);
+  if (!session) return '';
+  const rows = ctx.db
+    .listMessages(sessionId)
+    .filter(
+      (row) => (row.role === 'user' || row.role === 'assistant') && row.content.trim(),
+    )
+    .slice(-SOURCE_CONTEXT_LAST);
+  const parts: string[] = [];
+  let used = 0;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    const speaker =
+      row.role === 'user'
+        ? '用户'
+        : row.agent_id
+          ? (getAgent(ctx.db, row.agent_id)?.name ?? '助手')
+          : '助手';
+    const body =
+      row.content.length > SOURCE_CONTEXT_PER_MESSAGE
+        ? `${row.content.slice(0, SOURCE_CONTEXT_PER_MESSAGE)}…（已截断）`
+        : row.content;
+    const text = `${speaker}：${body}`;
+    if (used + text.length > SOURCE_CONTEXT_MAX_CHARS) break;
+    parts.push(text);
+    used += text.length + 2;
+  }
+  if (parts.length === 0) return '';
+  parts.reverse();
+  const title = session.title?.trim() || sessionId;
+  return `## 来源会话（${title}）\n这是发起本场会议的会话最近对话，仅作背景；结论以勘察和阁员观点为准。\n\n${parts.join('\n\n')}`;
 }
 
 /** Persist a durable meeting record; a failure must not change the meeting outcome. */
@@ -358,7 +405,9 @@ export async function runPanel(
       host.id,
       'scout',
       0,
-      [SCOUT_PROMPT, block('想法', panel.idea)].filter(Boolean).join('\n\n'),
+      [SCOUT_PROMPT, block('想法', panel.idea), sourceContext(ctx, config.sourceSessionId ?? null)]
+        .filter(Boolean)
+        .join('\n\n'),
     );
     const [scoutOutcome] = await runAll([scoutTask]);
     if (cancelled()) return;

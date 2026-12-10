@@ -11,6 +11,10 @@ import type {
 interface Props {
   workspaceId: string;
   workspaceName: string | null;
+  /** `/cabinet` pre-fills the idea from the current conversation. */
+  initialIdea?: string;
+  /** Origin chat; its recent turns seed the host's scout brief. */
+  sourceSessionId?: string | null;
   onClose(): void;
   onCreated(sessionId: string): void;
 }
@@ -36,8 +40,15 @@ function errorMessage(data: unknown, status: number): string {
 }
 
 /** Idea → generated/editable cabinet → start the meeting. */
-export function CreatePanelDialog({ workspaceId, workspaceName, onClose, onCreated }: Props) {
-  const [idea, setIdea] = useState('');
+export function CreatePanelDialog({
+  workspaceId,
+  workspaceName,
+  initialIdea,
+  sourceSessionId = null,
+  onClose,
+  onCreated,
+}: Props) {
+  const [idea, setIdea] = useState(initialIdea ?? '');
   const [preset, setPreset] = useState<Preset>('standard');
   /** Create the room + roster now, but wait for the first user message. */
   const [manualStart, setManualStart] = useState(false);
@@ -183,6 +194,7 @@ export function CreatePanelDialog({ workspaceId, workspaceName, onClose, onCreat
       maxRounds: config.rounds,
       digest: config.digest,
       autoStart: !manualStart,
+      ...(sourceSessionId ? { sourceSessionId } : {}),
     });
     setStarting(false);
     if (!res.ok) {

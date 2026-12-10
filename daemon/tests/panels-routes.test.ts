@@ -417,6 +417,39 @@ describe('panel routes', () => {
     expect(missing.status).toBe(404);
   });
 
+  it('accepts a source session and rejects an unknown one', async () => {
+    const h = await setup();
+    const source = h.db.createSession({
+      id: 'source_1',
+      runtime: 'claude',
+      workspaceId: h.workspace.id,
+      permissionMode: 'ask',
+      cwd: h.workspace.path,
+    });
+    const ok = await fetch(`${h.base}/api/workspaces/${h.workspace.id}/panels`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        idea: '从会话发起',
+        advisors,
+        sourceSessionId: source.id,
+      }),
+    });
+    expect(ok.status).toBe(201);
+
+    const bad = await fetch(`${h.base}/api/workspaces/${h.workspace.id}/panels`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        idea: '坏来源',
+        advisors,
+        sourceSessionId: 'missing',
+      }),
+    });
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as { code: string }).code).toBe('bad_request');
+  });
+
   it('404s unknown panels', async () => {
     const h = await setup();
     expect((await fetch(`${h.base}/api/panels/panel_missing`)).status).toBe(404);

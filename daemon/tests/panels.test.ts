@@ -691,6 +691,52 @@ describe('cabinet round visibility and steering', () => {
     expect(h.db.getPanel(created.panelId)?.status).toBe('done');
   });
 
+  it('seeds the scout brief with the launching conversation', async () => {
+    const h = setup();
+    const source = h.db.createSession({
+      id: 'source_session',
+      runtime: 'claude',
+      workspaceId: h.workspace.id,
+      permissionMode: 'ask',
+      cwd: h.workspace.path,
+    });
+    h.db.addCommittedMessage({
+      sessionId: source.id,
+      role: 'user',
+      content: '我们决定重构认证中间件',
+      agentId: null,
+      turnId: null,
+      taskId: null,
+    });
+    h.db.addCommittedMessage({
+      sessionId: source.id,
+      role: 'assistant',
+      content: '重点看 token 存储',
+      agentId: null,
+      turnId: null,
+      taskId: null,
+    });
+    const created = createPanel(h.ctx, {
+      workspace: h.workspace,
+      idea: '继续推进认证重构',
+      advisors,
+      maxRounds: 1,
+      digest: false,
+      sourceSessionId: source.id,
+    });
+    const prompts: string[] = [];
+    const base = makeRunner(h);
+    const runner = async (input: Parameters<typeof base>[0]) => {
+      if (input.task.panel_phase === 'scout') prompts.push(input.task.prompt);
+      return base(input);
+    };
+    await runPanel(h.ctx, created.panelId, { runTask: runner as never });
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('来源会话');
+    expect(prompts[0]).toContain('我们决定重构认证中间件');
+    expect(prompts[0]).toContain('重点看 token 存储');
+  });
+
   it('writes a durable meeting minutes note when the plan lands', async () => {
     const h = setup();
     const created = createPanel(h.ctx, {

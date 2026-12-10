@@ -188,10 +188,10 @@ export function NewSessionDialog({
   }
 
   const modes = permissionModeOptions(effectiveRuntime, bypassAllowed);
+  // A bare runtime is a valid group leader: the daemon uses its implicit agent,
+  // and the invite rules above already keep the room to one writable agent.
   const canSubmit =
-    Boolean(effectiveRuntime) &&
-    (selectedAgent ? !agentUnavailable : !noneAvailable) &&
-    (memberIds.length === 0 || selectedAgent !== null);
+    Boolean(effectiveRuntime) && (selectedAgent ? !agentUnavailable : !noneAvailable);
 
   return (
     <div className="modal-scrim" onClick={onCancel}>

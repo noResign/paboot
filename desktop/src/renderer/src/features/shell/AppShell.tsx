@@ -928,6 +928,7 @@ export function AppShell() {
                     setTaskFilter({ id: sessionId, title });
                     setPage('tasks');
                   }}
+                  onOpenSession={select}
                 />
               )
             ) : (

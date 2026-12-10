@@ -65,17 +65,21 @@ public struct CreatePanelRequest: Encodable, Equatable, Sendable {
     public let maxRounds: Int?
     /// Defaults to true on the daemon; the quick preset turns it off.
     public let digest: Bool?
+    /// `/cabinet` launches carry the origin chat so scouting can read its recent turns.
+    public let sourceSessionId: String?
 
     public init(
         idea: String,
         advisors: [AdvisorDraftDto],
         maxRounds: Int? = nil,
-        digest: Bool? = nil
+        digest: Bool? = nil,
+        sourceSessionId: String? = nil
     ) {
         self.idea = idea
         self.advisors = advisors
         self.maxRounds = maxRounds
         self.digest = digest
+        self.sourceSessionId = sourceSessionId
     }
 }
 
