@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../src/app/context';
 import { Db, type SessionRow, type WorkspaceRow } from '../src/db/db';
 import { buildLifeBrief } from '../src/memory/brief';
-import { MemoryStore } from '../src/memory/store';
+import { MemoryStore } from '../src/memory/store/index';
 import type { CreateClaimInput } from '../src/memory/types';
 import { memoryContext } from '../src/runs/memory-context';
 import { MemoryIndexContextSource } from '../src/runtimes/builtin/context/memory';
@@ -32,7 +32,7 @@ function setup(): { db: Db; store: MemoryStore; workspace: WorkspaceRow; endId: 
   dbs.push(db);
   const store = new MemoryStore(tmpDir('memory'));
   stores.push(store);
-  const { workspace, end } = db.ensureLifeWorkspace(tmpDir('life'));
+  const { workspace, end } = db.ends.ensureLifeWorkspace(tmpDir('life'));
   return { db, store, workspace, endId: end.id };
 }
 
@@ -53,7 +53,7 @@ function claim(overrides: Partial<CreateClaimInput> = {}): CreateClaimInput {
 describe('life brief', () => {
   it('renders claims with short ids and dates', () => {
     const { store } = setup();
-    store.insertClaim(
+    store.claims.insertClaim(
       claim({ validFrom: Date.parse('2026-09-01'), timePrecision: 'month' }),
     );
     const brief = buildLifeBrief(store, 'workspace:life-1');
@@ -68,11 +68,11 @@ describe('life brief', () => {
 
   it('keeps one line per predicate/object and prefers user_confirmed', () => {
     const { store } = setup();
-    const derived = store.insertClaim(claim({ summary: '自动抽取：住上海', authority: 'derived' }));
-    const confirmed = store.insertClaim(
+    const derived = store.claims.insertClaim(claim({ summary: '自动抽取：住上海', authority: 'derived' }));
+    const confirmed = store.claims.insertClaim(
       claim({ summary: '用户确认：住上海', authority: 'user_confirmed' }),
     );
-    store.insertClaim(claim({ predicate: 'likes', kind: 'preference', objectText: '咖啡', summary: '喜欢咖啡' }));
+    store.claims.insertClaim(claim({ predicate: 'likes', kind: 'preference', objectText: '咖啡', summary: '喜欢咖啡' }));
 
     // Tier-0 merges the exact duplicate and upgrades the existing row.
     expect(confirmed.id).toBe(derived.id);
@@ -85,8 +85,8 @@ describe('life brief', () => {
 
   it('never injects secret claims or expired claims', () => {
     const { store } = setup();
-    store.insertClaim(claim({ sensitivity: 'secret', summary: '密码是 123' }));
-    store.insertClaim(
+    store.claims.insertClaim(claim({ sensitivity: 'secret', summary: '密码是 123' }));
+    store.claims.insertClaim(
       claim({ predicate: 'works_at', objectText: '旧公司', summary: '旧公司', validTo: Date.now() - 1000 }),
     );
     expect(buildLifeBrief(store, 'workspace:life-1')).toBeNull();
@@ -95,7 +95,7 @@ describe('life brief', () => {
   it('drops whole low-ranked lines under the character budget and reports truncation', () => {
     const { store } = setup();
     for (let index = 0; index < 20; index += 1) {
-      store.insertClaim(
+      store.claims.insertClaim(
         claim({
           predicate: 'likes',
           kind: 'preference',
@@ -137,8 +137,8 @@ describe('brief plan convergence (D37)', () => {
 
   it('renders plan claims in their own block, not under 关于你 / 偏好', () => {
     const { store } = setup();
-    store.insertClaim(claim({ summary: '住在上海' }));
-    store.insertClaim(planClaim({ summary: '先做 P2', validFrom: now - DAY }));
+    store.claims.insertClaim(claim({ summary: '住在上海' }));
+    store.claims.insertClaim(planClaim({ summary: '先做 P2', validFrom: now - DAY }));
 
     const brief = buildLifeBrief(store, 'workspace:life-1', { now })!;
     const [about, plans] = brief.markdown.split('## 当前计划');
@@ -152,8 +152,8 @@ describe('brief plan convergence (D37)', () => {
 
   it('shows only the newest focus and marks it as the current main line', () => {
     const { store } = setup();
-    store.insertClaim(planClaim({ predicate: 'focus', summary: '旧主线', validFrom: now - 20 * DAY }));
-    store.insertClaim(planClaim({ predicate: 'focus', summary: '新主线', validFrom: now - DAY }));
+    store.claims.insertClaim(planClaim({ predicate: 'focus', summary: '旧主线', validFrom: now - 20 * DAY }));
+    store.claims.insertClaim(planClaim({ predicate: 'focus', summary: '新主线', validFrom: now - DAY }));
 
     const brief = buildLifeBrief(store, 'workspace:life-1', { now })!;
     expect(brief.markdown).toContain('[当前主线] 新主线');
@@ -162,10 +162,10 @@ describe('brief plan convergence (D37)', () => {
 
   it('caps other plans at the newest two and drops stale unreinforced ones', () => {
     const { store } = setup();
-    store.insertClaim(planClaim({ summary: '计划 A', validFrom: now - 40 * DAY }));
-    store.insertClaim(planClaim({ summary: '计划 B', validFrom: now - 3 * DAY }));
-    store.insertClaim(planClaim({ summary: '计划 C', validFrom: now - 2 * DAY }));
-    store.insertClaim(planClaim({ summary: '计划 D', validFrom: now - DAY }));
+    store.claims.insertClaim(planClaim({ summary: '计划 A', validFrom: now - 40 * DAY }));
+    store.claims.insertClaim(planClaim({ summary: '计划 B', validFrom: now - 3 * DAY }));
+    store.claims.insertClaim(planClaim({ summary: '计划 C', validFrom: now - 2 * DAY }));
+    store.claims.insertClaim(planClaim({ summary: '计划 D', validFrom: now - DAY }));
 
     const brief = buildLifeBrief(store, 'workspace:life-1', { now })!;
     expect(brief.markdown).toContain('计划 C');
@@ -177,10 +177,10 @@ describe('brief plan convergence (D37)', () => {
 
   it('keeps a stale plan that was reinforced', () => {
     const { store } = setup();
-    const reinforced = store.insertClaim(
+    const reinforced = store.claims.insertClaim(
       planClaim({ summary: '长期计划', validFrom: now - 40 * DAY }),
     );
-    store.reinforceClaim(reinforced.id);
+    store.claims.reinforceClaim(reinforced.id);
 
     const brief = buildLifeBrief(store, 'workspace:life-1', { now })!;
     expect(brief.markdown).toContain('长期计划');
@@ -188,8 +188,8 @@ describe('brief plan convergence (D37)', () => {
 
   it('reports only injected plan ids in usedClaimIds', () => {
     const { store } = setup();
-    const kept = store.insertClaim(planClaim({ summary: '保留', validFrom: now - DAY }));
-    const convergedOut = store.insertClaim(
+    const kept = store.claims.insertClaim(planClaim({ summary: '保留', validFrom: now - DAY }));
+    const convergedOut = store.claims.insertClaim(
       planClaim({ summary: '被收敛掉', validFrom: now - 60 * DAY }),
     );
 
@@ -200,7 +200,7 @@ describe('brief plan convergence (D37)', () => {
 
   it('tells the reader that older plans are still searchable', () => {
     const { store } = setup();
-    store.insertClaim(planClaim({ summary: '计划 X', validFrom: now - DAY }));
+    store.claims.insertClaim(planClaim({ summary: '计划 X', validFrom: now - DAY }));
     const brief = buildLifeBrief(store, 'workspace:life-1', { now })!;
     expect(brief.markdown).toContain('search_memory');
   });
@@ -212,9 +212,9 @@ describe('brief feedback ranking (D38)', () => {
 
   it('drops a claim the operator marked wrong', () => {
     const { store } = setup();
-    const wrong = store.insertClaim(claim({ summary: '记错的地址', objectText: '北京' }));
-    store.insertClaim(claim({ summary: '住在上海' }));
-    store.addFeedback({ targetType: 'claim', targetId: wrong.id, action: 'wrong' });
+    const wrong = store.claims.insertClaim(claim({ summary: '记错的地址', objectText: '北京' }));
+    store.claims.insertClaim(claim({ summary: '住在上海' }));
+    store.claims.addFeedback({ targetType: 'claim', targetId: wrong.id, action: 'wrong' });
 
     const brief = buildLifeBrief(store, 'workspace:life-1', { now })!;
     expect(brief.markdown).not.toContain('记错的地址');
@@ -223,7 +223,7 @@ describe('brief feedback ranking (D38)', () => {
 
   it('keeps a claim marked stale but ranks it below an unmarked one', () => {
     const { store } = setup();
-    const stale = store.insertClaim(
+    const stale = store.claims.insertClaim(
       claim({
         predicate: 'likes',
         kind: 'preference',
@@ -232,7 +232,7 @@ describe('brief feedback ranking (D38)', () => {
         importance: 0.9,
       }),
     );
-    const fresh = store.insertClaim(
+    const fresh = store.claims.insertClaim(
       claim({
         predicate: 'likes',
         kind: 'preference',
@@ -241,7 +241,7 @@ describe('brief feedback ranking (D38)', () => {
         importance: 0.5,
       }),
     );
-    store.addFeedback({ targetType: 'claim', targetId: stale.id, action: 'stale' });
+    store.claims.addFeedback({ targetType: 'claim', targetId: stale.id, action: 'stale' });
 
     const brief = buildLifeBrief(store, 'workspace:life-1', { now })!;
     expect(brief.usedClaimIds).toContain(stale.id);
@@ -251,14 +251,14 @@ describe('brief feedback ranking (D38)', () => {
 
   it('lets helpful feedback lift a claim', () => {
     const { store } = setup();
-    const low = store.insertClaim(
+    const low = store.claims.insertClaim(
       claim({ predicate: 'likes', kind: 'preference', objectText: 'A', summary: 'A', importance: 0.5 }),
     );
-    const lifted = store.insertClaim(
+    const lifted = store.claims.insertClaim(
       claim({ predicate: 'likes', kind: 'preference', objectText: 'B', summary: 'B', importance: 0.5 }),
     );
     for (let index = 0; index < 3; index += 1) {
-      store.addFeedback({ targetType: 'claim', targetId: lifted.id, action: 'helpful' });
+      store.claims.addFeedback({ targetType: 'claim', targetId: lifted.id, action: 'helpful' });
     }
 
     const brief = buildLifeBrief(store, 'workspace:life-1', { now })!;
@@ -267,11 +267,11 @@ describe('brief feedback ranking (D38)', () => {
 
   it('ignores feedback older than the window', () => {
     const { store } = setup();
-    const old = store.insertClaim(claim({ summary: '很久以前被标错', objectText: '北京' }));
+    const old = store.claims.insertClaim(claim({ summary: '很久以前被标错', objectText: '北京' }));
     // The feedback row is stamped with wall-clock `now`, so the query has to be
     // pushed past the 30-day window *relative to that*, not to the fixture's
     // synthetic `now` — otherwise this test expires as real time advances.
-    store.addFeedback({ targetType: 'claim', targetId: old.id, action: 'wrong' });
+    store.claims.addFeedback({ targetType: 'claim', targetId: old.id, action: 'wrong' });
 
     const later = Date.now() + 90 * DAY;
     const brief = buildLifeBrief(store, 'workspace:life-1', { now: later })!;
@@ -280,14 +280,14 @@ describe('brief feedback ranking (D38)', () => {
 
   it('never lets feedback outrank user_confirmed', () => {
     const { store } = setup();
-    const confirmed = store.insertClaim(
+    const confirmed = store.claims.insertClaim(
       claim({ summary: '用户确认的地址', objectText: '上海', authority: 'user_confirmed', importance: 0.1 }),
     );
-    const boosted = store.insertClaim(
+    const boosted = store.claims.insertClaim(
       claim({ predicate: 'likes', kind: 'preference', objectText: 'B', summary: '被点赞的偏好', importance: 1 }),
     );
     for (let index = 0; index < 20; index += 1) {
-      store.addFeedback({ targetType: 'claim', targetId: boosted.id, action: 'helpful' });
+      store.claims.addFeedback({ targetType: 'claim', targetId: boosted.id, action: 'helpful' });
     }
 
     const brief = buildLifeBrief(store, 'workspace:life-1', { now })!;
@@ -304,7 +304,7 @@ describe('brief session echo filter (D39)', () => {
     messageId: number,
     content: string,
   ): string {
-    return store.insertSource({
+    return store.sources.insertSource({
       scope: SCOPE,
       workspaceId: 'life-1',
       endId: 'life-end',
@@ -321,12 +321,12 @@ describe('brief session echo filter (D39)', () => {
   it('drops claims whose evidence comes only from the current session', () => {
     const { store } = setup();
     const mine = sourceWithSession(store, 's-now', 1, '我决定先做 focus 谓词');
-    store.insertClaim(
+    store.claims.insertClaim(
       claim({ predicate: 'focus', kind: 'profile', objectText: '先做 focus', summary: '本轮计划' }),
       [{ sourceId: mine, quote: '先做 focus 谓词' }],
     );
     const older = sourceWithSession(store, 's-old', 2, '我住在上海');
-    store.insertClaim(claim({ summary: '住在上海' }), [{ sourceId: older, quote: '我住在上海' }]);
+    store.claims.insertClaim(claim({ summary: '住在上海' }), [{ sourceId: older, quote: '我住在上海' }]);
 
     const brief = buildLifeBrief(store, SCOPE, { excludeSessionId: 's-now' })!;
     expect(brief.markdown).toContain('住在上海');
@@ -337,7 +337,7 @@ describe('brief session echo filter (D39)', () => {
     const { store } = setup();
     const now = sourceWithSession(store, 's-now', 1, '非破坏性迁移');
     const before = sourceWithSession(store, 's-old', 2, '迁移要保留旧表');
-    store.insertClaim(claim({ summary: '偏好非破坏性迁移' }), [
+    store.claims.insertClaim(claim({ summary: '偏好非破坏性迁移' }), [
       { sourceId: before, quote: '迁移要保留旧表' },
       { sourceId: now, quote: '非破坏性迁移' },
     ]);
@@ -348,7 +348,7 @@ describe('brief session echo filter (D39)', () => {
 
   it('keeps claims with no attributable evidence instead of guessing', () => {
     const { store } = setup();
-    store.insertClaim(claim({ summary: '没有来源的记忆' }));
+    store.claims.insertClaim(claim({ summary: '没有来源的记忆' }));
 
     const brief = buildLifeBrief(store, SCOPE, { excludeSessionId: 's-now' })!;
     expect(brief.markdown).toContain('没有来源的记忆');
@@ -357,7 +357,7 @@ describe('brief session echo filter (D39)', () => {
   it('does not filter when no session is given (manual brief for the UI)', () => {
     const { store } = setup();
     const mine = sourceWithSession(store, 's-now', 1, '我决定先做 focus 谓词');
-    store.insertClaim(
+    store.claims.insertClaim(
       claim({ predicate: 'focus', kind: 'profile', objectText: '先做 focus', summary: '本轮计划' }),
       [{ sourceId: mine, quote: '先做 focus 谓词' }],
     );
@@ -369,7 +369,7 @@ describe('brief session echo filter (D39)', () => {
     const { store } = setup();
     for (let index = 0; index < 8; index += 1) {
       const src = sourceWithSession(store, 's-now', index + 1, `本轮决定 ${index}`);
-      store.insertClaim(
+      store.claims.insertClaim(
         claim({
           predicate: 'plan',
           kind: 'fact',
@@ -381,7 +381,7 @@ describe('brief session echo filter (D39)', () => {
       );
     }
     const older = sourceWithSession(store, 's-old', 99, '旧知识');
-    store.insertClaim(claim({ summary: '旧知识应该被看见' }), [
+    store.claims.insertClaim(claim({ summary: '旧知识应该被看见' }), [
       { sourceId: older, quote: '旧知识' },
     ]);
 
@@ -394,7 +394,7 @@ describe('brief session echo filter (D39)', () => {
   it('returns null when everything left is from this session', () => {
     const { store } = setup();
     const mine = sourceWithSession(store, 's-now', 1, '本轮决定');
-    store.insertClaim(claim({ summary: '本轮才决定的' }), [
+    store.claims.insertClaim(claim({ summary: '本轮才决定的' }), [
       { sourceId: mine, quote: '本轮决定' },
     ]);
     expect(buildLifeBrief(store, SCOPE, { excludeSessionId: 's-now' })).toBeNull();
@@ -411,7 +411,7 @@ describe('memory injection context', () => {
     workspace: WorkspaceRow,
     overrides: Partial<{ runtime: string; memoryMode: 'normal' | 'no_injection' | 'off'; purpose: 'task_config' }> = {},
   ): SessionRow {
-    const row = db.createSession({
+    const row = db.sessions.createSession({
       id: `s-${Math.random().toString(16).slice(2)}`,
       runtime: overrides.runtime ?? 'claude',
       workspaceId: workspace.id,
@@ -419,14 +419,14 @@ describe('memory injection context', () => {
       cwd: workspace.path,
       purpose: overrides.purpose ?? null,
     });
-    if (overrides.memoryMode) db.setSessionMemoryMode(row.id, overrides.memoryMode);
-    return db.getSession(row.id) as SessionRow;
+    if (overrides.memoryMode) db.sessions.setSessionMemoryMode(row.id, overrides.memoryMode);
+    return db.sessions.getSession(row.id) as SessionRow;
   }
 
   it('injects a stable memory index for a life chat, not the claim list', () => {
     const { db, store, workspace, endId } = setup();
-    store.insertClaim(claim({ scope: `workspace:${workspace.id}`, endId }));
-    store.insertClaim(
+    store.claims.insertClaim(claim({ scope: `workspace:${workspace.id}`, endId }));
+    store.claims.insertClaim(
       claim({
         scope: `workspace:${workspace.id}`,
         endId,
@@ -451,14 +451,14 @@ describe('memory injection context', () => {
 
   it('injects the memory index for an enabled dev chat and honors injection-enabled', () => {
     const { db, store } = setup();
-    const dev = db.createWorkspace({
+    const dev = db.workspaces.createWorkspace({
       name: 'repo',
       path: fs.realpathSync(tmpDir('repo')),
       isDefault: false,
     });
     const devSession = session(db, dev);
-    store.insertClaim(claim({ scope: `workspace:${dev.id}`, endId: null, summary: '项目使用 Compose' }));
-    store.upsertObservation({
+    store.claims.insertClaim(claim({ scope: `workspace:${dev.id}`, endId: null, summary: '项目使用 Compose' }));
+    store.observations.upsertObservation({
       scope: `workspace:${dev.id}`,
       endId: null,
       sessionId: devSession.id,
@@ -470,21 +470,21 @@ describe('memory injection context', () => {
       subtitle: '更新布局',
     });
 
-    db.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
-    const enabled = memoryContext(ctx(store, db), devSession, db.getWorkspace(dev.id)!);
+    db.workspaces.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
+    const enabled = memoryContext(ctx(store, db), devSession, db.workspaces.getWorkspace(dev.id)!);
     expect(enabled?.prefix).toContain('长期记忆');
     // Claims and timelines are on-demand now, never in the system prompt.
     expect(enabled?.prefix).not.toContain('项目使用 Compose');
     expect(enabled?.prefix).not.toContain('修复登录页');
 
-    db.putMemorySettings(dev.id, { enabled: true, injectionEnabled: false, providerOverride: null });
-    expect(memoryContext(ctx(store, db), devSession, db.getWorkspace(dev.id)!)).toBeNull();
+    db.workspaces.putMemorySettings(dev.id, { enabled: true, injectionEnabled: false, providerOverride: null });
+    expect(memoryContext(ctx(store, db), devSession, db.workspaces.getWorkspace(dev.id)!)).toBeNull();
   });
 
   it('never injects the current session timeline or claims (only the index)', () => {
     const { db, store, workspace } = setup();
     const a = session(db, workspace);
-    store.upsertObservation({
+    store.observations.upsertObservation({
       scope: `workspace:${workspace.id}`,
       endId: null,
       sessionId: a.id,
@@ -494,7 +494,7 @@ describe('memory injection context', () => {
       type: 'change',
       title: '会话 A 的工作',
     });
-    store.upsertSessionSummary({
+    store.observations.upsertSessionSummary({
       scope: `workspace:${workspace.id}`,
       endId: null,
       sessionId: a.id,
@@ -511,11 +511,11 @@ describe('memory injection context', () => {
 
   it('does not inject in dev, commands, builtin, authoring chats, or disabled sessions', () => {
     const { db, store, workspace, endId } = setup();
-    store.insertClaim(claim({ scope: `workspace:${workspace.id}`, endId }));
+    store.claims.insertClaim(claim({ scope: `workspace:${workspace.id}`, endId }));
 
-    const dev = db.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag');
+    const dev = db.workspaces.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag');
     if (!dev) throw new Error('expected dev workspace');
-    const devSession = db.createSession({
+    const devSession = db.sessions.createSession({
       id: 's-dev',
       runtime: 'claude',
       workspaceId: dev.id,
@@ -533,7 +533,7 @@ describe('memory injection context', () => {
 
   it('builtin context obeys the session memory mode and authoring exclusion', () => {
     const { store, workspace, endId } = setup();
-    store.insertClaim(claim({ scope: `workspace:${workspace.id}`, endId }));
+    store.claims.insertClaim(claim({ scope: `workspace:${workspace.id}`, endId }));
     const source = new MemoryIndexContextSource();
     const context = (overrides: {
       memoryMode?: 'normal' | 'no_injection' | 'off' | null;

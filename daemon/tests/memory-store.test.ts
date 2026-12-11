@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { MemoryStore } from '../src/memory/store';
+import { MemoryStore } from '../src/memory/store/index';
 import { claimDedupKey } from '../src/memory/extract';
 
 const stores: MemoryStore[] = [];
@@ -72,59 +72,59 @@ describe('memory store (M0)', () => {
 
   it('dedupes sources by scope/end/session/source_table/message_id', () => {
     const { store } = openStore();
-    const first = store.insertSource(source());
-    const second = store.insertSource(source({ content: '内容重放，但 message id 相同' }));
+    const first = store.sources.insertSource(source());
+    const second = store.sources.insertSource(source({ content: '内容重放，但 message id 相同' }));
 
     expect(first.created).toBe(true);
     expect(second.created).toBe(false);
     expect(second.source.id).toBe(first.source.id);
-    expect(store.countSources('pending')).toBe(1);
+    expect(store.sources.countSources('pending')).toBe(1);
   });
 
   it('keeps the same message id in different workspaces as separate sources', () => {
     const { store } = openStore();
-    store.insertSource(source());
-    store.insertSource(
+    store.sources.insertSource(source());
+    store.sources.insertSource(
       source({ scope: 'workspace:life-2', workspaceId: 'life-2' }),
     );
-    expect(store.countSources('pending')).toBe(2);
+    expect(store.sources.countSources('pending')).toBe(2);
   });
 
   it('falls back to the content hash when no stable message id exists', () => {
     const { store } = openStore();
-    const first = store.insertSource(source({ messageId: null, content: '随手记的笔记' }));
-    const second = store.insertSource(source({ messageId: null, content: '随手记的笔记' }));
-    const third = store.insertSource(source({ messageId: null, content: '另一条笔记' }));
+    const first = store.sources.insertSource(source({ messageId: null, content: '随手记的笔记' }));
+    const second = store.sources.insertSource(source({ messageId: null, content: '随手记的笔记' }));
+    const third = store.sources.insertSource(source({ messageId: null, content: '另一条笔记' }));
 
     expect(second.source.id).toBe(first.source.id);
     expect(third.created).toBe(true);
-    expect(store.countSources('pending')).toBe(2);
+    expect(store.sources.countSources('pending')).toBe(2);
   });
 
   it('moves a source through the status machine', () => {
     const { store } = openStore();
-    const { source: row } = store.insertSource(source());
-    store.setSourceStatus(row.id, 'extracted');
-    expect(store.getSource(row.id)?.status).toBe('extracted');
-    expect(store.listPendingSources()).toHaveLength(0);
+    const { source: row } = store.sources.insertSource(source());
+    store.sources.setSourceStatus(row.id, 'extracted');
+    expect(store.sources.getSource(row.id)?.status).toBe('extracted');
+    expect(store.sources.listPendingSources()).toHaveLength(0);
   });
 
   it('records tombstones so deleted content is not re-captured', () => {
     const { store } = openStore();
-    store.addTombstone({
+    store.sources.addTombstone({
       scope: 'workspace:life-1',
       endId: 'life-end',
       contentHash: 'sha256:deadbeef',
       reason: 'forget',
     });
-    expect(store.hasTombstone('workspace:life-1', 'life-end', 'sha256:deadbeef')).toBe(true);
-    expect(store.hasTombstone('workspace:life-1', 'other', 'sha256:deadbeef')).toBe(false);
+    expect(store.sources.hasTombstone('workspace:life-1', 'life-end', 'sha256:deadbeef')).toBe(true);
+    expect(store.sources.hasTombstone('workspace:life-1', 'other', 'sha256:deadbeef')).toBe(false);
   });
 
   it('enforces the user-only share_class constraint', () => {
     const { store } = openStore();
     expect(() =>
-      store.insertClaim({
+      store.claims.insertClaim({
         scope: 'workspace:life-1',
         predicate: 'likes',
         kind: 'preference',
@@ -135,7 +135,7 @@ describe('memory store (M0)', () => {
       }),
     ).toThrow();
 
-    const userClaim = store.insertClaim({
+    const userClaim = store.claims.insertClaim({
       scope: 'user',
       predicate: 'lives_in',
       kind: 'fact',
@@ -149,10 +149,10 @@ describe('memory store (M0)', () => {
 
   it('merges Tier-0 duplicates by dedup key and keeps their evidence', () => {
     const { store } = openStore();
-    const firstSource = store.insertSource(source());
-    const secondSource = store.insertSource(source({ messageId: 2, content: '我住在上海' }));
+    const firstSource = store.sources.insertSource(source());
+    const secondSource = store.sources.insertSource(source({ messageId: 2, content: '我住在上海' }));
 
-    const first = store.insertClaim(
+    const first = store.claims.insertClaim(
       {
         scope: 'workspace:life-1',
         endId: 'life-end',
@@ -165,7 +165,7 @@ describe('memory store (M0)', () => {
       },
       [{ sourceId: firstSource.source.id, quote: '搬到上海了' }],
     );
-    const second = store.insertClaim(
+    const second = store.claims.insertClaim(
       {
         scope: 'workspace:life-1',
         endId: 'life-end',
@@ -180,14 +180,14 @@ describe('memory store (M0)', () => {
     );
 
     expect(second.id).toBe(first.id);
-    expect(store.listClaims('workspace:life-1')).toHaveLength(1);
-    expect(store.claimEvidence(first.id)).toHaveLength(2);
+    expect(store.claims.listClaims('workspace:life-1')).toHaveLength(1);
+    expect(store.claims.claimEvidence(first.id)).toHaveLength(2);
   });
 
   it('recomputes the dedup key after a user correction', () => {
     const { store } = openStore();
-    const firstSource = store.insertSource(source());
-    const first = store.insertClaim(
+    const firstSource = store.sources.insertSource(source());
+    const first = store.claims.insertClaim(
       {
         scope: 'workspace:life-1',
         endId: 'life-end',
@@ -202,11 +202,11 @@ describe('memory store (M0)', () => {
       [{ sourceId: firstSource.source.id, quote: '我上个月搬到上海了' }],
     );
 
-    const corrected = store.correctClaim(first.id, { objectText: '杭州', summary: '住在杭州' });
+    const corrected = store.claims.correctClaim(first.id, { objectText: '杭州', summary: '住在杭州' });
     expect(corrected).toMatchObject({ authority: 'user_confirmed', objectText: '杭州' });
 
-    const secondSource = store.insertSource(source({ messageId: 2, content: '我住在杭州' }));
-    const merged = store.insertClaim(
+    const secondSource = store.sources.insertSource(source({ messageId: 2, content: '我住在杭州' }));
+    const merged = store.claims.insertClaim(
       {
         scope: 'workspace:life-1',
         endId: 'life-end',
@@ -222,7 +222,7 @@ describe('memory store (M0)', () => {
     );
 
     expect(merged.id).toBe(first.id);
-    expect(store.listClaims('workspace:life-1')).toHaveLength(1);
-    expect(store.claimEvidence(first.id)).toHaveLength(2);
+    expect(store.claims.listClaims('workspace:life-1')).toHaveLength(1);
+    expect(store.claims.claimEvidence(first.id)).toHaveLength(2);
   });
 });

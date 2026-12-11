@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../src/app/context';
 import { Db } from '../src/db/db';
 import { recallQuery, shouldRecall } from '../src/memory/recall';
-import { MemoryStore } from '../src/memory/store';
+import { MemoryStore } from '../src/memory/store/index';
 import { memoryRecall } from '../src/runs/memory-recall';
 
 const dbs: Db[] = [];
@@ -29,8 +29,8 @@ function setup() {
   dbs.push(db);
   const store = new MemoryStore(tmpDir('memory'));
   stores.push(store);
-  const { workspace } = db.ensureLifeWorkspace(tmpDir('life'));
-  const session = db.createSession({
+  const { workspace } = db.ends.ensureLifeWorkspace(tmpDir('life'));
+  const session = db.sessions.createSession({
     id: 's-recall',
     runtime: 'claude',
     workspaceId: workspace.id,
@@ -59,7 +59,7 @@ describe('recall triggers', () => {
 describe('memory recall', () => {
   it('injects matching claims when the prompt refers to the past', () => {
     const { store, workspace, session, ctx } = setup();
-    store.insertClaim({
+    store.claims.insertClaim({
       scope: `workspace:${workspace.id}`,
       endId: null,
       predicate: 'lives_in',
@@ -83,7 +83,7 @@ describe('memory recall', () => {
 
   it('recalls relevant history without an explicit cue', () => {
     const { store, workspace, session, ctx } = setup();
-    store.insertClaim({
+    store.claims.insertClaim({
       scope: `workspace:${workspace.id}`,
       endId: null,
       predicate: 'auth',
@@ -101,7 +101,7 @@ describe('memory recall', () => {
 
   it('recalls open loops on continue cues', () => {
     const { store, workspace, session, ctx } = setup();
-    store.upsertLoopCandidate({
+    store.loops.upsertLoopCandidate({
       scope: `workspace:${workspace.id}`,
       endId: null,
       title: '补登录重构集成测试',
@@ -113,7 +113,7 @@ describe('memory recall', () => {
 
   it('falls back to recent cross-session context when a cue has nothing to search on', () => {
     const { store, workspace, session, ctx } = setup();
-    store.upsertSessionSummary({
+    store.observations.upsertSessionSummary({
       scope: `workspace:${workspace.id}`,
       endId: null,
       sessionId: 's-earlier',
@@ -130,7 +130,7 @@ describe('memory recall', () => {
 
   it('does not fall back to the current session own summary', () => {
     const { store, workspace, session, ctx } = setup();
-    store.upsertSessionSummary({
+    store.observations.upsertSessionSummary({
       scope: `workspace:${workspace.id}`,
       endId: null,
       sessionId: session.id,
@@ -143,7 +143,7 @@ describe('memory recall', () => {
 
   it('does not recall a claim the operator marked wrong', () => {
     const { store, workspace, session, ctx } = setup();
-    const claim = store.insertClaim({
+    const claim = store.claims.insertClaim({
       scope: `workspace:${workspace.id}`,
       endId: null,
       predicate: 'auth',
@@ -155,13 +155,13 @@ describe('memory recall', () => {
     });
     expect(memoryRecall(ctx, session, workspace, '登录页是怎么鉴权的？')).not.toBeNull();
 
-    store.addFeedback({ targetType: 'claim', targetId: claim.id, action: 'wrong' });
+    store.claims.addFeedback({ targetType: 'claim', targetId: claim.id, action: 'wrong' });
     expect(memoryRecall(ctx, session, workspace, '登录页是怎么鉴权的？')).toBeNull();
   });
 
   it('still recalls a claim marked stale (down-weighted, not dropped)', () => {
     const { store, workspace, session, ctx } = setup();
-    const claim = store.insertClaim({
+    const claim = store.claims.insertClaim({
       scope: `workspace:${workspace.id}`,
       endId: null,
       predicate: 'auth',
@@ -171,14 +171,14 @@ describe('memory recall', () => {
       confidence: 0.8,
       importance: 0.8,
     });
-    store.addFeedback({ targetType: 'claim', targetId: claim.id, action: 'stale' });
+    store.claims.addFeedback({ targetType: 'claim', targetId: claim.id, action: 'stale' });
     expect(memoryRecall(ctx, session, workspace, '登录页是怎么鉴权的？')).not.toBeNull();
   });
 
   it('does not recall a claim distilled out of the current session', () => {
     const { store, workspace, session, ctx } = setup();
     // Evidence comes from the same session that is asking.
-    const src = store.insertSource({
+    const src = store.sources.insertSource({
       scope: `workspace:${workspace.id}`,
       workspaceId: workspace.id,
       endId: null,
@@ -190,7 +190,7 @@ describe('memory recall', () => {
       occurredAt: Date.now(),
       content: '登录页使用 JWT 鉴权',
     });
-    store.insertClaim(
+    store.claims.insertClaim(
       {
         scope: `workspace:${workspace.id}`,
         endId: null,
@@ -208,7 +208,7 @@ describe('memory recall', () => {
 
   it('does not recall without a cue or when injection is disabled', () => {
     const { db, store, workspace, session, ctx } = setup();
-    store.insertClaim({
+    store.claims.insertClaim({
       scope: `workspace:${workspace.id}`,
       endId: null,
       predicate: 'lives_in',
@@ -220,7 +220,7 @@ describe('memory recall', () => {
     });
     expect(memoryRecall(ctx, session, workspace, '今天晚饭吃什么')).toBeNull();
 
-    db.putMemorySettings(workspace.id, {
+    db.workspaces.putMemorySettings(workspace.id, {
       enabled: true,
       injectionEnabled: false,
       providerOverride: null,
@@ -232,9 +232,9 @@ describe('memory recall', () => {
 
   it('respects scope isolation and never recalls secret claims', () => {
     const { db, store, workspace, session, ctx } = setup();
-    const dev = db.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag')!;
-    db.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
-    store.insertClaim({
+    const dev = db.workspaces.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag')!;
+    db.workspaces.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
+    store.claims.insertClaim({
       scope: `workspace:${dev.id}`,
       endId: null,
       predicate: 'uses_framework',
@@ -244,7 +244,7 @@ describe('memory recall', () => {
       confidence: 0.8,
       importance: 0.8,
     });
-    store.insertClaim({
+    store.claims.insertClaim({
       scope: `workspace:${workspace.id}`,
       endId: null,
       predicate: 'secret_note',

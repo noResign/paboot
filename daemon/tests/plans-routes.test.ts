@@ -37,7 +37,7 @@ async function setup() {
 
   const db = new Db(':memory:');
   dbs.push(db);
-  const workspace = db.seedDefaultWorkspace(dir, 'ask')!;
+  const workspace = db.workspaces.seedDefaultWorkspace(dir, 'ask')!;
   const knowledge = new KnowledgeStore(dataDir);
 
   const starts: Array<{ runId: string; prompt: string; systemContext?: string }> = [];
@@ -136,9 +136,9 @@ describe('plan routes', () => {
     expect(body.created).toBe(true);
     expect(body.turn).toBeTruthy();
 
-    const session = h.db.getSession(body.sessionId)!;
+    const session = h.db.sessions.getSession(body.sessionId)!;
     expect(session.plan_id).toBe(h.plan.id);
-    expect(h.db.findSessionByPlanId(h.workspace.id, h.plan.id)?.id).toBe(body.sessionId);
+    expect(h.db.sessions.findSessionByPlanId(h.workspace.id, h.plan.id)?.id).toBe(body.sessionId);
     expect(h.knowledge.get(h.workspace.id, h.plan.id).planStatus).toBe('implementing');
 
     await vi.waitFor(() => expect(h.starts).toHaveLength(1));
@@ -184,7 +184,7 @@ describe('plan routes', () => {
     const response = await implement(h.base, h.workspace.id, h.plan.id, undefined, 'codex');
     expect(response.status).toBe(201);
     const body = (await response.json()) as { sessionId: string };
-    expect(h.db.getSession(body.sessionId)?.runtime).toBe('codex');
+    expect(h.db.sessions.getSession(body.sessionId)?.runtime).toBe('codex');
   });
 
   it('rejects non-plan and unknown documents', async () => {

@@ -38,12 +38,12 @@ export function memoryContext(
   if (session.memory_mode !== 'normal') return null;
 
   try {
-    const settings = ctx.db.getMemorySettings(workspace.id);
+    const settings = ctx.db.workspaces.getMemorySettings(workspace.id);
     if (!isMemoryInjectionEnabled(workspace, settings)) return null;
     const policy = resolveReadPolicy({
       workspace,
-      workspaces: ctx.db.listWorkspaces(),
-      getSettings: (workspaceId) => ctx.db.getMemorySettings(workspaceId),
+      workspaces: ctx.db.workspaces.listWorkspaces(),
+      getSettings: (workspaceId) => ctx.db.workspaces.getMemorySettings(workspaceId),
     });
     if (policy.scopes.length === 0) return null;
     const confirmed = buildConfirmedProfile(ctx.memory, policy);

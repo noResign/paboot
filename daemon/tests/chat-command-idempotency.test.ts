@@ -80,26 +80,26 @@ describe('POST /api/chat command idempotency', () => {
   // With a command id that must re-attach, not run the agent twice.
   it('a retry with the same commandId re-attaches instead of starting a second run', async () => {
     const db = openDb();
-    db.seedDefaultWorkspace(process.cwd(), 'ask');
+    db.workspaces.seedDefaultWorkspace(process.cwd(), 'ask');
     const base = await startApi(db);
 
     const first = await postChat(base, { prompt: 'hi', commandId: 'cmd-1' });
     expect(first.status).toBe(200);
-    const sessionId = db.listSessions()[0].id;
-    const runs = db.listRuns(sessionId);
+    const sessionId = db.sessions.listSessions()[0].id;
+    const runs = db.runs.listRuns(sessionId);
     expect(runs).toHaveLength(1);
 
     const second = await postChat(base, { prompt: 'hi', commandId: 'cmd-1' });
     expect(second.status).toBe(200);
     // Same run, no second one — and the replay carries the original run's frames.
-    expect(db.listRuns(sessionId)).toHaveLength(1);
-    expect(db.listSessions()).toHaveLength(1);
+    expect(db.runs.listRuns(sessionId)).toHaveLength(1);
+    expect(db.sessions.listSessions()).toHaveLength(1);
     expect(second.text).toContain(runs[0].id);
   });
 
   it('refuses a commandId already used for a different session', async () => {
     const db = openDb();
-    db.seedDefaultWorkspace(process.cwd(), 'ask');
+    db.workspaces.seedDefaultWorkspace(process.cwd(), 'ask');
     const base = await startApi(db);
 
     await postChat(base, { prompt: 'hi', commandId: 'cmd-2' });
@@ -111,13 +111,13 @@ describe('POST /api/chat command idempotency', () => {
 
   it('without a commandId each request starts its own run', async () => {
     const db = openDb();
-    db.seedDefaultWorkspace(process.cwd(), 'ask');
+    db.workspaces.seedDefaultWorkspace(process.cwd(), 'ask');
     const base = await startApi(db);
 
     await postChat(base, { prompt: 'a' });
-    const sessionId = db.listSessions()[0].id;
+    const sessionId = db.sessions.listSessions()[0].id;
     await postChat(base, { prompt: 'b', sessionId });
 
-    expect(db.listRuns(sessionId)).toHaveLength(2);
+    expect(db.runs.listRuns(sessionId)).toHaveLength(2);
   });
 });

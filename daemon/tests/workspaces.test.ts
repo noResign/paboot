@@ -25,7 +25,7 @@ function tmpDir(name: string): string {
 
 /** Seed the startup workspace, asserting one was actually created. */
 function seed(db: Db) {
-  const ws = db.seedDefaultWorkspace(process.cwd(), 'ask');
+  const ws = db.workspaces.seedDefaultWorkspace(process.cwd(), 'ask');
   if (!ws) throw new Error('expected seedDefaultWorkspace to create a workspace');
   return ws;
 }
@@ -39,30 +39,30 @@ describe('Db workspaces + permissions', () => {
   it('seeds a default workspace and filters sessions by workspace', () => {
     const db = openDb();
     const ws = seed(db);
-    expect(db.listWorkspaces()).toHaveLength(1);
-    expect(db.getDefaultWorkspace()?.id).toBe(ws.id);
+    expect(db.workspaces.listWorkspaces()).toHaveLength(1);
+    expect(db.workspaces.getDefaultWorkspace()?.id).toBe(ws.id);
 
-    db.createSession({ id: 's-1', runtime: 'claude', workspaceId: ws.id, permissionMode: 'ask', cwd: process.cwd() });
-    db.createSession({ id: 's-2', runtime: 'claude', workspaceId: ws.id, permissionMode: 'acceptEdits', cwd: ws.path });
+    db.sessions.createSession({ id: 's-1', runtime: 'claude', workspaceId: ws.id, permissionMode: 'ask', cwd: process.cwd() });
+    db.sessions.createSession({ id: 's-2', runtime: 'claude', workspaceId: ws.id, permissionMode: 'acceptEdits', cwd: ws.path });
 
-    expect(db.listSessions().map((s) => s.id).sort()).toEqual(['s-1', 's-2']);
-    expect(db.listSessions(ws.id).map((s) => s.id).sort()).toEqual(['s-1', 's-2']);
-    expect(db.listSessions('other')).toEqual([]);
+    expect(db.sessions.listSessions().map((s) => s.id).sort()).toEqual(['s-1', 's-2']);
+    expect(db.sessions.listSessions(ws.id).map((s) => s.id).sort()).toEqual(['s-1', 's-2']);
+    expect(db.sessions.listSessions('other')).toEqual([]);
   });
 
   it('persists session permission grants', () => {
     const db = openDb();
     const ws = seed(db);
-    db.createSession({ id: 's-1', runtime: 'claude', workspaceId: ws.id, permissionMode: 'ask', cwd: ws.path });
+    db.sessions.createSession({ id: 's-1', runtime: 'claude', workspaceId: ws.id, permissionMode: 'ask', cwd: ws.path });
 
-    expect(db.hasPermissionGrant('s-1', 'Bash')).toBe(false);
-    db.addPermissionGrant('s-1', 'Bash');
-    db.addPermissionGrant('s-1', 'Bash'); // idempotent
-    expect(db.hasPermissionGrant('s-1', 'Bash')).toBe(true);
-    expect(db.listPermissionGrants('s-1').map((g) => g.tool_name)).toEqual(['Bash']);
+    expect(db.sessions.hasPermissionGrant('s-1', 'Bash')).toBe(false);
+    db.sessions.addPermissionGrant('s-1', 'Bash');
+    db.sessions.addPermissionGrant('s-1', 'Bash'); // idempotent
+    expect(db.sessions.hasPermissionGrant('s-1', 'Bash')).toBe(true);
+    expect(db.sessions.listPermissionGrants('s-1').map((g) => g.tool_name)).toEqual(['Bash']);
 
-    db.deletePermissionGrant('s-1', 'Bash');
-    expect(db.hasPermissionGrant('s-1', 'Bash')).toBe(false);
+    db.sessions.deletePermissionGrant('s-1', 'Bash');
+    expect(db.sessions.hasPermissionGrant('s-1', 'Bash')).toBe(false);
   });
 
   it('allows a subdirectory of an existing workspace as its own workspace', () => {
@@ -73,18 +73,18 @@ describe('Db workspaces + permissions', () => {
     // Containment still holds (cwd validation relies on it)...
     expect(workspaceContains(ws.path, childPath)).toBe(true);
     // ...but registering the nested path is no longer refused.
-    const child = db.createWorkspace({ name: 'child', path: childPath });
-    expect(db.listWorkspaces().map((w) => w.path).sort()).toEqual([childPath, ws.path].sort());
-    expect(db.getWorkspace(child.id)?.path).toBe(childPath);
+    const child = db.workspaces.createWorkspace({ name: 'child', path: childPath });
+    expect(db.workspaces.listWorkspaces().map((w) => w.path).sort()).toEqual([childPath, ws.path].sort());
+    expect(db.workspaces.getWorkspace(child.id)?.path).toBe(childPath);
   });
 
   it('deletes permission grants with their session', () => {
     const db = openDb();
     const ws = seed(db);
-    db.createSession({ id: 's-1', runtime: 'claude', workspaceId: ws.id, permissionMode: 'ask', cwd: ws.path });
-    db.addPermissionGrant('s-1', 'Bash');
-    db.deleteSession('s-1');
-    expect(db.listPermissionGrants('s-1')).toEqual([]);
+    db.sessions.createSession({ id: 's-1', runtime: 'claude', workspaceId: ws.id, permissionMode: 'ask', cwd: ws.path });
+    db.sessions.addPermissionGrant('s-1', 'Bash');
+    db.sessions.deleteSession('s-1');
+    expect(db.sessions.listPermissionGrants('s-1')).toEqual([]);
   });
 });
 
@@ -92,30 +92,30 @@ describe('workspace extra dirs', () => {
   it('stores extra dirs per workspace, idempotently, and cascades on delete', () => {
     const db = openDb();
     const ws = seed(db);
-    expect(db.listWorkspaceDirs(ws.id)).toEqual([]);
+    expect(db.workspaces.listWorkspaceDirs(ws.id)).toEqual([]);
 
-    db.addWorkspaceDir(ws.id, '/srv/extra');
-    db.addWorkspaceDir(ws.id, '/srv/extra'); // idempotent
-    db.addWorkspaceDir(ws.id, '/srv/other');
-    expect(db.listWorkspaceDirs(ws.id)).toEqual(['/srv/extra', '/srv/other']);
-    expect(db.listAllWorkspaceDirs().get(ws.id)).toEqual(['/srv/extra', '/srv/other']);
+    db.workspaces.addWorkspaceDir(ws.id, '/srv/extra');
+    db.workspaces.addWorkspaceDir(ws.id, '/srv/extra'); // idempotent
+    db.workspaces.addWorkspaceDir(ws.id, '/srv/other');
+    expect(db.workspaces.listWorkspaceDirs(ws.id)).toEqual(['/srv/extra', '/srv/other']);
+    expect(db.workspaces.listAllWorkspaceDirs().get(ws.id)).toEqual(['/srv/extra', '/srv/other']);
 
-    db.removeWorkspaceDir(ws.id, '/srv/extra');
-    expect(db.listWorkspaceDirs(ws.id)).toEqual(['/srv/other']);
+    db.workspaces.removeWorkspaceDir(ws.id, '/srv/extra');
+    expect(db.workspaces.listWorkspaceDirs(ws.id)).toEqual(['/srv/other']);
 
-    db.deleteWorkspace(ws.id);
-    expect(db.listWorkspaceDirs(ws.id)).toEqual([]);
-    expect(db.listAllWorkspaceDirs().size).toBe(0);
+    db.workspaces.deleteWorkspace(ws.id);
+    expect(db.workspaces.listWorkspaceDirs(ws.id)).toEqual([]);
+    expect(db.workspaces.listAllWorkspaceDirs().size).toBe(0);
   });
 
   it('keeps granted dirs scoped to their own workspace', () => {
     const db = openDb();
     const a = seed(db);
-    const b = db.createWorkspace({ name: 'b', path: `${a.path}/child` });
-    db.addWorkspaceDir(a.id, '/srv/extra');
+    const b = db.workspaces.createWorkspace({ name: 'b', path: `${a.path}/child` });
+    db.workspaces.addWorkspaceDir(a.id, '/srv/extra');
 
-    const rootsA = workspaceRoots(db, db.getWorkspace(a.id)!);
-    const rootsB = workspaceRoots(db, db.getWorkspace(b.id)!);
+    const rootsA = workspaceRoots(db, db.workspaces.getWorkspace(a.id)!);
+    const rootsB = workspaceRoots(db, db.workspaces.getWorkspace(b.id)!);
     expect(rootsA).toEqual([a.path, '/srv/extra']);
     expect(rootsB).toEqual([b.path]);
 
@@ -136,44 +136,44 @@ describe('workspace browse shortcuts', () => {
   it('stores shortcuts separately from granted dirs and cascades on delete', () => {
     const db = openDb();
     const ws = seed(db);
-    expect(db.listWorkspaceShortcuts(ws.id)).toEqual([]);
+    expect(db.workspaces.listWorkspaceShortcuts(ws.id)).toEqual([]);
 
-    db.addWorkspaceShortcut(ws.id, '/srv/bookmark');
-    db.addWorkspaceShortcut(ws.id, '/srv/bookmark'); // idempotent
-    expect(db.listWorkspaceShortcuts(ws.id)).toEqual(['/srv/bookmark']);
-    expect(db.listAllWorkspaceShortcuts().get(ws.id)).toEqual(['/srv/bookmark']);
+    db.workspaces.addWorkspaceShortcut(ws.id, '/srv/bookmark');
+    db.workspaces.addWorkspaceShortcut(ws.id, '/srv/bookmark'); // idempotent
+    expect(db.workspaces.listWorkspaceShortcuts(ws.id)).toEqual(['/srv/bookmark']);
+    expect(db.workspaces.listAllWorkspaceShortcuts().get(ws.id)).toEqual(['/srv/bookmark']);
 
     // 书签不是授权，授权也不是书签：两张表互不影响。
-    expect(db.listWorkspaceDirs(ws.id)).toEqual([]);
-    db.addWorkspaceDir(ws.id, '/srv/granted');
-    expect(db.listWorkspaceShortcuts(ws.id)).toEqual(['/srv/bookmark']);
-    expect(db.listWorkspaceDirs(ws.id)).toEqual(['/srv/granted']);
+    expect(db.workspaces.listWorkspaceDirs(ws.id)).toEqual([]);
+    db.workspaces.addWorkspaceDir(ws.id, '/srv/granted');
+    expect(db.workspaces.listWorkspaceShortcuts(ws.id)).toEqual(['/srv/bookmark']);
+    expect(db.workspaces.listWorkspaceDirs(ws.id)).toEqual(['/srv/granted']);
 
-    db.removeWorkspaceShortcut(ws.id, '/srv/bookmark');
-    expect(db.listWorkspaceShortcuts(ws.id)).toEqual([]);
-    expect(db.listWorkspaceDirs(ws.id)).toEqual(['/srv/granted']);
+    db.workspaces.removeWorkspaceShortcut(ws.id, '/srv/bookmark');
+    expect(db.workspaces.listWorkspaceShortcuts(ws.id)).toEqual([]);
+    expect(db.workspaces.listWorkspaceDirs(ws.id)).toEqual(['/srv/granted']);
 
-    db.addWorkspaceShortcut(ws.id, '/srv/bookmark');
-    db.deleteWorkspace(ws.id);
-    expect(db.listWorkspaceShortcuts(ws.id)).toEqual([]);
-    expect(db.listAllWorkspaceShortcuts().size).toBe(0);
+    db.workspaces.addWorkspaceShortcut(ws.id, '/srv/bookmark');
+    db.workspaces.deleteWorkspace(ws.id);
+    expect(db.workspaces.listWorkspaceShortcuts(ws.id)).toEqual([]);
+    expect(db.workspaces.listAllWorkspaceShortcuts().size).toBe(0);
   });
 
   // 先有书签、后把同一目录授权：书签变成多余的，否则 tab 行上会出现两个一样的目录。
   it('drops a bookmark once the same dir gets granted', () => {
     const db = openDb();
     const ws = seed(db);
-    db.addWorkspaceShortcut(ws.id, '/srv/x');
-    expect(db.listWorkspaceShortcuts(ws.id)).toEqual(['/srv/x']);
+    db.workspaces.addWorkspaceShortcut(ws.id, '/srv/x');
+    expect(db.workspaces.listWorkspaceShortcuts(ws.id)).toEqual(['/srv/x']);
 
-    db.addWorkspaceDir(ws.id, '/srv/x');
-    expect(db.listWorkspaceDirs(ws.id)).toEqual(['/srv/x']);
-    expect(db.listWorkspaceShortcuts(ws.id)).toEqual([]);
+    db.workspaces.addWorkspaceDir(ws.id, '/srv/x');
+    expect(db.workspaces.listWorkspaceDirs(ws.id)).toEqual(['/srv/x']);
+    expect(db.workspaces.listWorkspaceShortcuts(ws.id)).toEqual([]);
 
     // 只是授权，别的书签不受影响。
-    db.addWorkspaceShortcut(ws.id, '/srv/y');
-    db.addWorkspaceDir(ws.id, '/srv/z');
-    expect(db.listWorkspaceShortcuts(ws.id)).toEqual(['/srv/y']);
+    db.workspaces.addWorkspaceShortcut(ws.id, '/srv/y');
+    db.workspaces.addWorkspaceDir(ws.id, '/srv/z');
+    expect(db.workspaces.listWorkspaceShortcuts(ws.id)).toEqual(['/srv/y']);
   });
 });
 
@@ -183,25 +183,25 @@ describe('startup workspace seeding (env / cwd source)', () => {
   it('does not resurrect a deleted workspace on the next start', () => {
     const db = openDb();
     const ws = seed(db);
-    db.deleteWorkspace(ws.id);
+    db.workspaces.deleteWorkspace(ws.id);
 
-    const again = db.seedDefaultWorkspace(process.cwd(), 'ask');
+    const again = db.workspaces.seedDefaultWorkspace(process.cwd(), 'ask');
     expect(again).toBeNull();
-    expect(db.listWorkspaces()).toEqual([]);
+    expect(db.workspaces.listWorkspaces()).toEqual([]);
   });
 
   it('does not re-add the startup dir when other workspaces exist', () => {
     const db = openDb();
     const first = seed(db);
-    const other = db.createWorkspace({ name: 'other', path: '/srv/other' });
-    db.deleteWorkspace(first.id);
+    const other = db.workspaces.createWorkspace({ name: 'other', path: '/srv/other' });
+    db.workspaces.deleteWorkspace(first.id);
     // 库层不管默认的重新指派（那是路由做的事），删完就没有默认了。
-    expect(db.getDefaultWorkspace()).toBeUndefined();
+    expect(db.workspaces.getDefaultWorkspace()).toBeUndefined();
 
     // seed 只是把剩下的那个扶成默认，不再把 --workspace 加回来。
-    expect(db.seedDefaultWorkspace(process.cwd(), 'ask')?.id).toBe(other.id);
-    expect(db.getDefaultWorkspace()?.id).toBe(other.id);
-    expect(db.listWorkspaces().map((w) => w.id)).toEqual([other.id]);
+    expect(db.workspaces.seedDefaultWorkspace(process.cwd(), 'ask')?.id).toBe(other.id);
+    expect(db.workspaces.getDefaultWorkspace()?.id).toBe(other.id);
+    expect(db.workspaces.listWorkspaces().map((w) => w.id)).toEqual([other.id]);
   });
 });
 
@@ -213,36 +213,36 @@ describe('--workspace flag is authoritative', () => {
     const db = openDb();
     const home = tmpDir('home');
     const proj = tmpDir('proj');
-    const seeded = db.seedDefaultWorkspace(home, 'ask');
-    expect(db.getDefaultWorkspace()?.id).toBe(seeded?.id);
+    const seeded = db.workspaces.seedDefaultWorkspace(home, 'ask');
+    expect(db.workspaces.getDefaultWorkspace()?.id).toBe(seeded?.id);
 
-    const flagged = db.seedDefaultWorkspace(proj, 'ask', 'flag');
-    expect(db.getDefaultWorkspace()?.id).toBe(flagged?.id);
-    expect(db.getWorkspaceByPath(fs.realpathSync(proj))?.id).toBe(flagged?.id);
+    const flagged = db.workspaces.seedDefaultWorkspace(proj, 'ask', 'flag');
+    expect(db.workspaces.getDefaultWorkspace()?.id).toBe(flagged?.id);
+    expect(db.workspaces.getWorkspaceByPath(fs.realpathSync(proj))?.id).toBe(flagged?.id);
     // 旧的还在，只是不再是默认。
-    const paths = db.listWorkspaces().map((w) => w.path).sort();
+    const paths = db.workspaces.listWorkspaces().map((w) => w.path).sort();
     expect(paths).toEqual([fs.realpathSync(home), fs.realpathSync(proj)].sort());
   });
 
   it('reuses the existing row instead of adding a duplicate', () => {
     const db = openDb();
     const dir = tmpDir('proj');
-    const first = db.seedDefaultWorkspace(dir, 'ask', 'flag');
-    const again = db.seedDefaultWorkspace(dir, 'ask', 'flag');
+    const first = db.workspaces.seedDefaultWorkspace(dir, 'ask', 'flag');
+    const again = db.workspaces.seedDefaultWorkspace(dir, 'ask', 'flag');
     expect(again?.id).toBe(first?.id);
-    expect(db.listWorkspaces()).toHaveLength(1);
+    expect(db.workspaces.listWorkspaces()).toHaveLength(1);
   });
 
   it('re-enables a disabled default so the flag dir is usable again', () => {
     const db = openDb();
     const dir = tmpDir('proj');
-    const ws = db.seedDefaultWorkspace(dir, 'ask', 'flag');
-    db.updateWorkspace(ws!.id, { enabled: false });
-    expect(db.getDefaultWorkspace()).toBeUndefined();
+    const ws = db.workspaces.seedDefaultWorkspace(dir, 'ask', 'flag');
+    db.workspaces.updateWorkspace(ws!.id, { enabled: false });
+    expect(db.workspaces.getDefaultWorkspace()).toBeUndefined();
 
-    const again = db.seedDefaultWorkspace(dir, 'ask', 'flag');
+    const again = db.workspaces.seedDefaultWorkspace(dir, 'ask', 'flag');
     expect(again?.id).toBe(ws?.id);
-    expect(db.getWorkspace(ws!.id)?.enabled).toBe(1);
-    expect(db.getDefaultWorkspace()?.id).toBe(ws?.id);
+    expect(db.workspaces.getWorkspace(ws!.id)?.enabled).toBe(1);
+    expect(db.workspaces.getDefaultWorkspace()?.id).toBe(ws?.id);
   });
 });

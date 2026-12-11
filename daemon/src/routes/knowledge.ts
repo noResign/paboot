@@ -68,7 +68,7 @@ function sendKnowledgeError(res: Response, err: unknown): void {
 }
 
 function requireWorkspace(ctx: AppContext, req: Request, res: Response): WorkspaceRow | null {
-  const workspace = ctx.db.getWorkspace(req.params.id!);
+  const workspace = ctx.db.workspaces.getWorkspace(req.params.id!);
   if (!workspace) {
     res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
     return null;
@@ -237,7 +237,7 @@ export function registerKnowledgeRoutes(app: Express, ctx: AppContext): void {
       if (rejectExistingConvention(ctx, workspace.id, input.kind, input.endId, res)) return;
       const document = ctx.knowledge.create(workspace.id, input);
       syncKnowledgeIndex(ctx, workspace.id);
-      ctx.db.audit(
+      ctx.db.misc.audit(
         'knowledge_create',
         JSON.stringify({ workspaceId: workspace.id, id: document.id, path: document.path }),
       );
@@ -253,7 +253,7 @@ export function registerKnowledgeRoutes(app: Express, ctx: AppContext): void {
     try {
       const document = ctx.knowledge.update(workspace.id, req.params.kid!, parseUpdate(req.body));
       syncKnowledgeIndex(ctx, workspace.id);
-      ctx.db.audit(
+      ctx.db.misc.audit(
         'knowledge_update',
         JSON.stringify({ workspaceId: workspace.id, id: document.id, path: document.path }),
       );
@@ -273,7 +273,7 @@ export function registerKnowledgeRoutes(app: Express, ctx: AppContext): void {
       }
       const document = ctx.knowledge.verify(workspace.id, req.params.kid!, raw.verified);
       syncKnowledgeIndex(ctx, workspace.id);
-      ctx.db.audit(
+      ctx.db.misc.audit(
         'knowledge_verify',
         JSON.stringify({
           workspaceId: workspace.id,
@@ -298,7 +298,7 @@ export function registerKnowledgeRoutes(app: Express, ctx: AppContext): void {
       }
       const document = ctx.knowledge.setPlanStatus(workspace.id, req.params.kid!, raw.status);
       syncKnowledgeIndex(ctx, workspace.id);
-      ctx.db.audit(
+      ctx.db.misc.audit(
         'knowledge_plan_status',
         JSON.stringify({
           workspaceId: workspace.id,
@@ -320,7 +320,7 @@ export function registerKnowledgeRoutes(app: Express, ctx: AppContext): void {
       const id = req.params.kid!;
       ctx.knowledge.remove(workspace.id, id);
       syncKnowledgeIndex(ctx, workspace.id);
-      ctx.db.audit('knowledge_delete', JSON.stringify({ workspaceId: workspace.id, id }));
+      ctx.db.misc.audit('knowledge_delete', JSON.stringify({ workspaceId: workspace.id, id }));
       res.json({ ok: true, id });
     } catch (err) {
       sendKnowledgeError(res, err);

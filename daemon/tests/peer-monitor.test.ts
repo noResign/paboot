@@ -4,7 +4,7 @@ import { probeOutboundPeers, startPeerMonitor } from '../src/peer/index';
 
 function ctxWith(peers: { id: string }[]): AppContext {
   return {
-    db: { listPeers: vi.fn(() => peers) },
+    db: { peers: { listPeers: vi.fn(() => peers) } },
   } as unknown as AppContext;
 }
 
@@ -18,7 +18,7 @@ describe('peer monitor', () => {
 
     await probeOutboundPeers(ctx, probe);
 
-    expect(ctx.db.listPeers).toHaveBeenCalledWith('out');
+    expect(ctx.db.peers.listPeers).toHaveBeenCalledWith('out');
     expect(probe.mock.calls.map((call) => call[0])).toEqual(['p1', 'p2']);
   });
 

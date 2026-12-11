@@ -3,7 +3,7 @@ import type { PanelRow } from '../db/db.js';
 import type { PanelPhase, PanelStatus, PanelSummaryDto } from '../types/api.js';
 
 export function toPanelSummary(ctx: AppContext, panel: PanelRow): PanelSummaryDto {
-  const session = ctx.db.getSession(panel.session_id);
+  const session = ctx.db.sessions.getSession(panel.session_id);
   return {
     id: panel.id,
     sessionId: panel.session_id,
@@ -24,11 +24,11 @@ export function toPanelSummary(ctx: AppContext, panel: PanelRow): PanelSummaryDt
 export function updatePanelWithHint(
   ctx: AppContext,
   panelId: string,
-  patch: Parameters<AppContext['db']['updatePanel']>[1],
+  patch: Parameters<AppContext['db']['turns']['updatePanel']>[1],
 ): void {
-  const before = ctx.db.getPanel(panelId);
-  ctx.db.updatePanel(panelId, patch);
-  const after = ctx.db.getPanel(panelId);
+  const before = ctx.db.turns.getPanel(panelId);
+  ctx.db.turns.updatePanel(panelId, patch);
+  const after = ctx.db.turns.getPanel(panelId);
   if (!before || !after) return;
   if (
     before.status === after.status &&

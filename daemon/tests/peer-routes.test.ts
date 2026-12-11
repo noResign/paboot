@@ -54,7 +54,7 @@ async function startApi(): Promise<Harness> {
   const workspacePath = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'paboot-peer-api-')));
   tempDirs.push(workspacePath);
   const db = new Db(':memory:');
-  const workspace = db.createWorkspace({ name: 'demo', path: workspacePath });
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: workspacePath });
   const agent = createAgent(db, workspace, {
     workspaceId: workspace.id,
     name: '审阅',
@@ -342,7 +342,7 @@ describe('peer A-side routes', () => {
     expect(api.starts).toHaveLength(2);
     expect(api.starts[1]?.sessionId).toBe(api.starts[0]?.sessionId);
 
-    const run = api.db.getRunByPeerClientRun('peer-corp', 'cr-1');
+    const run = api.db.runs.getRunByPeerClientRun('peer-corp', 'cr-1');
     expect(run).toBeTruthy();
     const replay = await api.call('GET', `/api/peer/runs/${run!.id}/stream?after=0`, token);
     expect(replay.status).toBe(200);
@@ -406,7 +406,7 @@ describe('peer end-to-end (A exposes, B runs)', () => {
     const workspacePath = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'paboot-peer-b-')));
     tempDirs.push(workspacePath);
     const db = new Db(':memory:');
-    const workspace = db.createWorkspace({ name: 'b', path: workspacePath });
+    const workspace = db.workspaces.createWorkspace({ name: 'b', path: workspacePath });
     const ctx = {
       db,
       config: { token: 'b-token', host: '127.0.0.1', port: 4781, dataDir: path.join(workspacePath, '.paboot') },
@@ -414,11 +414,11 @@ describe('peer end-to-end (A exposes, B runs)', () => {
 
     const connection = await joinRemotePeer(ctx, { url: invite.url, workspaceId: workspace.id });
     expect(connection.agents).toHaveLength(1);
-    expect(db.listPeers('out')).toHaveLength(1);
+    expect(db.peers.listPeers('out')).toHaveLength(1);
 
     const remote = listAgents(db, workspace.id).find((agent) => agent.kind === 'peer');
     expect(remote).toBeTruthy();
-    const session = db.createSession({
+    const session = db.sessions.createSession({
       id: 's-b',
       runtime: 'peer',
       workspaceId: workspace.id,
@@ -427,7 +427,7 @@ describe('peer end-to-end (A exposes, B runs)', () => {
       title: 'room',
     });
     const thread = ensureThread(db, session, remote!, workspace);
-    db.createTask({
+    db.turns.createTask({
       id: 'task-1',
       sessionId: session.id,
       turnId: 'turn-1',
@@ -438,7 +438,7 @@ describe('peer end-to-end (A exposes, B runs)', () => {
       snapshotSeq: 0,
       now: Date.now(),
     });
-    const task = db.getTask('task-1')!; 
+    const task = db.turns.getTask('task-1')!;
     const frames: SseFrame[] = [];
     const handle = startPeerTaskRun(ctx, {
       session,
@@ -453,9 +453,9 @@ describe('peer end-to-end (A exposes, B runs)', () => {
     expect(outcome.replyText).toBe('远端回答');
     expect(frames.some((frame) => frame.event.type === 'text_delta')).toBe(true);
 
-    const messages = db.listMessages(session.id);
+    const messages = db.messages.listMessages(session.id);
     expect(messages.at(-1)).toMatchObject({ role: 'assistant', content: '远端回答', source: 'peer' });
-    const run = db.getRun(handle.runId)!;
+    const run = db.runs.getRun(handle.runId)!;
     expect(run.status).toBe('succeeded');
     expect(run.remote_run_id).toBeTruthy();
     expect(thread.remoteThreadKey).toBeNull();
@@ -487,7 +487,7 @@ describe('per-agent connections', () => {
     const workspacePath = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'paboot-peer-b2-')));
     tempDirs.push(workspacePath);
     const db = new Db(':memory:');
-    const workspace = db.createWorkspace({ name: 'b', path: workspacePath });
+    const workspace = db.workspaces.createWorkspace({ name: 'b', path: workspacePath });
     const ctx = {
       db,
       config: { token: 'b-token', host: '127.0.0.1', port: 4782 },
@@ -497,7 +497,7 @@ describe('per-agent connections', () => {
     // A second invite from the same machine must not replace the first one.
     await joinRemotePeer(ctx, { url: invites[1]!.url, workspaceId: workspace.id });
 
-    const peers = db.listPeers('out');
+    const peers = db.peers.listPeers('out');
     expect(peers).toHaveLength(2);
     expect(new Set(peers.map((peer) => peer.id)).size).toBe(2);
     const agents = listAgents(db, workspace.id).filter((agent) => agent.kind === 'peer');
@@ -517,7 +517,7 @@ describe('disconnecting a peer that leads a 1:1 session', () => {
     const workspacePath = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'paboot-peer-b3-')));
     tempDirs.push(workspacePath);
     const db = new Db(':memory:');
-    const workspace = db.createWorkspace({ name: 'b', path: workspacePath });
+    const workspace = db.workspaces.createWorkspace({ name: 'b', path: workspacePath });
     const ctx = {
       db,
       config: { token: 'b-token', host: '127.0.0.1', port: 4783 },
@@ -525,7 +525,7 @@ describe('disconnecting a peer that leads a 1:1 session', () => {
 
     await joinRemotePeer(ctx, { url: invite.url, workspaceId: workspace.id });
     const remote = listAgents(db, workspace.id).find((agent) => agent.kind === 'peer')!;
-    const session = db.createSession({
+    const session = db.sessions.createSession({
       id: 'direct',
       runtime: 'peer',
       workspaceId: workspace.id,
@@ -546,7 +546,7 @@ describe('disconnecting a peer that leads a 1:1 session', () => {
 describe('remote sessions the exposing side may watch', () => {
   it('lists peer-driven hidden sessions with who is behind them', async () => {
     const api = await startApi();
-    const session = api.db.createSession({
+    const session = api.db.sessions.createSession({
       id: 'ps_watch',
       runtime: 'builtin',
       workspaceId: api.workspace.id,
@@ -555,7 +555,7 @@ describe('remote sessions the exposing side may watch', () => {
       title: '共享运行：审阅',
       purpose: 'peer',
     });
-    api.db.upsertPeer({
+    api.db.peers.upsertPeer({
       id: 'peer-guest',
       direction: 'in',
       server_id: 'peer-guest',
@@ -567,14 +567,14 @@ describe('remote sessions the exposing side may watch', () => {
       last_seen_at: null,
       created_at: Date.now(),
     });
-    api.db.insertPeerThread({
+    api.db.peers.insertPeerThread({
       peer_id: 'peer-guest',
       thread_key: 'tk_watch',
       agent_id: api.agentId,
       session_id: session.id,
       created_at: Date.now(),
     });
-    api.db.createRun({
+    api.db.runs.createRun({
       id: 'run-watch',
       sessionId: session.id,
       runtime: 'builtin',
@@ -607,12 +607,12 @@ describe('remote sessions the exposing side may watch', () => {
       runningRunIds: ['run-watch'],
     });
     // Still hidden from the normal rail.
-    expect(api.db.listSessions(api.workspace.id)).toEqual([]);
+    expect(api.db.sessions.listSessions(api.workspace.id)).toEqual([]);
   });
 
   it('refuses to inject a turn into a peer-driven session', async () => {
     const api = await startApi();
-    api.db.createSession({
+    api.db.sessions.createSession({
       id: 'ps_readonly',
       runtime: 'builtin',
       workspaceId: api.workspace.id,

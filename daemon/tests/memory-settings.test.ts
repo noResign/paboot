@@ -11,7 +11,7 @@ import {
   isMemoryEnabled,
   isMemoryInjectionEnabled,
 } from '../src/memory/settings';
-import { MemoryStore } from '../src/memory/store';
+import { MemoryStore } from '../src/memory/store/index';
 import type { MemoryClaim } from '../src/memory/types';
 
 const dbs: Db[] = [];
@@ -40,8 +40,8 @@ function setup(): {
   dbs.push(db);
   const store = new MemoryStore(tmpDir('memory'));
   stores.push(store);
-  const { workspace: life } = db.ensureLifeWorkspace(tmpDir('life'));
-  const dev = db.createWorkspace({
+  const { workspace: life } = db.ends.ensureLifeWorkspace(tmpDir('life'));
+  const dev = db.workspaces.createWorkspace({
     name: 'repo',
     path: fs.realpathSync(tmpDir('repo')),
     isDefault: false,
@@ -50,7 +50,7 @@ function setup(): {
 }
 
 function session(db: Db, workspace: WorkspaceRow): SessionRow {
-  return db.createSession({
+  return db.sessions.createSession({
     id: `s-${Math.random().toString(16).slice(2)}`,
     runtime: 'claude',
     workspaceId: workspace.id,
@@ -64,7 +64,7 @@ function claim(
   scope: `workspace:${string}` | 'user',
   overrides: Partial<{ sensitivity: MemoryClaim['sensitivity']; shareClass: MemoryClaim['shareClass']; summary: string }> = {},
 ): MemoryClaim {
-  return store.insertClaim({
+  return store.claims.insertClaim({
     scope,
     predicate: 'lives_in',
     objectText: overrides.summary ?? '上海',
@@ -93,27 +93,27 @@ describe('workspace memory defaults', () => {
     expect(isMemoryEnabled(dev, undefined)).toBe(false);
     expect(isMemoryEnabled(life, undefined)).toBe(true);
     expect(isMemoryInjectionEnabled(life, undefined)).toBe(true);
-    expect(db.getMemorySettings(dev.id)).toBeUndefined();
+    expect(db.workspaces.getMemorySettings(dev.id)).toBeUndefined();
   });
 
   it('persists resolved switches and profile/lifeReadable columns', () => {
     const { db, life, dev } = setup();
-    db.putMemorySettings(dev.id, {
+    db.workspaces.putMemorySettings(dev.id, {
       enabled: true,
       injectionEnabled: false,
       providerOverride: 'work-provider',
     });
-    db.updateWorkspaceMemory(dev.id, { lifeReadable: true });
-    const reloadedDev = db.getWorkspace(dev.id)!;
-    expect(effectiveMemorySettings(reloadedDev, db.getMemorySettings(dev.id))).toMatchObject({
+    db.workspaces.updateWorkspaceMemory(dev.id, { lifeReadable: true });
+    const reloadedDev = db.workspaces.getWorkspace(dev.id)!;
+    expect(effectiveMemorySettings(reloadedDev, db.workspaces.getMemorySettings(dev.id))).toMatchObject({
       enabled: true,
       injectionEnabled: false,
       providerOverride: 'work-provider',
       lifeReadable: true,
     });
 
-    db.updateWorkspaceMemory(life.id, { profileMode: 'full' });
-    expect(effectiveMemorySettings(db.getWorkspace(life.id)!, undefined).profileMode).toBe('full');
+    db.workspaces.updateWorkspaceMemory(life.id, { profileMode: 'full' });
+    expect(effectiveMemorySettings(db.workspaces.getWorkspace(life.id)!, undefined).profileMode).toBe('full');
   });
 });
 
@@ -121,16 +121,16 @@ describe('capture scope follows the workspace switch', () => {
   it('captures a dev workspace only when enabled', () => {
     const { db, dev } = setup();
     const s = session(db, dev);
-    const ends = db.listEnds(dev.id);
+    const ends = db.ends.listEnds(dev.id);
     expect(resolveRunMemoryScope(s, dev, ends)).toBeNull();
-    db.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
+    db.workspaces.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
     expect(
       resolveRunMemoryScope(
         s,
-        db.getWorkspace(dev.id)!,
+        db.workspaces.getWorkspace(dev.id)!,
         ends,
         null,
-        db.getMemorySettings(dev.id),
+        db.workspaces.getMemorySettings(dev.id),
       ),
     ).toMatchObject({
       scope: `workspace:${dev.id}`,
@@ -141,14 +141,14 @@ describe('capture scope follows the workspace switch', () => {
   it('stops capturing life when explicitly disabled', () => {
     const { db, life } = setup();
     const s = session(db, life);
-    db.putMemorySettings(life.id, { enabled: false, injectionEnabled: true, providerOverride: null });
+    db.workspaces.putMemorySettings(life.id, { enabled: false, injectionEnabled: true, providerOverride: null });
     expect(
       resolveRunMemoryScope(
         s,
-        db.getWorkspace(life.id)!,
-        db.listEnds(life.id),
+        db.workspaces.getWorkspace(life.id)!,
+        db.ends.listEnds(life.id),
         null,
-        db.getMemorySettings(life.id),
+        db.workspaces.getMemorySettings(life.id),
       ),
     ).toBeNull();
   });
@@ -157,12 +157,12 @@ describe('capture scope follows the workspace switch', () => {
 describe('memory read policy', () => {
   it('keeps dev to its own workspace', () => {
     const { db, dev } = setup();
-    db.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
-    const workspace = db.getWorkspace(dev.id)!;
+    db.workspaces.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
+    const workspace = db.workspaces.getWorkspace(dev.id)!;
     const policy = resolveReadPolicy({
       workspace,
-      workspaces: db.listWorkspaces(),
-      getSettings: (id) => db.getMemorySettings(id),
+      workspaces: db.workspaces.listWorkspaces(),
+      getSettings: (id) => db.workspaces.getMemorySettings(id),
     });
     expect(policy.scopes).toEqual([
       { scope: `workspace:${dev.id}`, includePrivate: true },
@@ -172,12 +172,12 @@ describe('memory read policy', () => {
 
   it('keeps a disabled workspace readable, but only through its own scope', () => {
     const { db, life } = setup();
-    db.putMemorySettings(life.id, { enabled: false, injectionEnabled: true, providerOverride: null });
-    const workspace = db.getWorkspace(life.id)!;
+    db.workspaces.putMemorySettings(life.id, { enabled: false, injectionEnabled: true, providerOverride: null });
+    const workspace = db.workspaces.getWorkspace(life.id)!;
     const policy = resolveReadPolicy({
       workspace,
-      workspaces: db.listWorkspaces(),
-      getSettings: (id) => db.getMemorySettings(id),
+      workspaces: db.workspaces.listWorkspaces(),
+      getSettings: (id) => db.workspaces.getMemorySettings(id),
     });
     // Its own history stays reviewable (the panel can show and forget it), but a
     // closed workspace must not pull in the shared profile or other workspaces.
@@ -188,28 +188,28 @@ describe('memory read policy', () => {
 
   it('lets life read user + life + only readable/enabled dev workspaces', () => {
     const { db, life, dev } = setup();
-    const readable = db.createWorkspace({
+    const readable = db.workspaces.createWorkspace({
       name: 'client',
       path: fs.realpathSync(tmpDir('client')),
       isDefault: false,
     });
-    db.updateWorkspaceMemory(readable.id, { lifeReadable: true });
-    db.putMemorySettings(readable.id, {
+    db.workspaces.updateWorkspaceMemory(readable.id, { lifeReadable: true });
+    db.workspaces.putMemorySettings(readable.id, {
       enabled: true,
       injectionEnabled: true,
       providerOverride: null,
     });
-    const hiddenReadable = db.createWorkspace({
+    const hiddenReadable = db.workspaces.createWorkspace({
       name: 'secret-client',
       path: fs.realpathSync(tmpDir('secret-client')),
       isDefault: false,
     });
-    db.updateWorkspaceMemory(hiddenReadable.id, { lifeReadable: true });
+    db.workspaces.updateWorkspaceMemory(hiddenReadable.id, { lifeReadable: true });
 
     const policy = resolveReadPolicy({
-      workspace: db.getWorkspace(life.id)!,
-      workspaces: db.listWorkspaces(),
-      getSettings: (id) => db.getMemorySettings(id),
+      workspace: db.workspaces.getWorkspace(life.id)!,
+      workspaces: db.workspaces.listWorkspaces(),
+      getSettings: (id) => db.workspaces.getMemorySettings(id),
     });
     expect(policy.scopes.map((item) => item.scope)).toEqual([
       'user',
@@ -223,12 +223,12 @@ describe('memory read policy', () => {
 
   it('filters cross-private, secret and profile share class', () => {
     const { db, store, life, dev } = setup();
-    db.updateWorkspaceMemory(dev.id, { lifeReadable: true });
-    db.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
+    db.workspaces.updateWorkspaceMemory(dev.id, { lifeReadable: true });
+    db.workspaces.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
     const policy = resolveReadPolicy({
-      workspace: db.getWorkspace(life.id)!,
-      workspaces: db.listWorkspaces(),
-      getSettings: (id) => db.getMemorySettings(id),
+      workspace: db.workspaces.getWorkspace(life.id)!,
+      workspaces: db.workspaces.listWorkspaces(),
+      getSettings: (id) => db.workspaces.getMemorySettings(id),
     });
 
     const normal = claim(store, `workspace:${dev.id}`, { summary: 'normal' });

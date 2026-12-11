@@ -40,7 +40,7 @@ function availableName(
   // either one, so bump it like any other collision instead of failing the
   // whole meeting in `createAgent`.
   while (
-    db.agentNameConflict(workspaceId, name, null, panelId) ||
+    db.agents.agentNameConflict(workspaceId, name, null, panelId) ||
     isReservedMentionName(name)
   ) {
     index += 1;
@@ -91,7 +91,7 @@ export function createPanel(ctx: AppContext, input: CreatePanelInput): CreatedPa
   const createdAgents: string[] = [];
 
   try {
-    const session = ctx.db.createSession({
+    const session = ctx.db.sessions.createSession({
       id: sessionId,
       runtime: 'builtin',
       workspaceId: workspace.id,
@@ -153,7 +153,7 @@ export function createPanel(ctx: AppContext, input: CreatePanelInput): CreatedPa
     // starts the orchestrator (see `beginPendingPanel`).
     const turnId = autoStart ? `turn_${randomUUID()}` : null;
     if (turnId) {
-      ctx.db.createTurn({
+      ctx.db.turns.createTurn({
         id: turnId,
         sessionId: session.id,
         prompt: idea,
@@ -162,7 +162,7 @@ export function createPanel(ctx: AppContext, input: CreatePanelInput): CreatedPa
         commandId: null,
         attachmentIds: [],
       });
-      ctx.db.addCommittedMessage({
+      ctx.db.messages.addCommittedMessage({
         sessionId: session.id,
         role: 'user',
         content: idea,
@@ -189,7 +189,7 @@ export function createPanel(ctx: AppContext, input: CreatePanelInput): CreatedPa
       budget: { wallClockMs: DEFAULT_WALL_CLOCK_MS },
       digest: input.digest !== false,
     };
-    ctx.db.createPanel({
+    ctx.db.turns.createPanel({
       id: panelId,
       sessionId: session.id,
       workspaceId: workspace.id,
@@ -205,9 +205,9 @@ export function createPanel(ctx: AppContext, input: CreatePanelInput): CreatedPa
     return { panelId, sessionId: session.id, turnId };
   } catch (err) {
     for (const id of createdAgents) {
-      ctx.db.deleteAgentRow(id);
+      ctx.db.agents.deleteAgentRow(id);
     }
-    ctx.db.deleteSession(sessionId);
+    ctx.db.sessions.deleteSession(sessionId);
     if (err instanceof AgentValidationError) {
       throw new PanelError(err.code, 400, err.message);
     }
@@ -228,7 +228,7 @@ export function beginPendingPanel(
   panelId: string,
   prompt: string,
 ): { turnId: string } {
-  const panel = ctx.db.getPanel(panelId);
+  const panel = ctx.db.turns.getPanel(panelId);
   if (!panel) throw new PanelError('panel_not_found', 404, 'panel not found');
   if (panel.status !== 'pending') {
     throw new PanelError('panel_not_pending', 409, 'the meeting has already started');
@@ -238,12 +238,12 @@ export function beginPendingPanel(
   if (text.length > MAX_IDEA_CHARS) {
     throw new PanelError('idea_too_long', 400, `prompt must be at most ${MAX_IDEA_CHARS} characters`);
   }
-  const session = ctx.db.getSession(panel.session_id);
+  const session = ctx.db.sessions.getSession(panel.session_id);
   if (!session) throw new PanelError('panel_not_found', 404, 'panel session not found');
 
   const now = Date.now();
   const turnId = `turn_${randomUUID()}`;
-  ctx.db.createTurn({
+  ctx.db.turns.createTurn({
     id: turnId,
     sessionId: session.id,
     prompt: text,
@@ -252,7 +252,7 @@ export function beginPendingPanel(
     commandId: null,
     attachmentIds: [],
   });
-  ctx.db.addCommittedMessage({
+  ctx.db.messages.addCommittedMessage({
     sessionId: session.id,
     role: 'user',
     content: text,
@@ -279,32 +279,32 @@ export function beginPendingPanel(
 
 /** Stop a meeting and its in-flight work; the orchestrator checks the status. */
 export function cancelPanel(ctx: AppContext, panelId: string): boolean {
-  const panel = ctx.db.getPanel(panelId);
+  const panel = ctx.db.turns.getPanel(panelId);
   if (!panel) return false;
   // A finished meeting must keep its real outcome; cancelling it would hide the
   // plan it produced or overwrite a failure.
   if (!CANCELLABLE_STATUSES.has(panel.status)) return true;
   updatePanelWithHint(ctx, panelId, { status: 'cancelled', error: null });
-  const session = ctx.db.getSession(panel.session_id);
+  const session = ctx.db.sessions.getSession(panel.session_id);
   if (!session) return true;
 
   const now = Date.now();
   const turns = new Set<string>();
-  for (const task of ctx.db.listOpenTasks(session.id)) {
+  for (const task of ctx.db.turns.listOpenTasks(session.id)) {
     turns.add(task.turn_id);
     if (task.status === 'queued' && !task.run_id) {
-      ctx.db.updateTask(task.id, {
+      ctx.db.turns.updateTask(task.id, {
         status: 'cancelled',
         endedAt: now,
         error: 'cancelled by user',
       });
     }
   }
-  for (const run of ctx.db.listRunningRuns()) {
+  for (const run of ctx.db.runs.listRunningRuns()) {
     if (run.session_id !== session.id) continue;
     const active = getActiveRun(run.id);
     if (active) active.cancel('cancelled by user');
   }
-  for (const turnId of turns) ctx.db.finishTurnIfSettled(turnId, now);
+  for (const turnId of turns) ctx.db.turns.finishTurnIfSettled(turnId, now);
   return true;
 }

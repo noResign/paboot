@@ -17,22 +17,22 @@ afterEach(async () => {
 async function setup() {
   const db = new Db(':memory:');
   dbs.push(db);
-  const workspace = db.createWorkspace({ name: 'demo', path: '/tmp/paboot-mcp' });
-  const session = db.createSession({
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: '/tmp/paboot-mcp' });
+  const session = db.sessions.createSession({
     id: 'session-1',
     runtime: 'claude',
     workspaceId: workspace.id,
     permissionMode: 'ask',
     cwd: workspace.path,
   });
-  const other = db.createSession({
+  const other = db.sessions.createSession({
     id: 'session-2',
     runtime: 'claude',
     workspaceId: workspace.id,
     permissionMode: 'ask',
     cwd: workspace.path,
   });
-  db.createRun({
+  db.runs.createRun({
     id: 'run-1',
     sessionId: session.id,
     runtime: 'claude',
@@ -41,7 +41,7 @@ async function setup() {
     status: 'succeeded',
     trigger: 'user',
   });
-  db.createRun({
+  db.runs.createRun({
     id: 'scheduled-run',
     sessionId: session.id,
     runtime: 'claude',
@@ -116,7 +116,7 @@ describe('agent-facing scheduled task routes', () => {
 
   it('lists all tasks in the calling workspace', async () => {
     const h = await setup();
-    h.db.createScheduledTask({
+    h.db.scheduledTasks.createScheduledTask({
       id: 'mine',
       name: 'mine',
       taskType: 'ai',
@@ -130,7 +130,7 @@ describe('agent-facing scheduled task routes', () => {
       nextRunAt: Date.now() + 60_000,
       createdBy: 'user',
     });
-    h.db.createScheduledTask({
+    h.db.scheduledTasks.createScheduledTask({
       id: 'other',
       name: 'other',
       taskType: 'ai',
@@ -144,8 +144,8 @@ describe('agent-facing scheduled task routes', () => {
       nextRunAt: Date.now() + 60_000,
       createdBy: 'user',
     });
-    const otherWorkspace = h.db.createWorkspace({ name: 'other', path: '/tmp/paboot-mcp-other' });
-    h.db.createScheduledTask({
+    const otherWorkspace = h.db.workspaces.createWorkspace({ name: 'other', path: '/tmp/paboot-mcp-other' });
+    h.db.scheduledTasks.createScheduledTask({
       id: 'foreign',
       name: 'foreign',
       taskType: 'ai',
@@ -169,7 +169,7 @@ describe('agent-facing scheduled task routes', () => {
 
   it('cancels another session task in the same workspace', async () => {
     const h = await setup();
-    h.db.createScheduledTask({
+    h.db.scheduledTasks.createScheduledTask({
       id: 'other',
       name: 'other',
       taskType: 'ai',
@@ -190,13 +190,13 @@ describe('agent-facing scheduled task routes', () => {
       body: JSON.stringify({ runId: 'run-1' }),
     });
     expect(response.status).toBe(200);
-    expect(h.db.getScheduledTask('other')).toBeUndefined();
+    expect(h.db.scheduledTasks.getScheduledTask('other')).toBeUndefined();
   });
 
   it('refuses to cancel a task from another workspace', async () => {
     const h = await setup();
-    const otherWorkspace = h.db.createWorkspace({ name: 'other', path: '/tmp/paboot-mcp-other' });
-    h.db.createScheduledTask({
+    const otherWorkspace = h.db.workspaces.createWorkspace({ name: 'other', path: '/tmp/paboot-mcp-other' });
+    h.db.scheduledTasks.createScheduledTask({
       id: 'foreign',
       name: 'foreign',
       taskType: 'ai',
@@ -217,7 +217,7 @@ describe('agent-facing scheduled task routes', () => {
       body: JSON.stringify({ runId: 'run-1' }),
     });
     expect(response.status).toBe(404);
-    expect(h.db.getScheduledTask('foreign')).toBeDefined();
+    expect(h.db.scheduledTasks.getScheduledTask('foreign')).toBeDefined();
   });
 
   it('rejects an unknown run and invalid input', async () => {
@@ -282,8 +282,8 @@ describe('agent-facing scheduled task routes', () => {
 
   it('rejects a target session from another workspace', async () => {
     const h = await setup();
-    const otherWorkspace = h.db.createWorkspace({ name: 'other', path: '/tmp/paboot-mcp-other' });
-    const otherSession = h.db.createSession({
+    const otherWorkspace = h.db.workspaces.createWorkspace({ name: 'other', path: '/tmp/paboot-mcp-other' });
+    const otherSession = h.db.sessions.createSession({
       id: 'foreign-session',
       runtime: 'claude',
       workspaceId: otherWorkspace.id,
@@ -307,8 +307,8 @@ describe('agent-facing scheduled task routes', () => {
 
   it('lists only sessions in the calling workspace', async () => {
     const h = await setup();
-    const otherWorkspace = h.db.createWorkspace({ name: 'other', path: '/tmp/paboot-mcp-other' });
-    h.db.createSession({
+    const otherWorkspace = h.db.workspaces.createWorkspace({ name: 'other', path: '/tmp/paboot-mcp-other' });
+    h.db.sessions.createSession({
       id: 'foreign-session',
       runtime: 'claude',
       workspaceId: otherWorkspace.id,

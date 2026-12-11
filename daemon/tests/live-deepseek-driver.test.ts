@@ -66,8 +66,8 @@ function setup() {
   const dataDir = tempDir('paboot-live-data-');
   const db = new Db(':memory:');
   dbs.push(db);
-  const workspace = db.seedDefaultWorkspace(root, 'ask')!;
-  db.createSession({
+  const workspace = db.workspaces.seedDefaultWorkspace(root, 'ask')!;
+  db.sessions.createSession({
     id: 'session-live',
     runtime: 'builtin',
     workspaceId: workspace.id,
@@ -117,8 +117,8 @@ liveDescribe('live DeepSeek builtin driver', () => {
     const h = setup();
     fs.writeFileSync(path.join(h.root, 'hello.txt'), 'hello from deepseek live test\n');
     const frames: SseFrame[] = [];
-    const session = h.db.getSession(h.sessionId)!;
-    const workspace = h.db.getWorkspace(h.workspace.id)!;
+    const session = h.db.sessions.getSession(h.sessionId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspace.id)!;
     const handle = startSessionRun(h.ctx, {
       session,
       workspace,
@@ -145,8 +145,8 @@ liveDescribe('live DeepSeek builtin driver', () => {
     const h = setup();
     const attachment = await h.attachments.saveImage(png1x1(), 'image/png');
     const frames: SseFrame[] = [];
-    const session = h.db.getSession(h.sessionId)!;
-    const workspace = h.db.getWorkspace(h.workspace.id)!;
+    const session = h.db.sessions.getSession(h.sessionId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspace.id)!;
     const handle = startSessionRun(h.ctx, {
       session,
       workspace,

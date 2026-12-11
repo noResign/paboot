@@ -38,8 +38,8 @@ function tmpDir(name: string): string {
 
 /** Seed the built-in life workspace and make it the first-run default. */
 function seedLife(db: Db) {
-  const life = db.ensureLifeWorkspace(tmpDir('life')).workspace;
-  db.finalizeWorkspaceDefaults('ask');
+  const life = db.ends.ensureLifeWorkspace(tmpDir('life')).workspace;
+  db.workspaces.finalizeWorkspaceDefaults('ask');
   return life;
 }
 
@@ -82,8 +82,8 @@ describe('built-in life workspace', () => {
 
     expect(life.is_builtin).toBe(1);
     expect(life.family).toBe('life');
-    expect(db.getDefaultWorkspace()?.id).toBe(life.id);
-    expect(db.listVisibleWorkspaces().map((w) => w.id)).toEqual([life.id]);
+    expect(db.workspaces.getDefaultWorkspace()?.id).toBe(life.id);
+    expect(db.workspaces.listVisibleWorkspaces().map((w) => w.id)).toEqual([life.id]);
   });
 
   it('yields the default to the first dev workspace but stays visible and switchable', async () => {
@@ -93,8 +93,8 @@ describe('built-in life workspace', () => {
     const created = await addWorkspace(base, tmpDir('project'));
 
     expect(created.isDefault).toBe(true);
-    expect(db.getDefaultWorkspace()?.id).toBe(created.id);
-    expect(db.getWorkspace(life.id)?.is_default).toBe(0);
+    expect(db.workspaces.getDefaultWorkspace()?.id).toBe(created.id);
+    expect(db.workspaces.getWorkspace(life.id)?.is_default).toBe(0);
     expect(await listVisible(base)).toEqual(expect.arrayContaining([created.id, life.id]));
 
     const patchLife = await fetch(`${base}/api/workspaces/${life.id}`, {
@@ -103,7 +103,7 @@ describe('built-in life workspace', () => {
       body: JSON.stringify({ isDefault: true }),
     });
     expect(patchLife.status).toBe(200);
-    expect(db.getDefaultWorkspace()?.id).toBe(life.id);
+    expect(db.workspaces.getDefaultWorkspace()?.id).toBe(life.id);
 
     const config = (await (await fetch(`${base}/api/config`)).json()) as {
       defaultWorkspaceId: string;
@@ -120,7 +120,7 @@ describe('built-in life workspace', () => {
     const res = await fetch(`${base}/api/workspaces/${created.id}?cascade=0`, { method: 'DELETE' });
     expect(res.status).toBe(200);
 
-    expect(db.getDefaultWorkspace()?.id).toBe(life.id);
+    expect(db.workspaces.getDefaultWorkspace()?.id).toBe(life.id);
     expect(await listVisible(base)).toEqual([life.id]);
   });
 
@@ -139,7 +139,7 @@ describe('built-in life workspace', () => {
       body: JSON.stringify({ enabled: false }),
     });
     expect(disabled.status).toBe(200);
-    expect(db.getWorkspace(life.id)?.enabled).toBe(0);
+    expect(db.workspaces.getWorkspace(life.id)?.enabled).toBe(0);
 
     const renamed = await fetch(`${base}/api/workspaces/${life.id}`, {
       method: 'PATCH',
@@ -151,17 +151,17 @@ describe('built-in life workspace', () => {
 
   it('removes a legacy empty dev fallback and demotes one that still has sessions', () => {
     const db = openDb();
-    const legacyEmpty = db.createWorkspace({
+    const legacyEmpty = db.workspaces.createWorkspace({
       name: 'defaultworkspace',
       path: tmpDir('defaultworkspace-empty'),
       isBuiltin: true,
     });
-    const legacyWithSession = db.createWorkspace({
+    const legacyWithSession = db.workspaces.createWorkspace({
       name: 'defaultworkspace',
       path: tmpDir('defaultworkspace-session'),
       isBuiltin: true,
     });
-    db.createSession({
+    db.sessions.createSession({
       id: 's-legacy',
       runtime: 'claude',
       workspaceId: legacyWithSession.id,
@@ -169,10 +169,10 @@ describe('built-in life workspace', () => {
       cwd: legacyWithSession.path,
     });
 
-    db.migrateLegacyBuiltinFallback();
+    db.workspaces.migrateLegacyBuiltinFallback();
 
-    expect(db.getWorkspace(legacyEmpty.id)).toBeUndefined();
-    expect(db.getWorkspace(legacyWithSession.id)?.is_builtin).toBe(0);
-    expect(db.listSessions(legacyWithSession.id)).toHaveLength(1);
+    expect(db.workspaces.getWorkspace(legacyEmpty.id)).toBeUndefined();
+    expect(db.workspaces.getWorkspace(legacyWithSession.id)?.is_builtin).toBe(0);
+    expect(db.sessions.listSessions(legacyWithSession.id)).toHaveLength(1);
   });
 });

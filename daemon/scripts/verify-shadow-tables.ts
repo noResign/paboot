@@ -52,7 +52,7 @@ function parseArgs(argv: string[]): { dbPath: string; json: boolean } {
 }
 
 function runChecks(db: Db): Check[] {
-  const counts = db.shadowTableCounts();
+  const counts = db.agents.shadowTableCounts();
   const checks: Check[] = [];
 
   checks.push({
@@ -84,7 +84,7 @@ function runChecks(db: Db): Check[] {
 
   // Implicit agents must be unique per (workspace, runtime); a duplicate means
   // the deterministic-id seeding was bypassed or the schema drifted.
-  const duplicates = db.listDuplicateImplicitAgents();
+  const duplicates = db.agents.listDuplicateImplicitAgents();
   checks.push({
     name: 'one implicit agent per (workspace, runtime)',
     ok: duplicates.length === 0,
@@ -95,7 +95,7 @@ function runChecks(db: Db): Check[] {
   });
 
   // Every implicit agent must belong to a workspace that still exists.
-  const dangling = db.listDanglingImplicitAgents();
+  const dangling = db.agents.listDanglingImplicitAgents();
   checks.push({
     name: 'no implicit agents for deleted workspaces',
     ok: dangling.length === 0,

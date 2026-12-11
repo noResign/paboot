@@ -99,7 +99,7 @@ function harness(runtime = 'claude'): Harness {
   const dataDir = tempDir('paboot-title-data-');
   const db = new Db(':memory:');
   dbs.push(db);
-  const workspace = db.seedDefaultWorkspace(root, 'ask');
+  const workspace = db.workspaces.seedDefaultWorkspace(root, 'ask');
   if (!workspace) throw new Error('workspace not created');
   const driver: RuntimeDriver = {
     id: runtime,
@@ -131,8 +131,8 @@ function harness(runtime = 'claude'): Harness {
     db,
     workspaceId: workspace.id,
     async run(sessionId, prompt) {
-      const session = db.getSession(sessionId)!;
-      const ws = db.getWorkspace(workspace.id)!;
+      const session = db.sessions.getSession(sessionId)!;
+      const ws = db.workspaces.getWorkspace(workspace.id)!;
       const sink: RunSink = { frame() {} };
       const handle = startSessionRun(ctx, {
         session,
@@ -153,11 +153,11 @@ function harness(runtime = 'claude'): Harness {
 async function waitForTitle(db: Db, sessionId: string, expected: string): Promise<string | null> {
   const deadline = Date.now() + 2_000;
   while (Date.now() < deadline) {
-    const title = db.getSession(sessionId)?.title ?? null;
+    const title = db.sessions.getSession(sessionId)?.title ?? null;
     if (title === expected) return title;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  return db.getSession(sessionId)?.title ?? null;
+  return db.sessions.getSession(sessionId)?.title ?? null;
 }
 
 describe('auto session titles for directly connected runtimes', () => {
@@ -166,7 +166,7 @@ describe('auto session titles for directly connected runtimes', () => {
     useProvider(provider.url);
 
     const h = harness('claude');
-    const session = h.db.createSession({
+    const session = h.db.sessions.createSession({
       id: 'claude-session',
       runtime: 'claude',
       workspaceId: h.workspaceId,
@@ -174,7 +174,7 @@ describe('auto session titles for directly connected runtimes', () => {
       cwd: tempDir('paboot-title-cwd-'),
       title: titleFromPrompt('Fix the login 500 error'),
     });
-    h.db.setSetting('memory_model', 'fake:fake-model');
+    h.db.misc.setSetting('memory_model', 'fake:fake-model');
 
     await h.run(session.id, 'Fix the login 500 error');
 
@@ -187,7 +187,7 @@ describe('auto session titles for directly connected runtimes', () => {
     useProvider(provider.url);
 
     const h = harness('claude');
-    const session = h.db.createSession({
+    const session = h.db.sessions.createSession({
       id: 'renamed-session',
       runtime: 'claude',
       workspaceId: h.workspaceId,
@@ -195,19 +195,19 @@ describe('auto session titles for directly connected runtimes', () => {
       cwd: tempDir('paboot-title-cwd-'),
       title: 'My own title',
     });
-    h.db.setSetting('memory_model', 'fake:fake-model');
+    h.db.misc.setSetting('memory_model', 'fake:fake-model');
 
     await h.run(session.id, 'Fix the login 500 error');
     // Give a mistaken generation a chance to land before asserting.
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    expect(h.db.getSession(session.id)?.title).toBe('My own title');
+    expect(h.db.sessions.getSession(session.id)?.title).toBe('My own title');
     expect(provider.prompts).toHaveLength(0);
   });
 
   it('leaves the default title when no background model is configured', async () => {
     const h = harness('claude');
-    const session = h.db.createSession({
+    const session = h.db.sessions.createSession({
       id: 'no-model-session',
       runtime: 'claude',
       workspaceId: h.workspaceId,
@@ -219,6 +219,6 @@ describe('auto session titles for directly connected runtimes', () => {
     await h.run(session.id, 'Fix the login 500 error');
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    expect(h.db.getSession(session.id)?.title).toBe('Fix the login 500 error');
+    expect(h.db.sessions.getSession(session.id)?.title).toBe('Fix the login 500 error');
   });
 });

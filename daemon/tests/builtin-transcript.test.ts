@@ -35,9 +35,9 @@ function openDb(file = ':memory:'): Db {
 }
 
 function seed(db: Db, sessionId = 's-1'): void {
-  const workspace = db.seedDefaultWorkspace(process.cwd(), 'ask');
+  const workspace = db.workspaces.seedDefaultWorkspace(process.cwd(), 'ask');
   if (!workspace) throw new Error('expected workspace');
-  db.createSession({
+  db.sessions.createSession({
     id: sessionId,
     runtime: 'builtin',
     workspaceId: workspace.id,
@@ -127,9 +127,9 @@ describe('native transcript store', () => {
     });
     expect(store.list(thread.id, 1).map((row) => row.seq)).toEqual([2]);
 
-    db.deleteSession('s-1');
+    db.sessions.deleteSession('s-1');
     expect(store.list(thread.id)).toEqual([]);
-    expect(db.listNativeThreads('s-1')).toEqual([]);
+    expect(db.messages.listNativeThreads('s-1')).toEqual([]);
   });
 
   it('survives a daemon restart from the same SQLite file', () => {

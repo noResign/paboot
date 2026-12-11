@@ -72,11 +72,11 @@ export function parseOps(raw: string | null | undefined): PanelOp[] {
 }
 
 export function readOps(db: Db, panelId: string): PanelOp[] {
-  return parseOps(db.getPanel(panelId)?.pending_notes);
+  return parseOps(db.turns.getPanel(panelId)?.pending_notes);
 }
 
 function writeOps(db: Db, panelId: string, ops: PanelOp[]): void {
-  db.updatePanel(panelId, { pendingNotes: JSON.stringify(ops.slice(-MAX_PENDING_OPS)) });
+  db.turns.updatePanel(panelId, { pendingNotes: JSON.stringify(ops.slice(-MAX_PENDING_OPS)) });
 }
 
 export function addOp(db: Db, panelId: string, op: PanelOp): PanelOp {

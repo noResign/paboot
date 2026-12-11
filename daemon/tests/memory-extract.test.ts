@@ -9,7 +9,7 @@ import {
   parseExtractionResult,
 } from '../src/memory/extract';
 import type { MemoryModelSelection } from '../src/memory/model';
-import { MemoryStore } from '../src/memory/store';
+import { MemoryStore } from '../src/memory/store/index';
 import type { MemorySource } from '../src/memory/types';
 import { MemoryWorker } from '../src/memory/worker';
 
@@ -35,7 +35,7 @@ function addSource(
   messageId = 1,
   runId = 'r-1',
 ): MemorySource {
-  return store.insertSource({
+  return store.sources.insertSource({
     scope: 'workspace:life-1',
     workspaceId: 'life-1',
     endId: 'life-end',
@@ -264,12 +264,12 @@ describe('memory worker', () => {
 
     const result = await worker.runOnce();
     expect(result).toMatchObject({ inactive: false, processed: 1, extracted: 1, failed: 0 });
-    expect(store.getSource(source.id)?.status).toBe('extracted');
+    expect(store.sources.getSource(source.id)?.status).toBe('extracted');
 
-    const claims = store.listClaims('workspace:life-1');
+    const claims = store.claims.listClaims('workspace:life-1');
     expect(claims).toHaveLength(2);
     expect(claims[0]?.authority).toBe('derived');
-    expect(store.claimEvidence(claims[0]!.id)).toHaveLength(1);
+    expect(store.claims.claimEvidence(claims[0]!.id)).toHaveLength(1);
     expect(store.getState('last_consolidated_at')).not.toBeNull();
   });
 
@@ -283,7 +283,7 @@ describe('memory worker', () => {
 
     const result = await worker.runOnce();
     expect(result.skipped).toBe(1);
-    expect(store.getSource(source.id)?.status).toBe('skipped');
+    expect(store.sources.getSource(source.id)?.status).toBe('skipped');
   });
 
   it('leaves sources pending in record-only mode', async () => {
@@ -293,7 +293,7 @@ describe('memory worker', () => {
 
     const result = await worker.runOnce();
     expect(result.inactive).toBe(true);
-    expect(store.getSource(source.id)?.status).toBe('pending');
+    expect(store.sources.getSource(source.id)?.status).toBe('pending');
   });
 
   it('retries a malformed response once, then parks the source after repeated failures', async () => {
@@ -314,7 +314,7 @@ describe('memory worker', () => {
     expect(calls).toBe(2);
     expect(first.failed).toBe(1);
     // failureLimit=1 parks it immediately instead of retrying forever.
-    expect(store.getSource(source.id)?.status).toBe('skipped');
+    expect(store.sources.getSource(source.id)?.status).toBe('skipped');
   });
 
   it('keeps sources pending after transient provider failures', async () => {
@@ -336,17 +336,19 @@ describe('memory worker', () => {
     const first = await worker.runOnce();
     expect(first.failed).toBe(1);
     expect(calls).toBe(1);
-    expect(store.getSource(source.id)?.status).toBe('pending');
+    expect(store.sources.getSource(source.id)?.status).toBe('pending');
 
     const second = await worker.runOnce();
     expect(second.failed).toBe(1);
-    expect(store.getSource(source.id)?.status).toBe('pending');
+    expect(store.sources.getSource(source.id)?.status).toBe('pending');
   });
 
   it('contains background scheduling failures instead of rejecting', async () => {
     const failingStore = {
-      pendingSessionStats: () => {
-        throw new Error('memory.db unavailable');
+      sources: {
+        pendingSessionStats: () => {
+          throw new Error('memory.db unavailable');
+        },
       },
     } as unknown as MemoryStore;
     const worker = new MemoryWorker({
@@ -380,12 +382,12 @@ describe('memory worker', () => {
     worker.kick();
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(calls).toBe(0);
-    expect(store.countSources('pending', 'workspace:life-1')).toBe(1);
+    expect(store.sources.countSources('pending', 'workspace:life-1')).toBe(1);
 
     await worker.stop();
     await worker.runOnce();
     expect(calls).toBe(1);
-    expect(store.countSources('pending', 'workspace:life-1')).toBe(0);
+    expect(store.sources.countSources('pending', 'workspace:life-1')).toBe(0);
   });
 
   it('extracts immediately once the pending batch reaches the threshold', async () => {
@@ -410,7 +412,7 @@ describe('memory worker', () => {
     worker.kick();
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(calls).toBe(1);
-    expect(store.countSources('pending', 'workspace:life-1')).toBe(0);
+    expect(store.sources.countSources('pending', 'workspace:life-1')).toBe(0);
     await worker.stop();
   });
 
@@ -434,7 +436,7 @@ describe('memory worker', () => {
 
     await worker.runOnce();
     expect(calls).toBe(1);
-    expect(store.countSources('pending', 'workspace:life-1')).toBe(0);
+    expect(store.sources.countSources('pending', 'workspace:life-1')).toBe(0);
   });
 
   it('splits only between whole turns', async () => {
@@ -459,13 +461,13 @@ describe('memory worker', () => {
 
     await worker.runOnce();
     expect(calls).toBe(2);
-    expect(store.countSources('pending', 'workspace:life-1')).toBe(0);
+    expect(store.sources.countSources('pending', 'workspace:life-1')).toBe(0);
   });
 
   it('includes the preceding extracted turn as read-only context', async () => {
     const store = openStore();
     const previous = addSource(store, '我上个月搬到上海了', 1, 'r-0');
-    store.setSourceStatus(previous.id, 'extracted');
+    store.sources.setSourceStatus(previous.id, 'extracted');
     const current = addSource(store, '我在那里找了工作', 2, 'r-1');
     let prompt = '';
     const worker = new MemoryWorker({
@@ -482,7 +484,7 @@ describe('memory worker', () => {
     await worker.runOnce();
     expect(prompt).toContain(`[context ${previous.id}`);
     expect(prompt).toContain(`[source ${current.id}`);
-    expect(store.countSources('pending', 'workspace:life-1')).toBe(0);
+    expect(store.sources.countSources('pending', 'workspace:life-1')).toBe(0);
   });
 
   it('merges the same claim across batches and keeps both evidence rows', async () => {
@@ -516,17 +518,17 @@ describe('memory worker', () => {
     await worker.runOnce();
     await worker.runOnce();
 
-    const claims = store.listClaims('workspace:life-1');
+    const claims = store.claims.listClaims('workspace:life-1');
     expect(claims).toHaveLength(1);
-    expect(store.claimEvidence(claims[0]!.id)).toHaveLength(2);
-    expect(store.getSource(first.id)?.status).toBe('extracted');
-    expect(store.getSource(second.id)?.status).toBe('extracted');
+    expect(store.claims.claimEvidence(claims[0]!.id)).toHaveLength(2);
+    expect(store.sources.getSource(first.id)?.status).toBe('extracted');
+    expect(store.sources.getSource(second.id)?.status).toBe('extracted');
   });
 
   it('replaces the mechanical observation and keeps server-extracted files', async () => {
     const store = openStore();
     const source = addSource(store, '修复登录页的报错。', 1, 'r-1');
-    store.upsertObservation({
+    store.observations.upsertObservation({
       scope: 'workspace:life-1',
       endId: 'life-end',
       sessionId: 's-1',
@@ -565,7 +567,7 @@ describe('memory worker', () => {
 
     const result = await worker.runOnce();
     expect(result.extracted).toBe(1);
-    const observations = store.listObservations('workspace:life-1');
+    const observations = store.observations.listObservations('workspace:life-1');
     expect(observations).toHaveLength(1);
     expect(observations[0]).toMatchObject({
       type: 'bugfix',
@@ -573,7 +575,7 @@ describe('memory worker', () => {
       filesRead: ['src/login.ts'],
       filesModified: ['src/login.ts'],
     });
-    const summaries = store.listSessionSummaries('workspace:life-1');
+    const summaries = store.observations.listSessionSummaries('workspace:life-1');
     expect(summaries).toHaveLength(1);
     expect(summaries[0]).toMatchObject({
       request: '修复登录页',
@@ -581,22 +583,22 @@ describe('memory worker', () => {
       nextSteps: '补集成测试',
       filesEdited: ['src/login.ts'],
     });
-    expect(store.listOpenLoops('workspace:life-1')).toMatchObject([
+    expect(store.loops.listOpenLoops('workspace:life-1')).toMatchObject([
       { title: '补集成测试' },
     ]);
     // A second run must not duplicate the open follow-up.
     await worker.runOnce();
-    expect(store.listOpenLoops('workspace:life-1')).toHaveLength(1);
+    expect(store.loops.listOpenLoops('workspace:life-1')).toHaveLength(1);
   });
 
   it('marks a matching open loop as candidate_done but never auto-completes it', async () => {
     const store = openStore();
-    const pendingLoop = store.upsertLoopCandidate({
+    const pendingLoop = store.loops.upsertLoopCandidate({
       scope: 'workspace:life-1',
       endId: 'life-end',
       title: '补登录重构集成测试',
     });
-    const unrelatedLoop = store.upsertLoopCandidate({
+    const unrelatedLoop = store.loops.upsertLoopCandidate({
       scope: 'workspace:life-1',
       endId: 'life-end',
       title: '给桌面端换图标配色',
@@ -617,10 +619,10 @@ describe('memory worker', () => {
     const worker = new MemoryWorker({ store, resolveModel: async () => model(provider) });
     await worker.runOnce();
 
-    const candidates = store.listLoops('workspace:life-1', 'candidate_done');
+    const candidates = store.loops.listLoops('workspace:life-1', 'candidate_done');
     expect(candidates.map((loop) => loop.id)).toEqual([pendingLoop]);
 
-    const open = store.listOpenLoops('workspace:life-1');
+    const open = store.loops.listOpenLoops('workspace:life-1');
     // The unrelated loop is untouched, and the fresh nextSteps loop is not
     // instantly proposed as done by its own summary.
     expect(open.map((loop) => loop.title).sort()).toEqual(['写发布脚本', '给桌面端换图标配色'].sort());
@@ -629,21 +631,21 @@ describe('memory worker', () => {
 
   it('lets a candidate_done loop be confirmed or reopened', () => {
     const store = openStore();
-    const loopId = store.upsertLoopCandidate({
+    const loopId = store.loops.upsertLoopCandidate({
       scope: 'workspace:life-1',
       endId: 'life-end',
       title: '补集成测试',
     });
-    expect(store.markLoopCandidateDone('workspace:life-1', loopId, 'completed')).toBe(true);
-    expect(store.listOpenLoops('workspace:life-1')).toHaveLength(0);
-    expect(store.listLoops('workspace:life-1', 'candidate_done')).toHaveLength(1);
+    expect(store.loops.markLoopCandidateDone('workspace:life-1', loopId, 'completed')).toBe(true);
+    expect(store.loops.listOpenLoops('workspace:life-1')).toHaveLength(0);
+    expect(store.loops.listLoops('workspace:life-1', 'candidate_done')).toHaveLength(1);
 
-    expect(store.reopenLoop('workspace:life-1', loopId)).toBe(true);
-    expect(store.listOpenLoops('workspace:life-1')).toHaveLength(1);
+    expect(store.loops.reopenLoop('workspace:life-1', loopId)).toBe(true);
+    expect(store.loops.listOpenLoops('workspace:life-1')).toHaveLength(1);
 
-    store.markLoopCandidateDone('workspace:life-1', loopId, 'completed again');
-    expect(store.completeLoop('workspace:life-1', loopId)).toBe(true);
-    expect(store.listLoops('workspace:life-1', 'candidate_done')).toHaveLength(0);
+    store.loops.markLoopCandidateDone('workspace:life-1', loopId, 'completed again');
+    expect(store.loops.completeLoop('workspace:life-1', loopId)).toBe(true);
+    expect(store.loops.listLoops('workspace:life-1', 'candidate_done')).toHaveLength(0);
   });
 
   it('upserts extracted entities and links claims to them', async () => {
@@ -667,10 +669,10 @@ describe('memory worker', () => {
     const worker = new MemoryWorker({ store, resolveModel: async () => model(provider) });
 
     await worker.runOnce();
-    const entities = store.listEntities('workspace:life-1');
+    const entities = store.entities.listEntities('workspace:life-1');
     expect(entities).toHaveLength(1);
     expect(entities[0]).toMatchObject({ canonicalName: '张女士', aliases: ['我妈'] });
-    const claim = store.listClaims('workspace:life-1')[0]!;
+    const claim = store.claims.listClaims('workspace:life-1')[0]!;
     expect(claim.objectEntityId).toBe(entities[0]!.id);
   });
 });

@@ -39,7 +39,7 @@ function sendKnowledgeError(res: Response, err: unknown): void {
 }
 
 function workspaceOr404(ctx: AppContext, id: string, res: Response): WorkspaceRow | null {
-  const workspace = ctx.db.getWorkspace(id);
+  const workspace = ctx.db.workspaces.getWorkspace(id);
   if (!workspace) {
     res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
     return null;
@@ -63,7 +63,7 @@ function planSummary(
     authority: plan.authority,
     reviewStatus: plan.reviewStatus,
     sourceSessionId: plan.sourceSessionId ?? null,
-    implementationSessionId: ctx.db.findSessionByPlanId(workspace.id, plan.id)?.id ?? null,
+    implementationSessionId: ctx.db.sessions.findSessionByPlanId(workspace.id, plan.id)?.id ?? null,
     baseCommit: plan.baseCommit ?? null,
     stale: Boolean(plan.baseCommit && head && plan.baseCommit !== head),
     ...(progress ? { progress: { done: progress.done, total: progress.total } } : {}),
@@ -133,7 +133,7 @@ export function registerPlanRoutes(app: Express, ctx: AppContext): void {
         return;
       }
 
-      const existing = ctx.db.findSessionByPlanId(workspace.id, plan.id);
+      const existing = ctx.db.sessions.findSessionByPlanId(workspace.id, plan.id);
       if (existing) {
         if (plan.planStatus !== 'implementing') {
           ctx.knowledge.setPlanStatus(workspace.id, plan.id, 'implementing');
@@ -157,7 +157,7 @@ export function registerPlanRoutes(app: Express, ctx: AppContext): void {
         getDefaultPermissionMode(ctx.db, ctx.config),
       );
       const permissionMode = resolveEffectivePermissionMode(requestedPermissionMode, ctx.builtinConfig);
-      const session = ctx.db.createSession({
+      const session = ctx.db.sessions.createSession({
         id: randomUUID(),
         runtime,
         workspaceId: workspace.id,
@@ -183,7 +183,7 @@ export function registerPlanRoutes(app: Express, ctx: AppContext): void {
           attachmentIds: [],
           planId: null,
         });
-        ctx.db.audit(
+        ctx.db.misc.audit(
           'plan_implement',
           JSON.stringify({
             workspaceId: workspace.id,
@@ -201,7 +201,7 @@ export function registerPlanRoutes(app: Express, ctx: AppContext): void {
           turn: turn as unknown as CreateTurnResponse,
         } satisfies ImplementPlanResponse);
       } catch (err) {
-        ctx.db.deleteSession(session.id);
+        ctx.db.sessions.deleteSession(session.id);
         ctx.knowledge.setPlanStatus(workspace.id, plan.id, previousStatus);
         if (err instanceof TurnHttpError) {
           res.status(err.status).json({ error: err.message, code: err.code });

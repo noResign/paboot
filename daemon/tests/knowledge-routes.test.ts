@@ -43,7 +43,7 @@ async function startApi(role: 'operator' | 'agent' | 'server' = 'operator') {
   const dataDir = tempDir('paboot-kn-api-');
   const workspacePath = tempDir('paboot-kn-ws-');
   const db = new Db(':memory:');
-  const workspace = db.createWorkspace({ name: 'demo', path: workspacePath });
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: workspacePath });
   const knowledge = new KnowledgeStore(dataDir);
   const ctx = { db, knowledge } as unknown as AppContext;
 
@@ -89,7 +89,7 @@ describe('knowledge routes', () => {
 
   it('creates, reads, edits, verifies and deletes a document as operator', async () => {
     const { base, dataDir, workspaceId, db } = await startApi();
-    const audit = vi.spyOn(db, 'audit');
+    const audit = vi.spyOn(db.misc, 'audit');
 
     const created = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge`, {
       method: 'POST',
@@ -161,7 +161,7 @@ describe('knowledge routes', () => {
 
   it('creates plans, updates lifecycle status, and filters by it', async () => {
     const { base, workspaceId, db } = await startApi();
-    const audit = vi.spyOn(db, 'audit');
+    const audit = vi.spyOn(db.misc, 'audit');
 
     const created = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge`, {
       method: 'POST',

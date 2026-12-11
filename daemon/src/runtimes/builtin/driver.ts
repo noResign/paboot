@@ -98,9 +98,9 @@ async function runBuiltin(
 ): Promise<RunOutcome> {
   let executor: ToolExecutor | undefined;
   try {
-    const session = ctx.db.getSession(req.sessionId);
+    const session = ctx.db.sessions.getSession(req.sessionId);
     if (!session) throw new Error(`session not found: ${req.sessionId}`);
-    const workspace = session.workspace_id ? ctx.db.getWorkspace(session.workspace_id) : undefined;
+    const workspace = session.workspace_id ? ctx.db.workspaces.getWorkspace(session.workspace_id) : undefined;
     if (!workspace) throw new Error('workspace not found for builtin session');
 
     const resolved = await resolveBuiltinModel(req.model, process.env);
@@ -213,18 +213,18 @@ async function runBuiltin(
               new MemoryIndexContextSource({
                 store: ctx.memory,
                 resolvePolicy: (snapshot) => {
-                  const workspace = ctx.db.getWorkspace(snapshot.id);
+                  const workspace = ctx.db.workspaces.getWorkspace(snapshot.id);
                   if (!workspace) {
                     return { scopes: [], profileMode: 'off', includesUser: false };
                   }
-                  const settings = ctx.db.getMemorySettings(workspace.id);
+                  const settings = ctx.db.workspaces.getMemorySettings(workspace.id);
                   if (!isMemoryInjectionEnabled(workspace, settings)) {
                     return { scopes: [], profileMode: 'off', includesUser: false };
                   }
                   return resolveReadPolicy({
                     workspace,
-                    workspaces: ctx.db.listWorkspaces(),
-                    getSettings: (workspaceId) => ctx.db.getMemorySettings(workspaceId),
+                    workspaces: ctx.db.workspaces.listWorkspaces(),
+                    getSettings: (workspaceId) => ctx.db.workspaces.getMemorySettings(workspaceId),
                   });
                 },
               }),
@@ -252,7 +252,7 @@ async function runBuiltin(
     const permissionBroker = createPermissionBroker({
       permissions: ctx.permissions,
       notifier: ctx.notifier,
-      grants: ctx.db,
+      grants: ctx.db.sessions,
     });
     // Peer runs carry the exposure's policy: the builtin kernel creates its own
     // approvals, so without this wrapper a paused share or `auto_deny` contract
@@ -423,7 +423,7 @@ async function runBuiltin(
     const startedAt = Date.now();
     let lastContextReport: string | null = null;
     // Resolved once per run: adding it to every model step's system prompt.
-    const replyStyle = resolveReplyStyleInstruction((key) => ctx.db.getSetting(key));
+    const replyStyle = resolveReplyStyleInstruction((key) => ctx.db.misc.getSetting(key));
     const assembleContext = async (tools: readonly ToolDescriptor[]) => {
       const promptContext = {
         agent,
@@ -560,7 +560,7 @@ async function runBuiltin(
         })
           .then((title) => {
             if (title !== null && title !== session.title) {
-              ctx.db.setSessionTitle(session.id, title);
+              ctx.db.sessions.setSessionTitle(session.id, title);
               ctx.sessionNotifier.publish(session.id, {
                 type: 'session_updated',
                 sessionId: session.id,

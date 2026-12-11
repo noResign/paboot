@@ -10,7 +10,7 @@ import { Db, type EventRow } from '../src/db/db';
 import { DEFAULT_BUILTIN_CONFIG } from '../src/runtimes/builtin/config';
 import { captureRunObservation, extractToolFiles } from '../src/memory/observe';
 import type { MemoryRunScope } from '../src/memory/scope-resolver';
-import { MemoryStore } from '../src/memory/store';
+import { MemoryStore } from '../src/memory/store/index';
 import { PermissionManager } from '../src/permissions/permissions';
 import { registerMemoryRoutes } from '../src/routes/memory';
 import { startSessionRun, type RunSink } from '../src/runs/run-service';
@@ -48,16 +48,16 @@ function setup() {
   dbs.push(db);
   const store = new MemoryStore(tmpDir('memory'));
   stores.push(store);
-  const { workspace } = db.ensureLifeWorkspace(tmpDir('life'));
-  const session = db.createSession({
+  const { workspace } = db.ends.ensureLifeWorkspace(tmpDir('life'));
+  const session = db.sessions.createSession({
     id: 's-observe',
     runtime: 'claude',
     workspaceId: workspace.id,
     permissionMode: 'ask',
     cwd: workspace.path,
   });
-  db.addMessage(session.id, 'user', '修复登录页的报错');
-  db.addMessage(session.id, 'assistant', '已修复登录页，并更新了 src/login.ts。');
+  db.messages.addMessage(session.id, 'user', '修复登录页的报错');
+  db.messages.addMessage(session.id, 'assistant', '已修复登录页，并更新了 src/login.ts。');
   const scope: MemoryRunScope = {
     scope: `workspace:${workspace.id}`,
     workspaceId: workspace.id,
@@ -66,7 +66,7 @@ function setup() {
     runId: 'run-1',
   };
   // A captured source is what links an observation back to L0.
-  store.insertSource({
+  store.sources.insertSource({
     scope: scope.scope,
     endId: null,
     kind: 'message',
@@ -93,7 +93,7 @@ describe('observation capture', () => {
 
   it('writes one idempotent turn observation and a session summary', () => {
     const { db, store, scope, session } = setup();
-    const messages = db.listMessages(session.id);
+    const messages = db.messages.listMessages(session.id);
     const events = [
       event(1, 'tool_use', { type: 'tool_use', name: 'Read', input: { file_path: 'src/login.ts' } }),
       event(2, 'tool_use', { type: 'tool_use', name: 'Edit', input: { file_path: 'src/login.ts' } }),
@@ -111,8 +111,8 @@ describe('observation capture', () => {
 
     const second = captureRunObservation({ store, scope, messages, toolEvents: events });
     expect(second.observation?.id).toBe(first.observation?.id);
-    expect(store.listObservations(scope.scope)).toHaveLength(1);
-    expect(store.listSessionSummaries(scope.scope)).toHaveLength(1);
+    expect(store.observations.listObservations(scope.scope)).toHaveLength(1);
+    expect(store.observations.listSessionSummaries(scope.scope)).toHaveLength(1);
   });
 
   it('captures an observation after a run finishes', async () => {
@@ -149,15 +149,15 @@ describe('observation capture', () => {
     });
     await run.done;
     await new Promise((resolve) => setImmediate(resolve));
-    const observations = store.listObservations(`workspace:${workspace.id}`);
+    const observations = store.observations.listObservations(`workspace:${workspace.id}`);
     expect(observations).toHaveLength(1);
     expect(observations[0]?.title).toContain('修复登录页');
-    expect(store.listSessionSummaries(`workspace:${workspace.id}`)).toHaveLength(1);
+    expect(store.observations.listSessionSummaries(`workspace:${workspace.id}`)).toHaveLength(1);
   });
 
   it('serves observation/summary hits and the timeline with a files filter', async () => {
     const { db, store, scope, session } = setup();
-    const messages = db.listMessages(session.id);
+    const messages = db.messages.listMessages(session.id);
     captureRunObservation({
       store,
       scope,

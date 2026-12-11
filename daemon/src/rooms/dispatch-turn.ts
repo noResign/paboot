@@ -137,7 +137,7 @@ export async function dispatchTurn(
   // A running cabinet meeting owns the room's tasks; ordinary user turns wait
   // until it converges or is stopped, otherwise they would interleave with the
   // orchestrator's rounds.
-  const panel = ctx.db.getPanelBySession(session.id);
+  const panel = ctx.db.turns.getPanelBySession(session.id);
   if (panel && ['scouting', 'debating', 'synthesizing'].includes(panel.status)) {
     throw new TurnHttpError(
       409,
@@ -183,7 +183,7 @@ export async function dispatchTurn(
     attachmentIds.length > 0 ? await imageSupportByAgent(ctx, workspace.id) : null;
 
   let created;
-  const memberCountBefore = ctx.db.listSessionAgents(session.id).length;
+  const memberCountBefore = ctx.db.agents.listSessionAgents(session.id).length;
   try {
     created = createTurn(ctx.db, {
       session,
@@ -223,7 +223,7 @@ export async function dispatchTurn(
     throw err;
   }
   // An explicit `@` may have upgraded the session by admitting new members.
-  if (ctx.db.listSessionAgents(session.id).length !== memberCountBefore) {
+  if (ctx.db.agents.listSessionAgents(session.id).length !== memberCountBefore) {
     ctx.sessionNotifier?.publish(session.id, { type: 'members_changed', sessionId: session.id });
   }
 
@@ -259,7 +259,7 @@ export async function dispatchTurn(
     planId: input.planId,
   })
     .then((outcomes) => {
-      ctx.db.finishTurnIfSettled(created.turn.id, Date.now());
+      ctx.db.turns.finishTurnIfSettled(created.turn.id, Date.now());
       const failed = outcomes.filter((outcome) => outcome.status === 'failed');
       if (failed.length > 0) {
         log.warn(`turn ${created.turn.id}: ${failed.length}/${outcomes.length} task(s) failed`);
@@ -267,7 +267,7 @@ export async function dispatchTurn(
     })
     .catch((err) => {
       log.error(`turn ${created.turn.id} crashed`, err);
-      ctx.db.finishTurnIfSettled(created.turn.id, Date.now());
+      ctx.db.turns.finishTurnIfSettled(created.turn.id, Date.now());
     });
 
   return dispatched;

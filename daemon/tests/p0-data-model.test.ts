@@ -42,7 +42,7 @@ function tmpDir(name: string): string {
 }
 
 function seedDev(db: Db) {
-  const ws = db.seedDefaultWorkspace(tmpDir('repo'), 'ask');
+  const ws = db.workspaces.seedDefaultWorkspace(tmpDir('repo'), 'ask');
   if (!ws) throw new Error('expected seedDefaultWorkspace to create a workspace');
   return ws;
 }
@@ -72,14 +72,14 @@ describe('P0.2 data model', () => {
     expect(ws.profile_mode).toBe('portable');
     expect(ws.life_readable).toBe(0);
 
-    db.createSession({
+    db.sessions.createSession({
       id: 's-1',
       runtime: 'claude',
       workspaceId: ws.id,
       permissionMode: 'ask',
       cwd: ws.path,
     });
-    const session = db.getSession('s-1');
+    const session = db.sessions.getSession('s-1');
     expect(session?.end_id).toBeNull();
     expect(session?.memory_mode).toBe('normal');
   });
@@ -88,7 +88,7 @@ describe('P0.2 data model', () => {
     const db = openDb();
     const dataDir = tmpRoot();
 
-    const first = db.ensureLifeWorkspace(dataDir);
+    const first = db.ends.ensureLifeWorkspace(dataDir);
     expect(first.workspace.family).toBe('life');
     expect(first.workspace.name).toBe('个人空间');
     expect(first.workspace.is_builtin).toBe(1);
@@ -99,69 +99,69 @@ describe('P0.2 data model', () => {
     expect(first.end.kind).toBe('life');
     expect(first.end.status).toBe('active');
 
-    const second = db.ensureLifeWorkspace(dataDir);
+    const second = db.ends.ensureLifeWorkspace(dataDir);
     expect(second.workspace.id).toBe(first.workspace.id);
     expect(second.end.id).toBe(first.end.id);
-    expect(db.listEnds(first.workspace.id)).toHaveLength(1);
+    expect(db.ends.listEnds(first.workspace.id)).toHaveLength(1);
   });
 
   it('migrates the old default life display name without overriding custom names', () => {
     const db = openDb();
     const lifePath = path.join(tmpRoot(), 'life');
-    const first = db.ensureLifeWorkspace(lifePath);
-    db.updateWorkspace(first.workspace.id, { name: '生活' });
+    const first = db.ends.ensureLifeWorkspace(lifePath);
+    db.workspaces.updateWorkspace(first.workspace.id, { name: '生活' });
 
-    expect(db.ensureLifeWorkspace(lifePath).workspace.name).toBe('个人空间');
+    expect(db.ends.ensureLifeWorkspace(lifePath).workspace.name).toBe('个人空间');
 
-    db.updateWorkspace(first.workspace.id, { name: '我的空间' });
-    expect(db.ensureLifeWorkspace(lifePath).workspace.name).toBe('我的空间');
+    db.workspaces.updateWorkspace(first.workspace.id, { name: '我的空间' });
+    expect(db.ends.ensureLifeWorkspace(lifePath).workspace.name).toBe('我的空间');
   });
 
   it('rejects ends whose family does not match the workspace', () => {
     const db = openDb();
     const dev = seedDev(db);
-    const life = db.ensureLifeWorkspace(path.join(tmpRoot(), 'life'));
+    const life = db.ends.ensureLifeWorkspace(path.join(tmpRoot(), 'life'));
 
     expect(() =>
-      db.createEnd({ workspaceId: dev.id, family: 'life', kind: 'life', name: '个人空间' }),
+      db.ends.createEnd({ workspaceId: dev.id, family: 'life', kind: 'life', name: '个人空间' }),
     ).toThrow(/end family mismatch/);
     expect(() =>
-      db.createEnd({ workspaceId: life.workspace.id, family: 'dev', kind: 'android', name: 'app' }),
+      db.ends.createEnd({ workspaceId: life.workspace.id, family: 'dev', kind: 'android', name: 'app' }),
     ).toThrow(/end family mismatch/);
     // A missing workspace must fail too, not silently create a dangling end.
     expect(() =>
-      db.createEnd({ workspaceId: 'missing', family: 'dev', kind: 'android', name: 'ghost' }),
+      db.ends.createEnd({ workspaceId: 'missing', family: 'dev', kind: 'android', name: 'ghost' }),
     ).toThrow(/end family mismatch/);
 
-    expect(db.createEnd({ workspaceId: dev.id, family: 'dev', kind: 'android', name: 'app' }).id).toBeTruthy();
+    expect(db.ends.createEnd({ workspaceId: dev.id, family: 'dev', kind: 'android', name: 'app' }).id).toBeTruthy();
   });
 
   it('allows only one life end per workspace', () => {
     const db = openDb();
-    const life = db.ensureLifeWorkspace(path.join(tmpRoot(), 'life'));
+    const life = db.ends.ensureLifeWorkspace(path.join(tmpRoot(), 'life'));
 
     expect(() =>
-      db.createEnd({ workspaceId: life.workspace.id, family: 'life', kind: 'life', name: 'second' }),
+      db.ends.createEnd({ workspaceId: life.workspace.id, family: 'life', kind: 'life', name: 'second' }),
     ).toThrow();
-    expect(db.listEnds(life.workspace.id)).toHaveLength(1);
+    expect(db.ends.listEnds(life.workspace.id)).toHaveLength(1);
   });
 
   it('cleans ends when a dev workspace is deleted', () => {
     const db = openDb();
     const dev = seedDev(db);
-    db.createEnd({ workspaceId: dev.id, family: 'dev', kind: 'android', name: 'app' });
+    db.ends.createEnd({ workspaceId: dev.id, family: 'dev', kind: 'android', name: 'app' });
 
-    db.deleteWorkspace(dev.id);
+    db.workspaces.deleteWorkspace(dev.id);
 
-    expect(db.getWorkspace(dev.id)).toBeUndefined();
-    expect(db.listEnds(dev.id)).toEqual([]);
+    expect(db.workspaces.getWorkspace(dev.id)).toBeUndefined();
+    expect(db.ends.listEnds(dev.id)).toEqual([]);
   });
 
   it('keeps the life workspace and every dev workspace visible', () => {
     const db = openDb();
     const dev = seedDev(db);
-    const life = db.ensureLifeWorkspace(path.join(tmpRoot(), 'life'));
-    const visible = db.listVisibleWorkspaces().map((w) => w.id);
+    const life = db.ends.ensureLifeWorkspace(path.join(tmpRoot(), 'life'));
+    const visible = db.workspaces.listVisibleWorkspaces().map((w) => w.id);
     expect(visible).toEqual(expect.arrayContaining([dev.id, life.workspace.id]));
   });
 
@@ -189,7 +189,7 @@ describe('P0.2 data model', () => {
 
   it('allows the life workspace to be default and deactivated, but protects it from delete', async () => {
     const db = openDb();
-    const life = db.ensureLifeWorkspace(path.join(tmpRoot(), 'life'));
+    const life = db.ends.ensureLifeWorkspace(path.join(tmpRoot(), 'life'));
     const base = await startApi(db);
 
     const list = (await (await fetch(`${base}/api/workspaces`)).json()) as {
@@ -213,7 +213,7 @@ describe('P0.2 data model', () => {
       });
 
     expect((await patch({ enabled: false })).status).toBe(200);
-    expect(db.getWorkspace(life.workspace.id)?.enabled).toBe(0);
+    expect(db.workspaces.getWorkspace(life.workspace.id)?.enabled).toBe(0);
     expect((await patch({ enabled: true })).status).toBe(200);
     expect((await patch({ isDefault: true })).status).toBe(200);
     expect((await patch({ name: '个人空间' })).status).toBe(200);
@@ -273,7 +273,7 @@ describe('peer schema migration (P3)', () => {
 
     const db = new Db(file);
     dbs.push(db);
-    const row = db.getPeer('peer-1');
+    const row = db.peers.getPeer('peer-1');
     expect(row?.server_id).toBe('peer-1');
     expect(row?.remote_agent_id).toBeNull();
     db.close();
@@ -282,7 +282,7 @@ describe('peer schema migration (P3)', () => {
     // A second boot on the migrated file must stay a no-op.
     const reopened = new Db(file);
     dbs.push(reopened);
-    expect(reopened.listPeers().map((peer) => peer.id)).toEqual(['peer-1']);
+    expect(reopened.peers.listPeers().map((peer) => peer.id)).toEqual(['peer-1']);
   });
 });
 
@@ -330,7 +330,7 @@ describe('agents schema migration (panel scope)', () => {
 
     const db = new Db(file);
     dbs.push(db);
-    expect((db.getAgent('a1') as unknown as { tools_allow?: string })?.tools_allow).toBe('Read');
+    expect((db.agents.getAgent('a1') as unknown as { tools_allow?: string })?.tools_allow).toBe('Read');
     db.close();
     dbs.splice(dbs.indexOf(db), 1);
 
@@ -347,6 +347,6 @@ describe('agents schema migration (panel scope)', () => {
     // A second boot on the migrated file must stay a no-op.
     const reopened = new Db(file);
     dbs.push(reopened);
-    expect(reopened.getAgent('a1')?.name).toBe('old');
+    expect(reopened.agents.getAgent('a1')?.name).toBe('old');
   });
 });

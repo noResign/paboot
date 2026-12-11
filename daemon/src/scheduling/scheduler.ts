@@ -55,11 +55,11 @@ function isAiTask(task: ScheduledTaskRow): boolean {
  * and recorded as `skipped_missed`.
  */
 export function reconcileScheduledTasks(ctx: AppContext, now = Date.now()): void {
-  for (const task of ctx.db.listScheduledTasks()) {
+  for (const task of ctx.db.scheduledTasks.listScheduledTasks()) {
     if (task.last_status === 'running') {
-      const run = task.last_run_id ? ctx.db.getRun(task.last_run_id) : undefined;
+      const run = task.last_run_id ? ctx.db.runs.getRun(task.last_run_id) : undefined;
       if (!run || run.status !== 'running') {
-        ctx.db.recordScheduledTaskResult(
+        ctx.db.scheduledTasks.recordScheduledTaskResult(
           task.id,
           run?.status ?? 'interrupted',
           run?.error ?? 'daemon restarted during the run',
@@ -75,10 +75,10 @@ export function reconcileScheduledTasks(ctx: AppContext, now = Date.now()): void
       next = nextRunAt(task.cron_expr, task.timezone, now);
     } catch (err) {
       log.warn(`task ${task.id} has an invalid schedule`, err);
-      ctx.db.disableScheduledTask(task.id, 'invalid_schedule');
+      ctx.db.scheduledTasks.disableScheduledTask(task.id, 'invalid_schedule');
       continue;
     }
-    ctx.db.updateScheduledTask(task.id, {
+    ctx.db.scheduledTasks.updateScheduledTask(task.id, {
       nextRunAt: next,
       ...(task.next_run_at !== null ? { lastStatus: 'skipped_missed', lastError: null } : {}),
     });
@@ -86,12 +86,12 @@ export function reconcileScheduledTasks(ctx: AppContext, now = Date.now()): void
 }
 
 export async function runDueScheduledTasks(ctx: AppContext, now = Date.now()): Promise<void> {
-  for (const task of ctx.db.listDueScheduledTasks(now)) {
+  for (const task of ctx.db.scheduledTasks.listDueScheduledTasks(now)) {
     try {
       await fireScheduledTask(ctx, task.id, 'scheduled', now);
     } catch (err) {
       log.warn(`failed to fire task ${task.id}`, err);
-      ctx.db.recordScheduledTaskResult(task.id, 'failed', err instanceof Error ? err.message : String(err));
+      ctx.db.scheduledTasks.recordScheduledTaskResult(task.id, 'failed', err instanceof Error ? err.message : String(err));
     }
   }
 }
@@ -147,37 +147,37 @@ export async function fireScheduledTask(
 }
 
 async function fireInner(ctx: AppContext, taskId: string, mode: FireMode, now: number): Promise<FireResult> {
-  const task = ctx.db.getScheduledTask(taskId);
+  const task = ctx.db.scheduledTasks.getScheduledTask(taskId);
   if (!task) return fail('not_found', 'scheduled task not found');
   if (mode === 'scheduled' && !task.enabled) return fail('disabled', 'scheduled task is disabled');
 
-  const workspace = ctx.db.getWorkspace(task.workspace_id);
+  const workspace = ctx.db.workspaces.getWorkspace(task.workspace_id);
   if (!workspace) {
-    ctx.db.disableScheduledTask(task.id, 'workspace_deleted');
+    ctx.db.scheduledTasks.disableScheduledTask(task.id, 'workspace_deleted');
     return fail('workspace_deleted', 'workspace no longer exists');
   }
   if (workspace.enabled !== 1) {
-    ctx.db.disableScheduledTask(task.id, 'workspace_disabled');
+    ctx.db.scheduledTasks.disableScheduledTask(task.id, 'workspace_disabled');
     return fail('workspace_disabled', 'workspace is disabled');
   }
 
   let session: SessionRow;
   if (task.session_id) {
-    const bound = ctx.db.getSession(task.session_id);
+    const bound = ctx.db.sessions.getSession(task.session_id);
     if (!bound) {
-      ctx.db.deleteScheduledTask(task.id);
+      ctx.db.scheduledTasks.deleteScheduledTask(task.id);
       return fail('session_deleted', 'the bound session was deleted');
     }
     session = bound;
   } else if (task.session_mode === 'new' && isAiTask(task)) {
     session = resolveNewSession(ctx, task, workspace);
   } else {
-    ctx.db.deleteScheduledTask(task.id);
+    ctx.db.scheduledTasks.deleteScheduledTask(task.id);
     return fail('session_deleted', 'task has no session');
   }
 
   if (!workspaceContains(workspace.path, session.cwd)) {
-    ctx.db.disableScheduledTask(task.id, 'session_invalid');
+    ctx.db.scheduledTasks.disableScheduledTask(task.id, 'session_invalid');
     return fail('session_invalid', 'session cwd is outside its workspace');
   }
 
@@ -196,10 +196,10 @@ async function fireInner(ctx: AppContext, taskId: string, mode: FireMode, now: n
     try {
       next = nextRunAt(task.cron_expr, task.timezone, now);
     } catch (err) {
-      ctx.db.disableScheduledTask(task.id, 'invalid_schedule');
+      ctx.db.scheduledTasks.disableScheduledTask(task.id, 'invalid_schedule');
       return fail('invalid_schedule', err instanceof Error ? err.message : String(err));
     }
-    const claimed = ctx.db.advanceScheduledTask(task.id, task.next_run_at, {
+    const claimed = ctx.db.scheduledTasks.advanceScheduledTask(task.id, task.next_run_at, {
       nextRunAt: next,
       lastFireAt: now,
       lastStatus: 'running',
@@ -210,7 +210,7 @@ async function fireInner(ctx: AppContext, taskId: string, mode: FireMode, now: n
 
   const prompt = isAiTask(task) ? task.prompt?.trim() : task.command?.trim();
   if (!prompt) {
-    ctx.db.recordScheduledTaskResult(task.id, 'failed', 'task has no prompt/command');
+    ctx.db.scheduledTasks.recordScheduledTaskResult(task.id, 'failed', 'task has no prompt/command');
     return fail('missing_prompt', 'task has no prompt/command');
   }
 
@@ -220,28 +220,28 @@ async function fireInner(ctx: AppContext, taskId: string, mode: FireMode, now: n
   const runtimeId = session.runtime;
   const driver = ctx.registry.driver(runtimeId);
   if (!driver) {
-    ctx.db.recordScheduledTaskResult(task.id, 'failed', `unknown runtime: ${runtimeId}`);
+    ctx.db.scheduledTasks.recordScheduledTaskResult(task.id, 'failed', `unknown runtime: ${runtimeId}`);
     return fail('failed', `unknown runtime: ${runtimeId}`);
   }
   if (driver.requiresDetection !== false) {
     const detection =
       ctx.registry.detection(runtimeId) ?? (await ctx.registry.detect(runtimeId, process.env));
     if (!detection?.available) {
-      ctx.db.recordScheduledTaskResult(task.id, 'failed', `runtime not available: ${runtimeId}`);
+      ctx.db.scheduledTasks.recordScheduledTaskResult(task.id, 'failed', `runtime not available: ${runtimeId}`);
       return fail('runtime_unavailable', `runtime not available: ${runtimeId}`);
     }
   }
 
   // Detection and runtime probing can yield; a client may have started a run
   // (or deleted the session) in the meantime. Re-check before claiming it.
-  if (!ctx.db.getSession(session.id)) {
-    ctx.db.deleteScheduledTask(task.id);
+  if (!ctx.db.sessions.getSession(session.id)) {
+    ctx.db.scheduledTasks.deleteScheduledTask(task.id);
     return fail('session_deleted', 'the bound session was deleted');
   }
   const stillRunning = activeRunIdForSession(ctx, session.id);
   if (stillRunning) {
     if (mode === 'scheduled') {
-      ctx.db.updateScheduledTask(task.id, {
+      ctx.db.scheduledTasks.updateScheduledTask(task.id, {
         lastStatus: 'skipped_busy',
         lastError: 'session already has a running run',
       });
@@ -277,12 +277,12 @@ async function fireInner(ctx: AppContext, taskId: string, mode: FireMode, now: n
           : `runnow:${task.id}:${randomUUID()}`,
       sink: BACKGROUND_SINK,
     });
-    ctx.db.markScheduledTaskRunning(task.id, handle.runId);
+    ctx.db.scheduledTasks.markScheduledTaskRunning(task.id, handle.runId);
     // The daemon may shut down (or a test may close its DB) before the run
     // finishes; recording a result must never turn into an unhandled rejection.
     const recordResult = (status: string, error: string | null): void => {
       try {
-        ctx.db.recordScheduledTaskResult(task.id, status, error);
+        ctx.db.scheduledTasks.recordScheduledTaskResult(task.id, status, error);
       } catch (err) {
         log.warn(`failed to record result for scheduled task ${task.id}`, err);
       }
@@ -293,7 +293,7 @@ async function fireInner(ctx: AppContext, taskId: string, mode: FireMode, now: n
     return { ok: true, runId: handle.runId, sessionId: session.id };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    ctx.db.recordScheduledTaskResult(task.id, 'failed', message);
+    ctx.db.scheduledTasks.recordScheduledTaskResult(task.id, 'failed', message);
     return fail('failed', message);
   }
 }
@@ -309,10 +309,10 @@ function advanceOrSkip(
   try {
     next = nextRunAt(task.cron_expr, task.timezone, now);
   } catch {
-    ctx.db.disableScheduledTask(task.id, 'invalid_schedule');
+    ctx.db.scheduledTasks.disableScheduledTask(task.id, 'invalid_schedule');
     return;
   }
-  ctx.db.updateScheduledTask(task.id, {
+  ctx.db.scheduledTasks.updateScheduledTask(task.id, {
     nextRunAt: next,
     lastFireAt: now,
     lastStatus: status,
@@ -326,7 +326,7 @@ function advanceOrSkip(
  * just-created (unused) one is removed.
  */
 function resolveNewSession(ctx: AppContext, task: ScheduledTaskRow, workspace: WorkspaceRow): SessionRow {
-  const created = ctx.db.createSession({
+  const created = ctx.db.sessions.createSession({
     id: randomUUID(),
     runtime: task.runtime,
     workspaceId: workspace.id,
@@ -336,12 +336,12 @@ function resolveNewSession(ctx: AppContext, task: ScheduledTaskRow, workspace: W
     cwd: workspace.path,
     title: task.name,
   });
-  if (ctx.db.setScheduledTaskSession(task.id, created.id)) return created;
+  if (ctx.db.scheduledTasks.setScheduledTaskSession(task.id, created.id)) return created;
 
-  const winnerId = ctx.db.getScheduledTask(task.id)?.session_id;
-  const winner = winnerId ? ctx.db.getSession(winnerId) : undefined;
+  const winnerId = ctx.db.scheduledTasks.getScheduledTask(task.id)?.session_id;
+  const winner = winnerId ? ctx.db.sessions.getSession(winnerId) : undefined;
   if (winner) {
-    ctx.db.deleteSession(created.id);
+    ctx.db.sessions.deleteSession(created.id);
     return winner;
   }
   // The row vanished or was rewritten without a session; use what we created.

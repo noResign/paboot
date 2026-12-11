@@ -177,7 +177,7 @@ function readRuntimesInput(body: unknown): SkillRuntime[] {
 }
 
 function requireWorkspace(ctx: AppContext, id: string, res: Response): WorkspaceRow | null {
-  const workspace = ctx.db.getWorkspace(id);
+  const workspace = ctx.db.workspaces.getWorkspace(id);
   if (!workspace) {
     res.status(404).json({ error: `workspace not found: ${id}`, code: 'workspace_not_found' });
     return null;

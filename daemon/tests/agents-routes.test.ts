@@ -57,7 +57,7 @@ interface Harness {
 async function startApi(): Promise<Harness> {
   const workspacePath = fs.realpathSync(tempDir('paboot-agent-api-'));
   const db = new Db(':memory:');
-  const workspace = db.createWorkspace({ name: 'demo', path: workspacePath });
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: workspacePath });
 
   const starts: RuntimeDriverRequest[] = [];
   const unavailable = new Set<string>();
@@ -214,7 +214,7 @@ describe('agent API', () => {
   it('lists only user-authored agents, never the implicit stand-ins', async () => {
     const h = await startApi();
     // Creating a session seeds the runtime's implicit agent.
-    h.db.createSession({
+    h.db.sessions.createSession({
       id: 's_implicit',
       runtime: 'claude',
       workspaceId: h.workspaceId,
@@ -251,7 +251,7 @@ describe('agent API', () => {
 describe('room membership API', () => {
   async function seedSession(h: Harness): Promise<string> {
     await (await h.request('POST', '/api/chat', { prompt: 'hi' })).text();
-    return h.db.listSessions()[0]!.id;
+    return h.db.sessions.listSessions()[0]!.id;
   }
 
   it('adds a member but never lets the fixed leader be removed', async () => {
@@ -272,7 +272,7 @@ describe('room membership API', () => {
 
     // The leader is whatever the session was created with; there is no API to
     // hand the room over, so it can never be removed.
-    const leaderId = h.db.getSessionLeader(sessionId)!.agent_id;
+    const leaderId = h.db.agents.getSessionLeader(sessionId)!.agent_id;
     expect((await h.request('DELETE', `/api/sessions/${sessionId}/agents/${leaderId}`)).status).toBe(409);
     // A non-leader member can still leave.
     expect((await h.request('DELETE', `/api/sessions/${sessionId}/agents/${agentId}`)).status).toBe(204);
@@ -295,8 +295,8 @@ describe('room membership API', () => {
   it('expands one member into its conversation details', async () => {
     const h = await startApi();
     const sessionId = await seedSession(h);
-    const leaderId = h.db.getSessionLeader(sessionId)!.agent_id;
-    const messageId = h.db.addMessage(sessionId, 'assistant', '已完成', {
+    const leaderId = h.db.agents.getSessionLeader(sessionId)!.agent_id;
+    const messageId = h.db.messages.addMessage(sessionId, 'assistant', '已完成', {
       agentId: leaderId,
       commit: true,
     });
@@ -376,27 +376,27 @@ describe('room membership API', () => {
     // A non-leader agent gets a conversation the first time it answers a turn;
     // create that row directly so the reset can be checked against a room with
     // two independent threads. The leader is fixed at session creation.
-    const session = h.db.getSession(sessionId)!;
-    ensureThread(h.db, session, getAgent(h.db, created.agent.id)!, h.db.getWorkspace(h.workspaceId)!);
+    const session = h.db.sessions.getSession(sessionId)!;
+    ensureThread(h.db, session, getAgent(h.db, created.agent.id)!, h.db.workspaces.getWorkspace(h.workspaceId)!);
 
     await h.request('POST', `/api/chat`, { prompt: 'again', sessionId });
-    const before = h.db.listAgentThreads(sessionId);
+    const before = h.db.agents.listAgentThreads(sessionId);
     expect(before.length).toBeGreaterThanOrEqual(2);
 
-    const target = h.db.getSessionLeader(sessionId)!.agent_id;
+    const target = h.db.agents.getSessionLeader(sessionId)!.agent_id;
     // The session column mirrors the leader for thread-less callers (notably
     // scheduled runs); a reset must clear both or the old conversation resumes.
-    const leaderThread = h.db.getAgentThread(sessionId, target)!;
-    h.db.setAgentThreadNativeId(leaderThread.id, 'native-leader');
-    expect(h.db.getSession(sessionId)!.native_session_id).toBe('native-leader');
+    const leaderThread = h.db.agents.getAgentThread(sessionId, target)!;
+    h.db.sessions.setAgentThreadNativeId(leaderThread.id, 'native-leader');
+    expect(h.db.sessions.getSession(sessionId)!.native_session_id).toBe('native-leader');
 
     expect((await h.request('POST', `/api/sessions/${sessionId}/agents/${target}/reset-context`)).status).toBe(204);
-    const after = h.db.getAgentThread(sessionId, target)!;
+    const after = h.db.agents.getAgentThread(sessionId, target)!;
     expect(after.native_session_id).toBeNull();
     expect(after.status).toBe('broken');
-    expect(h.db.getSession(sessionId)!.native_session_id).toBeNull();
+    expect(h.db.sessions.getSession(sessionId)!.native_session_id).toBeNull();
     // The other agent's conversation is untouched.
-    for (const thread of h.db.listAgentThreads(sessionId)) {
+    for (const thread of h.db.agents.listAgentThreads(sessionId)) {
       if (thread.agent_id !== target) expect(thread.status).not.toBe('broken');
     }
   });
@@ -415,8 +415,8 @@ describe('room membership API', () => {
     expect((await h.request('POST', `/api/sessions/${sessionId}/agents`, { agentId })).status).toBe(204);
 
     // Builtin has no provider session id; its context is the native transcript.
-    const native = h.db.createNativeThread({ sessionId, agentId });
-    h.db.appendNativeMessage({
+    const native = h.db.messages.createNativeThread({ sessionId, agentId });
+    h.db.messages.appendNativeMessage({
       threadId: native.id,
       role: 'assistant',
       blocks: [{ type: 'text', text: 'hi' }],
@@ -433,7 +433,7 @@ describe('room membership API', () => {
     expect((await roster()).find((agent) => agent.id === agentId)?.hasContext).toBe(true);
     expect((await h.request('POST', `/api/sessions/${sessionId}/agents/${agentId}/reset-context`)).status).toBe(204);
     expect((await roster()).find((agent) => agent.id === agentId)?.hasContext).toBe(false);
-    expect(h.db.listNativeMessages(native.id)).toHaveLength(0);
+    expect(h.db.messages.listNativeMessages(native.id)).toHaveLength(0);
   });
 
   it('refuses to reset an agent while it is still working', async () => {
@@ -449,15 +449,15 @@ describe('room membership API', () => {
     const agentId = created.agent.id;
     await h.request('POST', `/api/sessions/${sessionId}/agents`, { agentId });
 
-    const native = h.db.createNativeThread({ sessionId, agentId });
-    h.db.appendNativeMessage({
+    const native = h.db.messages.createNativeThread({ sessionId, agentId });
+    h.db.messages.appendNativeMessage({
       threadId: native.id,
       role: 'assistant',
       blocks: [{ type: 'text', text: 'hi' }],
       source: { kind: 'user' },
     });
-    h.db.createTurn({ id: 'turn-reset', sessionId, prompt: 'hi', tokenLimit: 0, now: Date.now() });
-    h.db.createTask({
+    h.db.turns.createTurn({ id: 'turn-reset', sessionId, prompt: 'hi', tokenLimit: 0, now: Date.now() });
+    h.db.turns.createTask({
       id: 'task-reset',
       sessionId,
       turnId: 'turn-reset',
@@ -476,8 +476,8 @@ describe('room membership API', () => {
     expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe('run_in_progress');
     // The live transcript must survive: the builtin kernel still holds this id.
-    expect(h.db.getNativeThreadForSession(sessionId, agentId)).toBeDefined();
-    expect(h.db.listNativeMessages(native.id).length).toBeGreaterThan(0);
+    expect(h.db.messages.getNativeThreadForSession(sessionId, agentId)).toBeDefined();
+    expect(h.db.messages.listNativeMessages(native.id).length).toBeGreaterThan(0);
   });
 
   it('refuses to reset an agent while its run row is still running', async () => {
@@ -492,8 +492,8 @@ describe('room membership API', () => {
     ).json()) as { agent: { id: string } };
     const agentId = created.agent.id;
     await h.request('POST', `/api/sessions/${sessionId}/agents`, { agentId });
-    h.db.createNativeThread({ sessionId, agentId });
-    h.db.createRun({
+    h.db.messages.createNativeThread({ sessionId, agentId });
+    h.db.runs.createRun({
       id: 'run-reset',
       sessionId,
       runtime: 'builtin',

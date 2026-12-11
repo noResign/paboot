@@ -36,8 +36,8 @@ function decorate(
   ctx: AppContext,
   run: LiveRunSummary,
 ): LiveRunSummary & { sessionTitle: string | null; workspaceName: string | null } {
-  const session = ctx.db.getSession(run.sessionId);
-  const workspace = run.workspaceId ? ctx.db.getWorkspace(run.workspaceId) : undefined;
+  const session = ctx.db.sessions.getSession(run.sessionId);
+  const workspace = run.workspaceId ? ctx.db.workspaces.getWorkspace(run.workspaceId) : undefined;
   return {
     ...run,
     sessionTitle: session?.title ?? null,
@@ -81,10 +81,10 @@ export function registerDebugRoutes(app: Express, ctx: AppContext): void {
     const uncaptured = listActiveRuns()
       .filter((active) => !seen.has(active.id))
       .flatMap((active) => {
-        const row = ctx.db.getRun(active.id);
+        const row = ctx.db.runs.getRun(active.id);
         if (!row) return [];
-        const session = ctx.db.getSession(row.session_id);
-        const workspace = session?.workspace_id ? ctx.db.getWorkspace(session.workspace_id) : undefined;
+        const session = ctx.db.sessions.getSession(row.session_id);
+        const workspace = session?.workspace_id ? ctx.db.workspaces.getWorkspace(session.workspace_id) : undefined;
         return [
           {
             runId: row.id,
@@ -110,7 +110,7 @@ export function registerDebugRoutes(app: Express, ctx: AppContext): void {
       sessionTitle:
         entry.sessionId === 'unknown'
           ? '后台（无会话）'
-          : ctx.db.getSession(entry.sessionId)?.title ?? null,
+          : ctx.db.sessions.getSession(entry.sessionId)?.title ?? null,
     }));
     res.json({
       runs: [

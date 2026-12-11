@@ -74,7 +74,7 @@ export function registerMcpPlanRoutes(app: Express, ctx: AppContext): void {
       return;
     }
 
-    const panel = ctx.db.getPanelBySession(scope.session.id);
+    const panel = ctx.db.turns.getPanelBySession(scope.session.id);
     if (panel) {
       let hostAgentId: string | null = null;
       try {
@@ -154,7 +154,7 @@ export function registerMcpPlanRoutes(app: Express, ctx: AppContext): void {
       });
       ctx.knowledge.setPlanBaseCommit(scope.workspace.id, existing.id, baseCommit);
       syncKnowledgeIndex(ctx, scope.workspace.id);
-      ctx.db.audit(
+      ctx.db.misc.audit(
         'plan_update_mcp',
         JSON.stringify({
           workspaceId: scope.workspace.id,
@@ -190,9 +190,9 @@ export function registerMcpPlanRoutes(app: Express, ctx: AppContext): void {
         baseCommit,
       },
     });
-    if (panel) ctx.db.updatePanel(panel.id, { planDocId: document.id });
+    if (panel) ctx.db.turns.updatePanel(panel.id, { planDocId: document.id });
     syncKnowledgeIndex(ctx, scope.workspace.id);
-    ctx.db.audit(
+    ctx.db.misc.audit(
       'plan_save_mcp',
       JSON.stringify({
         workspaceId: scope.workspace.id,
@@ -248,7 +248,7 @@ export function registerMcpPlanRoutes(app: Express, ctx: AppContext): void {
       );
       syncKnowledgeIndex(ctx, scope.workspace.id);
       const progress = parsePlanProgress(document.body);
-      ctx.db.audit(
+      ctx.db.misc.audit(
         'plan_task_update',
         JSON.stringify({
           workspaceId: scope.workspace.id,

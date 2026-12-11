@@ -7,7 +7,7 @@ import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../src/app/context';
 import { Db, type SessionRow, type WorkspaceRow } from '../src/db/db';
-import { MemoryStore } from '../src/memory/store';
+import { MemoryStore } from '../src/memory/store/index';
 import { captureRunMessages } from '../src/memory/ingest';
 import { registerMemoryRoutes } from '../src/routes/memory';
 
@@ -44,15 +44,15 @@ async function setup(): Promise<{
   dbs.push(db);
   const store = new MemoryStore(tmpDir('memory'));
   stores.push(store);
-  const { workspace, end } = db.ensureLifeWorkspace(tmpDir('life'));
-  const session = db.createSession({
+  const { workspace, end } = db.ends.ensureLifeWorkspace(tmpDir('life'));
+  const session = db.sessions.createSession({
     id: 's-life',
     runtime: 'claude',
     workspaceId: workspace.id,
     permissionMode: 'ask',
     cwd: workspace.path,
   });
-  db.addMessage(session.id, 'user', '我搬到上海了');
+  db.messages.addMessage(session.id, 'user', '我搬到上海了');
 
   const ctx = {
     db,
@@ -84,7 +84,7 @@ function claimIn(
   endId: string | null,
   summary = '住在上海',
 ) {
-  return store.insertClaim({
+  return store.claims.insertClaim({
     scope: `workspace:${workspaceId}`,
     endId,
     predicate: 'lives_in',
@@ -125,7 +125,7 @@ describe('memory routes (M0)', () => {
   // data that the user can neither inspect nor delete without re-enabling.
   it('keeps a disabled workspace readable and forgettable, but not writable', async () => {
     const { url, db, store } = await setup();
-    const dev = db.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag')!;
+    const dev = db.workspaces.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag')!;
     const claim = claimIn(store, dev.id, null, '用的是 Node 24');
 
     const listed = await fetch(`${url}/api/memory/claims?scope=workspace:${dev.id}`);
@@ -151,23 +151,23 @@ describe('memory routes (M0)', () => {
       { method: 'DELETE' },
     );
     expect(forgotten.status).toBe(200);
-    expect(store.getClaim(claim.id)).toBeUndefined();
+    expect(store.claims.getClaim(claim.id)).toBeUndefined();
   });
 
   // The panel is an operator view; the agent is not. A closed workspace must not
   // hand memories to a run in it, or "off" would still leak into prompts.
   it('keeps the internal run-scoped reads closed while memory is off', async () => {
     const { url, db, store } = await setup();
-    const dev = db.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag')!;
+    const dev = db.workspaces.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag')!;
     claimIn(store, dev.id, null, '用的是 Node 24');
-    const session = db.createSession({
+    const session = db.sessions.createSession({
       id: 's-dev',
       runtime: 'claude',
       workspaceId: dev.id,
       permissionMode: 'ask',
       cwd: dev.path,
     });
-    db.createRun({
+    db.runs.createRun({
       id: 'run-dev',
       sessionId: session.id,
       runtime: 'claude',
@@ -192,7 +192,7 @@ describe('memory routes (M0)', () => {
     expect(life).toMatchObject({ enabled: true, profileMode: 'portable' });
     expect(life.lifeReadable).toBeUndefined();
 
-    const dev = db.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag')!;
+    const dev = db.workspaces.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag')!;
     const devDefaults = (await (await fetch(`${url}/api/workspaces/${dev.id}/memory`)).json()) as {
       enabled: boolean;
       lifeReadable?: boolean;
@@ -229,11 +229,11 @@ describe('memory routes (M0)', () => {
 
   it('reads an enabled dev workspace and keeps it isolated from life', async () => {
     const { url, db, store, workspace, endId, session } = await setup();
-    const dev = db.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag')!;
-    db.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
-    db.updateWorkspaceMemory(dev.id, { lifeReadable: true });
+    const dev = db.workspaces.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag')!;
+    db.workspaces.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
+    db.workspaces.updateWorkspaceMemory(dev.id, { lifeReadable: true });
     const lifeClaim = claimIn(store, workspace.id, endId, '个人空间里的上海');
-    const devClaim = store.insertClaim({
+    const devClaim = store.claims.insertClaim({
       scope: `workspace:${dev.id}`,
       endId: null,
       predicate: 'uses_framework',
@@ -243,7 +243,7 @@ describe('memory routes (M0)', () => {
       confidence: 0.8,
       importance: 0.8,
     });
-    const devSession = db.createSession({
+    const devSession = db.sessions.createSession({
       id: 's-dev',
       runtime: 'claude',
       workspaceId: dev.id,
@@ -270,10 +270,10 @@ describe('memory routes (M0)', () => {
 
   it('lets life read normal claims from a life_readable dev workspace only', async () => {
     const { url, db, store, workspace, endId, session } = await setup();
-    const dev = db.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag')!;
-    db.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
-    db.updateWorkspaceMemory(dev.id, { lifeReadable: true });
-    const normal = store.insertClaim({
+    const dev = db.workspaces.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag')!;
+    db.workspaces.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
+    db.workspaces.updateWorkspaceMemory(dev.id, { lifeReadable: true });
+    const normal = store.claims.insertClaim({
       scope: `workspace:${dev.id}`,
       endId: null,
       predicate: 'uses_database',
@@ -283,7 +283,7 @@ describe('memory routes (M0)', () => {
       confidence: 0.8,
       importance: 0.8,
     });
-    const privateClaim = store.insertClaim({
+    const privateClaim = store.claims.insertClaim({
       scope: `workspace:${dev.id}`,
       endId: null,
       predicate: 'client_secret',
@@ -313,8 +313,8 @@ describe('memory routes (M0)', () => {
 
   it('saves the per-session switch even when the workspace has memory disabled', async () => {
     const { url, db } = await setup();
-    const dev = db.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag')!;
-    const devSession = db.createSession({
+    const dev = db.workspaces.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag')!;
+    const devSession = db.sessions.createSession({
       id: 's-dev-memory',
       runtime: 'claude',
       workspaceId: dev.id,
@@ -327,9 +327,9 @@ describe('memory routes (M0)', () => {
       body: JSON.stringify({ sessionId: devSession.id, mode: 'off' }),
     });
     expect(response.status).toBe(200);
-    expect(db.getSession(devSession.id)?.memory_mode).toBe('off');
+    expect(db.sessions.getSession(devSession.id)?.memory_mode).toBe('off');
 
-    const command = db.createSession({
+    const command = db.sessions.createSession({
       id: 's-command',
       runtime: 'command',
       workspaceId: dev.id,
@@ -348,7 +348,7 @@ describe('memory routes (M0)', () => {
 
   it('supports internal remember / forget / complete-loop by run id', async () => {
     const { url, db, store, workspace, session } = await setup();
-    db.createRun({
+    db.runs.createRun({
       id: 'run-internal',
       sessionId: session.id,
       runtime: 'claude',
@@ -366,7 +366,7 @@ describe('memory routes (M0)', () => {
       },
     );
     expect(remembered.status).toBe(200);
-    expect(store.listSources(`workspace:${workspace.id}`).some((source) => source.content.includes('咖啡')))
+    expect(store.sources.listSources(`workspace:${workspace.id}`).some((source) => source.content.includes('咖啡')))
       .toBe(true);
 
     const claim = claimIn(store, workspace.id, null, '喜欢咖啡');
@@ -376,9 +376,9 @@ describe('memory routes (M0)', () => {
       body: JSON.stringify({ claimId: claim.id }),
     });
     expect(forgotten.status).toBe(200);
-    expect(store.getClaim(claim.id)).toBeUndefined();
+    expect(store.claims.getClaim(claim.id)).toBeUndefined();
 
-    const loop = store.upsertLoopCandidate({
+    const loop = store.loops.upsertLoopCandidate({
       scope: `workspace:${workspace.id}`,
       endId: null,
       title: '补测试',
@@ -388,12 +388,12 @@ describe('memory routes (M0)', () => {
       { method: 'POST' },
     );
     expect(completed.status).toBe(200);
-    expect(store.listOpenLoops(`workspace:${workspace.id}`)).toEqual([]);
+    expect(store.loops.listOpenLoops(`workspace:${workspace.id}`)).toEqual([]);
   });
 
   it('lists open loops for the session scope', async () => {
     const { url, store, workspace, session } = await setup();
-    store.upsertLoopCandidate({
+    store.loops.upsertLoopCandidate({
       scope: `workspace:${workspace.id}`,
       endId: null,
       title: '补集成测试',
@@ -407,8 +407,8 @@ describe('memory routes (M0)', () => {
   it('lists loops by status and lets an operator confirm or reopen a candidate', async () => {
     const { url, store, workspace, session } = await setup();
     const scope = `workspace:${workspace.id}` as const;
-    const loopId = store.upsertLoopCandidate({ scope, endId: null, title: '补集成测试' });
-    store.markLoopCandidateDone(scope, loopId, 'completed: 补完集成测试');
+    const loopId = store.loops.upsertLoopCandidate({ scope, endId: null, title: '补集成测试' });
+    store.loops.markLoopCandidateDone(scope, loopId, 'completed: 补完集成测试');
 
     // Default listing stays "open only" so `[未完成]` recall is unaffected.
     const openOnly = (await (
@@ -427,22 +427,22 @@ describe('memory routes (M0)', () => {
       body: JSON.stringify({ action: 'reopen' }),
     });
     expect(reopen.status).toBe(200);
-    expect(store.listOpenLoops(scope)).toHaveLength(1);
+    expect(store.loops.listOpenLoops(scope)).toHaveLength(1);
 
-    store.markLoopCandidateDone(scope, loopId, 'completed again');
+    store.loops.markLoopCandidateDone(scope, loopId, 'completed again');
     const confirm = await fetch(`${url}/api/memory/loops/${loopId}?sessionId=${session.id}`, {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ action: 'confirm' }),
     });
     expect(confirm.status).toBe(200);
-    expect(store.listLoops(scope, 'candidate_done')).toHaveLength(0);
+    expect(store.loops.listLoops(scope, 'candidate_done')).toHaveLength(0);
   });
 
   it('lists and resolves duplicate candidates', async () => {
     const { url, store, workspace, session } = await setup();
     for (let index = 0; index < 20; index += 1) {
-      store.insertClaim({
+      store.claims.insertClaim({
         scope: `workspace:${workspace.id}`,
         endId: null,
         predicate: `filler_${index}`,
@@ -453,7 +453,7 @@ describe('memory routes (M0)', () => {
         importance: 0.8,
       });
     }
-    const target = store.insertClaim({
+    const target = store.claims.insertClaim({
       scope: `workspace:${workspace.id}`,
       endId: null,
       predicate: 'likes',
@@ -463,7 +463,7 @@ describe('memory routes (M0)', () => {
       confidence: 0.8,
       importance: 0.8,
     });
-    store.insertClaim({
+    store.claims.insertClaim({
       scope: `workspace:${workspace.id}`,
       endId: null,
       predicate: 'likes',
@@ -519,7 +519,7 @@ describe('memory routes (M0)', () => {
 
   it('never exposes secret claims through the claims API', async () => {
     const { url, store, workspace, endId, session } = await setup();
-    const secret = store.insertClaim({
+    const secret = store.claims.insertClaim({
       scope: `workspace:${workspace.id}`,
       endId,
       predicate: 'profile',
@@ -539,7 +539,7 @@ describe('memory routes (M0)', () => {
 
   it('forgets a claim and tombstones its evidence', async () => {
     const { url, db, store, workspace, endId, session } = await setup();
-    const source = store.insertSource({
+    const source = store.sources.insertSource({
       scope: `workspace:${workspace.id}`,
       workspaceId: workspace.id,
       endId,
@@ -550,7 +550,7 @@ describe('memory routes (M0)', () => {
       occurredAt: Date.now(),
       content: '我搬到上海了',
     }).source;
-    const claim = store.insertClaim(
+    const claim = store.claims.insertClaim(
       {
         scope: `workspace:${workspace.id}`,
         endId,
@@ -568,10 +568,10 @@ describe('memory routes (M0)', () => {
       method: 'DELETE',
     });
     expect(response.status).toBe(200);
-    expect(store.getClaim(claim.id)).toBeUndefined();
-    expect(store.hasTombstone(`workspace:${workspace.id}`, endId, source.contentHash)).toBe(true);
+    expect(store.claims.getClaim(claim.id)).toBeUndefined();
+    expect(store.sources.hasTombstone(`workspace:${workspace.id}`, endId, source.contentHash)).toBe(true);
 
-    const messageId = db.listMessages(session.id)[0]!.id;
+    const messageId = db.messages.listMessages(session.id)[0]!.id;
     const remembered = await fetch(`${url}/api/memory/remember`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -583,7 +583,7 @@ describe('memory routes (M0)', () => {
 
   it('remembers a message and reports status', async () => {
     const { url, db, store, workspace, session } = await setup();
-    const messageId = db.listMessages(session.id)[0]!.id;
+    const messageId = db.messages.listMessages(session.id)[0]!.id;
 
     const response = await fetch(`${url}/api/memory/remember`, {
       method: 'POST',
@@ -591,7 +591,7 @@ describe('memory routes (M0)', () => {
       body: JSON.stringify({ sessionId: session.id, messageId }),
     });
     expect(response.status).toBe(200);
-    expect(store.countSources('pending', `workspace:${workspace.id}`)).toBe(1);
+    expect(store.sources.countSources('pending', `workspace:${workspace.id}`)).toBe(1);
 
     const status = await fetch(`${url}/api/memory/status?sessionId=${session.id}`);
     expect(status.status).toBe(200);
@@ -606,7 +606,7 @@ describe('memory routes (M0)', () => {
     });
 
     // The settings-table pick wins over the env fallback shown in ctx.config.
-    db.setSetting('memory_model', 'fake:from-settings');
+    db.misc.setSetting('memory_model', 'fake:from-settings');
     const updated = (await (
       await fetch(`${url}/api/memory/status?sessionId=${session.id}`)
     ).json()) as { extractionModel: string; modelAvailable: boolean };
@@ -623,7 +623,7 @@ describe('memory routes (M0)', () => {
       body: JSON.stringify({ sessionId: session.id, mode: 'off' }),
     });
     expect(off.status).toBe(200);
-    db.addMessage(session.id, 'user', '关闭记忆期间说的话');
+    db.messages.addMessage(session.id, 'user', '关闭记忆期间说的话');
 
     const on = await fetch(`${url}/api/memory/session`, {
       method: 'PATCH',
@@ -631,19 +631,19 @@ describe('memory routes (M0)', () => {
       body: JSON.stringify({ sessionId: session.id, mode: 'normal' }),
     });
     expect(on.status).toBe(200);
-    db.addMessage(session.id, 'user', '重新开启后说的话');
+    db.messages.addMessage(session.id, 'user', '重新开启后说的话');
 
-    const current = db.getSession(session.id) as SessionRow;
+    const current = db.sessions.getSession(session.id) as SessionRow;
     const captured = captureRunMessages({
       store,
       session: current,
       workspace,
-      ends: db.listEnds(workspace.id),
-      messages: db.listMessages(session.id),
+      ends: db.ends.listEnds(workspace.id),
+      messages: db.messages.listMessages(session.id),
       runId: 'r-after-memory-on',
     });
     expect(captured).toBe(1);
-    expect(store.listSources(`workspace:${workspace.id}`).map((item) => item.content)).toEqual([
+    expect(store.sources.listSources(`workspace:${workspace.id}`).map((item) => item.content)).toEqual([
       '重新开启后说的话',
     ]);
   });
@@ -656,7 +656,7 @@ describe('memory routes (M0)', () => {
       body: JSON.stringify({ sessionId: session.id, mode: 'off' }),
     });
     expect(response.status).toBe(200);
-    expect(db.getSession(session.id)?.memory_mode).toBe('off');
+    expect(db.sessions.getSession(session.id)?.memory_mode).toBe('off');
   });
 });
 
@@ -677,8 +677,8 @@ describe('memory entity routes', () => {
   it('lists active entities with claim counts', async () => {
     const { url, store, workspace, session } = await setup();
     const scope = `workspace:${workspace.id}`;
-    const person = store.upsertEntity({ scope, kind: 'person', name: '张女士' });
-    store.insertClaim({
+    const person = store.entities.upsertEntity({ scope, kind: 'person', name: '张女士' });
+    store.claims.insertClaim({
       scope,
       entityId: person.id,
       predicate: 'lives_in',
@@ -701,14 +701,14 @@ describe('memory entity routes', () => {
   it('merges same-kind entities in the same scope', async () => {
     const { url, store, workspace, session } = await setup();
     const scope = `workspace:${workspace.id}`;
-    const source = store.upsertEntity({
+    const source = store.entities.upsertEntity({
       scope,
       kind: 'person',
       name: '张阿姨',
       aliases: ['阿姨'],
     });
-    const target = store.upsertEntity({ scope, kind: 'person', name: '张女士' });
-    const claim = store.insertClaim({
+    const target = store.entities.upsertEntity({ scope, kind: 'person', name: '张女士' });
+    const claim = store.claims.insertClaim({
       scope,
       entityId: source.id,
       predicate: 'lives_in',
@@ -728,7 +728,7 @@ describe('memory entity routes', () => {
     expect(body.entity.id).toBe(target.id);
     expect(body.entity.aliases).toContain('张阿姨');
     expect(body.entity.claimCount).toBe(1);
-    expect(store.getClaim(claim.id)?.entityId).toBe(target.id);
+    expect(store.claims.getClaim(claim.id)?.entityId).toBe(target.id);
 
     const list = (await (
       await fetch(`${url}/api/memory/entities?sessionId=${session.id}`)
@@ -739,9 +739,9 @@ describe('memory entity routes', () => {
   it('lists merged entities and unmerges them', async () => {
     const { url, store, workspace, session } = await setup();
     const scope = `workspace:${workspace.id}`;
-    const source = store.upsertEntity({ scope, kind: 'person', name: '张阿姨' });
-    const target = store.upsertEntity({ scope, kind: 'person', name: '张女士' });
-    const claim = store.insertClaim({
+    const source = store.entities.upsertEntity({ scope, kind: 'person', name: '张阿姨' });
+    const target = store.entities.upsertEntity({ scope, kind: 'person', name: '张女士' });
+    const claim = store.claims.insertClaim({
       scope,
       entityId: source.id,
       predicate: 'lives_in',
@@ -772,7 +772,7 @@ describe('memory entity routes', () => {
     expect(unmerged.status).toBe(200);
     const body = (await unmerged.json()) as { entity: { id: string; status: string } };
     expect(body.entity).toMatchObject({ id: source.id, status: 'active' });
-    expect(store.getClaim(claim.id)?.entityId).toBe(source.id);
+    expect(store.claims.getClaim(claim.id)?.entityId).toBe(source.id);
 
     const again = await fetch(
       `${url}/api/memory/entities/${source.id}/unmerge?sessionId=${session.id}`,
@@ -790,10 +790,10 @@ describe('memory entity routes', () => {
   it('rejects invalid entity merges', async () => {
     const { url, store, workspace, session } = await setup();
     const scope = `workspace:${workspace.id}`;
-    const source = store.upsertEntity({ scope, kind: 'person', name: '张阿姨' });
-    const target = store.upsertEntity({ scope, kind: 'person', name: '张女士' });
-    const place = store.upsertEntity({ scope, kind: 'place', name: '上海' });
-    const otherScope = store.upsertEntity({
+    const source = store.entities.upsertEntity({ scope, kind: 'person', name: '张阿姨' });
+    const target = store.entities.upsertEntity({ scope, kind: 'person', name: '张女士' });
+    const place = store.entities.upsertEntity({ scope, kind: 'place', name: '上海' });
+    const otherScope = store.entities.upsertEntity({
       scope: 'workspace:other',
       kind: 'person',
       name: '张女士',
@@ -826,7 +826,7 @@ describe('memory dispute routes', () => {
   it('lists and resolves disputed claims', async () => {
     const { url, store, workspace, session } = await setup();
     const scope = `workspace:${workspace.id}`;
-    const old = store.insertClaim({
+    const old = store.claims.insertClaim({
       scope,
       endId: null,
       predicate: 'lives_in',
@@ -838,7 +838,7 @@ describe('memory dispute routes', () => {
       confidence: 1,
       importance: 0.9,
     });
-    const incoming = store.insertClaim({
+    const incoming = store.claims.insertClaim({
       scope,
       endId: null,
       predicate: 'lives_in',
@@ -871,8 +871,8 @@ describe('memory dispute routes', () => {
       },
     );
     expect(resolved.status).toBe(200);
-    expect(store.getClaim(old.id)?.status).toBe('active');
-    expect(store.getClaim(incoming.id)?.status).toBe('archived');
+    expect(store.claims.getClaim(old.id)?.status).toBe('active');
+    expect(store.claims.getClaim(incoming.id)?.status).toBe('archived');
 
     const after = (await (
       await fetch(`${url}/api/memory/disputes?sessionId=${session.id}`)
@@ -909,13 +909,13 @@ describe('memory dispute routes', () => {
 describe('memory entity link routes', () => {
   it('links and unlinks personal-scope entities', async () => {
     const { url, store, workspace, session } = await setup();
-    const life = store.upsertEntity({
+    const life = store.entities.upsertEntity({
       scope: `workspace:${workspace.id}`,
       kind: 'person',
       name: '张女士',
     });
-    const user = store.upsertEntity({ scope: 'user', kind: 'person', name: '张女士' });
-    const dev = store.upsertEntity({ scope: 'workspace:dev-a', kind: 'person', name: '张女士' });
+    const user = store.entities.upsertEntity({ scope: 'user', kind: 'person', name: '张女士' });
+    const dev = store.entities.upsertEntity({ scope: 'workspace:dev-a', kind: 'person', name: '张女士' });
 
     const created = await fetch(`${url}/api/memory/entity-links?sessionId=${session.id}`, {
       method: 'POST',

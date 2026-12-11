@@ -23,7 +23,7 @@ function setup() {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paboot-panels-data-'));
   tempDirs.push(dir, dataDir);
   const db = new Db(':memory:');
-  const workspace = db.seedDefaultWorkspace(dir, 'ask')!;
+  const workspace = db.workspaces.seedDefaultWorkspace(dir, 'ask')!;
   const knowledge = new KnowledgeStore(dataDir);
   const sessionNotifier = new SessionNotifier();
   const ctx = {
@@ -54,24 +54,24 @@ describe('cabinet panels', () => {
       maxRounds: 2,
     });
 
-    const session = h.db.getSession(created.sessionId)!;
+    const session = h.db.sessions.getSession(created.sessionId)!;
     expect(session.purpose).toBe('cabinet');
     expect(session.runtime).toBe('builtin');
 
-    const roster = h.db.listSessionAgents(created.sessionId);
+    const roster = h.db.agents.listSessionAgents(created.sessionId);
     expect(roster).toHaveLength(4);
     const leader = roster.find((row) => row.role === 'leader')!;
-    expect(h.db.getAgent(leader.agent_id)?.panel_id).toBe(created.panelId);
+    expect(h.db.agents.getAgent(leader.agent_id)?.panel_id).toBe(created.panelId);
     expect(roster.filter((row) => row.role === 'member')).toHaveLength(3);
     for (const row of roster) {
-      expect(h.db.getAgent(row.agent_id)?.read_only).toBe(1);
+      expect(h.db.agents.getAgent(row.agent_id)?.read_only).toBe(1);
     }
 
-    const messages = h.db.listMessages(created.sessionId);
+    const messages = h.db.messages.listMessages(created.sessionId);
     expect(messages).toHaveLength(1);
     expect(messages[0]).toMatchObject({ role: 'user', content: '给会话输入框加一个计划选择器' });
 
-    const panel = h.db.getPanel(created.panelId)!;
+    const panel = h.db.turns.getPanel(created.panelId)!;
     expect(panel).toMatchObject({
       status: 'scouting',
       phase: 'scout',
@@ -94,9 +94,9 @@ describe('cabinet panels', () => {
       ],
       maxRounds: 1,
     });
-    const members = h.db.listSessionAgents(created.sessionId).filter((row) => row.role === 'member');
+    const members = h.db.agents.listSessionAgents(created.sessionId).filter((row) => row.role === 'member');
     const external = members
-      .map((row) => h.db.getAgent(row.agent_id))
+      .map((row) => h.db.agents.getAgent(row.agent_id))
       .find((agent) => agent?.runtime === 'claude');
     expect(external?.kind).toBe('runtime');
     expect(external?.runtime).toBe('claude');
@@ -111,7 +111,7 @@ describe('cabinet panels', () => {
       advisors,
       maxRounds: 2,
     });
-    const turnId = h.db.getPanel(created.panelId)!.turn_id!;
+    const turnId = h.db.turns.getPanel(created.panelId)!.turn_id!;
 
     const runner = async ({
       session,
@@ -120,7 +120,7 @@ describe('cabinet panels', () => {
       session: { id: string };
       task: { id: string; agent_id: string; turn_id: string; panel_phase: string | null; panel_round: number | null };
     }) => {
-      const messageId = h.db.addCommittedMessage({
+      const messageId = h.db.messages.addCommittedMessage({
         sessionId: session.id,
         role: 'assistant',
         content: `${task.panel_phase}:${task.panel_round}`,
@@ -128,16 +128,16 @@ describe('cabinet panels', () => {
         turnId: task.turn_id,
         taskId: task.id,
       });
-      h.db.updateTask(task.id, { status: 'done', endedAt: Date.now(), messageId });
+      h.db.turns.updateTask(task.id, { status: 'done', endedAt: Date.now(), messageId });
       if (task.panel_phase === 'synth') {
-        const panel = h.db.getPanelBySession(session.id)!;
+        const panel = h.db.turns.getPanelBySession(session.id)!;
         const plan = h.knowledge.createAgentDocument(h.workspace.id, {
           title: 'Implementation Plan',
           body: '# Implementation Plan\n\nDo it.',
           kind: 'plan',
           planMeta: { sourceSessionId: session.id, panelId: panel.id },
         });
-        h.db.updatePanel(panel.id, { planDocId: plan.id });
+        h.db.turns.updatePanel(panel.id, { planDocId: plan.id });
       }
       return {
         taskId: task.id,
@@ -150,11 +150,11 @@ describe('cabinet panels', () => {
 
     await runPanel(h.ctx, created.panelId, { runTask: runner as never });
 
-    const panel = h.db.getPanel(created.panelId)!;
+    const panel = h.db.turns.getPanel(created.panelId)!;
     expect(panel.status).toBe('done');
     expect(panel.plan_doc_id).toBeTruthy();
 
-    const tasks = h.db.listTasksByTurn(turnId);
+    const tasks = h.db.turns.listTasksByTurn(turnId);
     expect(tasks.filter((task) => task.panel_phase === 'scout')).toHaveLength(1);
     expect(tasks.filter((task) => task.panel_phase === 'diverge')).toHaveLength(3);
     expect(tasks.filter((task) => task.panel_phase === 'critique')).toHaveLength(3);
@@ -170,9 +170,9 @@ describe('cabinet panels', () => {
       advisors,
       maxRounds: 2,
     });
-    const turnId = h.db.getPanel(created.panelId)!.turn_id!;
+    const turnId = h.db.turns.getPanel(created.panelId)!.turn_id!;
     const runner = async ({ task }: { task: { id: string; agent_id: string } }) => {
-      h.db.updateTask(task.id, { status: 'failed', endedAt: Date.now(), error: 'boom' });
+      h.db.turns.updateTask(task.id, { status: 'failed', endedAt: Date.now(), error: 'boom' });
       return {
         taskId: task.id,
         agentId: task.agent_id,
@@ -184,8 +184,8 @@ describe('cabinet panels', () => {
 
     await runPanel(h.ctx, created.panelId, { runTask: runner as never });
 
-    expect(h.db.getPanel(created.panelId)?.status).toBe('failed');
-    expect(h.db.listTasksByTurn(turnId).filter((task) => task.panel_phase === 'diverge'))
+    expect(h.db.turns.getPanel(created.panelId)?.status).toBe('failed');
+    expect(h.db.turns.listTasksByTurn(turnId).filter((task) => task.panel_phase === 'diverge'))
       .toHaveLength(0);
   });
 
@@ -197,7 +197,7 @@ describe('cabinet panels', () => {
       advisors,
       maxRounds: 2,
     });
-    const turnId = h.db.getPanel(created.panelId)!.turn_id!;
+    const turnId = h.db.turns.getPanel(created.panelId)!.turn_id!;
     const runner = async ({
       session,
       task,
@@ -206,7 +206,7 @@ describe('cabinet panels', () => {
       task: { id: string; agent_id: string; turn_id: string; panel_phase: string | null };
     }) => {
       if (task.panel_phase === 'diverge') {
-        h.db.updateTask(task.id, { status: 'failed', endedAt: Date.now(), error: 'no' });
+        h.db.turns.updateTask(task.id, { status: 'failed', endedAt: Date.now(), error: 'no' });
         return {
           taskId: task.id,
           agentId: task.agent_id,
@@ -215,7 +215,7 @@ describe('cabinet panels', () => {
           error: 'no',
         };
       }
-      const messageId = h.db.addCommittedMessage({
+      const messageId = h.db.messages.addCommittedMessage({
         sessionId: session.id,
         role: 'assistant',
         content: 'ok',
@@ -223,7 +223,7 @@ describe('cabinet panels', () => {
         turnId: task.turn_id,
         taskId: task.id,
       });
-      h.db.updateTask(task.id, { status: 'done', endedAt: Date.now(), messageId });
+      h.db.turns.updateTask(task.id, { status: 'done', endedAt: Date.now(), messageId });
       return {
         taskId: task.id,
         agentId: task.agent_id,
@@ -235,8 +235,8 @@ describe('cabinet panels', () => {
 
     await runPanel(h.ctx, created.panelId, { runTask: runner as never });
 
-    expect(h.db.getPanel(created.panelId)?.status).toBe('failed');
-    expect(h.db.listTasksByTurn(turnId).filter((task) => task.panel_phase === 'synth'))
+    expect(h.db.turns.getPanel(created.panelId)?.status).toBe('failed');
+    expect(h.db.turns.listTasksByTurn(turnId).filter((task) => task.panel_phase === 'synth'))
       .toHaveLength(0);
   });
 
@@ -248,7 +248,7 @@ describe('cabinet panels', () => {
       advisors,
       maxRounds: 1,
     });
-    const turnId = h.db.getPanel(created.panelId)!.turn_id!;
+    const turnId = h.db.turns.getPanel(created.panelId)!.turn_id!;
     let synthAttempts = 0;
     const runner = async ({
       session,
@@ -260,7 +260,7 @@ describe('cabinet panels', () => {
       if (task.panel_phase === 'synth') {
         synthAttempts += 1;
         if (synthAttempts === 1) {
-          h.db.updateTask(task.id, { status: 'failed', endedAt: Date.now(), error: 'first' });
+          h.db.turns.updateTask(task.id, { status: 'failed', endedAt: Date.now(), error: 'first' });
           return {
             taskId: task.id,
             agentId: task.agent_id,
@@ -269,16 +269,16 @@ describe('cabinet panels', () => {
             error: 'first',
           };
         }
-        const panel = h.db.getPanelBySession(session.id)!;
+        const panel = h.db.turns.getPanelBySession(session.id)!;
         const plan = h.knowledge.createAgentDocument(h.workspace.id, {
           title: 'Retried Plan',
           body: '# Retried Plan',
           kind: 'plan',
           planMeta: { sourceSessionId: session.id, panelId: panel.id },
         });
-        h.db.updatePanel(panel.id, { planDocId: plan.id });
+        h.db.turns.updatePanel(panel.id, { planDocId: plan.id });
       }
-      const messageId = h.db.addCommittedMessage({
+      const messageId = h.db.messages.addCommittedMessage({
         sessionId: session.id,
         role: 'assistant',
         content: 'ok',
@@ -286,7 +286,7 @@ describe('cabinet panels', () => {
         turnId: task.turn_id,
         taskId: task.id,
       });
-      h.db.updateTask(task.id, { status: 'done', endedAt: Date.now(), messageId });
+      h.db.turns.updateTask(task.id, { status: 'done', endedAt: Date.now(), messageId });
       return {
         taskId: task.id,
         agentId: task.agent_id,
@@ -298,10 +298,10 @@ describe('cabinet panels', () => {
 
     await runPanel(h.ctx, created.panelId, { runTask: runner as never });
 
-    expect(h.db.getPanel(created.panelId)?.status).toBe('done');
+    expect(h.db.turns.getPanel(created.panelId)?.status).toBe('done');
     expect(synthAttempts).toBe(2);
     expect(
-      h.db.listTasksByTurn(turnId).filter((task) => task.panel_phase === 'synth'),
+      h.db.turns.listTasksByTurn(turnId).filter((task) => task.panel_phase === 'synth'),
     ).toHaveLength(2);
   });
 
@@ -313,10 +313,10 @@ describe('cabinet panels', () => {
       advisors,
       maxRounds: 1,
     });
-    const panel = h.db.getPanel(created.panelId)!;
+    const panel = h.db.turns.getPanel(created.panelId)!;
     const hostId = (JSON.parse(panel.config_json!) as { hostAgentId: string }).hostAgentId;
     const taskId = 'task_panel_failed';
-    h.db.createTask({
+    h.db.turns.createTask({
       id: taskId,
       sessionId: panel.session_id,
       turnId: panel.turn_id!,
@@ -330,10 +330,10 @@ describe('cabinet panels', () => {
       panelPhase: 'diverge',
       panelRound: 1,
     });
-    h.db.updateTask(taskId, { status: 'failed', endedAt: Date.now(), error: 'x' });
+    h.db.turns.updateTask(taskId, { status: 'failed', endedAt: Date.now(), error: 'x' });
 
-    expect(h.db.finishTurnIfSettled(panel.turn_id!, Date.now())).toBe(true);
-    expect(h.db.getTurn(panel.turn_id!)?.status).toBe('done');
+    expect(h.db.turns.finishTurnIfSettled(panel.turn_id!, Date.now())).toBe(true);
+    expect(h.db.turns.getTurn(panel.turn_id!)?.status).toBe('done');
   });
 
   it('stops before synthesis after cancellation', async () => {
@@ -344,7 +344,7 @@ describe('cabinet panels', () => {
       advisors,
       maxRounds: 2,
     });
-    const turnId = h.db.getPanel(created.panelId)!.turn_id!;
+    const turnId = h.db.turns.getPanel(created.panelId)!.turn_id!;
 
     const runner = async ({
       session,
@@ -354,7 +354,7 @@ describe('cabinet panels', () => {
       task: { id: string; agent_id: string; turn_id: string; panel_phase: string | null };
     }) => {
       if (task.panel_phase === 'diverge') cancelPanel(h.ctx, created.panelId);
-      const messageId = h.db.addCommittedMessage({
+      const messageId = h.db.messages.addCommittedMessage({
         sessionId: session.id,
         role: 'assistant',
         content: 'position',
@@ -362,7 +362,7 @@ describe('cabinet panels', () => {
         turnId: task.turn_id,
         taskId: task.id,
       });
-      h.db.updateTask(task.id, { status: 'done', endedAt: Date.now(), messageId });
+      h.db.turns.updateTask(task.id, { status: 'done', endedAt: Date.now(), messageId });
       return {
         taskId: task.id,
         agentId: task.agent_id,
@@ -374,8 +374,8 @@ describe('cabinet panels', () => {
 
     await runPanel(h.ctx, created.panelId, { runTask: runner as never });
 
-    expect(h.db.getPanel(created.panelId)?.status).toBe('cancelled');
-    const tasks = h.db.listTasksByTurn(turnId);
+    expect(h.db.turns.getPanel(created.panelId)?.status).toBe('cancelled');
+    const tasks = h.db.turns.listTasksByTurn(turnId);
     expect(tasks.filter((task) => task.panel_phase === 'synth')).toHaveLength(0);
   });
 
@@ -389,18 +389,18 @@ describe('cabinet panels', () => {
       autoStart: false,
     });
 
-    const pending = h.db.getPanel(created.panelId)!;
+    const pending = h.db.turns.getPanel(created.panelId)!;
     expect(pending.status).toBe('pending');
     expect(pending.turn_id).toBeNull();
-    expect(h.db.listTasksByTurn('nope')).toHaveLength(0);
-    expect(h.db.listMessages(created.sessionId).filter((m) => m.role === 'user')).toHaveLength(0);
+    expect(h.db.turns.listTasksByTurn('nope')).toHaveLength(0);
+    expect(h.db.messages.listMessages(created.sessionId).filter((m) => m.role === 'user')).toHaveLength(0);
 
     const { turnId } = beginPendingPanel(h.ctx, created.panelId, '优先桌面端');
-    const started = h.db.getPanel(created.panelId)!;
+    const started = h.db.turns.getPanel(created.panelId)!;
     expect(started.status).toBe('scouting');
     expect(started.turn_id).toBe(turnId);
     expect(started.pending_notes).toContain('优先桌面端');
-    expect(h.db.listMessages(created.sessionId).filter((m) => m.role === 'user')).toHaveLength(1);
+    expect(h.db.messages.listMessages(created.sessionId).filter((m) => m.role === 'user')).toHaveLength(1);
 
     // A second first-message cannot start it twice.
     expect(() => beginPendingPanel(h.ctx, created.panelId, '再来')).toThrow(PanelError);
@@ -418,14 +418,14 @@ describe('cabinet panels', () => {
       autoStart: false,
     });
     const roster = h.db
-      .listSessionAgents(created.sessionId)
-      .map((row) => h.db.getAgent(row.agent_id)!);
+      .agents.listSessionAgents(created.sessionId)
+      .map((row) => h.db.agents.getAgent(row.agent_id)!);
     // `@全体` is a routing keyword; the generated member is bumped, not rejected.
     expect(roster.some((agent) => agent.name === '全体')).toBe(false);
     expect(roster.some((agent) => agent.name.startsWith('全体'))).toBe(true);
 
     expect(cancelPanel(h.ctx, created.panelId)).toBe(true);
-    expect(h.db.getPanel(created.panelId)?.status).toBe('cancelled');
+    expect(h.db.turns.getPanel(created.panelId)?.status).toBe('cancelled');
   });
 
   it('drops the advisor template source link when the meeting is deleted', () => {
@@ -438,10 +438,10 @@ describe('cabinet panels', () => {
       autoStart: false,
     });
     const advisorRow = h.db
-      .listSessionAgents(created.sessionId)
+      .agents.listSessionAgents(created.sessionId)
       .find((row) => row.role !== 'leader')!;
-    const advisor = h.db.getAgent(advisorRow.agent_id)!;
-    const template = h.db.upsertAdvisorTemplateFromAgent({
+    const advisor = h.db.agents.getAgent(advisorRow.agent_id)!;
+    const template = h.db.turns.upsertAdvisorTemplateFromAgent({
       workspaceId: h.workspace.id,
       sourceAgentId: advisor.id,
       name: advisor.name,
@@ -451,9 +451,9 @@ describe('cabinet panels', () => {
       runtime: null,
     });
 
-    h.db.deleteSession(created.sessionId);
-    expect(h.db.getAgent(advisor.id)).toBeUndefined();
-    expect(h.db.getAdvisorTemplate(template.id)?.source_agent_id).toBeNull();
+    h.db.sessions.deleteSession(created.sessionId);
+    expect(h.db.agents.getAgent(advisor.id)).toBeUndefined();
+    expect(h.db.turns.getAdvisorTemplate(template.id)?.source_agent_id).toBeNull();
   });
 
   it('keeps a finished meeting done when cancelled', () => {
@@ -464,9 +464,9 @@ describe('cabinet panels', () => {
       advisors,
       maxRounds: 1,
     });
-    h.db.updatePanel(created.panelId, { status: 'done' });
+    h.db.turns.updatePanel(created.panelId, { status: 'done' });
     expect(cancelPanel(h.ctx, created.panelId)).toBe(true);
-    expect(h.db.getPanel(created.panelId)?.status).toBe('done');
+    expect(h.db.turns.getPanel(created.panelId)?.status).toBe('done');
   });
 
   it('rejects ordinary turns while the meeting is running', async () => {
@@ -477,7 +477,7 @@ describe('cabinet panels', () => {
       advisors,
       maxRounds: 1,
     });
-    const session = h.db.getSession(created.sessionId)!;
+    const session = h.db.sessions.getSession(created.sessionId)!;
     const error = await dispatchTurn(h.ctx, {
       session,
       workspace: h.workspace,
@@ -520,11 +520,11 @@ describe('cabinet panels', () => {
       maxRounds: 1,
     });
     const firstNames = h.db
-      .listSessionAgents(first.sessionId)
-      .map((row) => h.db.getAgent(row.agent_id)!.name);
+      .agents.listSessionAgents(first.sessionId)
+      .map((row) => h.db.agents.getAgent(row.agent_id)!.name);
     const secondNames = h.db
-      .listSessionAgents(second.sessionId)
-      .map((row) => h.db.getAgent(row.agent_id)!.name);
+      .agents.listSessionAgents(second.sessionId)
+      .map((row) => h.db.agents.getAgent(row.agent_id)!.name);
     expect(new Set(firstNames).size).toBe(4);
     expect(new Set(secondNames).size).toBe(4);
     expect([...firstNames].sort()).toEqual([...secondNames].sort());
@@ -559,7 +559,7 @@ describe('cabinet round visibility and steering', () => {
         !failed
       ) {
         failed = true;
-        h.db.updateTask(task.id, { status: 'failed', endedAt: Date.now(), error: 'boom' });
+        h.db.turns.updateTask(task.id, { status: 'failed', endedAt: Date.now(), error: 'boom' });
         return {
           taskId: task.id,
           agentId: task.agent_id,
@@ -568,7 +568,7 @@ describe('cabinet round visibility and steering', () => {
           error: 'boom',
         };
       }
-      const messageId = h.db.addCommittedMessage({
+      const messageId = h.db.messages.addCommittedMessage({
         sessionId: session.id,
         role: 'assistant',
         content: `${task.panel_phase}:${task.panel_round}:${task.agent_id}`,
@@ -576,16 +576,16 @@ describe('cabinet round visibility and steering', () => {
         turnId: task.turn_id,
         taskId: task.id,
       });
-      h.db.updateTask(task.id, { status: 'done', endedAt: Date.now(), messageId });
+      h.db.turns.updateTask(task.id, { status: 'done', endedAt: Date.now(), messageId });
       if (task.panel_phase === 'synth') {
-        const panel = h.db.getPanelBySession(session.id)!;
+        const panel = h.db.turns.getPanelBySession(session.id)!;
         const plan = h.knowledge.createAgentDocument(h.workspace.id, {
           title: 'Steering Plan',
           body: '# Steering Plan',
           kind: 'plan',
           planMeta: { sourceSessionId: session.id, panelId: panel.id },
         });
-        h.db.updatePanel(panel.id, { planDocId: plan.id });
+        h.db.turns.updatePanel(panel.id, { planDocId: plan.id });
       }
       return {
         taskId: task.id,
@@ -605,9 +605,9 @@ describe('cabinet round visibility and steering', () => {
       advisors,
       maxRounds: 2,
     });
-    const turnId = h.db.getPanel(created.panelId)!.turn_id!;
+    const turnId = h.db.turns.getPanel(created.panelId)!.turn_id!;
     await runPanel(h.ctx, created.panelId, { runTask: makeRunner(h) as never });
-    expect(h.db.listTasksByTurn(turnId).filter((task) => task.panel_phase === 'digest'))
+    expect(h.db.turns.listTasksByTurn(turnId).filter((task) => task.panel_phase === 'digest'))
       .toHaveLength(2);
   });
 
@@ -620,9 +620,9 @@ describe('cabinet round visibility and steering', () => {
       maxRounds: 2,
       digest: false,
     });
-    const turnId = h.db.getPanel(created.panelId)!.turn_id!;
+    const turnId = h.db.turns.getPanel(created.panelId)!.turn_id!;
     await runPanel(h.ctx, created.panelId, { runTask: makeRunner(h) as never });
-    expect(h.db.listTasksByTurn(turnId).filter((task) => task.panel_phase === 'digest'))
+    expect(h.db.turns.listTasksByTurn(turnId).filter((task) => task.panel_phase === 'digest'))
       .toHaveLength(0);
   });
 
@@ -636,12 +636,12 @@ describe('cabinet round visibility and steering', () => {
       digest: false,
     });
     addOp(h.ctx.db, created.panelId, { id: newOpId(), kind: 'converge', createdAt: Date.now() });
-    const turnId = h.db.getPanel(created.panelId)!.turn_id!;
+    const turnId = h.db.turns.getPanel(created.panelId)!.turn_id!;
     await runPanel(h.ctx, created.panelId, { runTask: makeRunner(h) as never });
-    const tasks = h.db.listTasksByTurn(turnId);
+    const tasks = h.db.turns.listTasksByTurn(turnId);
     expect(tasks.filter((task) => task.panel_phase === 'critique')).toHaveLength(0);
     expect(tasks.filter((task) => task.panel_phase === 'synth')).toHaveLength(1);
-    expect(h.db.getPanel(created.panelId)?.status).toBe('done');
+    expect(h.db.turns.getPanel(created.panelId)?.status).toBe('done');
   });
 
   it('adds one round per queued extend op', async () => {
@@ -655,12 +655,12 @@ describe('cabinet round visibility and steering', () => {
     });
     addOp(h.ctx.db, created.panelId, { id: newOpId(), kind: 'extend', createdAt: Date.now() });
     addOp(h.ctx.db, created.panelId, { id: newOpId(), kind: 'extend', createdAt: Date.now() });
-    const turnId = h.db.getPanel(created.panelId)!.turn_id!;
+    const turnId = h.db.turns.getPanel(created.panelId)!.turn_id!;
     await runPanel(h.ctx, created.panelId, { runTask: makeRunner(h) as never });
-    const tasks = h.db.listTasksByTurn(turnId);
+    const tasks = h.db.turns.listTasksByTurn(turnId);
     expect(tasks.filter((task) => task.panel_phase === 'diverge')).toHaveLength(3);
     expect(tasks.filter((task) => task.panel_phase === 'critique')).toHaveLength(6);
-    expect(h.db.getPanel(created.panelId)?.max_rounds).toBe(3);
+    expect(h.db.turns.getPanel(created.panelId)?.max_rounds).toBe(3);
   });
 
   it('reruns a failed advisor before synthesis', async () => {
@@ -672,7 +672,7 @@ describe('cabinet round visibility and steering', () => {
       maxRounds: 1,
       digest: false,
     });
-    const panel = h.db.getPanel(created.panelId)!;
+    const panel = h.db.turns.getPanel(created.panelId)!;
     const advisorId = (JSON.parse(panel.config_json!) as { advisorIds: string[] }).advisorIds[0]!;
     addOp(h.ctx.db, created.panelId, {
       id: newOpId(),
@@ -685,10 +685,10 @@ describe('cabinet round visibility and steering', () => {
       runTask: makeRunner(h, { failFirstFor: advisorId }) as never,
     });
     const diverge = h.db
-      .listTasksByTurn(turnId)
+      .turns.listTasksByTurn(turnId)
       .filter((task) => task.panel_phase === 'diverge' && task.agent_id === advisorId);
     expect(diverge).toHaveLength(2);
-    expect(h.db.getPanel(created.panelId)?.status).toBe('done');
+    expect(h.db.turns.getPanel(created.panelId)?.status).toBe('done');
   });
 
   it('writes a durable meeting minutes note when the plan lands', async () => {
@@ -735,7 +735,7 @@ describe('cabinet round visibility and steering', () => {
       maxRounds: 1,
       digest: false,
     });
-    const panel = h.db.getPanel(created.panelId)!;
+    const panel = h.db.turns.getPanel(created.panelId)!;
     const advisorIds = (JSON.parse(panel.config_json!) as { advisorIds: string[] }).advisorIds;
     const target = advisorIds[1]!;
     addOp(h.ctx.db, created.panelId, {
@@ -748,7 +748,7 @@ describe('cabinet round visibility and steering', () => {
     const turnId = panel.turn_id!;
     await runPanel(h.ctx, created.panelId, { runTask: makeRunner(h) as never });
     const diverge = h.db
-      .listTasksByTurn(turnId)
+      .turns.listTasksByTurn(turnId)
       .filter((task) => task.panel_phase === 'diverge');
     for (const task of diverge) {
       expect(task.prompt.includes('只给架构的补充')).toBe(task.agent_id === target);

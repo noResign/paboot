@@ -141,7 +141,7 @@ describe('provider management API', () => {
       apiKey: 'secret-key',
       models: [{ id: 'memory-model' }],
     });
-    h.db.setSetting('memory_model', 'memory-provider:memory-model');
+    h.db.misc.setSetting('memory_model', 'memory-provider:memory-model');
 
     const cleared = await fetch(`${h.base}/api/providers/memory-provider`, {
       method: 'PATCH',
@@ -149,7 +149,7 @@ describe('provider management API', () => {
       body: JSON.stringify({ apiKey: null }),
     });
     expect(cleared.status).toBe(200);
-    expect(h.db.getSetting('memory_model')).toBeNull();
+    expect(h.db.misc.getSetting('memory_model')).toBeNull();
   });
 
   it('keeps model prices when a client edits models without sending price', async () => {

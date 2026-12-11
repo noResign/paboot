@@ -64,7 +64,7 @@ export function createAgent(
   if (RESERVED_MENTION_NAMES.has(name.toLowerCase())) {
     throw new AgentValidationError('reserved_name', `"${name}" is reserved for room-wide mentions`);
   }
-  if (db.agentNameConflict(workspace.id, name, null, input.panelId ?? null)) {
+  if (db.agents.agentNameConflict(workspace.id, name, null, input.panelId ?? null)) {
     throw new AgentValidationError('name_taken', `an agent named "${name}" already exists`);
   }
 
@@ -101,7 +101,7 @@ export function createAgent(
     createdAt: now,
     updatedAt: now,
   };
-  db.insertAgent(toAgentRow(agent));
+  db.agents.insertAgent(toAgentRow(agent));
   return agent;
 }
 
@@ -113,7 +113,7 @@ export function updateAgent(db: Db, workspace: WorkspaceRow, id: string, patch: 
   // membership semantics, not just this agent definition. Re-check the same
   // invariant the add-member endpoint enforces.
   if (current.readOnly && patch.readOnly === false) {
-    for (const sessionId of db.listSessionsForAgent(id)) {
+    for (const sessionId of db.agents.listSessionsForAgent(id)) {
       assertWritableSlotFree(db, sessionId, { ...current, readOnly: false });
     }
   }
@@ -125,7 +125,7 @@ export function updateAgent(db: Db, workspace: WorkspaceRow, id: string, patch: 
     if (RESERVED_MENTION_NAMES.has(name.toLowerCase())) {
       throw new AgentValidationError('reserved_name', `"${name}" is reserved for room-wide mentions`);
     }
-    if (db.agentNameConflict(workspace.id, name, id, current.panelId)) {
+    if (db.agents.agentNameConflict(workspace.id, name, id, current.panelId)) {
       throw new AgentValidationError('name_taken', `an agent named "${name}" already exists`);
     }
   }
@@ -163,15 +163,15 @@ export function updateAgent(db: Db, workspace: WorkspaceRow, id: string, patch: 
     version: current.version + 1,
     updatedAt: Date.now(),
   };
-  db.updateAgentRow(id, toAgentRow(next));
+  db.agents.updateAgentRow(id, toAgentRow(next));
 
   // A cwd change invalidates every existing thread's working directory; the
   // conversation may still be resumable, but it must run where the agent now
   // points. Threads stay open (no native id reset) — only the path moves.
   if (paths.cwd !== current.cwd) {
-    for (const sessionId of db.listSessionsForAgent(id)) {
-      const thread = db.getAgentThread(sessionId, id);
-      if (thread) db.updateAgentThread(thread.id, { cwd: paths.cwd ?? workspace.path });
+    for (const sessionId of db.agents.listSessionsForAgent(id)) {
+      const thread = db.agents.getAgentThread(sessionId, id);
+      if (thread) db.agents.updateAgentThread(thread.id, { cwd: paths.cwd ?? workspace.path });
     }
   }
   return next;
@@ -187,7 +187,7 @@ export function removeAgent(db: Db, id: string): void {
   const agent = getAgent(db, id);
   if (!agent) throw new AgentValidationError('not_found', `no agent ${id}`);
 
-  const sessions = db.listSessionsForAgent(id);
+  const sessions = db.agents.listSessionsForAgent(id);
   for (const sessionId of sessions) {
     if (getLeader(db, sessionId)?.id === id) {
       throw new AgentValidationError(
@@ -201,13 +201,13 @@ export function removeAgent(db: Db, id: string): void {
     // Cancel first, then drop the membership: a running task holds the thread,
     // and deleting rows under it would leave telemetry pointing at nothing.
     for (const thread of listThreads(db, sessionId).filter((item) => item.agentId === id)) {
-      db.updateAgentThread(thread.id, { status: 'broken' });
+      db.agents.updateAgentThread(thread.id, { status: 'broken' });
     }
-    db.deleteSessionAgent(sessionId, id);
+    db.agents.deleteSessionAgent(sessionId, id);
   }
   // Threads outlive the agent on purpose: history stays readable, and the
   // status flip above is what stops it from ever speaking again.
-  db.deleteAgentRow(id);
+  db.agents.deleteAgentRow(id);
 }
 
 /**
@@ -225,20 +225,20 @@ export function adoptLeader(
   agent: Agent,
 ): void {
   const now = Date.now();
-  for (const row of db.listSessionAgents(session.id)) {
+  for (const row of db.agents.listSessionAgents(session.id)) {
     if (row.role !== 'leader' || row.agent_id === agent.id) continue;
     const previous = getAgent(db, row.agent_id);
     // The implicit agent is a stand-in for "no assistant chosen"; once a real
     // one is chosen it should not linger as a read-only extra member.
     if (previous?.isImplicit) {
-      db.deleteSessionAgent(session.id, row.agent_id);
-      db.deleteAgentThreads(session.id, row.agent_id);
+      db.agents.deleteSessionAgent(session.id, row.agent_id);
+      db.agents.deleteAgentThreads(session.id, row.agent_id);
     } else {
-      db.upsertSessionAgent({ ...row, role: 'member' });
+      db.agents.upsertSessionAgent({ ...row, role: 'member' });
     }
   }
-  const existing = db.listSessionAgents(session.id).find((row) => row.agent_id === agent.id);
-  db.upsertSessionAgent({
+  const existing = db.agents.listSessionAgents(session.id).find((row) => row.agent_id === agent.id);
+  db.agents.upsertSessionAgent({
     session_id: session.id,
     agent_id: agent.id,
     role: 'leader',
@@ -263,7 +263,7 @@ export function addToSession(db: Db, session: { id: string; workspaceId: string 
   if (session.workspaceId && agent.workspaceId !== session.workspaceId) {
     throw new AgentValidationError('cross_workspace', 'the agent belongs to another workspace');
   }
-  const existing = db.listSessionAgents(session.id);
+  const existing = db.agents.listSessionAgents(session.id);
   if (existing.some((row) => row.agent_id === agentId)) return;
   if (existing.length === 0 && agent.kind === 'peer') {
     // A remote agent cannot be the room's default speaker: every fallback run
@@ -275,7 +275,7 @@ export function addToSession(db: Db, session: { id: string; workspaceId: string 
   }
   // Re-adding an existing member returns above, so a retry never trips the cap.
   assertRoomHasSpace(db, session.id);
-  db.upsertSessionAgent({
+  db.agents.upsertSessionAgent({
     session_id: session.id,
     agent_id: agentId,
     role: existing.length === 0 ? 'leader' : 'member',
@@ -300,7 +300,7 @@ export function ensureThread(
 ): AgentThread {
   const backend = agent.kind === 'builtin' ? 'builtin' : agent.kind === 'peer' ? 'peer' : (agent.runtime ?? 'claude');
   const cwd = agent.cwd ?? workspace.path;
-  const row = db.ensureAgentThread({
+  const row = db.agents.ensureAgentThread({
     id: `th_${session.id}_${agent.id}`,
     sessionId: session.id,
     agentId: agent.id,
@@ -324,7 +324,7 @@ export function syncSessionRuntime(db: Db, sessionId: string): void {
   const leader = getLeader(db, sessionId);
   if (!leader) return;
   const backend = leader.kind === 'builtin' ? 'builtin' : leader.kind === 'peer' ? 'peer' : leader.runtime;
-  if (backend) db.setSessionRuntime(sessionId, backend);
+  if (backend) db.sessions.setSessionRuntime(sessionId, backend);
 }
 
 function normalizeName(raw: string | undefined): string {
@@ -446,7 +446,7 @@ export function assertWritableSlotFree(db: Db, sessionId: string, agent: Agent):
  * could otherwise grow the roster past the cap without any explicit "add".
  */
 export function assertRoomHasSpace(db: Db, sessionId: string): void {
-  const used = db.listSessionAgents(sessionId).length;
+  const used = db.agents.listSessionAgents(sessionId).length;
   if (used >= ROOM_MAX_MEMBERS) {
     throw new AgentValidationError(
       'room_full',

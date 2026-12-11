@@ -46,6 +46,15 @@ import type {
   PeerSessionDto,
   SseFrame,
 } from '../types/api.js';
+import {
+  contractDto,
+  exposureDto,
+  guestTokenResolver,
+  inviteUrl,
+  requireAgent,
+} from './peer-helpers.js';
+
+export { guestTokenResolver } from './peer-helpers.js';
 
 /**
  * A-side peer surface.
@@ -70,7 +79,7 @@ export function registerPeerInfoRoute(app: Express, ctx: AppContext): void {
       allowed = new Set(credential.agentIds);
     }
     const agents = [];
-    for (const row of allowed ? ctx.db.listExposedAgents() : []) {
+    for (const row of allowed ? ctx.db.peers.listExposedAgents() : []) {
       if (row.enabled !== 1 || !allowed?.has(row.agent_id)) continue;
       const agent = getAgent(ctx.db, row.agent_id);
       // A legacy exposure for Codex/DeepSeek must not be advertised; the run
@@ -153,17 +162,17 @@ export function registerPeerRoutes(app: Express, ctx: AppContext): void {
         typeof req.query['workspaceId'] === 'string' && req.query['workspaceId']
           ? req.query['workspaceId']
           : undefined;
-      if (workspaceId && !ctx.db.getWorkspace(workspaceId)) {
+      if (workspaceId && !ctx.db.workspaces.getWorkspace(workspaceId)) {
         res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
         return;
       }
       const running = runningRunIdsBySession(ctx);
       const sessions: PeerSessionDto[] = [];
-      for (const session of ctx.db.listPeerSessions(workspaceId)) {
-        const thread = ctx.db.getPeerThreadBySession(session.id);
+      for (const session of ctx.db.sessions.listPeerSessions(workspaceId)) {
+        const thread = ctx.db.peers.getPeerThreadBySession(session.id);
         if (!thread) continue;
-        const peer = ctx.db.getPeer(thread.peer_id);
-        const agent = ctx.db.getAgent(thread.agent_id);
+        const peer = ctx.db.peers.getPeer(thread.peer_id);
+        const agent = ctx.db.agents.getAgent(thread.agent_id);
         const runningRunIds = running.get(session.id) ?? [];
         sessions.push({
           id: session.id,
@@ -270,7 +279,7 @@ export function registerPeerRoutes(app: Express, ctx: AppContext): void {
         return;
       }
       active.cancel('cancelled by peer');
-      ctx.db.audit('cancel', run.id);
+      ctx.db.misc.audit('cancel', run.id);
       res.json({ ok: true, runId: run.id });
     });
   });
@@ -289,8 +298,8 @@ export function registerPeerRoutes(app: Express, ctx: AppContext): void {
         if (!guest) {
           // B side: an operator relays the decision back to the machine running
           // the agent. The permission id belongs to A, not to our PermissionManager.
-          const run = ctx.db.getRun(String(req.params['id']));
-          const peer = run?.peer_id ? ctx.db.getPeer(run.peer_id) : undefined;
+          const run = ctx.db.runs.getRun(String(req.params['id']));
+          const peer = run?.peer_id ? ctx.db.peers.getPeer(run.peer_id) : undefined;
           if (!run || !run.remote_run_id || !peer || !peer.token_cipher) {
             res.status(404).json({ error: 'run not found', code: 'run_not_found' });
             return;
@@ -343,7 +352,7 @@ export function registerPeerRoutes(app: Express, ctx: AppContext): void {
         });
         return;
       }
-      const workspace = ctx.db.getWorkspace(agent.workspaceId);
+      const workspace = ctx.db.workspaces.getWorkspace(agent.workspaceId);
       if (!workspace) {
         res.status(404).json({ error: 'workspace not found', code: 'not_found' });
         return;
@@ -403,76 +412,6 @@ export function registerPeerRoutes(app: Express, ctx: AppContext): void {
 }
 
 /** Used by `app/server.ts` to resolve guest bearer tokens from the DB. */
-export function guestTokenResolver(ctx: AppContext) {
-  return (token: string) => findGuestCredential(ctx.db, token);
-}
-
-function requireAgent(ctx: AppContext, id: string, res: Response): Agent | null {
-  const agent = getAgent(ctx.db, id);
-  if (!agent) {
-    res.status(404).json({ error: 'agent not found', code: 'not_found' });
-    return null;
-  }
-  return agent;
-}
-
-function exposureDto(exposure: ReturnType<typeof getExposure>): PeerExposedAgentDto {
-  if (!exposure) throw new Error('exposure dto requires a value');
-  return {
-    agentId: exposure.agentId,
-    enabled: exposure.enabled,
-    contract: contractDto(exposure.contract),
-    hasTokens: exposure.hasTokens,
-  };
-}
-
-function contractDto(contract: ExposedAgentContract): PeerContractDto {
-  return {
-    agentId: contract.agentId,
-    publicName: contract.publicName,
-    summary: contract.summary,
-    access: contract.access,
-    dirs: contract.dirs,
-    approvalPolicy: contract.approvalPolicy,
-    maxConcurrentRuns: contract.maxConcurrentRuns,
-    quota: contract.quota,
-    capture: contract.capture,
-    protocolVersion: contract.protocolVersion,
-    version: contract.version,
-  };
-}
-
-function inviteUrl(req: Request, ctx: AppContext, token: string, expiresAt: number): string {
-  const header = req.get('host') ?? '';
-  let headerHost = '';
-  let port = String(ctx.config.port);
-  if (header) {
-    try {
-      const parsed = new URL(`http://${header}`);
-      headerHost = parsed.hostname;
-      port = parsed.port || port;
-    } catch {
-      // Keep the config fallback; a malformed Host header is not worth a 500.
-    }
-  }
-  // The desktop reaches us at 127.0.0.1, which is useless in an invite for
-  // another machine. Prefer a real interface address in that case.
-  const host =
-    pickAdvertisedHost({
-      hostHeader: headerHost,
-      configuredHost: ctx.config.host,
-      interfaces: os.networkInterfaces(),
-    }) ?? loopbackInviteHost();
-  const params = new URLSearchParams({
-    host,
-    port,
-    fp: resolveServerId(ctx.db),
-    t: token,
-    exp: String(expiresAt),
-  });
-  return `paboot://join?${params.toString()}`;
-}
-
 // ── peer runs (A side) ──────────────────────────────────────────────────
 
 const MAX_PROMPT_CHARS = 32_000;
@@ -506,7 +445,7 @@ async function handleStartPeerRun(ctx: AppContext, req: Request, res: Response):
       return;
     }
 
-    const existing = ctx.db.getRunByPeerClientRun(guest.peerId, clientRunId);
+    const existing = ctx.db.runs.getRunByPeerClientRun(guest.peerId, clientRunId);
     if (existing) {
       if (existing.agent_id !== agentId) {
         res.status(409).json({ error: 'clientRunId belongs to another agent', code: 'client_run_conflict' });
@@ -530,13 +469,13 @@ async function handleStartPeerRun(ctx: AppContext, req: Request, res: Response):
     const attachmentIds = await savePeerImages(ctx, body['attachments']);
 
     const agent = getAgent(ctx.db, agentId);
-    const workspace = agent ? ctx.db.getWorkspace(agent.workspaceId) : undefined;
+    const workspace = agent ? ctx.db.workspaces.getWorkspace(agent.workspaceId) : undefined;
     if (!agent || !workspace) {
       res.status(404).json({ error: 'agent not found', code: 'not_found' });
       return;
     }
-    const mapping = ctx.db.getPeerThread(guest.peerId, threadKey);
-    const threadResumed = Boolean(mapping && ctx.db.getSession(mapping.session_id));
+    const mapping = ctx.db.peers.getPeerThread(guest.peerId, threadKey);
+    const threadResumed = Boolean(mapping && ctx.db.sessions.getSession(mapping.session_id));
     runId = `pr_${randomUUID()}`;
     const meta: PeerMetaEvent = {
       type: 'peer_meta',
@@ -598,7 +537,7 @@ async function handleStartPeerRun(ctx: AppContext, req: Request, res: Response):
     // Two concurrent identical requests can race past the pre-check; the DB
     // unique index rejects the loser. Attach it to the winner instead of 500.
     if (retryKey) {
-      const existing = ctx.db.getRunByPeerClientRun(retryKey.peerId, retryKey.clientRunId);
+      const existing = ctx.db.runs.getRunByPeerClientRun(retryKey.peerId, retryKey.clientRunId);
       const guest = authGuest(res);
       if (existing && guest && existing.agent_id === retryKey.agentId) {
         streamExistingPeerRun(
@@ -636,7 +575,7 @@ function replayPeerStream(
     if (isTerminalEvent(frame.event)) finish();
   };
   if (meta && after === 0) writePeerMeta(res, meta);
-  for (const row of ctx.db.listReplayEvents(run.id, after)) {
+  for (const row of ctx.db.runs.listReplayEvents(run.id, after)) {
     write({ runId: run.id, seq: row.seq, event: JSON.parse(row.payload) as NormalizedEvent });
     if (ended) return;
   }
@@ -667,8 +606,8 @@ function peerMetaFor(
   threadKey: string,
   resumedFallback: boolean,
 ): PeerMetaEvent {
-  const mapping = ctx.db.getPeerThread(guest.peerId, threadKey);
-  const session = mapping ? ctx.db.getSession(mapping.session_id) : ctx.db.getSession(run.session_id);
+  const mapping = ctx.db.peers.getPeerThread(guest.peerId, threadKey);
+  const session = mapping ? ctx.db.sessions.getSession(mapping.session_id) : ctx.db.sessions.getSession(run.session_id);
   const agent = run.agent_id ? getAgent(ctx.db, run.agent_id) : undefined;
   const exposure = run.agent_id ? getExposure(ctx.db, run.agent_id) : null;
   return {
@@ -705,7 +644,7 @@ function requireGuestRun(
   runId: string,
   guest: GuestPrincipal | undefined,
 ): RunRow | null {
-  const run = ctx.db.getRun(runId);
+  const run = ctx.db.runs.getRun(runId);
   if (
     !guest ||
     !run ||

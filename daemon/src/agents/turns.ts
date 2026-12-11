@@ -67,7 +67,7 @@ export function createTurn(db: Db, input: CreateTurnInput): CreatedTurn {
   // turn, not a second question. The lookup and the insert are synchronous, so
   // there is no window for two requests to both miss.
   if (input.commandId) {
-    const existing = db.getTurnByCommandId(input.commandId);
+    const existing = db.turns.getTurnByCommandId(input.commandId);
     if (existing) {
       if (existing.session_id !== input.session.id) {
         // Same key, different room: refuse before writing anything, or the
@@ -78,7 +78,7 @@ export function createTurn(db: Db, input: CreateTurnInput): CreatedTurn {
           'this commandId was already used by another session',
         );
       }
-      const tasks = db.listTasksByTurn(existing.id);
+      const tasks = db.turns.listTasksByTurn(existing.id);
       return {
         turn: existing,
         tasks,
@@ -193,14 +193,14 @@ export function createTurn(db: Db, input: CreateTurnInput): CreatedTurn {
   //
   // Freezing it per turn (here, at creation) is what makes a run reproducible:
   // same snapshot + same prompt = same context, which prompt caching depends on.
-  const snapshotSeq = db.maxCommittedSeq(input.session.id);
+  const snapshotSeq = db.messages.maxCommittedSeq(input.session.id);
 
   // Raw text keeps the `@name` the user typed: replay shows what they wrote, and
   // mentions are request metadata, not part of the prompt (03-room.md B §9).
   //
   // Committed immediately (a task that cannot see the question it is answering
   // is worse than useless; it sees it as `prompt`) and given a timeline position.
-  db.addCommittedMessage({
+  db.messages.addCommittedMessage({
     sessionId: input.session.id,
     role: 'user',
     content: input.prompt,
@@ -208,11 +208,11 @@ export function createTurn(db: Db, input: CreateTurnInput): CreatedTurn {
     turnId: null,
     taskId: null,
   });
-  db.touchSession(input.session.id);
+  db.sessions.touchSession(input.session.id);
 
   const now = Date.now();
   const turnId = `turn_${randomUUID()}`;
-  db.createTurn({
+  db.turns.createTurn({
     id: turnId,
     sessionId: input.session.id,
     prompt: input.prompt,
@@ -225,7 +225,7 @@ export function createTurn(db: Db, input: CreateTurnInput): CreatedTurn {
   const tasks: AgentTaskRow[] = [];
   for (const target of routed.targets) {
     const id = `task_${randomUUID()}`;
-    db.createTask({
+    db.turns.createTask({
       id,
       sessionId: input.session.id,
       turnId,
@@ -238,12 +238,12 @@ export function createTurn(db: Db, input: CreateTurnInput): CreatedTurn {
       snapshotSeq,
       now,
     });
-    const created = db.getTask(id);
+    const created = db.turns.getTask(id);
     if (created) tasks.push(created);
   }
 
   return {
-    turn: db.getTurn(turnId)!,
+    turn: db.turns.getTurn(turnId)!,
     tasks,
     addressed: tasks.map((task, index) => ({
       agentId: task.agent_id,

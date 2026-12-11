@@ -62,7 +62,7 @@ export interface PanelRouteHooks {
 }
 
 function workspaceOr404(ctx: AppContext, id: string, res: Response): WorkspaceRow | null {
-  const workspace = ctx.db.getWorkspace(id);
+  const workspace = ctx.db.workspaces.getWorkspace(id);
   if (!workspace) {
     res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
     return null;
@@ -71,7 +71,7 @@ function workspaceOr404(ctx: AppContext, id: string, res: Response): WorkspaceRo
 }
 
 function panelOr404(ctx: AppContext, id: string, res: Response): PanelRow | null {
-  const panel = ctx.db.getPanel(id);
+  const panel = ctx.db.turns.getPanel(id);
   if (!panel) {
     res.status(404).json({ error: 'panel not found', code: 'panel_not_found' });
     return null;
@@ -88,14 +88,14 @@ function toDetail(ctx: AppContext, panel: PanelRow): PanelDto {
       role: row.role,
     }),
   );
-  const tasks = panel.turn_id ? ctx.db.listTasksByTurn(panel.turn_id) : [];
-  const usageByRun = ctx.db.usageForRuns(
+  const tasks = panel.turn_id ? ctx.db.turns.listTasksByTurn(panel.turn_id) : [];
+  const usageByRun = ctx.db.runs.usageForRuns(
     tasks.map((task) => task.run_id).filter((id): id is string => Boolean(id)),
   );
   const { rounds, failures } = buildPanelRounds({
     panelId: panel.id,
     tasks,
-    messageFor: (taskId) => ctx.db.getTaskMessage(taskId),
+    messageFor: (taskId) => ctx.db.turns.getTaskMessage(taskId),
     agentName: (agentId) => getAgent(ctx.db, agentId)?.name ?? agentId,
     runUsage: (runId) => usageByRun.get(runId),
   });
@@ -161,7 +161,7 @@ export function registerPanelRoutes(
     const workspace = workspaceOr404(ctx, req.params.id!, res);
     if (!workspace) return;
     res.json({
-      advisors: ctx.db.listAdvisorTemplates(workspace.id).map(toAdvisorTemplate),
+      advisors: ctx.db.turns.listAdvisorTemplates(workspace.id).map(toAdvisorTemplate),
     } satisfies AdvisorTemplatesResponse);
   });
 
@@ -210,7 +210,7 @@ export function registerPanelRoutes(
       if (sendPanelError(res, err)) return;
       throw err;
     }
-    const advisor = ctx.db.upsertAdvisorTemplate({
+    const advisor = ctx.db.turns.upsertAdvisorTemplate({
       workspaceId: workspace.id,
       name,
       summary,
@@ -218,7 +218,7 @@ export function registerPanelRoutes(
       model,
       runtime,
     });
-    ctx.db.audit(
+    ctx.db.misc.audit(
       'cabinet_advisor_save',
       JSON.stringify({ workspaceId: workspace.id, id: advisor.id }),
     );
@@ -228,11 +228,11 @@ export function registerPanelRoutes(
   app.delete('/api/workspaces/:id/advisors/:aid', (req, res) => {
     const workspace = workspaceOr404(ctx, req.params.id!, res);
     if (!workspace) return;
-    if (!ctx.db.deleteAdvisorTemplate(workspace.id, req.params.aid!)) {
+    if (!ctx.db.turns.deleteAdvisorTemplate(workspace.id, req.params.aid!)) {
       res.status(404).json({ error: 'advisor not found', code: 'advisor_not_found' });
       return;
     }
-    ctx.db.audit(
+    ctx.db.misc.audit(
       'cabinet_advisor_delete',
       JSON.stringify({ workspaceId: workspace.id, id: req.params.aid! }),
     );
@@ -242,7 +242,7 @@ export function registerPanelRoutes(
   app.patch('/api/workspaces/:id/advisors/:aid', (req, res) => {
     const workspace = workspaceOr404(ctx, req.params.id!, res);
     if (!workspace) return;
-    const current = ctx.db.getAdvisorTemplate(req.params.aid!);
+    const current = ctx.db.turns.getAdvisorTemplate(req.params.aid!);
     if (!current || current.workspace_id !== workspace.id) {
       res.status(404).json({ error: 'advisor not found', code: 'advisor_not_found' });
       return;
@@ -269,7 +269,7 @@ export function registerPanelRoutes(
         });
         return;
       }
-      const conflict = ctx.db.getAdvisorTemplateByName(workspace.id, name);
+      const conflict = ctx.db.turns.getAdvisorTemplateByName(workspace.id, name);
       if (conflict && conflict.id !== current.id) {
         res.status(409).json({
           error: 'another advisor already uses this name',
@@ -323,7 +323,7 @@ export function registerPanelRoutes(
       }
     }
 
-    const advisor = ctx.db.updateAdvisorTemplate(workspace.id, current.id, {
+    const advisor = ctx.db.turns.updateAdvisorTemplate(workspace.id, current.id, {
       ...(name !== undefined ? { name } : {}),
       ...(summary !== undefined ? { summary } : {}),
       ...(instructions !== undefined ? { instructions } : {}),
@@ -334,7 +334,7 @@ export function registerPanelRoutes(
       res.status(404).json({ error: 'advisor not found', code: 'advisor_not_found' });
       return;
     }
-    ctx.db.audit(
+    ctx.db.misc.audit(
       'cabinet_advisor_update',
       JSON.stringify({ workspaceId: workspace.id, id: advisor.id }),
     );
@@ -346,7 +346,7 @@ export function registerPanelRoutes(
     if (!workspace) return;
     const body = (req.body ?? {}) as { agentId?: unknown };
     const agentId = typeof body.agentId === 'string' ? body.agentId : '';
-    const agent = agentId ? ctx.db.getAgent(agentId) : undefined;
+    const agent = agentId ? ctx.db.agents.getAgent(agentId) : undefined;
     if (!agent || agent.workspace_id !== workspace.id) {
       res.status(404).json({ error: 'agent not found', code: 'agent_not_found' });
       return;
@@ -355,7 +355,7 @@ export function registerPanelRoutes(
       res.status(400).json({ error: 'peer agents cannot become advisors', code: 'peer_agent' });
       return;
     }
-    const advisor = ctx.db.upsertAdvisorTemplateFromAgent({
+    const advisor = ctx.db.turns.upsertAdvisorTemplateFromAgent({
       workspaceId: workspace.id,
       sourceAgentId: agent.id,
       name: agent.name,
@@ -364,7 +364,7 @@ export function registerPanelRoutes(
       model: agent.model,
       runtime: agent.kind === 'builtin' ? null : agent.runtime,
     });
-    ctx.db.audit(
+    ctx.db.misc.audit(
       'cabinet_advisor_save',
       JSON.stringify({ workspaceId: workspace.id, id: advisor.id, fromAgent: agent.id }),
     );
@@ -439,7 +439,7 @@ export function registerPanelRoutes(
   app.get('/api/workspaces/:id/panels', (req, res) => {
     const workspace = workspaceOr404(ctx, req.params.id!, res);
     if (!workspace) return;
-    const panels = ctx.db.listPanels(workspace.id).map((panel) => toPanelSummary(ctx, panel));
+    const panels = ctx.db.turns.listPanels(workspace.id).map((panel) => toPanelSummary(ctx, panel));
     res.json({ panels } satisfies PanelsResponse);
   });
 
@@ -450,7 +450,7 @@ export function registerPanelRoutes(
   });
 
   app.get('/api/sessions/:id/panel', (req, res) => {
-    const panel = ctx.db.getPanelBySession(req.params.id!);
+    const panel = ctx.db.turns.getPanelBySession(req.params.id!);
     res.json({
       panel: panel ? toDetail(ctx, panel) : null,
     } satisfies SessionPanelResponse);

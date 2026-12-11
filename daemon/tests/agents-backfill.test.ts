@@ -37,7 +37,7 @@ const silentLog = { warn: (): void => {} };
 function makeWorkspace(db: Db, name = 'proj'): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `paboot-ws-${name}-`));
   tempDirs.push(dir);
-  const workspace = db.createWorkspace({ name, path: dir });
+  const workspace = db.workspaces.createWorkspace({ name, path: dir });
   return workspace.id;
 }
 
@@ -48,7 +48,7 @@ function makeSession(
 ): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paboot-sess-'));
   tempDirs.push(dir);
-  const session = db.createSession({
+  const session = db.sessions.createSession({
     id: `s_${Math.random().toString(36).slice(2, 10)}`,
     runtime: input.runtime ?? 'claude',
     workspaceId,
@@ -73,7 +73,7 @@ describe('multi-agent shadow backfill (P0)', () => {
     const result = backfillMultiAgent(db, silentLog);
     expect(result.ran).toBe(true);
 
-    const agents = db.listAgents(workspaceId);
+    const agents = db.agents.listAgents(workspaceId);
     expect(agents.map((agent) => agent.runtime).sort()).toEqual(['claude', 'codex']);
     expect(agents.every((agent) => agent.is_implicit === 1)).toBe(true);
     // Names must be distinct so `@默认` is never ambiguous.
@@ -90,16 +90,16 @@ describe('multi-agent shadow backfill (P0)', () => {
     backfillMultiAgent(db, silentLog);
 
     for (const sessionId of [chat, command]) {
-      const leader = db.getSessionLeader(sessionId);
+      const leader = db.agents.getSessionLeader(sessionId);
       expect(leader?.role).toBe('leader');
-      const thread = db.getAgentThread(sessionId, leader!.agent_id);
+      const thread = db.agents.getAgentThread(sessionId, leader!.agent_id);
       expect(thread).toBeDefined();
       expect(thread!.backend).toBe('claude');
     }
     // The native session id is copied into the shadow thread so P1 can resume.
-    expect(db.getAgentThread(chat, db.getSessionLeader(chat)!.agent_id)!.native_session_id).toBe('native-1');
+    expect(db.agents.getAgentThread(chat, db.agents.getSessionLeader(chat)!.agent_id)!.native_session_id).toBe('native-1');
 
-    const counts = db.shadowTableCounts();
+    const counts = db.agents.shadowTableCounts();
     expect(counts.liveSessions).toBe(2);
     expect(counts.withLeader).toBe(2);
     expect(counts.withThread).toBe(2);
@@ -115,14 +115,14 @@ describe('multi-agent shadow backfill (P0)', () => {
     makeSession(db, workspaceId, { runtime: 'codex', kind: 'command' });
 
     backfillMultiAgent(db, silentLog);
-    const before = db.shadowTableCounts();
-    const agentsBefore = db.listAgents(workspaceId).length;
+    const before = db.agents.shadowTableCounts();
+    const agentsBefore = db.agents.listAgents(workspaceId).length;
 
     const second = backfillMultiAgent(db, silentLog);
     // Marker is set, so the second run short-circuits entirely.
     expect(second.ran).toBe(false);
-    expect(db.shadowTableCounts()).toEqual(before);
-    expect(db.listAgents(workspaceId)).toHaveLength(agentsBefore);
+    expect(db.agents.shadowTableCounts()).toEqual(before);
+    expect(db.agents.listAgents(workspaceId)).toHaveLength(agentsBefore);
   });
 
   it('re-running the statements directly stays idempotent even without the marker', { timeout: 20_000 }, () => {
@@ -131,14 +131,14 @@ describe('multi-agent shadow backfill (P0)', () => {
     makeSession(db, workspaceId, { runtime: 'claude' });
 
     backfillMultiAgent(db, silentLog);
-    const before = db.shadowTableCounts();
-    db.setSetting(MULTI_AGENT_BACKFILL_KEY, '');
+    const before = db.agents.shadowTableCounts();
+    db.misc.setSetting(MULTI_AGENT_BACKFILL_KEY, '');
     // Force every statement to run again and assert the set-based inserts are
     // INSERT OR IGNORE rather than relying on the marker alone.
-    db.ensureImplicitAgent(workspaceId, 'claude');
-    expect(db.backfillSessionLeaders()).toBe(0);
-    expect(db.backfillAgentThreads()).toBe(0);
-    expect(db.shadowTableCounts()).toEqual(before);
+    db.agents.ensureImplicitAgent(workspaceId, 'claude');
+    expect(db.agents.backfillSessionLeaders()).toBe(0);
+    expect(db.agents.backfillAgentThreads()).toBe(0);
+    expect(db.agents.shadowTableCounts()).toEqual(before);
   });
 
   it('seeds a workspace that has no sessions yet from its default runtime', { timeout: 20_000 }, () => {
@@ -147,22 +147,22 @@ describe('multi-agent shadow backfill (P0)', () => {
 
     backfillMultiAgent(db, silentLog);
 
-    const agents = db.listAgents(workspaceId);
+    const agents = db.agents.listAgents(workspaceId);
     expect(agents).toHaveLength(1);
     expect(agents[0]!.runtime).toBe(DEFAULT_IMPLICIT_RUNTIME);
-    expect(db.getWorkspaceDefaultAgentId(workspaceId)).toBe(agents[0]!.id);
+    expect(db.agents.getWorkspaceDefaultAgentId(workspaceId)).toBe(agents[0]!.id);
   });
 
   it('points default_agent_id at the configured default runtime when there is one', () => {
     const db = new Db(tempDbPath());
     const workspaceId = makeWorkspace(db);
-    db.updateWorkspace(workspaceId, { defaultRuntime: 'codex' });
+    db.workspaces.updateWorkspace(workspaceId, { defaultRuntime: 'codex' });
     makeSession(db, workspaceId, { runtime: 'claude' });
     makeSession(db, workspaceId, { runtime: 'codex' });
 
     backfillMultiAgent(db, silentLog);
 
-    const defaultAgentId = db.getWorkspaceDefaultAgentId(workspaceId);
+    const defaultAgentId = db.agents.getWorkspaceDefaultAgentId(workspaceId);
     expect(defaultAgentId).toBe(implicitAgentId(workspaceId, 'codex'));
   });
 
@@ -180,9 +180,9 @@ describe('multi-agent shadow backfill (P0)', () => {
     expect(() => backfillMultiAgent(db, silentLog)).not.toThrow();
     // The session cannot be attributed, so it must simply not gain a leader and
     // the backfill must not invent an agent for the dangling workspace id.
-    expect(db.getSessionLeader(sessionId)).toBeUndefined();
-    expect(db.shadowTableCounts().orphanThreads).toBe(0);
-    expect(db.listAgents('gone')).toHaveLength(0);
+    expect(db.agents.getSessionLeader(sessionId)).toBeUndefined();
+    expect(db.agents.shadowTableCounts().orphanThreads).toBe(0);
+    expect(db.agents.listAgents('gone')).toHaveLength(0);
   });
 });
 
@@ -191,11 +191,11 @@ describe('run attribution backfill', () => {
     const db = new Db(tempDbPath());
     const workspaceId = makeWorkspace(db);
     const sessionId = makeSession(db, workspaceId);
-    const leader = db.getSessionLeader(sessionId)!;
+    const leader = db.agents.getSessionLeader(sessionId)!;
     // A run from before agents existed: it was created with no membership, so
     // even the shadow attribution had nothing to point at.
-    db.deleteSessionAgent(sessionId, leader.agent_id);
-    db.createRun({
+    db.agents.deleteSessionAgent(sessionId, leader.agent_id);
+    db.runs.createRun({
       id: 'r_old',
       sessionId,
       runtime: 'claude',
@@ -203,12 +203,12 @@ describe('run attribution backfill', () => {
       prompt: 'old',
       status: 'succeeded',
     });
-    expect(db.getRun('r_old')!.agent_id ?? null).toBeNull();
+    expect(db.runs.getRun('r_old')!.agent_id ?? null).toBeNull();
 
-    db.upsertSessionAgent({ ...leader, joined_at: Date.now() });
+    db.agents.upsertSessionAgent({ ...leader, joined_at: Date.now() });
     expect(backfillRunAttribution(db, silentLog)).toBe(1);
-    expect(db.getRun('r_old')!.agent_id).toBe(leader.agent_id);
-    expect(db.getRun('r_old')!.thread_id).toBeTruthy();
+    expect(db.runs.getRun('r_old')!.agent_id).toBe(leader.agent_id);
+    expect(db.runs.getRun('r_old')!.thread_id).toBeTruthy();
     // Gated by its own marker: a second boot is a no-op.
     expect(backfillRunAttribution(db, silentLog)).toBe(0);
   });
@@ -220,8 +220,8 @@ describe('run turn id backfill', () => {
     const workspaceId = makeWorkspace(db);
     const sessionId = makeSession(db, workspaceId);
     const now = Date.now();
-    db.createTurn({ id: 'turn_1', sessionId, prompt: 'q', tokenLimit: 0, now });
-    db.createTask({
+    db.turns.createTurn({ id: 'turn_1', sessionId, prompt: 'q', tokenLimit: 0, now });
+    db.turns.createTask({
       id: 'task_1',
       sessionId,
       turnId: 'turn_1',
@@ -232,7 +232,7 @@ describe('run turn id backfill', () => {
       snapshotSeq: 0,
       now,
     });
-    db.createRun({
+    db.runs.createRun({
       id: 'r_room',
       sessionId,
       runtime: 'claude',
@@ -240,11 +240,11 @@ describe('run turn id backfill', () => {
       prompt: 'q',
       status: 'succeeded',
     });
-    db.updateTask('task_1', { runId: 'r_room' });
-    expect(db.getRun('r_room')!.turn_id ?? null).toBeNull();
+    db.turns.updateTask('task_1', { runId: 'r_room' });
+    expect(db.runs.getRun('r_room')!.turn_id ?? null).toBeNull();
 
     expect(backfillRunTurnIds(db, silentLog)).toBe(1);
-    expect(db.getRun('r_room')!.turn_id).toBe('turn_1');
+    expect(db.runs.getRun('r_room')!.turn_id).toBe('turn_1');
     expect(backfillRunTurnIds(db, silentLog)).toBe(0);
   });
 });
@@ -255,33 +255,33 @@ describe('dual write (P0)', () => {
     const workspaceId = makeWorkspace(db);
     const sessionId = makeSession(db, workspaceId, { runtime: 'claude' });
 
-    const leader = db.getSessionLeader(sessionId);
+    const leader = db.agents.getSessionLeader(sessionId);
     expect(leader?.role).toBe('leader');
-    expect(db.getAgentThread(sessionId, leader!.agent_id)).toBeDefined();
+    expect(db.agents.getAgentThread(sessionId, leader!.agent_id)).toBeDefined();
   });
 
   it('mirrors the native session id into the shadow thread, and clears it too', () => {
     const db = new Db(tempDbPath());
     const workspaceId = makeWorkspace(db);
     const sessionId = makeSession(db, workspaceId, { runtime: 'claude' });
-    const agentId = db.getSessionLeader(sessionId)!.agent_id;
+    const agentId = db.agents.getSessionLeader(sessionId)!.agent_id;
 
-    db.setNativeSessionId(sessionId, 'native-abc');
-    expect(db.getSession(sessionId)!.native_session_id).toBe('native-abc');
-    expect(db.getAgentThread(sessionId, agentId)!.native_session_id).toBe('native-abc');
-    expect(db.shadowTableCounts().dualWriteMismatch).toBe(0);
+    db.sessions.setNativeSessionId(sessionId, 'native-abc');
+    expect(db.sessions.getSession(sessionId)!.native_session_id).toBe('native-abc');
+    expect(db.agents.getAgentThread(sessionId, agentId)!.native_session_id).toBe('native-abc');
+    expect(db.agents.shadowTableCounts().dualWriteMismatch).toBe(0);
 
-    db.clearNativeSessionId(sessionId);
-    expect(db.getSession(sessionId)!.native_session_id).toBeNull();
-    expect(db.getAgentThread(sessionId, agentId)!.native_session_id).toBeNull();
-    expect(db.shadowTableCounts().dualWriteMismatch).toBe(0);
+    db.sessions.clearNativeSessionId(sessionId);
+    expect(db.sessions.getSession(sessionId)!.native_session_id).toBeNull();
+    expect(db.agents.getAgentThread(sessionId, agentId)!.native_session_id).toBeNull();
+    expect(db.agents.shadowTableCounts().dualWriteMismatch).toBe(0);
   });
 
   it('attributes a run to the session leader without changing run behaviour', () => {
     const db = new Db(tempDbPath());
     const workspaceId = makeWorkspace(db);
     const sessionId = makeSession(db, workspaceId, { runtime: 'claude' });
-    db.createRun({
+    db.runs.createRun({
       id: 'run-1',
       sessionId,
       runtime: 'claude',
@@ -290,8 +290,8 @@ describe('dual write (P0)', () => {
       status: 'running',
     });
 
-    const run = db.getRun('run-1');
-    expect(run?.agent_id).toBe(db.getSessionLeader(sessionId)!.agent_id);
+    const run = db.runs.getRun('run-1');
+    expect(run?.agent_id).toBe(db.agents.getSessionLeader(sessionId)!.agent_id);
     expect(run?.thread_id).toBe(`th_${sessionId}`);
     expect(run?.session_id).toBe(sessionId);
   });
@@ -304,8 +304,8 @@ describe('dual write (P0)', () => {
       .prepare('DELETE FROM session_agents WHERE session_id = ?')
       .run(sessionId);
 
-    db.createRun({ id: 'run-2', sessionId, runtime: 'claude', model: null, prompt: 'hi', status: 'running' });
-    const run = db.getRun('run-2');
+    db.runs.createRun({ id: 'run-2', sessionId, runtime: 'claude', model: null, prompt: 'hi', status: 'running' });
+    const run = db.runs.getRun('run-2');
     expect(run?.status).toBe('running');
     expect(run?.agent_id ?? null).toBeNull();
   });
@@ -314,8 +314,8 @@ describe('dual write (P0)', () => {
 describe('session → agent resolution', () => {
   /** Resolve through the same path a run uses, with the workspace in hand. */
   function resolve(db: Db, sessionId: string) {
-    const session = db.getSession(sessionId)!;
-    const workspace = session.workspace_id ? db.getWorkspace(session.workspace_id)! : null;
+    const session = db.sessions.getSession(sessionId)!;
+    const workspace = session.workspace_id ? db.workspaces.getWorkspace(session.workspace_id)! : null;
     return resolveSessionAgent(db, session, workspace);
   }
 
@@ -345,7 +345,7 @@ describe('session → agent resolution', () => {
     const resolved = resolve(db, sessionId);
     expect(resolved?.source).toBe('workspace_default');
     // Adopting it makes the next resolution a plain leader lookup.
-    expect(db.getSessionLeader(sessionId)?.agent_id).toBe(resolved!.agent.id);
+    expect(db.agents.getSessionLeader(sessionId)?.agent_id).toBe(resolved!.agent.id);
     expect(resolve(db, sessionId)?.source).toBe('leader');
   });
 
@@ -361,14 +361,14 @@ describe('session → agent resolution', () => {
     const resolved = resolve(db, sessionId);
     expect(resolved?.source).toBe('synthesized');
     expect(resolved!.agent.runtime).toBe('deepseek');
-    expect(db.listAgents(workspaceId)).toHaveLength(0);
+    expect(db.agents.listAgents(workspaceId)).toHaveLength(0);
   });
 
   it('returns null when the session has no workspace', () => {
     const db = new Db(tempDbPath());
     const workspaceId = makeWorkspace(db);
     const sessionId = makeSession(db, workspaceId, { runtime: 'claude' });
-    const session = { ...db.getSession(sessionId)!, workspace_id: null };
+    const session = { ...db.sessions.getSession(sessionId)!, workspace_id: null };
     expect(resolveSessionAgent(db, session, null)).toBeNull();
   });
 });
@@ -401,7 +401,7 @@ describe('shadow schema survives a legacy database (P0)', () => {
     // Second boot against the same file must not fail on already-present objects.
     const reopened = new Db(file);
     expect(() => backfillMultiAgent(reopened, silentLog)).not.toThrow();
-    expect(reopened.listAgents(workspaceId).length).toBeGreaterThan(0);
+    expect(reopened.agents.listAgents(workspaceId).length).toBeGreaterThan(0);
     reopened.close();
   });
 });
@@ -414,25 +414,25 @@ describe('shadow reconciliation (P0)', () => {
     makeSession(db, workspaceId, { runtime: 'codex', kind: 'command' });
     backfillMultiAgent(db, silentLog);
 
-    const counts = db.shadowTableCounts();
+    const counts = db.agents.shadowTableCounts();
     expect(counts.withLeader).toBe(counts.liveSessions);
     expect(counts.withThread).toBe(counts.liveSessions);
     expect(counts.orphanThreads).toBe(0);
     expect(counts.dualWriteMismatch).toBe(0);
-    expect(db.listDuplicateImplicitAgents()).toEqual([]);
-    expect(db.listDanglingImplicitAgents()).toEqual([]);
+    expect(db.agents.listDuplicateImplicitAgents()).toEqual([]);
+    expect(db.agents.listDanglingImplicitAgents()).toEqual([]);
   });
 
   it('detects a native id that drifted between the two columns', () => {
     const db = new Db(tempDbPath());
     const workspaceId = makeWorkspace(db);
     const sessionId = makeSession(db, workspaceId, { runtime: 'claude' });
-    db.setNativeSessionId(sessionId, 'native-a');
+    db.sessions.setNativeSessionId(sessionId, 'native-a');
     (db as unknown as { db: { prepare: (sql: string) => { run: (...a: unknown[]) => unknown } } }).db
       .prepare('UPDATE agent_threads SET native_session_id = ? WHERE session_id = ?')
       .run('native-b', sessionId);
 
-    expect(db.shadowTableCounts().dualWriteMismatch).toBe(1);
+    expect(db.agents.shadowTableCounts().dualWriteMismatch).toBe(1);
   });
 
   it('detects a duplicate implicit agent for one (workspace, runtime)', () => {
@@ -447,7 +447,7 @@ describe('shadow reconciliation (P0)', () => {
       )
       .run(workspaceId);
 
-    const duplicates = db.listDuplicateImplicitAgents();
+    const duplicates = db.agents.listDuplicateImplicitAgents();
     expect(duplicates).toHaveLength(1);
     expect(duplicates[0]!.runtime).toBe('claude');
   });
@@ -460,6 +460,6 @@ describe('shadow reconciliation (P0)', () => {
       .prepare('DELETE FROM sessions WHERE id = ?')
       .run(sessionId);
 
-    expect(db.shadowTableCounts().orphanThreads).toBe(1);
+    expect(db.agents.shadowTableCounts().orphanThreads).toBe(1);
   });
 });

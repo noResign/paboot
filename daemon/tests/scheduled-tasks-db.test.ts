@@ -19,8 +19,8 @@ function openDb(file = ':memory:'): Db {
 }
 
 function seed(db: Db): { workspaceId: string; sessionId: string } {
-  const workspace = db.createWorkspace({ name: 'demo', path: '/tmp/paboot-demo' });
-  const session = db.createSession({
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: '/tmp/paboot-demo' });
+  const session = db.sessions.createSession({
     id: 'session-1',
     runtime: 'claude',
     workspaceId: workspace.id,
@@ -35,7 +35,7 @@ function createTask(
   workspaceId: string,
   overrides: Partial<Parameters<Db['createScheduledTask']>[0]> = {},
 ): ReturnType<Db['createScheduledTask']> {
-  return db.createScheduledTask({
+  return db.scheduledTasks.createScheduledTask({
     id: 'task-1',
     name: 'daily',
     taskType: 'ai',
@@ -58,16 +58,16 @@ describe('scheduled task DB', () => {
     const { workspaceId } = seed(db);
     createTask(db, workspaceId);
 
-    expect(db.getScheduledTask('task-1')).toMatchObject({
+    expect(db.scheduledTasks.getScheduledTask('task-1')).toMatchObject({
       name: 'daily',
       enabled: 1,
       next_run_at: 1000,
       last_status: 'never',
     });
-    expect(db.listScheduledTasks({ workspaceId })).toHaveLength(1);
-    expect(db.listScheduledTasks({ sessionId: 'session-1' })).toHaveLength(1);
-    expect(db.listDueScheduledTasks(1000)).toHaveLength(1);
-    expect(db.listDueScheduledTasks(999)).toHaveLength(0);
+    expect(db.scheduledTasks.listScheduledTasks({ workspaceId })).toHaveLength(1);
+    expect(db.scheduledTasks.listScheduledTasks({ sessionId: 'session-1' })).toHaveLength(1);
+    expect(db.scheduledTasks.listDueScheduledTasks(1000)).toHaveLength(1);
+    expect(db.scheduledTasks.listDueScheduledTasks(999)).toHaveLength(0);
   });
 
   it('advances a slot with compare-and-swap exactly once', () => {
@@ -76,12 +76,12 @@ describe('scheduled task DB', () => {
     createTask(db, workspaceId);
 
     expect(
-      db.advanceScheduledTask('task-1', 1000, { nextRunAt: 2000, lastStatus: 'running' }),
+      db.scheduledTasks.advanceScheduledTask('task-1', 1000, { nextRunAt: 2000, lastStatus: 'running' }),
     ).toBe(true);
     expect(
-      db.advanceScheduledTask('task-1', 1000, { nextRunAt: 3000, lastStatus: 'running' }),
+      db.scheduledTasks.advanceScheduledTask('task-1', 1000, { nextRunAt: 3000, lastStatus: 'running' }),
     ).toBe(false);
-    expect(db.getScheduledTask('task-1')?.next_run_at).toBe(2000);
+    expect(db.scheduledTasks.getScheduledTask('task-1')?.next_run_at).toBe(2000);
   });
 
   it('binds a lazily-created session once', () => {
@@ -89,9 +89,9 @@ describe('scheduled task DB', () => {
     const { workspaceId } = seed(db);
     createTask(db, workspaceId, { sessionId: null, sessionMode: 'new' });
 
-    expect(db.setScheduledTaskSession('task-1', 'new-session-a')).toBe(true);
-    expect(db.setScheduledTaskSession('task-1', 'new-session-b')).toBe(false);
-    expect(db.getScheduledTask('task-1')?.session_id).toBe('new-session-a');
+    expect(db.scheduledTasks.setScheduledTaskSession('task-1', 'new-session-a')).toBe(true);
+    expect(db.scheduledTasks.setScheduledTaskSession('task-1', 'new-session-b')).toBe(false);
+    expect(db.scheduledTasks.getScheduledTask('task-1')?.session_id).toBe('new-session-a');
   });
 
   it('deletes session-bound tasks when their session is deleted', () => {
@@ -105,12 +105,12 @@ describe('scheduled task DB', () => {
       sessionMode: 'new',
     });
 
-    db.deleteSession(sessionId);
-    expect(db.getScheduledTask('task-1')).toBeUndefined();
-    expect(db.getScheduledTask('task-2')?.enabled).toBe(1);
+    db.sessions.deleteSession(sessionId);
+    expect(db.scheduledTasks.getScheduledTask('task-1')).toBeUndefined();
+    expect(db.scheduledTasks.getScheduledTask('task-2')?.enabled).toBe(1);
 
-    db.deleteWorkspace(workspaceId);
-    expect(db.getScheduledTask('task-2')).toMatchObject({
+    db.workspaces.deleteWorkspace(workspaceId);
+    expect(db.scheduledTasks.getScheduledTask('task-2')).toMatchObject({
       enabled: 0,
       disabled_reason: 'workspace_deleted',
     });
@@ -123,16 +123,16 @@ describe('scheduled task DB', () => {
     createTask(db, workspaceId, { id: 'ghost', name: 'ghost', sessionId: 'missing-session' });
     createTask(db, workspaceId, { id: 'new', name: 'new', sessionId: null, sessionMode: 'new' });
 
-    expect(db.deleteOrphanedScheduledTasks()).toBe(1);
-    expect(db.getScheduledTask('task-1')).toBeDefined();
-    expect(db.getScheduledTask('ghost')).toBeUndefined();
-    expect(db.getScheduledTask('new')).toBeDefined();
+    expect(db.scheduledTasks.deleteOrphanedScheduledTasks()).toBe(1);
+    expect(db.scheduledTasks.getScheduledTask('task-1')).toBeDefined();
+    expect(db.scheduledTasks.getScheduledTask('ghost')).toBeUndefined();
+    expect(db.scheduledTasks.getScheduledTask('new')).toBeDefined();
   });
 
   it('hides command sessions from client-facing lists and counts', () => {
     const db = openDb();
     const { workspaceId } = seed(db);
-    const commandSession = db.createSession({
+    const commandSession = db.sessions.createSession({
       id: 'command-session',
       runtime: 'command',
       workspaceId,
@@ -142,9 +142,9 @@ describe('scheduled task DB', () => {
     });
 
     expect(commandSession.kind).toBe('command');
-    expect(db.listSessions().map((s) => s.id)).toEqual(['session-1']);
-    expect(db.listAllSessions()).toHaveLength(2);
-    expect(db.countSessionsByWorkspace().get(workspaceId)).toBe(1);
+    expect(db.sessions.listSessions().map((s) => s.id)).toEqual(['session-1']);
+    expect(db.sessions.listAllSessions()).toHaveLength(2);
+    expect(db.workspaces.countSessionsByWorkspace().get(workspaceId)).toBe(1);
   });
 
   it('records run trigger metadata and lists runs by task', () => {
@@ -152,7 +152,7 @@ describe('scheduled task DB', () => {
     const { workspaceId, sessionId } = seed(db);
     createTask(db, workspaceId);
 
-    db.createRun({
+    db.runs.createRun({
       id: 'run-1',
       sessionId,
       runtime: 'claude',
@@ -163,7 +163,7 @@ describe('scheduled task DB', () => {
       trigger: 'scheduled',
       permissionMode: 'bypass',
     });
-    db.createRun({
+    db.runs.createRun({
       id: 'run-2',
       sessionId,
       runtime: 'claude',
@@ -175,12 +175,12 @@ describe('scheduled task DB', () => {
       permissionMode: 'bypass',
     });
 
-    expect(db.getRun('run-1')).toMatchObject({
+    expect(db.runs.getRun('run-1')).toMatchObject({
       task_id: 'task-1',
       trigger: 'scheduled',
       permission_mode: 'bypass',
     });
-    expect(db.listRunsByTask('task-1').map((run) => run.id)).toEqual(['run-2', 'run-1']);
+    expect(db.runs.listRunsByTask('task-1').map((run) => run.id)).toEqual(['run-2', 'run-1']);
   });
 
   it('keeps task data across a reopen', () => {
@@ -195,6 +195,6 @@ describe('scheduled task DB', () => {
 
     const second = new Db(file);
     dbs.push(second);
-    expect(second.getScheduledTask('task-1')?.name).toBe('daily');
+    expect(second.scheduledTasks.getScheduledTask('task-1')?.name).toBe('daily');
   });
 });

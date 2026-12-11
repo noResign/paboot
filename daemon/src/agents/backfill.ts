@@ -44,18 +44,18 @@ function seedImplicitAgents(db: Db): number {
     seen.set(workspaceId, runtimes);
     if (runtimes.has(runtime)) return;
     runtimes.add(runtime);
-    const existed = db.getAgent(implicitAgentId(workspaceId, runtime));
-    db.ensureImplicitAgent(workspaceId, runtime);
+    const existed = db.agents.getAgent(implicitAgentId(workspaceId, runtime));
+    db.agents.ensureImplicitAgent(workspaceId, runtime);
     if (!existed) created += 1;
   };
 
   // 1. Runtimes that real sessions use — these are the ones that must be
   //    backfilled, so they are the source of truth.
-  for (const row of db.listSessionRuntimePairs()) {
+  for (const row of db.agents.listSessionRuntimePairs()) {
     pair(row.workspace_id, row.runtime);
   }
   // 2. Workspaces with a configured default but no sessions yet.
-  for (const workspace of db.listWorkspaceDefaultRuntimes()) {
+  for (const workspace of db.agents.listWorkspaceDefaultRuntimes()) {
     if (seen.has(workspace.id)) continue;
     pair(workspace.id, workspace.default_runtime ?? DEFAULT_IMPLICIT_RUNTIME);
   }
@@ -63,12 +63,12 @@ function seedImplicitAgents(db: Db): number {
   // 3. Point `default_agent_id` at the first implicit agent of the workspace,
   //    preferring the configured default runtime. Read path does not use it yet;
   //    P1 will, as the middle step of the resolution fallback.
-  for (const workspace of db.listWorkspaceDefaultRuntimes()) {
-    if (db.getWorkspaceDefaultAgentId(workspace.id)) continue;
-    const agents = db.listAgents(workspace.id).filter((agent) => agent.is_implicit === 1);
+  for (const workspace of db.agents.listWorkspaceDefaultRuntimes()) {
+    if (db.agents.getWorkspaceDefaultAgentId(workspace.id)) continue;
+    const agents = db.agents.listAgents(workspace.id).filter((agent) => agent.is_implicit === 1);
     const preferred =
       agents.find((agent) => agent.runtime === workspace.default_runtime) ?? agents[0];
-    if (preferred) db.setWorkspaceDefaultAgent(workspace.id, preferred.id);
+    if (preferred) db.agents.setWorkspaceDefaultAgent(workspace.id, preferred.id);
   }
   return created;
 }
@@ -103,10 +103,10 @@ export const NATIVE_THREAD_AGENTS_KEY = 'multi_agent_native_thread_agents_v1';
 export const RUN_ATTRIBUTION_KEY = 'multi_agent_run_attribution_v1';
 
 export function backfillRunAttribution(db: Db, log: BackfillLogger): number {
-  if (db.getSetting(RUN_ATTRIBUTION_KEY)) return 0;
+  if (db.misc.getSetting(RUN_ATTRIBUTION_KEY)) return 0;
   try {
-    const updated = db.backfillRunAttribution();
-    db.setSetting(RUN_ATTRIBUTION_KEY, '1');
+    const updated = db.agents.backfillRunAttribution();
+    db.misc.setSetting(RUN_ATTRIBUTION_KEY, '1');
     return updated;
   } catch (error) {
     log.warn('multi-agent backfill: run attribution failed', error);
@@ -118,10 +118,10 @@ export function backfillRunAttribution(db: Db, log: BackfillLogger): number {
 export const RUN_TURN_IDS_KEY = 'multi_agent_run_turn_ids_v1';
 
 export function backfillRunTurnIds(db: Db, log: BackfillLogger): number {
-  if (db.getSetting(RUN_TURN_IDS_KEY)) return 0;
+  if (db.misc.getSetting(RUN_TURN_IDS_KEY)) return 0;
   try {
-    const updated = db.backfillRunTurnIds();
-    db.setSetting(RUN_TURN_IDS_KEY, '1');
+    const updated = db.agents.backfillRunTurnIds();
+    db.misc.setSetting(RUN_TURN_IDS_KEY, '1');
     return updated;
   } catch (error) {
     log.warn('multi-agent backfill: run turn ids failed', error);
@@ -130,10 +130,10 @@ export function backfillRunTurnIds(db: Db, log: BackfillLogger): number {
 }
 
 export function backfillNativeThreadAgents(db: Db, log: BackfillLogger): number {
-  if (db.getSetting(NATIVE_THREAD_AGENTS_KEY)) return 0;
+  if (db.misc.getSetting(NATIVE_THREAD_AGENTS_KEY)) return 0;
   try {
-    const moved = db.backfillNativeThreadAgents();
-    db.setSetting(NATIVE_THREAD_AGENTS_KEY, '1');
+    const moved = db.agents.backfillNativeThreadAgents();
+    db.misc.setSetting(NATIVE_THREAD_AGENTS_KEY, '1');
     return moved;
   } catch (error) {
     // A failure leaves the marker unset so the next boot retries; the driver
@@ -145,7 +145,7 @@ export function backfillNativeThreadAgents(db: Db, log: BackfillLogger): number 
 
 export function backfillMultiAgent(db: Db, log: BackfillLogger): BackfillResult {
   const result: BackfillResult = { implicitAgents: 0, leadersAdded: 0, threadsAdded: 0, ran: false };
-  if (db.getSetting(MULTI_AGENT_BACKFILL_KEY)) return result;
+  if (db.misc.getSetting(MULTI_AGENT_BACKFILL_KEY)) return result;
   result.ran = true;
 
   // Each step is independent: a failure in one is logged and the marker is not
@@ -158,18 +158,18 @@ export function backfillMultiAgent(db: Db, log: BackfillLogger): BackfillResult 
     return result;
   }
   try {
-    result.leadersAdded = db.backfillSessionLeaders();
+    result.leadersAdded = db.agents.backfillSessionLeaders();
   } catch (error) {
     log.warn('multi-agent backfill: session leaders failed', error);
     return result;
   }
   try {
-    result.threadsAdded = db.backfillAgentThreads();
+    result.threadsAdded = db.agents.backfillAgentThreads();
   } catch (error) {
     log.warn('multi-agent backfill: agent threads failed', error);
     return result;
   }
 
-  db.setSetting(MULTI_AGENT_BACKFILL_KEY, '1');
+  db.misc.setSetting(MULTI_AGENT_BACKFILL_KEY, '1');
   return result;
 }

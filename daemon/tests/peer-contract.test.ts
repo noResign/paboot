@@ -33,7 +33,7 @@ afterEach(() => {
 function setup() {
   const workspacePath = tempWorkspace();
   const db = new Db(':memory:');
-  const workspace = db.createWorkspace({ name: 'demo', path: workspacePath });
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: workspacePath });
   seedAgent(db, workspace.id, 'a1', '审阅');
   seedAgent(db, workspace.id, 'a2', '记录');
   return { db, workspacePath, workspace };
@@ -49,7 +49,7 @@ function seedAgent(
   runtime: string | null = null,
 ): void {
   const now = Date.now();
-  db.insertAgent({
+  db.agents.insertAgent({
     id,
     workspace_id: workspaceId,
     name,
@@ -244,7 +244,7 @@ describe('exposure and invites', () => {
     const { db, workspacePath } = setup();
     // Simulate a row written before the backend gate existed.
     const contract = buildContract({ agent, workspacePath });
-    db.upsertExposedAgent({
+    db.peers.upsertExposedAgent({
       agent_id: 'legacy-codex',
       contract_json: JSON.stringify({ ...contract, agentId: 'legacy-codex' }),
       enabled: 1,
@@ -275,7 +275,7 @@ describe('exposure and invites', () => {
 
   it('refuses to rebind an outbound peer id', () => {
     const { db, workspacePath } = setup();
-    db.upsertPeer({
+    db.peers.upsertPeer({
       id: 'peer-corp',
       direction: 'out',
       server_id: 'peer-corp',
@@ -346,17 +346,17 @@ describe('exposure and invites', () => {
 describe('peer columns', () => {
   it('stores the message source and keeps client run ids unique', () => {
     const { db, workspacePath, workspace } = setup();
-    const session = db.createSession({
+    const session = db.sessions.createSession({
       id: 's1',
       runtime: 'claude',
       workspaceId: workspace.id,
       permissionMode: 'ask',
       cwd: workspacePath,
     });
-    db.addMessage(session.id, 'assistant', '来自远端', { source: 'peer', commit: true });
-    expect(db.listMessages(session.id)[0]?.source).toBe('peer');
+    db.messages.addMessage(session.id, 'assistant', '来自远端', { source: 'peer', commit: true });
+    expect(db.messages.listMessages(session.id)[0]?.source).toBe('peer');
 
-    const hidden = db.createSession({
+    const hidden = db.sessions.createSession({
       id: 's-peer',
       runtime: 'peer',
       workspaceId: workspace.id,
@@ -364,9 +364,9 @@ describe('peer columns', () => {
       cwd: workspacePath,
       purpose: 'peer',
     });
-    expect(db.listSessions(workspace.id).map((s) => s.id)).not.toContain(hidden.id);
+    expect(db.sessions.listSessions(workspace.id).map((s) => s.id)).not.toContain(hidden.id);
 
-    db.createRun({
+    db.runs.createRun({
       id: 'r1',
       sessionId: session.id,
       runtime: 'peer:corp',
@@ -379,7 +379,7 @@ describe('peer columns', () => {
       remoteRunId: 'remote-1',
     });
     // The same id from another peer is a different call.
-    db.createRun({
+    db.runs.createRun({
       id: 'r2',
       sessionId: session.id,
       runtime: 'peer:home',
@@ -391,7 +391,7 @@ describe('peer columns', () => {
       clientRunId: 'cr1',
     });
     expect(() =>
-      db.createRun({
+      db.runs.createRun({
         id: 'r3',
         sessionId: session.id,
         runtime: 'peer:corp',
@@ -409,7 +409,7 @@ describe('peer columns', () => {
 describe('peer restart reconciliation', () => {
   it('cancels runs left in flight on the remote daemon', async () => {
     const { db, workspacePath, workspace } = setup();
-    db.upsertPeer({
+    db.peers.upsertPeer({
       id: 'peer-corp',
       direction: 'out',
       server_id: 'peer-corp',
@@ -421,14 +421,14 @@ describe('peer restart reconciliation', () => {
       last_seen_at: 1,
       created_at: 1,
     });
-    const session = db.createSession({
+    const session = db.sessions.createSession({
       id: 's1',
       runtime: 'peer',
       workspaceId: workspace.id,
       permissionMode: 'ask',
       cwd: workspacePath,
     });
-    db.createRun({
+    db.runs.createRun({
       id: 'r1',
       sessionId: session.id,
       runtime: 'peer:peer-corp',

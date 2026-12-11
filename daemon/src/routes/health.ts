@@ -6,7 +6,7 @@ import type { HealthDto } from '../types/api.js';
 
 export function registerHealthRoutes(app: Express, ctx: AppContext): void {
   app.get('/api/health', (_req, res) => {
-    const workspace = ctx.db.getDefaultWorkspace();
+    const workspace = ctx.db.workspaces.getDefaultWorkspace();
     const body: HealthDto = {
       ok: true,
       service: 'paboot',

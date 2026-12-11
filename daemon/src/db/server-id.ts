@@ -11,9 +11,9 @@ import type { Db } from './db.js';
  * `<data-dir>/daemon_runtime.json`.
  */
 export function resolveServerId(db: Db): string {
-  const existing = db.getSetting('server_id');
+  const existing = db.misc.getSetting('server_id');
   if (existing) return existing;
   const id = randomUUID();
-  db.setSetting('server_id', id);
+  db.misc.setSetting('server_id', id);
   return id;
 }

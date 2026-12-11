@@ -43,7 +43,7 @@ export function streamRunToResponse(
   // shows a transient indicator from `thinking_start`, and shipping the content
   // is both useless and ruinous for long transcripts. The exclusion happens in
   // SQL so those rows are never materialized.
-  const rows = ctx.db.listReplayEvents(run.id, afterSeq);
+  const rows = ctx.db.runs.listReplayEvents(run.id, afterSeq);
   for (const row of rows) {
     writeSseFrame(res, {
       runId: row.run_id,
@@ -75,16 +75,16 @@ export function registerRunRoutes(app: Express, ctx: AppContext): void {
   // list for switching between several in-flight agents.
   app.get('/api/runs', (req, res) => {
     const workspaceId = typeof req.query.workspaceId === 'string' && req.query.workspaceId ? req.query.workspaceId : undefined;
-    if (workspaceId && !ctx.db.getWorkspace(workspaceId)) {
+    if (workspaceId && !ctx.db.workspaces.getWorkspace(workspaceId)) {
       res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
       return;
     }
-    const ids = new Set([...ctx.db.listRunningRuns().map((run) => run.id), ...listActiveRuns().map((run) => run.id)]);
+    const ids = new Set([...ctx.db.runs.listRunningRuns().map((run) => run.id), ...listActiveRuns().map((run) => run.id)]);
     const runs = [...ids]
       .map((id) => {
-        const row = ctx.db.getRun(id);
+        const row = ctx.db.runs.getRun(id);
         if (!row) return { id, sessionId: null, workspaceId: null };
-        const session = ctx.db.getSession(row.session_id);
+        const session = ctx.db.sessions.getSession(row.session_id);
         return {
           id: row.id,
           sessionId: row.session_id,
@@ -108,7 +108,7 @@ export function registerRunRoutes(app: Express, ctx: AppContext): void {
       return;
     }
     active.cancel('cancelled by request');
-    ctx.db.audit('cancel', id);
+    ctx.db.misc.audit('cancel', id);
     res.json({ ok: true, id });
   });
 
@@ -119,7 +119,7 @@ export function registerRunRoutes(app: Express, ctx: AppContext): void {
   // the event-level detail (tool cards / thinking / usage) that the aggregated
   // `messages` transcript does not carry.
   app.get('/api/runs/:id/events', (req, res) => {
-    const run = ctx.db.getRun(req.params.id);
+    const run = ctx.db.runs.getRun(req.params.id);
     if (!run) {
       res.status(404).json({ error: 'run not found', code: 'run_not_found' });
       return;
@@ -131,7 +131,7 @@ export function registerRunRoutes(app: Express, ctx: AppContext): void {
       return;
     }
 
-    const events: SseFrame[] = ctx.db.listReplayEvents(run.id, afterSeq).map((row) => ({
+    const events: SseFrame[] = ctx.db.runs.listReplayEvents(run.id, afterSeq).map((row) => ({
       runId: row.run_id,
       seq: row.seq,
       ...(row.room_seq !== null && row.room_seq !== undefined ? { roomSeq: row.room_seq } : {}),
@@ -145,7 +145,7 @@ export function registerRunRoutes(app: Express, ctx: AppContext): void {
   // new frames as long as the run is active. This is how a phone re-attaches to
   // an in-flight run after dropping the original `/api/chat` connection.
   app.get('/api/runs/:id/stream', (req, res) => {
-    const run = ctx.db.getRun(req.params.id);
+    const run = ctx.db.runs.getRun(req.params.id);
     if (!run) {
       res.status(404).json({ error: 'run not found', code: 'run_not_found' });
       return;

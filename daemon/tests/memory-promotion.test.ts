@@ -7,7 +7,7 @@ import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../src/app/context';
 import { Db } from '../src/db/db';
-import { MemoryStore } from '../src/memory/store';
+import { MemoryStore } from '../src/memory/store/index';
 import { registerMemoryRoutes } from '../src/routes/memory';
 
 const dbs: Db[] = [];
@@ -36,8 +36,8 @@ async function setup() {
   dbs.push(db);
   const store = new MemoryStore(tmpDir('memory'));
   stores.push(store);
-  const { workspace } = db.ensureLifeWorkspace(tmpDir('life'));
-  const source = store.insertSource({
+  const { workspace } = db.ends.ensureLifeWorkspace(tmpDir('life'));
+  const source = store.sources.insertSource({
     scope: `workspace:${workspace.id}`,
     endId: null,
     kind: 'note',
@@ -45,7 +45,7 @@ async function setup() {
     occurredAt: Date.now(),
     content: '我住在上海',
   }).source;
-  const claim = store.insertClaim(
+  const claim = store.claims.insertClaim(
     {
       scope: `workspace:${workspace.id}`,
       endId: null,
@@ -95,8 +95,8 @@ describe('life -> user promotion', () => {
       promotedFrom: claim.id,
       shareClass: 'personal',
     });
-    expect(store.getClaim(claim.id)).toBeDefined();
-    expect(store.claimEvidence(body.claim.id)).toHaveLength(1);
+    expect(store.claims.getClaim(claim.id)).toBeDefined();
+    expect(store.claims.claimEvidence(body.claim.id)).toHaveLength(1);
 
     const userClaims = (await (await fetch(`${url}/api/memory/claims?scope=user`)).json()) as {
       claims: { id: string }[];
@@ -106,9 +106,9 @@ describe('life -> user promotion', () => {
 
   it('rejects promotion from a dev workspace', async () => {
     const { url, db, store } = await setup();
-    const dev = db.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag')!;
-    db.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
-    const devClaim = store.insertClaim({
+    const dev = db.workspaces.seedDefaultWorkspace(tmpDir('repo'), 'ask', 'flag')!;
+    db.workspaces.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
+    const devClaim = store.claims.insertClaim({
       scope: `workspace:${dev.id}`,
       endId: null,
       predicate: 'uses_framework',

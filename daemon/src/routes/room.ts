@@ -40,7 +40,7 @@ export { roomPublisher } from '../rooms/session-events.js';
 export function registerRoomRoutes(app: Express, ctx: AppContext): void {
   /** Replay + live tail. `after` resumes; omit it for live-only. */
   app.get('/api/sessions/:id/stream', (req, res) => {
-    const session = ctx.db.getSession(req.params.id!);
+    const session = ctx.db.sessions.getSession(req.params.id!);
     if (!session) {
       res.status(404).json({ error: 'session not found', code: 'session_not_found' });
       return;
@@ -72,7 +72,7 @@ export function registerRoomRoutes(app: Express, ctx: AppContext): void {
     if (after !== null) {
       let cursor = after;
       for (;;) {
-        const rows = ctx.db.listRoomEvents(session.id, cursor, REPLAY_PAGE);
+        const rows = ctx.db.runs.listRoomEvents(session.id, cursor, REPLAY_PAGE);
         for (const row of rows) {
           cursor = row.room_seq;
           write({
@@ -123,7 +123,7 @@ export function registerRoomRoutes(app: Express, ctx: AppContext): void {
    * through their normal terminal path.
    */
   app.post('/api/sessions/:id/cancel', (req, res) => {
-    const session = ctx.db.getSession(req.params.id!);
+    const session = ctx.db.sessions.getSession(req.params.id!);
     if (!session) {
       res.status(404).json({ error: 'session not found', code: 'session_not_found' });
       return;
@@ -141,10 +141,10 @@ export function registerRoomRoutes(app: Express, ctx: AppContext): void {
     const now = Date.now();
     const touchedTurns = new Set<string>();
     let cancelled = 0;
-    for (const task of ctx.db.listOpenTasks(session.id)) {
+    for (const task of ctx.db.turns.listOpenTasks(session.id)) {
       touchedTurns.add(task.turn_id);
       if (task.status === 'queued' && !task.run_id) {
-        ctx.db.updateTask(task.id, {
+        ctx.db.turns.updateTask(task.id, {
           status: 'cancelled',
           endedAt: now,
           error: 'cancelled by user',
@@ -152,14 +152,14 @@ export function registerRoomRoutes(app: Express, ctx: AppContext): void {
         cancelled += 1;
       }
     }
-    for (const run of ctx.db.listRunningRuns()) {
+    for (const run of ctx.db.runs.listRunningRuns()) {
       if (run.session_id !== session.id) continue;
       const active = getActiveRun(run.id);
       if (!active) continue;
       active.cancel('cancelled by user');
       cancelled += 1;
     }
-    for (const turnId of touchedTurns) ctx.db.finishTurnIfSettled(turnId, now);
+    for (const turnId of touchedTurns) ctx.db.turns.finishTurnIfSettled(turnId, now);
     res.json({ ok: true, cancelled });
   });
 
@@ -171,7 +171,7 @@ export function registerRoomRoutes(app: Express, ctx: AppContext): void {
    * task row and emits the frame the room stream is already watching for.
    */
   app.post('/api/tasks/:id/cancel', (req, res) => {
-    const task = ctx.db.getTask(req.params.id!);
+    const task = ctx.db.turns.getTask(req.params.id!);
     if (!task || (task.status !== 'queued' && task.status !== 'running')) {
       // Ended tasks are not an error worth explaining: stopping an answer that
       // already finished is a no-op the caller can ignore (and its roster will
@@ -182,12 +182,12 @@ export function registerRoomRoutes(app: Express, ctx: AppContext): void {
 
     if (task.status === 'queued' && !task.run_id) {
       const now = Date.now();
-      ctx.db.updateTask(task.id, {
+      ctx.db.turns.updateTask(task.id, {
         status: 'cancelled',
         endedAt: now,
         error: 'cancelled by user',
       });
-      ctx.db.finishTurnIfSettled(task.turn_id, now);
+      ctx.db.turns.finishTurnIfSettled(task.turn_id, now);
       res.json({ ok: true, taskId: task.id, status: 'cancelled' });
       return;
     }
@@ -213,7 +213,7 @@ export function registerRoomRoutes(app: Express, ctx: AppContext): void {
    * than a barrier — the client is free immediately and watches the room.
    */
   app.post('/api/sessions/:id/turns', asyncRoute(async (req, res) => {
-    const session = ctx.db.getSession(req.params.id!);
+    const session = ctx.db.sessions.getSession(req.params.id!);
     if (!session) {
       res.status(404).json({ error: 'session not found', code: 'session_not_found' });
       return;
@@ -227,7 +227,7 @@ export function registerRoomRoutes(app: Express, ctx: AppContext): void {
       });
       return;
     }
-    const workspace = session.workspace_id ? ctx.db.getWorkspace(session.workspace_id) : undefined;
+    const workspace = session.workspace_id ? ctx.db.workspaces.getWorkspace(session.workspace_id) : undefined;
     if (!workspace) {
       res.status(400).json({ error: 'session has no workspace', code: 'workspace_not_found' });
       return;
@@ -241,7 +241,7 @@ export function registerRoomRoutes(app: Express, ctx: AppContext): void {
 
     // A cabinet meeting created with `autoStart=false` waits here: the first
     // message starts the orchestrator instead of being routed to one agent.
-    const pendingPanel = ctx.db.getPanelBySession(session.id);
+    const pendingPanel = ctx.db.turns.getPanelBySession(session.id);
     if (pendingPanel?.status === 'pending') {
       if (parsed.attachmentIds.length > 0) {
         res.status(400).json({

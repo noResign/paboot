@@ -88,7 +88,7 @@ function load(sourceRoot: string): SpaceDefinition[] {
 function knowledgeFor(db: Db, dataDir: string): KnowledgeStore {
   return new KnowledgeStore(dataDir, {
     rootForWorkspace: (workspaceId) => {
-      const workspace = db.getWorkspace(workspaceId);
+      const workspace = db.workspaces.getWorkspace(workspaceId);
       return workspace?.builtin_key ? workspace.path : undefined;
     },
   });
@@ -224,7 +224,7 @@ describe('P1 space definitions', () => {
     );
     const db = openDb();
     const knowledge = createKnowledgeStore(dataDir, (workspaceId) => {
-      const workspace = db.getWorkspace(workspaceId);
+      const workspace = db.workspaces.getWorkspace(workspaceId);
       return workspace
         ? { builtinKey: workspace.builtin_key, path: workspace.path }
         : undefined;
@@ -236,7 +236,7 @@ describe('P1 space definitions', () => {
     expect(fs.readFileSync(path.join(builtin.path, 'WORKSPACE.md'), 'utf8')).toContain('Demo rules');
     expect(fs.readFileSync(path.join(builtin.path, 'conventions', 'branch.md'), 'utf8')).toContain('Branch');
 
-    const user = db.createWorkspace({ name: 'repo', path: tmpRoot('paboot-spaces-repo-') });
+    const user = db.workspaces.createWorkspace({ name: 'repo', path: tmpRoot('paboot-spaces-repo-') });
     expect(knowledge.root(user.id)).toBe(path.join(dataDir, 'workspaces', user.id));
   });
 
@@ -254,7 +254,7 @@ describe('P1 space definitions', () => {
       ensureBuiltinSpaces(db, [load(source)[0]!], { dataDir, knowledge })[0]?.workspace.name,
     ).toBe('新名字');
 
-    db.updateWorkspace(id, { name: '我的名字' });
+    db.workspaces.updateWorkspace(id, { name: '我的名字' });
     writeDefinition(source, 'demo', { name: '再改一次' });
     expect(
       ensureBuiltinSpaces(db, [load(source)[0]!], { dataDir, knowledge })[0]?.workspace.name,
@@ -284,9 +284,9 @@ describe('P1 space definitions', () => {
     });
     expect(changed.status).toBe(409);
     expect(((await changed.json()) as { code: string }).code).toBe('workspace_path_locked');
-    expect(db.getWorkspace(id)?.is_default).toBe(0);
+    expect(db.workspaces.getWorkspace(id)?.is_default).toBe(0);
 
-    db.createSession({
+    db.sessions.createSession({
       id: 'session-1',
       runtime: 'claude',
       workspaceId: id,
@@ -300,7 +300,7 @@ describe('P1 space definitions', () => {
       body: JSON.stringify({ path: repo }),
     });
     expect(extra.status).toBe(201);
-    expect(db.listWorkspaceDirs(id)).toEqual([fs.realpathSync(repo)]);
-    expect(db.getWorkspace(id)?.path).toBe(fixedCwd);
+    expect(db.workspaces.listWorkspaceDirs(id)).toEqual([fs.realpathSync(repo)]);
+    expect(db.workspaces.getWorkspace(id)?.path).toBe(fixedCwd);
   });
 });

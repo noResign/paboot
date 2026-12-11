@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../src/app/context';
 import { Db } from '../src/db/db';
 import type { LlmProvider, LlmRequest } from '../src/llm/types';
-import { MemoryStore } from '../src/memory/store';
+import { MemoryStore } from '../src/memory/store/index';
 import type { MemoryModelSelection } from '../src/memory/model';
 import type { MemorySource } from '../src/memory/types';
 import { MemoryWorker, type MemoryExtractionDebugRecord } from '../src/memory/worker';
@@ -33,8 +33,8 @@ function setup() {
   dbs.push(db);
   const store = new MemoryStore(tmpDir('debug-memory'));
   stores.push(store);
-  const { workspace } = db.ensureLifeWorkspace(tmpDir('life'));
-  const session = db.createSession({
+  const { workspace } = db.ends.ensureLifeWorkspace(tmpDir('life'));
+  const session = db.sessions.createSession({
     id: 's-debug',
     runtime: 'claude',
     workspaceId: workspace.id,
@@ -46,7 +46,7 @@ function setup() {
 }
 
 function addSource(store: MemoryStore, content: string, messageId = 1): MemorySource {
-  return store.insertSource({
+  return store.sources.insertSource({
     scope: 'workspace:life-1',
     workspaceId: 'life-1',
     endId: 'life-end',
@@ -106,7 +106,7 @@ function validExtraction(sourceId: string): string {
 describe('memory injection metadata', () => {
   it('exposes the stable index instead of claim ids', () => {
     const { store, workspace, session, ctx } = setup();
-    const claim = store.insertClaim({
+    const claim = store.claims.insertClaim({
       scope: `workspace:${workspace.id}`,
       endId: null,
       predicate: 'lives_in',
@@ -127,7 +127,7 @@ describe('memory injection metadata', () => {
 
   it('exposes recall query, cue and dropped items', () => {
     const { store, workspace, session, ctx } = setup();
-    store.insertClaim({
+    store.claims.insertClaim({
       scope: `workspace:${workspace.id}`,
       endId: null,
       predicate: 'lives_in',

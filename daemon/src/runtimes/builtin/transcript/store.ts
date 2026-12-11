@@ -24,36 +24,36 @@ export class DbTranscriptStore implements TranscriptStore {
 
   getOrCreateThread(input: CreateNativeThreadInput): NativeThread {
     if (input.id) {
-      const existing = this.db.getNativeThread(input.id);
+      const existing = this.db.messages.getNativeThread(input.id);
       if (existing) return existing;
     }
-    const existing = this.db.getNativeThreadForSession(input.sessionId, input.agentId);
+    const existing = this.db.messages.getNativeThreadForSession(input.sessionId, input.agentId);
     if (existing) return existing;
-    return this.db.createNativeThread(input);
+    return this.db.messages.createNativeThread(input);
   }
 
   getThread(threadId: string): NativeThread | undefined {
-    return this.db.getNativeThread(threadId);
+    return this.db.messages.getNativeThread(threadId);
   }
 
   append(input: AppendNativeMessageInput): NativeMessage {
-    return this.db.appendNativeMessage(input);
+    return this.db.messages.appendNativeMessage(input);
   }
 
   list(threadId: string, afterSeq = 0): NativeMessage[] {
-    return this.db.listNativeMessages(threadId, afterSeq);
+    return this.db.messages.listNativeMessages(threadId, afterSeq);
   }
 
   latestContext(threadId: string): NativeMessage | null {
-    return this.db.latestNativeContextMessage(threadId);
+    return this.db.messages.latestNativeContextMessage(threadId);
   }
 
   appendCompaction(input: AppendNativeCompactionInput): NativeCompaction {
-    return this.db.appendNativeCompaction(input);
+    return this.db.messages.appendNativeCompaction(input);
   }
 
   listCompactions(threadId: string): NativeCompaction[] {
-    return this.db.listNativeCompactions(threadId);
+    return this.db.messages.listNativeCompactions(threadId);
   }
 }
 

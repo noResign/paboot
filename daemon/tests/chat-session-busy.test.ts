@@ -31,14 +31,14 @@ function openDb(): Db {
  * DB row matters: `runningRunBySession` resolves session ids through `getRun`.
  */
 function registerRun(db: Db, runId: string, sessionId: string): void {
-  db.createRun({ id: runId, sessionId, runtime: 'claude', model: null, prompt: 'hi', status: 'running' });
+  db.runs.createRun({ id: runId, sessionId, runtime: 'claude', model: null, prompt: 'hi', status: 'running' });
   let resolve!: () => void;
   const promise = new Promise<void>((res) => {
     resolve = res;
   });
   registerActiveRun({ id: runId, promise, cancel: () => {} });
   settle.push(() => {
-    db.updateRun(runId, { status: 'succeeded', endedAt: Date.now() });
+    db.runs.updateRun(runId, { status: 'succeeded', endedAt: Date.now() });
     resolve();
   });
 }
@@ -82,9 +82,9 @@ async function sendChat(base: string, body: Record<string, unknown>) {
 
 /** A default workspace plus one session, which is all the guard needs. */
 function seedSession(db: Db, sessionId: string): void {
-  const workspace = db.seedDefaultWorkspace(process.cwd(), 'ask');
+  const workspace = db.workspaces.seedDefaultWorkspace(process.cwd(), 'ask');
   if (!workspace) throw new Error('expected a seeded workspace');
-  db.createSession({ id: sessionId, runtime: 'claude', workspaceId: workspace.id, permissionMode: 'ask', cwd: workspace.path });
+  db.sessions.createSession({ id: sessionId, runtime: 'claude', workspaceId: workspace.id, permissionMode: 'ask', cwd: workspace.path });
 }
 
 describe('POST /api/chat session guard', () => {

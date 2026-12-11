@@ -52,7 +52,7 @@ function presetFromRaw(raw: string | null): SchedulePresetInput | null {
 }
 
 export function scheduledTaskDto(ctx: AppContext, task: ScheduledTaskRow): ScheduledTaskDto {
-  const session = task.session_id ? ctx.db.getSession(task.session_id) : undefined;
+  const session = task.session_id ? ctx.db.sessions.getSession(task.session_id) : undefined;
   const schedule: ScheduleDto = {
     cron: task.cron_expr,
     timezone: task.timezone,
@@ -99,9 +99,9 @@ export function parseSchedule(value: unknown): { ok: true; schedule: NormalizedS
 
 function taskLimitReached(ctx: AppContext, sessionId: string | null, workspaceId: string): boolean {
   if (sessionId) {
-    return ctx.db.listScheduledTasks({ sessionId }).length >= MAX_TASKS_PER_SESSION;
+    return ctx.db.scheduledTasks.listScheduledTasks({ sessionId }).length >= MAX_TASKS_PER_SESSION;
   }
-  return ctx.db.listScheduledTasks({ workspaceId }).length >= MAX_TASKS_PER_WORKSPACE;
+  return ctx.db.scheduledTasks.listScheduledTasks({ workspaceId }).length >= MAX_TASKS_PER_WORKSPACE;
 }
 
 /**
@@ -132,7 +132,7 @@ export function insertAiTaskOnSession(
       message: err instanceof Error ? err.message : String(err),
     };
   }
-  const task = ctx.db.createScheduledTask({
+  const task = ctx.db.scheduledTasks.createScheduledTask({
     id: randomUUID(),
     name: input.name,
     taskType: 'ai',
@@ -155,7 +155,7 @@ export function insertAiTaskOnSession(
 /** Aggregated command output, tail-capped so a chatty command cannot bloat the response. */
 function commandOutput(ctx: AppContext, runId: string): string {
   const parts: string[] = [];
-  for (const event of ctx.db.listReplayEvents(runId)) {
+  for (const event of ctx.db.runs.listReplayEvents(runId)) {
     if (event.type !== 'text_delta') continue;
     try {
       const payload = JSON.parse(event.payload) as { delta?: unknown };
@@ -194,7 +194,7 @@ export function insertNewAiTask(
       message: err instanceof Error ? err.message : String(err),
     };
   }
-  const task = ctx.db.createScheduledTask({
+  const task = ctx.db.scheduledTasks.createScheduledTask({
     id: randomUUID(),
     name: input.name,
     taskType: 'ai',
@@ -284,8 +284,8 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
     const requestedWorkspace =
       typeof body.workspaceId === 'string' && body.workspaceId ? body.workspaceId : undefined;
     const workspace = requestedWorkspace
-      ? ctx.db.getWorkspace(requestedWorkspace)
-      : ctx.db.getDefaultWorkspace() ?? ctx.db.listWorkspaces()[0];
+      ? ctx.db.workspaces.getWorkspace(requestedWorkspace)
+      : ctx.db.workspaces.getDefaultWorkspace() ?? ctx.db.workspaces.listWorkspaces()[0];
     if (!workspace) {
       sendError(res, 404, 'workspace_not_found', 'workspace not found');
       return;
@@ -296,8 +296,8 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
     }
 
     const key = `task_config_session:${workspace.id}`;
-    const storedId = ctx.db.getSetting(key);
-    let session = storedId ? ctx.db.getSession(storedId) : undefined;
+    const storedId = ctx.db.misc.getSetting(key);
+    let session = storedId ? ctx.db.sessions.getSession(storedId) : undefined;
     if (session && (session.kind !== 'chat' || session.workspace_id !== workspace.id)) session = undefined;
     // The agent CLI may have been removed since this session was created.
     if (session && !(await runtimeAvailable(ctx, session.runtime))) session = undefined;
@@ -310,7 +310,7 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
         sendError(res, 503, 'runtime_unavailable', 'no agent runtime is available');
         return;
       }
-      session = ctx.db.createSession({
+      session = ctx.db.sessions.createSession({
         id: randomUUID(),
         runtime,
         workspaceId: workspace.id,
@@ -326,8 +326,8 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
         title: '配置定时任务',
         purpose: 'task_config',
       });
-      ctx.db.setSetting(key, session.id);
-      ctx.db.audit(
+      ctx.db.misc.setSetting(key, session.id);
+      ctx.db.misc.audit(
         'scheduled_task_config_session_create',
         JSON.stringify({ workspaceId: workspace.id, sessionId: session.id, runtime }),
       );
@@ -345,7 +345,7 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
       sendError(res, started.code === 'runtime_unavailable' ? 503 : 400, started.code, started.message);
       return;
     }
-    ctx.db.audit(
+    ctx.db.misc.audit(
       'scheduled_task_config_session_start',
       JSON.stringify({ sessionId: configSession.id, runId: started.runId }),
     );
@@ -362,26 +362,26 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
       typeof req.query.workspaceId === 'string' && req.query.workspaceId ? req.query.workspaceId : undefined;
     const sessionId =
       typeof req.query.sessionId === 'string' && req.query.sessionId ? req.query.sessionId : undefined;
-    if (workspaceId && !ctx.db.getWorkspace(workspaceId)) {
+    if (workspaceId && !ctx.db.workspaces.getWorkspace(workspaceId)) {
       sendError(res, 404, 'workspace_not_found', 'workspace not found');
       return;
     }
-    if (sessionId && !ctx.db.getSession(sessionId)) {
+    if (sessionId && !ctx.db.sessions.getSession(sessionId)) {
       sendError(res, 404, 'session_not_found', 'session not found');
       return;
     }
-    const tasks = ctx.db.listScheduledTasks({ workspaceId, sessionId }).map((task) => scheduledTaskDto(ctx, task));
+    const tasks = ctx.db.scheduledTasks.listScheduledTasks({ workspaceId, sessionId }).map((task) => scheduledTaskDto(ctx, task));
     res.json({ tasks });
   });
 
   app.get('/api/scheduled-tasks/:id', (req, res) => {
-    const task = ctx.db.getScheduledTask(req.params.id);
+    const task = ctx.db.scheduledTasks.getScheduledTask(req.params.id);
     if (!task) {
       sendError(res, 404, 'task_not_found', 'scheduled task not found');
       return;
     }
     const runs = ctx.db
-      .listRunsByTask(task.id, 20)
+      .runs.listRunsByTask(task.id, 20)
       .map((run) =>
         runDto(
           run,
@@ -430,7 +430,7 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
         sendError(res, 400, 'bad_request', 'command tasks require target.mode=workspace and workspaceId');
         return;
       }
-      workspace = ctx.db.getWorkspace(target.workspaceId);
+      workspace = ctx.db.workspaces.getWorkspace(target.workspaceId);
       if (!workspace) {
         sendError(res, 404, 'workspace_not_found', 'workspace not found');
         return;
@@ -457,12 +457,12 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
           sendError(res, 400, 'bad_request', 'target.sessionId is required');
           return;
         }
-        session = ctx.db.getSession(target.sessionId);
+        session = ctx.db.sessions.getSession(target.sessionId);
         if (!session || session.kind !== 'chat') {
           sendError(res, 404, 'session_not_found', 'session not found');
           return;
         }
-        workspace = ctx.db.getWorkspace(session.workspace_id ?? '');
+        workspace = ctx.db.workspaces.getWorkspace(session.workspace_id ?? '');
         if (!workspace) {
           sendError(res, 404, 'workspace_not_found', 'workspace not found');
           return;
@@ -479,7 +479,7 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
           sendError(res, 400, 'bad_request', 'target.workspaceId is required');
           return;
         }
-        workspace = ctx.db.getWorkspace(target.workspaceId);
+        workspace = ctx.db.workspaces.getWorkspace(target.workspaceId);
         if (!workspace) {
           sendError(res, 404, 'workspace_not_found', 'workspace not found');
           return;
@@ -528,7 +528,7 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
     // runs.session_id is NOT NULL and the whole history pipeline keys on it.
     let hiddenSessionId: string | null = null;
     if (type === 'command') {
-      const hidden = ctx.db.createSession({
+      const hidden = ctx.db.sessions.createSession({
         id: randomUUID(),
         runtime: 'command',
         workspaceId: workspace.id,
@@ -542,7 +542,7 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
 
     const taskId = randomUUID();
     try {
-      const task = ctx.db.createScheduledTask({
+      const task = ctx.db.scheduledTasks.createScheduledTask({
         id: taskId,
         name,
         taskType: type,
@@ -560,19 +560,19 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
         nextRunAt: nextRunAtValue,
         createdBy: 'user',
       });
-      ctx.db.audit(
+      ctx.db.misc.audit(
         'scheduled_task_create',
         JSON.stringify({ id: task.id, type, target: target.mode, sessionId: task.session_id }),
       );
       res.status(201).json({ ok: true, task: scheduledTaskDto(ctx, task) });
     } catch (err) {
-      if (hiddenSessionId) ctx.db.deleteSession(hiddenSessionId);
+      if (hiddenSessionId) ctx.db.sessions.deleteSession(hiddenSessionId);
       sendError(res, 500, 'internal_error', err instanceof Error ? err.message : String(err));
     }
   });
 
   app.patch('/api/scheduled-tasks/:id', (req, res) => {
-    const task = ctx.db.getScheduledTask(req.params.id);
+    const task = ctx.db.scheduledTasks.getScheduledTask(req.params.id);
     if (!task) {
       sendError(res, 404, 'task_not_found', 'scheduled task not found');
       return;
@@ -603,7 +603,7 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
 
     const enabling = body.enabled === true;
     if (enabling) {
-      const workspace = ctx.db.getWorkspace(task.workspace_id);
+      const workspace = ctx.db.workspaces.getWorkspace(task.workspace_id);
       if (!workspace) {
         sendError(res, 409, 'workspace_deleted', 'workspace no longer exists');
         return;
@@ -612,7 +612,7 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
         sendError(res, 409, 'workspace_disabled', 'workspace is disabled');
         return;
       }
-      if (task.session_id && !ctx.db.getSession(task.session_id)) {
+      if (task.session_id && !ctx.db.sessions.getSession(task.session_id)) {
         sendError(res, 409, 'session_deleted', 'the bound session was deleted');
         return;
       }
@@ -674,7 +674,7 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
       }
       if (target.mode === 'existing') {
         const sessionId = typeof target.sessionId === 'string' ? target.sessionId : '';
-        const session = sessionId ? ctx.db.getSession(sessionId) : undefined;
+        const session = sessionId ? ctx.db.sessions.getSession(sessionId) : undefined;
         if (!session || session.kind !== 'chat') {
           sendError(res, 404, 'session_not_found', 'target session not found');
           return;
@@ -683,7 +683,7 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
           sendError(res, 400, 'workspace_mismatch', 'target session belongs to another workspace');
           return;
         }
-        const workspace = ctx.db.getWorkspace(task.workspace_id);
+        const workspace = ctx.db.workspaces.getWorkspace(task.workspace_id);
         if (!workspace) {
           sendError(res, 409, 'workspace_deleted', 'workspace no longer exists');
           return;
@@ -708,7 +708,7 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
       }
     }
 
-    ctx.db.updateScheduledTask(task.id, {
+    ctx.db.scheduledTasks.updateScheduledTask(task.id, {
       ...(name !== undefined ? { name } : {}),
       ...(task.task_type === 'command' ? { command } : { prompt }),
       ...(scheduleChanged ? { cronExpr: cron, timezone, schedulePreset } : {}),
@@ -723,32 +723,32 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
           }
         : {}),
     });
-    ctx.db.audit('scheduled_task_update', JSON.stringify({ id: task.id, fields: Object.keys(body) }));
-    res.json({ ok: true, task: scheduledTaskDto(ctx, ctx.db.getScheduledTask(task.id) as ScheduledTaskRow) });
+    ctx.db.misc.audit('scheduled_task_update', JSON.stringify({ id: task.id, fields: Object.keys(body) }));
+    res.json({ ok: true, task: scheduledTaskDto(ctx, ctx.db.scheduledTasks.getScheduledTask(task.id) as ScheduledTaskRow) });
   });
 
   app.delete('/api/scheduled-tasks/:id', (req, res) => {
-    const task = ctx.db.getScheduledTask(req.params.id);
+    const task = ctx.db.scheduledTasks.getScheduledTask(req.params.id);
     if (!task) {
       sendError(res, 404, 'task_not_found', 'scheduled task not found');
       return;
     }
-    ctx.db.deleteScheduledTask(task.id);
+    ctx.db.scheduledTasks.deleteScheduledTask(task.id);
     // Command tasks own a hidden session; AI tasks keep their visible session.
-    if (task.task_type === 'command' && task.session_id) ctx.db.deleteSession(task.session_id);
-    ctx.db.audit('scheduled_task_delete', task.id);
+    if (task.task_type === 'command' && task.session_id) ctx.db.sessions.deleteSession(task.session_id);
+    ctx.db.misc.audit('scheduled_task_delete', task.id);
     res.json({ ok: true, id: task.id });
   });
 
   app.post('/api/scheduled-tasks/:id/run-now', async (req, res) => {
-    const task = ctx.db.getScheduledTask(req.params.id);
+    const task = ctx.db.scheduledTasks.getScheduledTask(req.params.id);
     if (!task) {
       sendError(res, 404, 'task_not_found', 'scheduled task not found');
       return;
     }
     const result = await fireScheduledTask(ctx, task.id, 'run_now');
     if (result.ok) {
-      ctx.db.audit('scheduled_task_run_now', JSON.stringify({ id: task.id, runId: result.runId }));
+      ctx.db.misc.audit('scheduled_task_run_now', JSON.stringify({ id: task.id, runId: result.runId }));
       res.status(202).json({ ok: true, runId: result.runId, sessionId: result.sessionId });
       return;
     }

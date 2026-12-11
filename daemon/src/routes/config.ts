@@ -23,7 +23,7 @@ import {
 import { log } from '../platform/log.js';
 
 function configDto(ctx: AppContext) {
-  const workspaces = ctx.db.listVisibleWorkspaces();
+  const workspaces = ctx.db.workspaces.listVisibleWorkspaces();
   const defaultWorkspace = workspaces.find((w) => w.is_default === 1) ?? workspaces[0] ?? null;
   return {
     defaultPermissionMode: resolveEffectivePermissionMode(
@@ -50,11 +50,11 @@ function configDto(ctx: AppContext) {
       restartRequired: ['host', 'port', 'tls'],
     },
     /** Settings-table choice, falling back to PABOOT_MEMORY_MODEL. */
-    memoryModel: configuredMemoryModel((key) => ctx.db.getSetting(key), ctx.config.memoryModel),
+    memoryModel: configuredMemoryModel((key) => ctx.db.misc.getSetting(key), ctx.config.memoryModel),
     /** Platform-wide agent reply style (settings table only). */
     replyStyle: {
-      mode: configuredReplyStyleMode((key) => ctx.db.getSetting(key)),
-      custom: configuredReplyStyleCustom((key) => ctx.db.getSetting(key)),
+      mode: configuredReplyStyleMode((key) => ctx.db.misc.getSetting(key)),
+      custom: configuredReplyStyleCustom((key) => ctx.db.misc.getSetting(key)),
     },
   };
 }
@@ -105,7 +105,7 @@ export function registerConfigRoutes(app: Express, ctx: AppContext): void {
           res.status(400).json({ error: 'defaultWorkspaceId cannot be empty', code: 'bad_request' });
           return;
         }
-        const ws = ctx.db.getWorkspace(body.defaultWorkspaceId);
+        const ws = ctx.db.workspaces.getWorkspace(body.defaultWorkspaceId);
         if (!ws || ws.enabled !== 1) {
           res.status(404).json({ error: 'workspace not found or disabled', code: 'workspace_not_found' });
           return;
@@ -172,24 +172,24 @@ export function registerConfigRoutes(app: Express, ctx: AppContext): void {
 
       // All validation passed; commit the patch.
       if (permissionModeToSet !== undefined) {
-        ctx.db.setSetting(SETTING_DEFAULT_PERMISSION_MODE, permissionModeToSet);
+        ctx.db.misc.setSetting(SETTING_DEFAULT_PERMISSION_MODE, permissionModeToSet);
       }
       if (workspaceIdToSet !== undefined) {
-        ctx.db.setDefaultWorkspace(workspaceIdToSet);
+        ctx.db.workspaces.setDefaultWorkspace(workspaceIdToSet);
       }
       if (memoryModelToSet !== undefined) {
-        if (memoryModelToSet === null) ctx.db.deleteSetting(SETTING_MEMORY_MODEL);
-        else ctx.db.setSetting(SETTING_MEMORY_MODEL, memoryModelToSet);
+        if (memoryModelToSet === null) ctx.db.misc.deleteSetting(SETTING_MEMORY_MODEL);
+        else ctx.db.misc.setSetting(SETTING_MEMORY_MODEL, memoryModelToSet);
       }
       if (replyStyleModeToSet !== undefined) {
-        ctx.db.setSetting(SETTING_REPLY_STYLE, replyStyleModeToSet);
+        ctx.db.misc.setSetting(SETTING_REPLY_STYLE, replyStyleModeToSet);
       }
       if (replyStyleCustomToSet !== undefined) {
-        if (replyStyleCustomToSet === null) ctx.db.deleteSetting(SETTING_REPLY_STYLE_CUSTOM);
-        else ctx.db.setSetting(SETTING_REPLY_STYLE_CUSTOM, replyStyleCustomToSet);
+        if (replyStyleCustomToSet === null) ctx.db.misc.deleteSetting(SETTING_REPLY_STYLE_CUSTOM);
+        else ctx.db.misc.setSetting(SETTING_REPLY_STYLE_CUSTOM, replyStyleCustomToSet);
       }
 
-      ctx.db.audit('update_config', JSON.stringify({
+      ctx.db.misc.audit('update_config', JSON.stringify({
         defaultPermissionMode: body.defaultPermissionMode ?? null,
         defaultWorkspaceId: body.defaultWorkspaceId ?? null,
         memoryModel: body.memoryModel ?? null,

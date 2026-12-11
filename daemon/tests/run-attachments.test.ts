@@ -11,16 +11,16 @@ describe('run attachment ids', () => {
   it('persists and exposes the ids admitted with a run', () => {
     const db = new Db(':memory:');
     dbs.push(db);
-    db.seedDefaultWorkspace(process.cwd(), 'ask');
-    const workspace = db.getDefaultWorkspace()!;
-    const session = db.createSession({
+    db.workspaces.seedDefaultWorkspace(process.cwd(), 'ask');
+    const workspace = db.workspaces.getDefaultWorkspace()!;
+    const session = db.sessions.createSession({
       id: 's-attachments',
       runtime: 'claude',
       workspaceId: workspace.id,
       permissionMode: 'ask',
       cwd: workspace.path,
     });
-    db.createRun({
+    db.runs.createRun({
       id: 'r-attachments',
       sessionId: session.id,
       runtime: 'claude',
@@ -29,10 +29,10 @@ describe('run attachment ids', () => {
       attachmentIds: ['a', 'b'],
       status: 'succeeded',
     });
-    const row = db.getRun('r-attachments')!;
+    const row = db.runs.getRun('r-attachments')!;
     expect(runDto(row).attachmentIds).toEqual(['a', 'b']);
 
-    db.createRun({
+    db.runs.createRun({
       id: 'r-empty',
       sessionId: session.id,
       runtime: 'claude',
@@ -40,6 +40,6 @@ describe('run attachment ids', () => {
       prompt: 'text only',
       status: 'succeeded',
     });
-    expect(runDto(db.getRun('r-empty')!).attachmentIds).toEqual([]);
+    expect(runDto(db.runs.getRun('r-empty')!).attachmentIds).toEqual([]);
   });
 });

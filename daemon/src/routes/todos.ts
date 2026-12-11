@@ -45,8 +45,8 @@ export function todoDto(ctx: AppContext, row: TodoRow): TodoDto {
     source: (row.source === 'ai' ? 'ai' : 'user') as TodoSource,
     workspaceId: row.workspace_id,
     sourceSessionId: row.source_session_id,
-    tags: ctx.db.listTodoTags(row.id),
-    subtasks: ctx.db.listTodoSubtasks(row.id).map(subtaskDto),
+    tags: ctx.db.todos.listTodoTags(row.id),
+    subtasks: ctx.db.todos.listTodoSubtasks(row.id).map(subtaskDto),
     completedAt: row.completed_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -145,7 +145,7 @@ function parseWorkspaceId(ctx: AppContext, raw: unknown): Parsed<string | null |
   if (typeof raw !== 'string') return fail('bad_request', 'workspaceId must be a string or null');
   const id = raw.trim();
   if (!id) return { ok: true, value: null };
-  if (!ctx.db.getWorkspace(id)) return fail('workspace_not_found', 'workspace not found');
+  if (!ctx.db.workspaces.getWorkspace(id)) return fail('workspace_not_found', 'workspace not found');
   return { ok: true, value: id };
 }
 
@@ -240,7 +240,7 @@ export function registerTodoRoutes(app: Express, ctx: AppContext): void {
       return;
     }
     const todos = ctx.db
-      .listTodos({
+      .todos.listTodos({
         status: status ?? 'all',
         workspaceId: readParam(req.query.workspaceId),
         source,
@@ -252,7 +252,7 @@ export function registerTodoRoutes(app: Express, ctx: AppContext): void {
   });
 
   app.get('/api/todos/tags', (_req, res) => {
-    res.json({ tags: ctx.db.listAllTodoTags() });
+    res.json({ tags: ctx.db.todos.listAllTodoTags() });
   });
 
   app.post('/api/todos', (req, res) => {
@@ -261,12 +261,12 @@ export function registerTodoRoutes(app: Express, ctx: AppContext): void {
       sendError(res, 400, parsed.code, parsed.message);
       return;
     }
-    const row = ctx.db.createTodo({ id: randomUUID(), source: 'user', ...parsed.value });
+    const row = ctx.db.todos.createTodo({ id: randomUUID(), source: 'user', ...parsed.value });
     res.status(201).json({ todo: todoDto(ctx, row) });
   });
 
   app.patch('/api/todos/:id', (req, res) => {
-    if (!ctx.db.getTodo(req.params.id)) {
+    if (!ctx.db.todos.getTodo(req.params.id)) {
       sendError(res, 404, 'todo_not_found', 'todo not found');
       return;
     }
@@ -275,7 +275,7 @@ export function registerTodoRoutes(app: Express, ctx: AppContext): void {
       sendError(res, 400, parsed.code, parsed.message);
       return;
     }
-    const row = ctx.db.updateTodo(req.params.id, parsed.value);
+    const row = ctx.db.todos.updateTodo(req.params.id, parsed.value);
     if (!row) {
       sendError(res, 404, 'todo_not_found', 'todo not found');
       return;
@@ -284,16 +284,16 @@ export function registerTodoRoutes(app: Express, ctx: AppContext): void {
   });
 
   app.delete('/api/todos/:id', (req, res) => {
-    if (!ctx.db.getTodo(req.params.id)) {
+    if (!ctx.db.todos.getTodo(req.params.id)) {
       sendError(res, 404, 'todo_not_found', 'todo not found');
       return;
     }
-    ctx.db.deleteTodo(req.params.id);
+    ctx.db.todos.deleteTodo(req.params.id);
     res.json({ ok: true, id: req.params.id });
   });
 
   app.post('/api/todos/:id/subtasks', (req, res) => {
-    if (!ctx.db.getTodo(req.params.id)) {
+    if (!ctx.db.todos.getTodo(req.params.id)) {
       sendError(res, 404, 'todo_not_found', 'todo not found');
       return;
     }
@@ -302,17 +302,17 @@ export function registerTodoRoutes(app: Express, ctx: AppContext): void {
       sendError(res, 400, title.code, title.message);
       return;
     }
-    const subtask = ctx.db.addTodoSubtask({
+    const subtask = ctx.db.todos.addTodoSubtask({
       id: randomUUID(),
       todoId: req.params.id,
       title: title.value as string,
     });
-    res.status(201).json({ subtask: subtaskDto(subtask), todo: todoDto(ctx, ctx.db.getTodo(req.params.id) as TodoRow) });
+    res.status(201).json({ subtask: subtaskDto(subtask), todo: todoDto(ctx, ctx.db.todos.getTodo(req.params.id) as TodoRow) });
   });
 
   app.patch('/api/todos/:id/subtasks/:subtaskId', (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
-    if (!ctx.db.getTodo(req.params.id)) {
+    if (!ctx.db.todos.getTodo(req.params.id)) {
       sendError(res, 404, 'todo_not_found', 'todo not found');
       return;
     }
@@ -332,20 +332,20 @@ export function registerTodoRoutes(app: Express, ctx: AppContext): void {
       }
       patch = { ...patch, done: body.done };
     }
-    const subtask = ctx.db.updateTodoSubtask(req.params.id, req.params.subtaskId, patch);
+    const subtask = ctx.db.todos.updateTodoSubtask(req.params.id, req.params.subtaskId, patch);
     if (!subtask) {
       sendError(res, 404, 'subtask_not_found', 'subtask not found');
       return;
     }
-    res.json({ subtask: subtaskDto(subtask), todo: todoDto(ctx, ctx.db.getTodo(req.params.id) as TodoRow) });
+    res.json({ subtask: subtaskDto(subtask), todo: todoDto(ctx, ctx.db.todos.getTodo(req.params.id) as TodoRow) });
   });
 
   app.delete('/api/todos/:id/subtasks/:subtaskId', (req, res) => {
-    if (!ctx.db.getTodo(req.params.id)) {
+    if (!ctx.db.todos.getTodo(req.params.id)) {
       sendError(res, 404, 'todo_not_found', 'todo not found');
       return;
     }
-    ctx.db.deleteTodoSubtask(req.params.id, req.params.subtaskId);
-    res.json({ ok: true, todo: todoDto(ctx, ctx.db.getTodo(req.params.id) as TodoRow) });
+    ctx.db.todos.deleteTodoSubtask(req.params.id, req.params.subtaskId);
+    res.json({ ok: true, todo: todoDto(ctx, ctx.db.todos.getTodo(req.params.id) as TodoRow) });
   });
 }

@@ -36,8 +36,8 @@ async function boot() {
   const root = tmpDir('repo');
   const db = new Db(':memory:');
   dbs.push(db);
-  const workspace = db.createWorkspace({ name: 'demo', path: root, family: 'dev' });
-  const session = db.createSession({
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: root, family: 'dev' });
+  const session = db.sessions.createSession({
     id: 's-main',
     runtime: 'claude',
     workspaceId: workspace.id,
@@ -90,29 +90,29 @@ async function bindRoot(url: string, workspaceId: string, endId: string, dir: st
 describe('multi-end session scope', () => {
   it('uses every active end and narrows via session_ends', async () => {
     const { db, workspace, session, root } = await boot();
-    const android = db.createEnd({
+    const android = db.ends.createEnd({
       workspaceId: workspace.id,
       family: 'dev',
       kind: 'android',
       name: 'Android',
       status: 'active',
     });
-    const ios = db.createEnd({
+    const ios = db.ends.createEnd({
       workspaceId: workspace.id,
       family: 'dev',
       kind: 'ios',
       name: 'iOS',
       status: 'active',
     });
-    db.addEndRoot(android.id, path.join(root, 'android'));
+    db.ends.addEndRoot(android.id, path.join(root, 'android'));
     expect(resolveSessionEnds(db, session).map((end) => end.id)).toEqual([android.id, ios.id]);
     expect(resolvePrimaryEnd(db, session)?.id).toBe(android.id);
 
-    db.replaceSessionEnds(session.id, [ios.id]);
+    db.ends.replaceSessionEnds(session.id, [ios.id]);
     expect(resolveSessionEnds(db, session).map((end) => end.id)).toEqual([ios.id]);
     expect(resolvePrimaryEnd(db, session)?.id).toBe(ios.id);
 
-    db.clearSessionEnds(session.id);
+    db.ends.clearSessionEnds(session.id);
     expect(resolveSessionEnds(db, session)).toHaveLength(2);
     expect(workspace.id).toBeTruthy();
   });
@@ -133,7 +133,7 @@ describe('end lifecycle and session ends routes', () => {
       { method: 'POST' },
     );
     expect(activated.status).toBe(200);
-    expect(db.getEnd(end.id)?.kind).toBe('generic');
+    expect(db.ends.getEnd(end.id)?.kind).toBe('generic');
     expect(knowledge.list(workspace.id, { kind: 'convention', endId: end.id })).toHaveLength(0);
   });
 
@@ -152,7 +152,7 @@ describe('end lifecycle and session ends routes', () => {
     });
     expect(res.status).toBe(201);
     const body = (await res.json()) as { end: { id: string } };
-    const row = db.getEnd(body.end.id);
+    const row = db.ends.getEnd(body.end.id);
     expect(row?.summary).toBe('Android 客户端');
     expect(row?.notes).toBe('不要改 versionCode 规则');
   });
@@ -198,7 +198,7 @@ describe('end lifecycle and session ends routes', () => {
     ).json()) as { end: { summary: string; notes: string } };
     expect(patched.end.summary).toBe('主 App');
     expect(patched.end.notes).toContain('versionCode');
-    expect(db.listSessionEnds('s-main')).toHaveLength(0);
+    expect(db.ends.listSessionEnds('s-main')).toHaveLength(0);
   });
 
   it('moves end knowledge aside on archive and restores its kind', async () => {
@@ -269,22 +269,22 @@ describe('end lifecycle and session ends routes', () => {
 
   it('builds a compact end context from the primary and index ends', async () => {
     const { db, workspace, session, ctx } = await boot();
-    const android = db.createEnd({
+    const android = db.ends.createEnd({
       workspaceId: workspace.id,
       family: 'dev',
       kind: 'android',
       name: 'Android',
       status: 'active',
     });
-    db.updateEnd(android.id, { summary: '主 App', notes: '构建前先 ./gradlew clean' });
-    const ios = db.createEnd({
+    db.ends.updateEnd(android.id, { summary: '主 App', notes: '构建前先 ./gradlew clean' });
+    const ios = db.ends.createEnd({
       workspaceId: workspace.id,
       family: 'dev',
       kind: 'ios',
       name: 'iOS',
       status: 'active',
     });
-    db.updateEnd(ios.id, { summary: '客户端', notes: '不要动 Info.plist 版本号' });
+    db.ends.updateEnd(ios.id, { summary: '客户端', notes: '不要动 Info.plist 版本号' });
     const prelude = endsContext(ctx, session, workspace);
     const text = prelude?.prefix ?? '';
     expect(text).toContain('## End: Android');

@@ -61,11 +61,11 @@ export function broadcast(
   sessionId: string,
   frame: Omit<RoomFrame, 'roomSeq'>,
 ): void {
-  const roomSeq = ctx.db.nextRoomSeq(sessionId);
+  const roomSeq = ctx.db.runs.nextRoomSeq(sessionId);
   try {
     // The run already persisted this frame for per-run replay; tag that row
     // instead of inserting a second copy (session notices have no row yet).
-    ctx.db.appendRoomEvent(
+    ctx.db.runs.appendRoomEvent(
       frame.runId || `room:${sessionId}`,
       frame.seq,
       frame.event.type,

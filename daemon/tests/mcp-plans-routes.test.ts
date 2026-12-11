@@ -31,8 +31,8 @@ async function setup() {
 
   const db = new Db(':memory:');
   dbs.push(db);
-  const workspace = db.createWorkspace({ name: 'demo', path: workspacePath });
-  const cabinet = db.createSession({
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: workspacePath });
+  const cabinet = db.sessions.createSession({
     id: 'cabinet-session',
     runtime: 'builtin',
     workspaceId: workspace.id,
@@ -40,14 +40,14 @@ async function setup() {
     cwd: workspace.path,
     purpose: 'cabinet',
   });
-  const normal = db.createSession({
+  const normal = db.sessions.createSession({
     id: 'normal-session',
     runtime: 'builtin',
     workspaceId: workspace.id,
     permissionMode: 'ask',
     cwd: workspace.path,
   });
-  db.createRun({
+  db.runs.createRun({
     id: 'cabinet-run',
     sessionId: cabinet.id,
     runtime: 'builtin',
@@ -56,7 +56,7 @@ async function setup() {
     status: 'succeeded',
     trigger: 'user',
   });
-  db.createRun({
+  db.runs.createRun({
     id: 'normal-run',
     sessionId: normal.id,
     runtime: 'builtin',
@@ -65,7 +65,7 @@ async function setup() {
     status: 'succeeded',
     trigger: 'user',
   });
-  db.createRun({
+  db.runs.createRun({
     id: 'scheduled-cabinet-run',
     sessionId: cabinet.id,
     runtime: 'builtin',
@@ -118,7 +118,7 @@ async function save(base: string, overrides: Record<string, unknown> = {}) {
 describe('agent-facing cabinet plan route', () => {
   it('saves one derived plan scoped to the cabinet session', async () => {
     const h = await setup();
-    const audit = vi.spyOn(h.db, 'audit');
+    const audit = vi.spyOn(h.db.misc, 'audit');
 
     const response = await save(h.base, { tags: ['cabinet', 'plan'] });
     expect(response.status).toBe(201);

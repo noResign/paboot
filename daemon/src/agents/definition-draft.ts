@@ -118,7 +118,7 @@ export async function draftAgentDefinition(
   if (name.length > MAX_INPUT_NAME_CHARS) {
     throw new DefinitionDraftError('name_too_long', 400, 'name is too long');
   }
-  const workspace = ctx.db.getWorkspace(input.workspaceId);
+  const workspace = ctx.db.workspaces.getWorkspace(input.workspaceId);
   if (!workspace) {
     throw new DefinitionDraftError('workspace_not_found', 404, 'workspace not found');
   }
@@ -158,7 +158,7 @@ export async function draftAgentFromIdea(
   if (idea.length > MAX_INPUT_IDEA_CHARS) {
     throw new DefinitionDraftError('idea_too_long', 400, 'idea is too long');
   }
-  const workspace = ctx.db.getWorkspace(input.workspaceId);
+  const workspace = ctx.db.workspaces.getWorkspace(input.workspaceId);
   if (!workspace) {
     throw new DefinitionDraftError('workspace_not_found', 404, 'workspace not found');
   }
@@ -188,7 +188,7 @@ export async function draftPanelFromIdea(
   if (idea.length > MAX_INPUT_IDEA_CHARS) {
     throw new DefinitionDraftError('idea_too_long', 400, 'idea is too long');
   }
-  const workspace = ctx.db.getWorkspace(input.workspaceId);
+  const workspace = ctx.db.workspaces.getWorkspace(input.workspaceId);
   if (!workspace) {
     throw new DefinitionDraftError('workspace_not_found', 404, 'workspace not found');
   }
@@ -364,13 +364,13 @@ function workspaceContext(
   const lines = [`工作区：${workspaceName}`, `主目录：${workspacePath}`];
 
   const ends = ctx.db
-    .listEnds(workspaceId)
+    .ends.listEnds(workspaceId)
     .filter((end) => end.status !== 'archived')
     .slice(0, 8);
   for (const end of ends) {
     const detail = [end.summary?.trim(), end.notes?.trim()].filter(Boolean).join('；');
     const roots = ctx.db
-      .listEndRoots(end.id)
+      .ends.listEndRoots(end.id)
       .map((root) => path.basename(root))
       .filter(Boolean);
     lines.push(

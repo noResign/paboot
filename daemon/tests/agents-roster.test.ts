@@ -20,8 +20,8 @@ function makeRoom() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paboot-roster-'));
   tempDirs.push(dir);
   const db = new Db(':memory:');
-  const workspace = db.createWorkspace({ name: 'demo', path: dir });
-  const session = db.createSession({
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: dir });
+  const session = db.sessions.createSession({
     id: 's1',
     runtime: 'claude',
     workspaceId: workspace.id,
@@ -110,8 +110,8 @@ describe('room roster', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paboot-roster-solo-'));
     tempDirs.push(dir);
     const db = new Db(':memory:');
-    const workspace = db.createWorkspace({ name: 'solo', path: dir });
-    const session = db.createSession({
+    const workspace = db.workspaces.createWorkspace({ name: 'solo', path: dir });
+    const session = db.sessions.createSession({
       id: 's2',
       runtime: 'claude',
       workspaceId: workspace.id,

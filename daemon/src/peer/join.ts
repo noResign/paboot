@@ -73,10 +73,10 @@ export async function joinPeer(
     throw new PeerValidationError('invite agent mismatch', 'invite_mismatch', 409);
   }
 
-  const existing = ctx.db.findOutboundPeer(info.serverId, remoteAgentId);
+  const existing = ctx.db.peers.findOutboundPeer(info.serverId, remoteAgentId);
   const connectionId = existing?.id ?? `peer_${randomUUID()}`;
   const now = Date.now();
-  ctx.db.upsertPeer({
+  ctx.db.peers.upsertPeer({
     id: connectionId,
     direction: 'out',
     server_id: info.serverId,
@@ -112,19 +112,19 @@ export async function joinPeer(
 
 export function listPeerConnections(ctx: AppContext): PeerConnectionDto[] {
   return ctx.db
-    .listPeers('out')
+    .peers.listPeers('out')
     .map((peer) => toConnection(ctx, peer.id))
     .filter((peer): peer is PeerConnectionDto => peer !== null);
 }
 
 export function removePeerConnection(ctx: AppContext, peerId: string): void {
-  for (const workspace of ctx.db.listWorkspaces()) {
+  for (const workspace of ctx.db.workspaces.listWorkspaces()) {
     for (const agent of listAgents(ctx.db, workspace.id)) {
       if (agent.kind !== 'peer' || agent.peerId !== peerId) continue;
       // A peer may lead its own 1:1 session. Hand that room to a local member
       // (or the workspace default) before removing it, otherwise `removeAgent`
       // refuses forever and the connection is left pointing at nothing.
-      for (const sessionId of ctx.db.listSessionsForAgent(agent.id)) {
+      for (const sessionId of ctx.db.agents.listSessionsForAgent(agent.id)) {
         if (getLeader(ctx.db, sessionId)?.id !== agent.id) continue;
         const members = listSessionAgents(ctx.db, sessionId)
           .map((row) => row.agent)
@@ -137,7 +137,7 @@ export function removePeerConnection(ctx: AppContext, peerId: string): void {
         if (fallback) {
           adoptLeader(ctx.db, { id: sessionId, workspaceId: workspace.id }, fallback);
         } else {
-          ctx.db.deleteSession(sessionId);
+          ctx.db.sessions.deleteSession(sessionId);
         }
       }
       // One connection owns exactly one assistant; disconnecting removes it.
@@ -149,16 +149,16 @@ export function removePeerConnection(ctx: AppContext, peerId: string): void {
       }
     }
   }
-  ctx.db.deletePeer(peerId);
+  ctx.db.peers.deletePeer(peerId);
 }
 
 /** Manual probe: touches `last_seen_at` and reports whether it answered. */
 export async function probeConnection(ctx: AppContext, peerId: string): Promise<{ online: boolean }> {
-  const peer = ctx.db.getPeer(peerId);
+  const peer = ctx.db.peers.getPeer(peerId);
   if (!peer) throw new PeerValidationError('peer not found', 'not_found', 404);
   try {
     await probePeer(peer.base_url, peer.token_cipher ?? undefined);
-    ctx.db.touchPeer(peerId, Date.now());
+    ctx.db.peers.touchPeer(peerId, Date.now());
     return { online: true };
   } catch {
     return { online: false };
@@ -166,9 +166,9 @@ export async function probeConnection(ctx: AppContext, peerId: string): Promise<
 }
 
 function toConnection(ctx: AppContext, peerId: string): PeerConnectionDto | null {
-  const peer = ctx.db.getPeer(peerId);
+  const peer = ctx.db.peers.getPeer(peerId);
   if (!peer || peer.direction !== 'out') return null;
-  const agents = ctx.db.listWorkspaces().flatMap((workspace) =>
+  const agents = ctx.db.workspaces.listWorkspaces().flatMap((workspace) =>
     listAgents(ctx.db, workspace.id)
       .filter((agent) => agent.kind === 'peer' && agent.peerId === peerId)
       .map((agent) => ({
@@ -191,8 +191,8 @@ function toConnection(ctx: AppContext, peerId: string): PeerConnectionDto | null
 
 function resolveWorkspace(ctx: AppContext, workspaceId: string | undefined): WorkspaceRow {
   const workspace = workspaceId
-    ? ctx.db.getWorkspace(workspaceId)
-    : (ctx.db.getDefaultWorkspace() ?? ctx.db.listWorkspaces()[0]);
+    ? ctx.db.workspaces.getWorkspace(workspaceId)
+    : (ctx.db.workspaces.getDefaultWorkspace() ?? ctx.db.workspaces.listWorkspaces()[0]);
   if (!workspace) throw new PeerValidationError('workspace not found', 'workspace_missing', 404);
   return workspace;
 }

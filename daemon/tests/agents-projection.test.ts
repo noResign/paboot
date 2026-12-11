@@ -40,8 +40,8 @@ interface Room {
 function makeRoom(title = '重构登录'): Room {
   const dir = fs.realpathSync(tempDir('paboot-projection-'));
   const db = new Db(':memory:');
-  const workspace = db.createWorkspace({ name: 'demo', path: dir });
-  const session = db.createSession({
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: dir });
+  const session = db.sessions.createSession({
     id: 's1',
     runtime: 'claude',
     workspaceId: workspace.id,
@@ -61,7 +61,7 @@ function makeRoom(title = '重构登录'): Room {
 }
 
 function say(room: Room, role: 'user' | 'assistant', content: string, agentId?: string): number {
-  return room.db.addMessage(room.sessionId, role, content, {
+  return room.db.messages.addMessage(room.sessionId, role, content, {
     agentId: agentId ?? null,
     commit: true,
   })!;

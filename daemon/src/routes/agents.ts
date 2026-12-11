@@ -67,7 +67,7 @@ function sessionAgentEntry(
     hasContext:
       threadCount(thread) ||
       ((row.agent.kind === 'builtin' || row.agent.runtime === 'builtin') &&
-        ctx.db.hasNativeTranscript(sessionId, row.agent.id)),
+        ctx.db.agents.hasNativeTranscript(sessionId, row.agent.id)),
     taskStatus: task?.status ?? null,
     taskId: task?.id ?? null,
   };
@@ -139,7 +139,7 @@ function sendAgentError(res: Response, err: unknown): void {
 }
 
 function workspaceOr404(ctx: AppContext, id: string, res: Response): WorkspaceRow | null {
-  const workspace = ctx.db.getWorkspace(id);
+  const workspace = ctx.db.workspaces.getWorkspace(id);
   if (!workspace) {
     res.status(404).json({ error: `workspace not found: ${id}`, code: 'workspace_not_found' });
     return null;
@@ -155,7 +155,7 @@ function workspaceOr404(ctx: AppContext, id: string, res: Response): WorkspaceRo
 async function availabilityOf(ctx: AppContext, agent: Agent): Promise<AgentAvailability> {
   if (!agent.enabled) return { enabled: false, online: false, available: false, reason: 'disabled' };
   if (agent.kind === 'peer') {
-    const peer = agent.peerId ? ctx.db.getPeer(agent.peerId) : undefined;
+    const peer = agent.peerId ? ctx.db.peers.getPeer(agent.peerId) : undefined;
     if (!peer || peer.direction !== 'out' || !peer.token_cipher) {
       return { enabled: true, online: false, available: false, reason: 'peer_not_connected' };
     }
@@ -369,7 +369,7 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
   // ── room membership ──────────────────────────────────────────────
 
   app.get('/api/sessions/:id/agents', async (req, res) => {
-    const session = ctx.db.getSession(req.params.id!);
+    const session = ctx.db.sessions.getSession(req.params.id!);
     if (!session) {
       res.status(404).json({ error: 'session not found', code: 'session_not_found' });
       return;
@@ -379,7 +379,7 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
     // Live work per member, so the roster can say "正在回答" instead of only
     // whether the definition exists.
     const tasksByAgent = new Map<string, AgentTaskRow[]>();
-    for (const task of ctx.db.listOpenTasks(session.id)) {
+    for (const task of ctx.db.turns.listOpenTasks(session.id)) {
       const list = tasksByAgent.get(task.agent_id);
       if (list) list.push(task);
       else tasksByAgent.set(task.agent_id, [task]);
@@ -406,7 +406,7 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
 
   /** One member's expanded row: current task, last answer, and its conversation. */
   app.get('/api/sessions/:id/agents/:agentId', async (req, res) => {
-    const session = ctx.db.getSession(req.params.id!);
+    const session = ctx.db.sessions.getSession(req.params.id!);
     if (!session) {
       res.status(404).json({ error: 'session not found', code: 'session_not_found' });
       return;
@@ -423,13 +423,13 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
     }
     const thread = listThreads(ctx.db, session.id).find((item) => item.agentId === row.agent.id);
     const task = currentTask(
-      ctx.db.listOpenTasks(session.id).filter((item) => item.agent_id === row.agent.id),
+      ctx.db.turns.listOpenTasks(session.id).filter((item) => item.agent_id === row.agent.id),
     );
     const availability = await availabilityOf(ctx, row.agent);
     const entry = sessionAgentEntry(ctx, session.id, row, thread, taskRef(task), availability);
-    const last = ctx.db.lastCommittedMessageForAgent(session.id, row.agent.id);
+    const last = ctx.db.messages.lastCommittedMessageForAgent(session.id, row.agent.id);
     const builtin = row.agent.kind === 'builtin' || row.agent.runtime === 'builtin';
-    const stats = builtin && thread ? ctx.db.nativeTranscriptStats(thread.id) : null;
+    const stats = builtin && thread ? ctx.db.messages.nativeTranscriptStats(thread.id) : null;
     const now = Date.now();
     res.json({
       agent: entry,
@@ -458,7 +458,7 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
   });
 
   app.post('/api/sessions/:id/agents', (req, res) => {
-    const session = ctx.db.getSession(req.params.id!);
+    const session = ctx.db.sessions.getSession(req.params.id!);
     if (!session) {
       res.status(404).json({ error: 'session not found', code: 'session_not_found' });
       return;
@@ -480,21 +480,21 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
   });
 
   app.delete('/api/sessions/:id/agents/:agentId', (req, res) => {
-    const session = ctx.db.getSession(req.params.id!);
+    const session = ctx.db.sessions.getSession(req.params.id!);
     if (!session) {
       res.status(404).json({ error: 'session not found', code: 'session_not_found' });
       return;
     }
     // The leader still cannot be removed directly: hand the role to another
     // member first, then this row becomes an ordinary member.
-    if (ctx.db.getSessionLeader(session.id)?.agent_id === req.params.agentId) {
+    if (ctx.db.agents.getSessionLeader(session.id)?.agent_id === req.params.agentId) {
       res.status(409).json({
         error: 'this agent is the room leader; transfer leadership before removing it',
         code: 'leader_required',
       });
       return;
     }
-    ctx.db.deleteSessionAgent(session.id, req.params.agentId!);
+    ctx.db.agents.deleteSessionAgent(session.id, req.params.agentId!);
     ctx.sessionNotifier?.publish(session.id, { type: 'members_changed', sessionId: session.id });
     res.status(204).end();
   });
@@ -507,14 +507,14 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
    * is out of reach here — the route name says "reset", not "erase".
    */
   app.post('/api/sessions/:id/agents/:agentId/reset-context', (req, res) => {
-    const session = ctx.db.getSession(req.params.id!);
+    const session = ctx.db.sessions.getSession(req.params.id!);
     if (!session) {
       res.status(404).json({ error: 'session not found', code: 'session_not_found' });
       return;
     }
     const agentId = req.params.agentId!;
-    const thread = ctx.db.getAgentThread(session.id, agentId);
-    const nativeThread = ctx.db.getNativeThreadForSession(session.id, agentId);
+    const thread = ctx.db.agents.getAgentThread(session.id, agentId);
+    const nativeThread = ctx.db.messages.getNativeThreadForSession(session.id, agentId);
     if (!thread && !nativeThread) {
       res.status(404).json({ error: 'this agent has no conversation in the session', code: 'not_found' });
       return;
@@ -523,8 +523,8 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
     // deleting the thread underneath it would fail the run mid-step. Refuse
     // instead of silently corrupting it.
     const busy =
-      ctx.db.listOpenTasks(session.id).some((task) => task.agent_id === agentId) ||
-      ctx.db.listRunningRunsForAgent(session.id, agentId).length > 0;
+      ctx.db.turns.listOpenTasks(session.id).some((task) => task.agent_id === agentId) ||
+      ctx.db.runs.listRunningRunsForAgent(session.id, agentId).length > 0;
     if (busy) {
       res.status(409).json({
         error: 'this agent is still working; wait for it to finish before resetting',
@@ -534,8 +534,8 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
     }
     // Provider-backed runtimes keep a native session id; builtin keeps its own
     // transcript rows. Resetting must clear whichever one exists.
-    ctx.db.clearAgentThreadByOwner(session.id, agentId);
-    ctx.db.clearNativeTranscriptByOwner(session.id, agentId);
+    ctx.db.agents.clearAgentThreadByOwner(session.id, agentId);
+    ctx.db.agents.clearNativeTranscriptByOwner(session.id, agentId);
     res.status(204).end();
   });
 }

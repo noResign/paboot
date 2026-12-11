@@ -40,7 +40,7 @@ export function workspaceContains(workspacePath: string, candidate: string): boo
 
 /** Every root a session in this workspace may touch: primary first, then extra dirs. */
 export function workspaceRoots(db: Db, workspace: WorkspaceRow): string[] {
-  return [workspace.path, ...db.listWorkspaceDirs(workspace.id)];
+  return [workspace.path, ...db.workspaces.listWorkspaceDirs(workspace.id)];
 }
 
 /** True when `candidate` is inside any of the workspace's roots. */
@@ -69,8 +69,8 @@ export function existingDirs(paths: string[]): string[] {
 
 export function resolveWorkspaceForRequest(db: Db, workspaceId?: string): WorkspaceRow | null {
   if (workspaceId) {
-    const ws = db.getWorkspace(workspaceId);
+    const ws = db.workspaces.getWorkspace(workspaceId);
     return ws && ws.enabled === 1 ? ws : null;
   }
-  return db.getDefaultWorkspace() ?? db.listWorkspaces().find((w) => w.enabled === 1) ?? null;
+  return db.workspaces.getDefaultWorkspace() ?? db.workspaces.listWorkspaces().find((w) => w.enabled === 1) ?? null;
 }

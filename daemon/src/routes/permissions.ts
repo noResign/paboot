@@ -69,9 +69,9 @@ export function registerPermissionRoutes(app: Express, ctx: AppContext): void {
         return;
       }
       const grantKey = toGrantKey(p.toolName);
-      ctx.db.addPermissionGrant(p.sessionId, grantKey);
+      ctx.db.sessions.addPermissionGrant(p.sessionId, grantKey);
       ctx.permissions.allowAll(p.sessionId, grantKey);
-      ctx.db.audit('permission_decision', JSON.stringify({ id, decision: 'allow_all', toolName: p.toolName, grantKey, sessionId: p.sessionId }));
+      ctx.db.misc.audit('permission_decision', JSON.stringify({ id, decision: 'allow_all', toolName: p.toolName, grantKey, sessionId: p.sessionId }));
       res.json({ ok: true, permission: toDto(p) });
       return;
     }
@@ -86,7 +86,7 @@ export function registerPermissionRoutes(app: Express, ctx: AppContext): void {
       res.status(404).json({ error: 'permission not found', code: 'permission_not_found' });
       return;
     }
-    ctx.db.audit('permission_decision', JSON.stringify({ id, decision, toolName: p.toolName }));
+    ctx.db.misc.audit('permission_decision', JSON.stringify({ id, decision, toolName: p.toolName }));
     res.json({ ok: true, permission: toDto(p) });
   });
 
@@ -100,7 +100,7 @@ export function registerPermissionRoutes(app: Express, ctx: AppContext): void {
     }
     // Fail closed: an MCP server carrying a stale run id must not be able to
     // park a request that no client can ever see.
-    const run = ctx.db.getRun(runId);
+    const run = ctx.db.runs.getRun(runId);
     if (!run) {
       res.status(404).json({ error: 'run not found', code: 'run_not_found' });
       return;
@@ -131,7 +131,7 @@ export function registerPermissionRoutes(app: Express, ctx: AppContext): void {
     }
     // An MCP call is covered either by a server-wide grant or by an exact one
     // (grants written before allowances were widened to the whole server).
-    if (grantKeyCandidates(toolName).some((key) => ctx.db.hasPermissionGrant(sessionId, key))) {
+    if (grantKeyCandidates(toolName).some((key) => ctx.db.sessions.hasPermissionGrant(sessionId, key))) {
       // Already granted for this session: resolve immediately, don't bother the client.
       ctx.permissions.decide(p.id, 'allow', 'auto-allowed');
       res.json({ id: p.id, status: p.status });

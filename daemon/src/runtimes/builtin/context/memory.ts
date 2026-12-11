@@ -1,6 +1,6 @@
 import { buildConfirmedProfile } from '../../../memory/brief.js';
 import type { MemoryReadPolicy } from '../../../memory/read-policy.js';
-import type { MemoryStore } from '../../../memory/store.js';
+import type { MemoryStore } from '../../../memory/store/index.js';
 import type {
   RuntimeContextCollectContext,
   RuntimeContextContribution,

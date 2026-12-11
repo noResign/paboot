@@ -79,7 +79,7 @@ describe('P0 built-in space foundation', () => {
     let ensuredId: string | null = null;
     for (let round = 0; round < 3; round += 1) {
       const [ensured] = ensureBuiltinSpaces(db, [definition], { dataDir });
-      db.migrateLegacyBuiltinFallback();
+      db.workspaces.migrateLegacyBuiltinFallback();
       expect(ensured?.workspace.builtin_key).toBe('demo');
       expect(ensured?.workspace.is_builtin).toBe(1);
       expect(ensured?.workspace.path).toBe(
@@ -88,7 +88,7 @@ describe('P0 built-in space foundation', () => {
       ensuredId ??= ensured!.workspace.id;
       expect(ensured?.workspace.id).toBe(ensuredId);
     }
-    expect(db.getWorkspaceByBuiltinKey('demo')?.id).toBe(ensuredId);
+    expect(db.workspaces.getWorkspaceByBuiltinKey('demo')?.id).toBe(ensuredId);
   });
 
   it('B: delete is locked at the DB layer, disable is allowed', () => {
@@ -97,9 +97,9 @@ describe('P0 built-in space foundation', () => {
     const [ensured] = ensureBuiltinSpaces(db, [demoDefinition()], { dataDir });
     const id = ensured!.workspace.id;
 
-    expect(() => db.deleteWorkspace(id)).toThrow(WorkspaceBuiltinLockedError);
-    db.updateWorkspace(id, { enabled: false });
-    expect(db.getWorkspace(id)?.enabled).toBe(0);
+    expect(() => db.workspaces.deleteWorkspace(id)).toThrow(WorkspaceBuiltinLockedError);
+    db.workspaces.updateWorkspace(id, { enabled: false });
+    expect(db.workspaces.getWorkspace(id)?.enabled).toBe(0);
   });
 
   it('C: an old database without builtin columns migrates and keeps legacy semantics', () => {
@@ -129,18 +129,18 @@ describe('P0 built-in space foundation', () => {
     fs.mkdirSync(path.join(root, 'owned'), { recursive: true });
 
     const db = openDb(file);
-    db.createSession({
+    db.sessions.createSession({
       id: 'session-1',
       runtime: 'claude',
       workspaceId: 'legacy-owned',
       permissionMode: 'ask',
       cwd: path.join(root, 'owned'),
     });
-    db.migrateLegacyBuiltinFallback();
+    db.workspaces.migrateLegacyBuiltinFallback();
 
-    expect(db.getWorkspace('legacy-empty')).toBeUndefined();
-    expect(db.getWorkspace('legacy-owned')?.is_builtin).toBe(0);
-    expect(db.getWorkspace('legacy-owned')?.name).toBe('旧内置');
+    expect(db.workspaces.getWorkspace('legacy-empty')).toBeUndefined();
+    expect(db.workspaces.getWorkspace('legacy-owned')?.is_builtin).toBe(0);
+    expect(db.workspaces.getWorkspace('legacy-owned')?.name).toBe('旧内置');
   });
 
   it('D: a holdDefault built-in wins only when no user dev space exists', () => {
@@ -148,14 +148,14 @@ describe('P0 built-in space foundation', () => {
     const dataDir = tmpRoot();
     ensureBuiltinSpaces(userDb, [LIFE_DEFINITION], { dataDir });
     ensureBuiltinSpaces(userDb, [demoDefinition({ holdDefault: true })], { dataDir });
-    expect(userDb.finalizeWorkspaceDefaults('ask')?.builtin_key).toBe('demo');
+    expect(userDb.workspaces.finalizeWorkspaceDefaults('ask')?.builtin_key).toBe('demo');
 
     const mixedDb = openDb();
     const mixedRoot = tmpRoot();
-    const userSpace = mixedDb.createWorkspace({ name: 'repo', path: mixedRoot });
+    const userSpace = mixedDb.workspaces.createWorkspace({ name: 'repo', path: mixedRoot });
     ensureBuiltinSpaces(mixedDb, [LIFE_DEFINITION], { dataDir: mixedRoot });
     ensureBuiltinSpaces(mixedDb, [demoDefinition({ holdDefault: true })], { dataDir: mixedRoot });
-    expect(mixedDb.finalizeWorkspaceDefaults('ask')?.id).toBe(userSpace.id);
+    expect(mixedDb.workspaces.finalizeWorkspaceDefaults('ask')?.id).toBe(userSpace.id);
   });
 
   it('D2: creating the first user workspace does not steal a held default', async () => {
@@ -163,7 +163,7 @@ describe('P0 built-in space foundation', () => {
     const db = openDb();
     ensureBuiltinSpaces(db, [LIFE_DEFINITION], { dataDir });
     const [held] = ensureBuiltinSpaces(db, [demoDefinition({ holdDefault: true })], { dataDir });
-    db.setDefaultWorkspace(held!.workspace.id);
+    db.workspaces.setDefaultWorkspace(held!.workspace.id);
     const base = await startApi(db);
     const dir = path.join(dataDir, 'repo');
     fs.mkdirSync(dir, { recursive: true });
@@ -176,7 +176,7 @@ describe('P0 built-in space foundation', () => {
     expect(response.status).toBe(201);
     const body = (await response.json()) as { workspace: { id: string; isDefault: boolean } };
     expect(body.workspace.isDefault).toBe(false);
-    expect(db.getWorkspace(body.workspace.id)?.is_default).toBe(0);
+    expect(db.workspaces.getWorkspace(body.workspace.id)?.is_default).toBe(0);
   });
 
   it('E: identity helpers keep management and personal semantics separate', () => {

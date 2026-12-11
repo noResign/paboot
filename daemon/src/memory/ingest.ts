@@ -1,7 +1,7 @@
 import type { EndRow, MemorySettingsRow, MessageRow, SessionRow, WorkspaceRow } from '../db/db.js';
 import { filterCaptureText } from './capture-filter.js';
 import { resolveRunMemoryScope } from './scope-resolver.js';
-import { hashContent, type MemoryStore } from './store.js';
+import { hashContent, type MemoryStore } from './store/index.js';
 
 export interface CaptureRunInput {
   store: MemoryStore;
@@ -32,7 +32,7 @@ export function captureRunMessages(input: CaptureRunInput): number {
   );
   if (!scope) return 0;
 
-  const seen = input.store.capturedMessageIds(scope.scope, scope.sessionId);
+  const seen = input.store.sources.capturedMessageIds(scope.scope, scope.sessionId);
   const afterMessageId = Number(input.session.memory_capture_after_message_id ?? 0);
   let captured = 0;
 
@@ -48,9 +48,9 @@ export function captureRunMessages(input: CaptureRunInput): number {
     if (content === '') continue;
 
     const contentHash = hashContent(content);
-    if (input.store.hasTombstone(scope.scope, scope.endId, contentHash)) continue;
+    if (input.store.sources.hasTombstone(scope.scope, scope.endId, contentHash)) continue;
 
-    const result = input.store.insertSource({
+    const result = input.store.sources.insertSource({
       scope: scope.scope,
       workspaceId: scope.workspaceId,
       endId: scope.endId,

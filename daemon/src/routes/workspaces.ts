@@ -54,12 +54,12 @@ function sendValidationError(res: import('express').Response, err: unknown): voi
 
 export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
   app.get('/api/workspaces', (_req, res) => {
-    const counts = ctx.db.countSessionsByWorkspace();
-    const dirsByWorkspace = ctx.db.listAllWorkspaceDirs();
-    const shortcutsByWorkspace = ctx.db.listAllWorkspaceShortcuts();
+    const counts = ctx.db.workspaces.countSessionsByWorkspace();
+    const dirsByWorkspace = ctx.db.workspaces.listAllWorkspaceDirs();
+    const shortcutsByWorkspace = ctx.db.workspaces.listAllWorkspaceShortcuts();
     res.json({
       workspaces: ctx.db
-        .listVisibleWorkspaces()
+        .workspaces.listVisibleWorkspaces()
         .map((w) =>
           workspaceDto(
             w,
@@ -81,7 +81,7 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
     }
     try {
       const realPath = canonicalizeExistingDirectory(rawPath);
-      const workspaces = ctx.db.listWorkspaces();
+      const workspaces = ctx.db.workspaces.listWorkspaces();
       const duplicate = workspaces.find((w) => w.path === realPath);
       if (duplicate) {
         res.status(409).json({ error: 'workspace already exists', code: 'workspace_exists', workspace: workspaceDto(duplicate, ctx.builtinConfig) });
@@ -91,15 +91,15 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
       // The first real workspace becomes the default. Built-in spaces are the
       // fallback before that, unless the current default explicitly holds it.
       const hasUserWorkspace = workspaces.some((w) => w.builtin_key == null && w.enabled === 1);
-      const currentDefault = ctx.db.getDefaultWorkspace();
+      const currentDefault = ctx.db.workspaces.getDefaultWorkspace();
       const heldDefault =
         currentDefault?.builtin_key != null && currentDefault.builtin_hold_default === 1;
-      const created = ctx.db.createWorkspace({
+      const created = ctx.db.workspaces.createWorkspace({
         name,
         path: realPath,
         isDefault: !hasUserWorkspace && !heldDefault,
       });
-      ctx.db.audit('create_workspace', JSON.stringify({ id: created.id, path: created.path }));
+      ctx.db.misc.audit('create_workspace', JSON.stringify({ id: created.id, path: created.path }));
       // Universal docs (description / hard rules / knowledge) start as editable
       // placeholders; they are not injected until the user gives them content.
       scaffoldWorkspaceKnowledge(ctx.knowledge, created.id);
@@ -110,7 +110,7 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
   });
 
   app.patch('/api/workspaces/:id', (req, res) => {
-    const workspace = ctx.db.getWorkspace(req.params.id);
+    const workspace = ctx.db.workspaces.getWorkspace(req.params.id);
     if (!workspace) {
       res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
       return;
@@ -193,22 +193,22 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
           res.status(409).json({ error: 'disabled workspace cannot be default', code: 'workspace_disabled' });
           return;
         }
-        ctx.db.setDefaultWorkspace(workspace.id);
+        ctx.db.workspaces.setDefaultWorkspace(workspace.id);
       }
     }
 
-    ctx.db.updateWorkspace(workspace.id, update);
-    ctx.db.audit('update_workspace', JSON.stringify({ id: workspace.id, update }));
-    const updated = ctx.db.getWorkspace(workspace.id) as WorkspaceRow;
-    const counts = ctx.db.countSessionsByWorkspace();
+    ctx.db.workspaces.updateWorkspace(workspace.id, update);
+    ctx.db.misc.audit('update_workspace', JSON.stringify({ id: workspace.id, update }));
+    const updated = ctx.db.workspaces.getWorkspace(workspace.id) as WorkspaceRow;
+    const counts = ctx.db.workspaces.countSessionsByWorkspace();
     res.json({
       ok: true,
       workspace: workspaceDto(
         updated,
         ctx.builtinConfig,
         counts.get(updated.id) ?? 0,
-        ctx.db.listWorkspaceDirs(updated.id),
-        ctx.db.listWorkspaceShortcuts(updated.id),
+        ctx.db.workspaces.listWorkspaceDirs(updated.id),
+        ctx.db.workspaces.listWorkspaceShortcuts(updated.id),
       ),
     });
   });
@@ -217,7 +217,7 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
   // the Read/Grep approval path (routes/permissions.ts) — same store, so a dir
   // approved from a chat shows up in the management page and vice versa.
   app.post('/api/workspaces/:id/dirs', (req, res) => {
-    const workspace = ctx.db.getWorkspace(req.params.id);
+    const workspace = ctx.db.workspaces.getWorkspace(req.params.id);
     if (!workspace) {
       res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
       return;
@@ -234,20 +234,20 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
         res.status(400).json({ error: 'path is already the workspace primary dir', code: 'primary_dir' });
         return;
       }
-      if (ctx.db.listWorkspaceDirs(workspace.id).includes(realPath)) {
+      if (ctx.db.workspaces.listWorkspaceDirs(workspace.id).includes(realPath)) {
         res.status(409).json({ error: 'dir already granted', code: 'dir_exists' });
         return;
       }
-      ctx.db.addWorkspaceDir(workspace.id, realPath);
-      ctx.db.audit('add_workspace_dir', JSON.stringify({ workspaceId: workspace.id, path: realPath, via: 'client' }));
-      res.status(201).json({ ok: true, dirs: ctx.db.listWorkspaceDirs(workspace.id) });
+      ctx.db.workspaces.addWorkspaceDir(workspace.id, realPath);
+      ctx.db.misc.audit('add_workspace_dir', JSON.stringify({ workspaceId: workspace.id, path: realPath, via: 'client' }));
+      res.status(201).json({ ok: true, dirs: ctx.db.workspaces.listWorkspaceDirs(workspace.id) });
     } catch (err) {
       sendValidationError(res, err);
     }
   });
 
   app.delete('/api/workspaces/:id/dirs', (req, res) => {
-    const workspace = ctx.db.getWorkspace(req.params.id);
+    const workspace = ctx.db.workspaces.getWorkspace(req.params.id);
     if (!workspace) {
       res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
       return;
@@ -262,15 +262,15 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
     // exists, else fall back to the resolved form so an already-deleted dir can
     // still be cleaned out of the list.
     const stored = existingDirs([rawPath])[0] ?? path.resolve(rawPath);
-    ctx.db.removeWorkspaceDir(workspace.id, stored);
-    ctx.db.audit('remove_workspace_dir', JSON.stringify({ workspaceId: workspace.id, path: stored }));
-    res.json({ ok: true, dirs: ctx.db.listWorkspaceDirs(workspace.id) });
+    ctx.db.workspaces.removeWorkspaceDir(workspace.id, stored);
+    ctx.db.misc.audit('remove_workspace_dir', JSON.stringify({ workspaceId: workspace.id, path: stored }));
+    res.json({ ok: true, dirs: ctx.db.workspaces.listWorkspaceDirs(workspace.id) });
   });
 
   // 浏览快捷方式：文件 Tab 的书签。**不授予 agent 任何权限**，只多一个可切换的 tab，
   // 所以校验比 dirs 宽松（不看是否与授权目录重叠，只看「不是重复的 tab」）。
   app.post('/api/workspaces/:id/shortcuts', (req, res) => {
-    const workspace = ctx.db.getWorkspace(req.params.id);
+    const workspace = ctx.db.workspaces.getWorkspace(req.params.id);
     if (!workspace) {
       res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
       return;
@@ -284,21 +284,21 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
     try {
       const realPath = canonicalizeExistingDirectory(rawPath);
       // 去重：已经在 tab 行上的目录（主目录、附加目录、已有快捷方式）不再加一次。
-      const existing = [workspace.path, ...ctx.db.listWorkspaceDirs(workspace.id), ...ctx.db.listWorkspaceShortcuts(workspace.id)];
+      const existing = [workspace.path, ...ctx.db.workspaces.listWorkspaceDirs(workspace.id), ...ctx.db.workspaces.listWorkspaceShortcuts(workspace.id)];
       if (existing.includes(realPath)) {
         res.status(409).json({ error: 'already a tab of this workspace', code: 'shortcut_exists' });
         return;
       }
-      ctx.db.addWorkspaceShortcut(workspace.id, realPath);
-      ctx.db.audit('add_workspace_shortcut', JSON.stringify({ workspaceId: workspace.id, path: realPath }));
-      res.status(201).json({ ok: true, shortcutDirs: ctx.db.listWorkspaceShortcuts(workspace.id) });
+      ctx.db.workspaces.addWorkspaceShortcut(workspace.id, realPath);
+      ctx.db.misc.audit('add_workspace_shortcut', JSON.stringify({ workspaceId: workspace.id, path: realPath }));
+      res.status(201).json({ ok: true, shortcutDirs: ctx.db.workspaces.listWorkspaceShortcuts(workspace.id) });
     } catch (err) {
       sendValidationError(res, err);
     }
   });
 
   app.delete('/api/workspaces/:id/shortcuts', (req, res) => {
-    const workspace = ctx.db.getWorkspace(req.params.id);
+    const workspace = ctx.db.workspaces.getWorkspace(req.params.id);
     if (!workspace) {
       res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
       return;
@@ -310,9 +310,9 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
       return;
     }
     const stored = existingDirs([rawPath])[0] ?? path.resolve(rawPath);
-    ctx.db.removeWorkspaceShortcut(workspace.id, stored);
-    ctx.db.audit('remove_workspace_shortcut', JSON.stringify({ workspaceId: workspace.id, path: stored }));
-    res.json({ ok: true, shortcutDirs: ctx.db.listWorkspaceShortcuts(workspace.id) });
+    ctx.db.workspaces.removeWorkspaceShortcut(workspace.id, stored);
+    ctx.db.misc.audit('remove_workspace_shortcut', JSON.stringify({ workspaceId: workspace.id, path: stored }));
+    res.json({ ok: true, shortcutDirs: ctx.db.workspaces.listWorkspaceShortcuts(workspace.id) });
   });
 
   // 删工作区只删注册信息，磁盘上的目录/文件一律不动。带 `?cascade=1` 时连它的会话一起
@@ -324,7 +324,7 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
   // 注意级联也**不会**删 `~/.claude/projects/<cwd>/<id>.jsonl`——那是 Claude Code 自己的
   // 会话记录，删了会破坏电脑上的续接，所以同一个目录重新加成工作区后，续接列表里还能看到它们。
   app.delete('/api/workspaces/:id', async (req, res) => {
-    const workspace = ctx.db.getWorkspace(req.params.id);
+    const workspace = ctx.db.workspaces.getWorkspace(req.params.id);
     if (!workspace) {
       res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
       return;
@@ -340,7 +340,7 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
     const cascade = req.query.cascade === '1' || req.query.cascade === 'true';
     // Hidden command-task sessions are internal bookkeeping: they should never
     // block deleting a workspace and must be cleaned up along with it.
-    const visibleSessions = ctx.db.listSessions(workspace.id);
+    const visibleSessions = ctx.db.sessions.listSessions(workspace.id);
     if (visibleSessions.length > 0 && !cascade) {
       res.status(409).json({
         error: `workspace still has ${visibleSessions.length} session(s)`,
@@ -350,7 +350,7 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
       return;
     }
     if (workspace.is_default === 1) {
-      const fallback = ctx.db.pickDefaultWorkspace(workspace.id);
+      const fallback = ctx.db.workspaces.pickDefaultWorkspace(workspace.id);
       if (!fallback) {
         res.status(409).json({
           error: 'default workspace cannot be deleted',
@@ -358,18 +358,18 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
         });
         return;
       }
-      ctx.db.setDefaultWorkspace(fallback.id);
+      ctx.db.workspaces.setDefaultWorkspace(fallback.id);
     }
-    const allSessions = ctx.db.listAllSessions(workspace.id);
+    const allSessions = ctx.db.sessions.listAllSessions(workspace.id);
     for (const session of allSessions) {
       // 先取消在跑的 run：否则子进程会被遗留，且它退出时还会往已删的 run 写事件。
       for (const active of listActiveRuns()) {
-        const row = ctx.db.getRun(active.id);
+        const row = ctx.db.runs.getRun(active.id);
         if (row && row.session_id === session.id) active.cancel('workspace deleted');
       }
       await ctx.attachments?.deleteForSession(session.id);
       closeSessionRoomStreams(session.id);
-      ctx.db.deleteSession(session.id);
+      ctx.db.sessions.deleteSession(session.id);
       ctx.permissions.clearSession(session.id);
       ctx.spill?.removeSession(session.id);
     }
@@ -380,13 +380,13 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
     try {
       const removed = ctx.knowledge?.deleteWorkspaceData(workspace.id) ?? null;
       if (removed) {
-        ctx.db.audit('delete_workspace_knowledge', JSON.stringify({ id: workspace.id, path: removed }));
+        ctx.db.misc.audit('delete_workspace_knowledge', JSON.stringify({ id: workspace.id, path: removed }));
       }
     } catch (err) {
       log.warn(`failed to delete knowledge store for ${workspace.id}: ${String(err)}`);
     }
     try {
-      ctx.db.deleteWorkspace(workspace.id);
+      ctx.db.workspaces.deleteWorkspace(workspace.id);
     } catch (err) {
       if (err instanceof WorkspaceBuiltinLockedError) {
         res.status(409).json({ error: 'built-in workspace cannot be deleted', code: 'workspace_is_builtin' });
@@ -394,7 +394,7 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
       }
       throw err;
     }
-    ctx.db.audit(
+    ctx.db.misc.audit(
       'delete_workspace',
       JSON.stringify({ id: workspace.id, cascade, sessions: visibleSessions.length }),
     );

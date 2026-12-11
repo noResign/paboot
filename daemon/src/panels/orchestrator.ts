@@ -99,7 +99,7 @@ function positionsText(
   fromRound?: number,
 ): { text: string; omitted: number } {
   const tasks = ctx.db
-    .listTasksByTurn(turnId)
+    .turns.listTasksByTurn(turnId)
     .filter(
       (task) =>
         task.panel_id === panelId &&
@@ -114,7 +114,7 @@ function positionsText(
   let used = 0;
   let omitted = 0;
   for (const task of ordered) {
-    const message = ctx.db.getTaskMessage(task.id)?.content?.trim();
+    const message = ctx.db.turns.getTaskMessage(task.id)?.content?.trim();
     if (!message) continue;
     const agent = getAgent(ctx.db, task.agent_id);
     const header = `### ${agent?.name ?? task.agent_id}（第 ${task.panel_round ?? '?'} 轮）\n`;
@@ -151,8 +151,8 @@ function writeMeetingMinutes(
   try {
     const rounds = buildPanelRounds({
       panelId: input.panel.id,
-      tasks: ctx.db.listTasksByTurn(input.turnId),
-      messageFor: (taskId) => ctx.db.getTaskMessage(taskId),
+      tasks: ctx.db.turns.listTasksByTurn(input.turnId),
+      messageFor: (taskId) => ctx.db.turns.getTaskMessage(taskId),
       agentName: (agentId) => getAgent(ctx.db, agentId)?.name ?? agentId,
     }).rounds;
     let planTitle = input.planDocId;
@@ -215,13 +215,13 @@ export async function runPanel(
   panelId: string,
   deps: PanelRunDeps = {},
 ): Promise<void> {
-  const panel = ctx.db.getPanel(panelId);
+  const panel = ctx.db.turns.getPanel(panelId);
   if (!panel) return;
   if (panel.status === 'cancelled' || panel.status === 'done' || panel.status === 'failed') return;
 
   const config = parseConfig(panel);
-  const session = ctx.db.getSession(panel.session_id);
-  const workspace = session ? ctx.db.getWorkspace(panel.workspace_id) : undefined;
+  const session = ctx.db.sessions.getSession(panel.session_id);
+  const workspace = session ? ctx.db.workspaces.getWorkspace(panel.workspace_id) : undefined;
   const host = config ? getAgent(ctx.db, config.hostAgentId) : null;
   const advisors = config
     ? config.advisorIds.map((id) => getAgent(ctx.db, id)).filter((agent) => agent !== null)
@@ -242,10 +242,10 @@ export async function runPanel(
   const startedAt = Date.now();
 
   const finish = (): void => {
-    ctx.db.finishTurnIfSettled(turnId, Date.now());
+    ctx.db.turns.finishTurnIfSettled(turnId, Date.now());
   };
   const cancelled = (): boolean => {
-    const current = ctx.db.getPanel(panelId);
+    const current = ctx.db.turns.getPanel(panelId);
     if (!current || current.status === 'cancelled') {
       finish();
       return true;
@@ -260,7 +260,7 @@ export async function runPanel(
   ): AgentTaskRow => {
     const id = `task_${randomUUID()}`;
     const now = Date.now();
-    ctx.db.createTask({
+    ctx.db.turns.createTask({
       id,
       sessionId: session.id,
       turnId,
@@ -268,13 +268,13 @@ export async function runPanel(
       source: 'panel',
       prompt,
       needsWrite: false,
-      snapshotSeq: ctx.db.maxCommittedSeq(session.id),
+      snapshotSeq: ctx.db.messages.maxCommittedSeq(session.id),
       now,
       panelId,
       panelPhase: phase,
       panelRound: round,
     });
-    return ctx.db.getTask(id)!;
+    return ctx.db.turns.getTask(id)!;
   };
   const timedOut = (task: AgentTaskRow, error: string): TaskOutcome => ({
     taskId: task.id,
@@ -285,7 +285,7 @@ export async function runPanel(
   });
 
   const cancelTaskRun = (taskId: string, reason: string): void => {
-    const runId = ctx.db.getTask(taskId)?.run_id;
+    const runId = ctx.db.turns.getTask(taskId)?.run_id;
     if (runId) getActiveRun(runId)?.cancel(reason);
   };
 
@@ -367,7 +367,7 @@ export async function runPanel(
       fail(scoutOutcome?.error ?? 'the host failed to survey the workspace');
       return;
     }
-    const scoutText = ctx.db.getTaskMessage(scoutTask.id)?.content ?? '';
+    const scoutText = ctx.db.turns.getTaskMessage(scoutTask.id)?.content ?? '';
 
     // Diverge (round 1) then critique/revision (rounds 2..N). The bound is read
     // from the panel each pass so a user `extend` op can add a round.
@@ -375,7 +375,7 @@ export async function runPanel(
     let lastDebate: { round: number; phase: string; prompt: string } | null = null;
     for (let round = 1; ; round += 1) {
       if (cancelled()) return;
-      const currentMax = ctx.db.getPanel(panelId)?.max_rounds ?? config.maxRounds;
+      const currentMax = ctx.db.turns.getPanel(panelId)?.max_rounds ?? config.maxRounds;
       if (round > currentMax) break;
       if (Date.now() - startedAt > config.budget.wallClockMs) {
         log.warn(`panel ${panelId}: wall clock exceeded; converging with current positions`);
@@ -420,7 +420,7 @@ export async function runPanel(
         break;
       }
       if (control.extendCount > 0) {
-        const max = ctx.db.getPanel(panelId)?.max_rounds ?? currentMax;
+        const max = ctx.db.turns.getPanel(panelId)?.max_rounds ?? currentMax;
         const next = Math.min(MAX_USER_ROUNDS, max + control.extendCount);
         if (next > max) {
           updatePanelWithHint(ctx, panelId, { maxRounds: next });
@@ -466,17 +466,17 @@ export async function runPanel(
       return outcome ?? null;
     };
 
-    const synthRound = (ctx.db.getPanel(panelId)?.max_rounds ?? config.maxRounds) + 1;
+    const synthRound = (ctx.db.turns.getPanel(panelId)?.max_rounds ?? config.maxRounds) + 1;
     let synthOutcome = await runSynth(synthRound);
     if (cancelled()) return;
     // One retry, and only when the failed attempt did not already save a plan.
-    if (synthOutcome?.status !== 'done' && !ctx.db.getPanel(panelId)?.plan_doc_id) {
+    if (synthOutcome?.status !== 'done' && !ctx.db.turns.getPanel(panelId)?.plan_doc_id) {
       log.warn(`panel ${panelId}: synthesis failed; retrying once`);
       synthOutcome = await runSynth(synthRound + 1);
       if (cancelled()) return;
     }
 
-    const latest = ctx.db.getPanel(panelId);
+    const latest = ctx.db.turns.getPanel(panelId);
     if (latest?.plan_doc_id) {
       writeMeetingMinutes(ctx, {
         panel,

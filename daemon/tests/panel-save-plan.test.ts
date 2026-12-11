@@ -35,7 +35,7 @@ async function setup() {
   tempDirs.push(dir, dataDir);
   const db = new Db(':memory:');
   dbs.push(db);
-  const workspace = db.seedDefaultWorkspace(dir, 'ask')!;
+  const workspace = db.workspaces.seedDefaultWorkspace(dir, 'ask')!;
   const knowledge = new KnowledgeStore(dataDir);
   const ctx = {
     db,
@@ -60,7 +60,7 @@ async function setup() {
 }
 
 function panelIds(ctx: AppContext, panelId: string) {
-  const panel = ctx.db.getPanel(panelId)!;
+  const panel = ctx.db.turns.getPanel(panelId)!;
   const config = JSON.parse(panel.config_json!) as { hostAgentId: string; advisorIds: string[] };
   return { panel, hostId: config.hostAgentId, advisorId: config.advisorIds[0]! };
 }
@@ -87,8 +87,8 @@ describe('panel plan linkage', () => {
       maxRounds: 1,
     });
     const { panel, hostId } = panelIds(h.ctx, created.panelId);
-    h.db.updatePanel(created.panelId, { status: 'synthesizing', phase: 'synth' });
-    h.db.createRun({
+    h.db.turns.updatePanel(created.panelId, { status: 'synthesizing', phase: 'synth' });
+    h.db.runs.createRun({
       id: 'host-run',
       sessionId: panel.session_id,
       runtime: 'builtin',
@@ -101,11 +101,11 @@ describe('panel plan linkage', () => {
 
     const response = await save(h.base, 'host-run');
     expect(response.status).toBe(201);
-    const planId = h.db.getPanel(created.panelId)?.plan_doc_id;
+    const planId = h.db.turns.getPanel(created.panelId)?.plan_doc_id;
     expect(planId).toBeTruthy();
 
     // The meeting is over; the host may still revise the same plan file.
-    h.db.updatePanel(created.panelId, { status: 'done' });
+    h.db.turns.updatePanel(created.panelId, { status: 'done' });
     const second = await save(h.base, 'host-run', { body: '# Ship It\n\nDo it better.' });
     expect(second.status).toBe(200);
     const updated = (await second.json()) as { updated: boolean; document: { id: string } };
@@ -123,8 +123,8 @@ describe('panel plan linkage', () => {
       maxRounds: 1,
     });
     const { panel, hostId } = panelIds(h.ctx, created.panelId);
-    h.db.updatePanel(created.panelId, { status: 'synthesizing', phase: 'synth' });
-    h.db.createRun({
+    h.db.turns.updatePanel(created.panelId, { status: 'synthesizing', phase: 'synth' });
+    h.db.runs.createRun({
       id: 'host-run',
       sessionId: panel.session_id,
       runtime: 'builtin',
@@ -136,7 +136,7 @@ describe('panel plan linkage', () => {
     });
     expect((await save(h.base, 'host-run')).status).toBe(201);
 
-    const planId = h.db.getPanel(created.panelId)!.plan_doc_id!;
+    const planId = h.db.turns.getPanel(created.panelId)!.plan_doc_id!;
     h.ctx.knowledge.setPlanStatus(h.workspace.id, planId, 'implementing');
     const second = await save(h.base, 'host-run', { body: '# Ship It v2' });
     expect(second.status).toBe(409);
@@ -152,7 +152,7 @@ describe('panel plan linkage', () => {
       maxRounds: 1,
     });
     const { panel, hostId } = panelIds(h.ctx, created.panelId);
-    h.db.createRun({
+    h.db.runs.createRun({
       id: 'early-host-run',
       sessionId: panel.session_id,
       runtime: 'builtin',
@@ -166,7 +166,7 @@ describe('panel plan linkage', () => {
     const response = await save(h.base, 'early-host-run');
     expect(response.status).toBe(409);
     expect(((await response.json()) as { code: string }).code).toBe('not_synthesizing');
-    expect(h.db.getPanel(created.panelId)?.plan_doc_id).toBeNull();
+    expect(h.db.turns.getPanel(created.panelId)?.plan_doc_id).toBeNull();
   });
 
   it('refuses an advisor run', async () => {
@@ -178,7 +178,7 @@ describe('panel plan linkage', () => {
       maxRounds: 1,
     });
     const { panel, advisorId } = panelIds(h.ctx, created.panelId);
-    h.db.createRun({
+    h.db.runs.createRun({
       id: 'advisor-run',
       sessionId: panel.session_id,
       runtime: 'builtin',
@@ -192,6 +192,6 @@ describe('panel plan linkage', () => {
     const response = await save(h.base, 'advisor-run');
     expect(response.status).toBe(403);
     expect(((await response.json()) as { code: string }).code).toBe('not_cabinet_host');
-    expect(h.db.getPanel(created.panelId)?.plan_doc_id).toBeNull();
+    expect(h.db.turns.getPanel(created.panelId)?.plan_doc_id).toBeNull();
   });
 });

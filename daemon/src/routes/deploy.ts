@@ -115,10 +115,10 @@ async function refreshDeployJob(ctx: AppContext, row: DeployJobRow): Promise<Dep
     exitCode !== row.exit_code ||
     error !== row.error
   ) {
-    ctx.db.updateDeployJob(row.id, { status, startedAt, finishedAt, exitCode, error });
+    ctx.db.misc.updateDeployJob(row.id, { status, startedAt, finishedAt, exitCode, error });
   }
 
-  return ctx.db.getDeployJob(row.id) ?? row;
+  return ctx.db.misc.getDeployJob(row.id) ?? row;
 }
 
 export function registerDeployRoutes(app: Express, ctx: AppContext): void {
@@ -145,7 +145,7 @@ export function registerDeployRoutes(app: Express, ctx: AppContext): void {
     }
     const target = normalizeTarget(req.body?.target);
 
-    const current = ctx.db.getActiveDeployJob();
+    const current = ctx.db.misc.getActiveDeployJob();
     if (current) {
       const refreshed = await refreshDeployJob(ctx, current);
       if (refreshed.status === 'queued' || refreshed.status === 'running') {
@@ -173,7 +173,7 @@ export function registerDeployRoutes(app: Express, ctx: AppContext): void {
     const logPath = path.join(logDir, `${id}.log`);
     fs.mkdirSync(logDir, { recursive: true });
 
-    ctx.db.createDeployJob({ id, channel, target, unit, logPath });
+    ctx.db.misc.createDeployJob({ id, channel, target, unit, logPath });
 
     const uid = process.getuid?.();
     const repoRoot = path.resolve(path.dirname(deployScript), '..', '..', '..', '..');
@@ -206,27 +206,27 @@ export function registerDeployRoutes(app: Express, ctx: AppContext): void {
       await execFileAsync('systemd-run', args, { timeout: 5000 });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      ctx.db.updateDeployJob(id, { status: 'failed', finishedAt: Date.now(), error: message });
+      ctx.db.misc.updateDeployJob(id, { status: 'failed', finishedAt: Date.now(), error: message });
       res.status(500).json({
         error: `failed to start deploy: ${message}`,
         code: 'deploy_start_failed',
-        job: toDto(ctx.db.getDeployJob(id) as DeployJobRow),
+        job: toDto(ctx.db.misc.getDeployJob(id) as DeployJobRow),
       });
       return;
     }
 
-    ctx.db.updateDeployJob(id, { status: 'running', startedAt: Date.now() });
-    res.status(202).json({ job: toDto(ctx.db.getDeployJob(id) as DeployJobRow) });
+    ctx.db.misc.updateDeployJob(id, { status: 'running', startedAt: Date.now() });
+    res.status(202).json({ job: toDto(ctx.db.misc.getDeployJob(id) as DeployJobRow) });
   });
 
   app.get('/api/deploy', async (_req, res) => {
-    const rows = ctx.db.listDeployJobs(20);
+    const rows = ctx.db.misc.listDeployJobs(20);
     const jobs = await Promise.all(rows.map((row) => refreshDeployJob(ctx, row)));
     res.json({ jobs: jobs.map(toDto) });
   });
 
   app.get('/api/deploy/:id', async (req, res) => {
-    const row = ctx.db.getDeployJob(req.params.id);
+    const row = ctx.db.misc.getDeployJob(req.params.id);
     if (!row) {
       res.status(404).json({ error: 'deploy job not found', code: 'deploy_job_not_found' });
       return;

@@ -45,7 +45,7 @@ interface Harness {
 async function startApi(): Promise<Harness> {
   const workspacePath = tempDir('paboot-default-ws-');
   const db = new Db(':memory:');
-  const workspace = db.createWorkspace({
+  const workspace = db.workspaces.createWorkspace({
     name: 'demo',
     path: workspacePath,
     defaultRuntime: 'codex',
@@ -129,7 +129,7 @@ describe('workspace new-session defaults', () => {
     expect(response.status).toBe(200);
     await response.text();
 
-    const [session] = h.db.listSessions();
+    const [session] = h.db.sessions.listSessions();
     expect(session?.runtime).toBe('codex');
     expect(session?.permission_mode).toBe('acceptEdits');
     expect(h.starts[0]?.permissionMode).toBe('acceptEdits');
@@ -139,14 +139,14 @@ describe('workspace new-session defaults', () => {
     const h = await startApi();
     await (await chat(h.base, { prompt: 'hi', runtime: 'claude', permissionMode: 'ask' })).text();
 
-    const [session] = h.db.listSessions();
+    const [session] = h.db.sessions.listSessions();
     expect(session?.runtime).toBe('claude');
     expect(session?.permission_mode).toBe('ask');
   });
 
   it('keeps an existing session on its own runtime and mode', async () => {
     const h = await startApi();
-    const created = h.db.createSession({
+    const created = h.db.sessions.createSession({
       id: 'session-existing',
       runtime: 'claude',
       workspaceId: h.workspaceId,
@@ -156,7 +156,7 @@ describe('workspace new-session defaults', () => {
 
     await (await chat(h.base, { prompt: 'again', sessionId: created.id })).text();
 
-    const session = h.db.getSession(created.id)!;
+    const session = h.db.sessions.getSession(created.id)!;
     expect(session.runtime).toBe('claude');
     expect(session.permission_mode).toBe('ask');
   });

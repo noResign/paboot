@@ -98,7 +98,7 @@ export class AttachmentStore {
     await fs.chmod(tmp, 0o600);
     await fs.rename(tmp, storagePath);
     try {
-      return this.db.createAttachment({
+      return this.db.attachments.createAttachment({
         id,
         mediaType: info.mediaType,
         bytes: data.length,
@@ -114,11 +114,11 @@ export class AttachmentStore {
   }
 
   get(id: string): AttachmentRow | undefined {
-    return this.db.getAttachment(id);
+    return this.db.attachments.getAttachment(id);
   }
 
   async readImage(id: string, expectedMediaType?: AttachmentMediaType): Promise<StoredAttachment> {
-    const row = this.db.getAttachment(id);
+    const row = this.db.attachments.getAttachment(id);
     if (!row) {
       throw new AttachmentError('attachment not found', 'attachment_not_found', 404);
     }
@@ -156,25 +156,25 @@ export class AttachmentStore {
     id: string,
     input: { sessionId?: string | null; workspaceId?: string | null; runId?: string | null },
   ): AttachmentRow | undefined {
-    return this.db.bindAttachment(id, input);
+    return this.db.attachments.bindAttachment(id, input);
   }
 
   async delete(id: string): Promise<boolean> {
-    const row = this.db.getAttachment(id);
+    const row = this.db.attachments.getAttachment(id);
     if (!row) return false;
-    this.db.deleteAttachment(id);
+    this.db.attachments.deleteAttachment(id);
     await fs.rm(row.storagePath, { force: true }).catch(() => undefined);
     return true;
   }
 
   /** Delete every attachment bound to a session (rows + files). */
   async deleteForSession(sessionId: string): Promise<number> {
-    return this.deleteRows(this.db.listAttachmentsForSession(sessionId));
+    return this.deleteRows(this.db.attachments.listAttachmentsForSession(sessionId));
   }
 
   /** Delete every attachment recorded against a workspace (rows + files). */
   async deleteForWorkspace(workspaceId: string): Promise<number> {
-    return this.deleteRows(this.db.listAttachmentsForWorkspace(workspaceId));
+    return this.deleteRows(this.db.attachments.listAttachmentsForWorkspace(workspaceId));
   }
 
   private async deleteRows(rows: readonly AttachmentRow[]): Promise<number> {

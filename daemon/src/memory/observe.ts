@@ -1,7 +1,7 @@
 import type { EventRow, MessageRow } from '../db/db.js';
 import { filterCaptureText } from './capture-filter.js';
 import type { MemoryRunScope } from './scope-resolver.js';
-import type { MemoryStore } from './store.js';
+import type { MemoryStore } from './store/index.js';
 import type {
   MemoryObservation,
   MemorySessionSummary,
@@ -40,9 +40,9 @@ export function captureRunObservation(input: CaptureObservationInput): CaptureOb
   if (request === '' && completed === '') return { observation: null, summary: null };
 
   const tool = extractToolFiles(input.toolEvents);
-  const source = input.store.findSourceForRun(input.scope.scope, input.scope.runId ?? '');
+  const source = input.store.sources.findSourceForRun(input.scope.scope, input.scope.runId ?? '');
   const title = compact(request || completed, 120);
-  const observation = input.store.upsertObservation({
+  const observation = input.store.observations.upsertObservation({
     scope: input.scope.scope,
     endId: input.scope.endId,
     sessionId: input.scope.sessionId,
@@ -63,7 +63,7 @@ export function captureRunObservation(input: CaptureObservationInput): CaptureOb
         : [{ runId: input.scope.runId, seq: input.toolEvents[0]?.seq ?? 0 }],
   }).observation;
 
-  const summary = input.store.upsertSessionSummary({
+  const summary = input.store.observations.upsertSessionSummary({
     scope: input.scope.scope,
     endId: input.scope.endId,
     sessionId: input.scope.sessionId,

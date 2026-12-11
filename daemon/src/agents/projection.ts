@@ -42,7 +42,7 @@ export interface RoomProjectionInput {
 
 export function buildRoomProjection(db: Db, input: RoomProjectionInput): string | null {
   if (input.snapshotSeq <= input.sinceSeq) return null;
-  const rows = db.messagesForProjection(
+  const rows = db.messages.messagesForProjection(
     input.sessionId,
     input.sinceSeq,
     input.snapshotSeq,

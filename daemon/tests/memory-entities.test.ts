@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { EntityOperationError, LinkOperationError, MemoryStore } from '../src/memory/store';
+import { EntityOperationError, LinkOperationError, MemoryStore } from '../src/memory/store/index';
 
 const stores: MemoryStore[] = [];
 const dirs: string[] = [];
@@ -24,13 +24,13 @@ function openStore(): MemoryStore {
 describe('memory entities', () => {
   it('matches canonical names and aliases inside the scope', () => {
     const store = openStore();
-    const first = store.upsertEntity({
+    const first = store.entities.upsertEntity({
       scope: 'workspace:life-1',
       kind: 'person',
       name: '张女士',
       aliases: ['我妈'],
     });
-    const second = store.upsertEntity({
+    const second = store.entities.upsertEntity({
       scope: 'workspace:life-1',
       kind: 'person',
       name: '张女士',
@@ -39,29 +39,29 @@ describe('memory entities', () => {
     expect(second.id).toBe(first.id);
     expect(second.aliases).toEqual(expect.arrayContaining(['我妈', '母亲']));
 
-    const alias = store.upsertEntity({
+    const alias = store.entities.upsertEntity({
       scope: 'workspace:life-1',
       kind: 'person',
       name: '我妈',
     });
     expect(alias.id).toBe(first.id);
-    expect(store.listEntities('workspace:life-1')).toHaveLength(1);
+    expect(store.entities.listEntities('workspace:life-1')).toHaveLength(1);
   });
 
   it('merges source aliases and repoints claim references', () => {
     const store = openStore();
-    const source = store.upsertEntity({
+    const source = store.entities.upsertEntity({
       scope: 'workspace:life-1',
       kind: 'person',
       name: '张阿姨',
       aliases: ['阿姨'],
     });
-    const target = store.upsertEntity({
+    const target = store.entities.upsertEntity({
       scope: 'workspace:life-1',
       kind: 'person',
       name: '张女士',
     });
-    const claim = store.insertClaim({
+    const claim = store.claims.insertClaim({
       scope: 'workspace:life-1',
       endId: null,
       entityId: target.id,
@@ -74,27 +74,27 @@ describe('memory entities', () => {
       importance: 0.8,
     });
 
-    store.mergeEntities(source.id, target.id, 'test');
-    expect(store.getEntity(source.id)).toMatchObject({
+    store.entities.mergeEntities(source.id, target.id, 'test');
+    expect(store.entities.getEntity(source.id)).toMatchObject({
       status: 'merged',
       mergedInto: target.id,
     });
-    expect(store.getClaim(claim.id)?.objectEntityId).toBe(target.id);
-    expect(store.getEntity(target.id)?.aliases).toContain('张阿姨');
+    expect(store.claims.getClaim(claim.id)?.objectEntityId).toBe(target.id);
+    expect(store.entities.getEntity(target.id)?.aliases).toContain('张阿姨');
   });
 
   it('links, but does not merge, across scopes', () => {
     const store = openStore();
-    const a = store.upsertEntity({ scope: 'workspace:dev-a', kind: 'person', name: '张女士' });
-    const b = store.upsertEntity({ scope: 'user', kind: 'person', name: '张女士' });
-    store.linkEntities(a.id, b.id, 'same_person', 'test');
-    expect(store.getEntity(a.id)?.status).toBe('active');
-    expect(store.getEntity(b.id)?.status).toBe('active');
+    const a = store.entities.upsertEntity({ scope: 'workspace:dev-a', kind: 'person', name: '张女士' });
+    const b = store.entities.upsertEntity({ scope: 'user', kind: 'person', name: '张女士' });
+    store.entities.linkEntities(a.id, b.id, 'same_person', 'test');
+    expect(store.entities.getEntity(a.id)?.status).toBe('active');
+    expect(store.entities.getEntity(b.id)?.status).toBe('active');
   });
 
   it('counts active non-secret claims on both sides of an entity', () => {
     const store = openStore();
-    const person = store.upsertEntity({ scope: 'workspace:life-1', kind: 'person', name: '张女士' });
+    const person = store.entities.upsertEntity({ scope: 'workspace:life-1', kind: 'person', name: '张女士' });
     const base = {
       scope: 'workspace:life-1' as const,
       predicate: 'likes',
@@ -102,37 +102,37 @@ describe('memory entities', () => {
       confidence: 0.8,
       importance: 0.8,
     };
-    store.insertClaim({ ...base, entityId: person.id, summary: '主语命中' });
-    store.insertClaim({ ...base, objectEntityId: person.id, summary: '宾语命中' });
-    store.insertClaim({
+    store.claims.insertClaim({ ...base, entityId: person.id, summary: '主语命中' });
+    store.claims.insertClaim({ ...base, objectEntityId: person.id, summary: '宾语命中' });
+    store.claims.insertClaim({
       ...base,
       entityId: person.id,
       objectEntityId: person.id,
       summary: '两列同时命中',
     });
-    store.insertClaim({ ...base, entityId: person.id, summary: '已过期', status: 'superseded' });
-    store.insertClaim({
+    store.claims.insertClaim({ ...base, entityId: person.id, summary: '已过期', status: 'superseded' });
+    store.claims.insertClaim({
       ...base,
       entityId: person.id,
       summary: '机密',
       sensitivity: 'secret',
     });
 
-    const [item] = store.listEntitiesWithCounts('workspace:life-1');
+    const [item] = store.entities.listEntitiesWithCounts('workspace:life-1');
     expect(item?.claimCount).toBe(3);
-    expect(store.countEntityClaims(person.id)).toBe(3);
+    expect(store.entities.countEntityClaims(person.id)).toBe(3);
   });
 
   it('hides merged sources and records rollback data in mem_ops', () => {
     const store = openStore();
-    const source = store.upsertEntity({
+    const source = store.entities.upsertEntity({
       scope: 'workspace:life-1',
       kind: 'person',
       name: '张阿姨',
       aliases: ['阿姨'],
     });
-    const target = store.upsertEntity({ scope: 'workspace:life-1', kind: 'person', name: '张女士' });
-    const entityClaim = store.insertClaim({
+    const target = store.entities.upsertEntity({ scope: 'workspace:life-1', kind: 'person', name: '张女士' });
+    const entityClaim = store.claims.insertClaim({
       scope: 'workspace:life-1',
       entityId: source.id,
       predicate: 'lives_in',
@@ -141,7 +141,7 @@ describe('memory entities', () => {
       confidence: 0.8,
       importance: 0.8,
     });
-    const objectClaim = store.insertClaim({
+    const objectClaim = store.claims.insertClaim({
       scope: 'workspace:life-1',
       objectEntityId: source.id,
       predicate: 'knows',
@@ -151,9 +151,9 @@ describe('memory entities', () => {
       importance: 0.8,
     });
 
-    store.mergeEntities(source.id, target.id, 'test');
+    store.entities.mergeEntities(source.id, target.id, 'test');
 
-    const listed = store.listEntitiesWithCounts('workspace:life-1');
+    const listed = store.entities.listEntitiesWithCounts('workspace:life-1');
     expect(listed.map((entity) => entity.id)).toEqual([target.id]);
     expect(listed[0]?.claimCount).toBe(2);
 
@@ -177,19 +177,19 @@ describe('memory entities', () => {
 
   it('unmerges a merge and restores claims, aliases and links', () => {
     const store = openStore();
-    const source = store.upsertEntity({
+    const source = store.entities.upsertEntity({
       scope: 'workspace:life-1',
       kind: 'person',
       name: '张阿姨',
       aliases: ['阿姨'],
     });
-    const target = store.upsertEntity({
+    const target = store.entities.upsertEntity({
       scope: 'workspace:life-1',
       kind: 'person',
       name: '张女士',
       aliases: ['大姐'],
     });
-    const entityClaim = store.insertClaim({
+    const entityClaim = store.claims.insertClaim({
       scope: 'workspace:life-1',
       entityId: source.id,
       predicate: 'lives_in',
@@ -198,7 +198,7 @@ describe('memory entities', () => {
       confidence: 0.8,
       importance: 0.8,
     });
-    const objectClaim = store.insertClaim({
+    const objectClaim = store.claims.insertClaim({
       scope: 'workspace:life-1',
       objectEntityId: source.id,
       predicate: 'knows',
@@ -208,8 +208,8 @@ describe('memory entities', () => {
       importance: 0.8,
     });
 
-    store.mergeEntities(source.id, target.id, 'test');
-    const mergedList = store.listEntitiesWithCounts('workspace:life-1', 'merged');
+    store.entities.mergeEntities(source.id, target.id, 'test');
+    const mergedList = store.entities.listEntitiesWithCounts('workspace:life-1', 'merged');
     expect(mergedList).toHaveLength(1);
     expect(mergedList[0]).toMatchObject({
       id: source.id,
@@ -218,11 +218,11 @@ describe('memory entities', () => {
     });
     expect(mergedList[0]?.linkCount).toBe(1);
 
-    const restored = store.unmergeEntities(source.id, 'test');
+    const restored = store.entities.unmergeEntities(source.id, 'test');
     expect(restored).toMatchObject({ status: 'active', mergedInto: null });
-    expect(store.getClaim(entityClaim.id)?.entityId).toBe(source.id);
-    expect(store.getClaim(objectClaim.id)?.objectEntityId).toBe(source.id);
-    expect(store.getEntity(target.id)?.aliases).toEqual(['大姐']);
+    expect(store.claims.getClaim(entityClaim.id)?.entityId).toBe(source.id);
+    expect(store.claims.getClaim(objectClaim.id)?.objectEntityId).toBe(source.id);
+    expect(store.entities.getEntity(target.id)?.aliases).toEqual(['大姐']);
 
     const db = new DatabaseSync(store.file);
     const [first, second] = source.id < target.id ? [source.id, target.id] : [target.id, source.id];
@@ -233,7 +233,7 @@ describe('memory entities', () => {
     expect(link).toBeUndefined();
 
     try {
-      store.unmergeEntities(source.id, 'test');
+      store.entities.unmergeEntities(source.id, 'test');
       throw new Error('expected unmerge to fail');
     } catch (err) {
       expect(err).toBeInstanceOf(EntityOperationError);
@@ -244,7 +244,7 @@ describe('memory entities', () => {
   it('lists disputed pairs and resolves them in either direction', () => {
     const store = openStore();
     const scope = 'workspace:life-1';
-    const old = store.insertClaim({
+    const old = store.claims.insertClaim({
       scope,
       endId: null,
       predicate: 'lives_in',
@@ -256,7 +256,7 @@ describe('memory entities', () => {
       confidence: 1,
       importance: 0.9,
     });
-    const incoming = store.insertClaim({
+    const incoming = store.claims.insertClaim({
       scope,
       endId: null,
       predicate: 'lives_in',
@@ -269,22 +269,22 @@ describe('memory entities', () => {
     });
     expect(incoming.status).toBe('disputed');
 
-    const [pair] = store.listDisputes(scope);
+    const [pair] = store.entities.listDisputes(scope);
     expect(pair).toMatchObject({
       id: `${incoming.id}:${old.id}`,
       predicate: 'lives_in',
     });
 
-    store.resolveDispute(incoming.id, old.id, 'old', 'test');
-    expect(store.getClaim(old.id)).toMatchObject({
+    store.entities.resolveDispute(incoming.id, old.id, 'old', 'test');
+    expect(store.claims.getClaim(old.id)).toMatchObject({
       status: 'active',
       authority: 'user_confirmed',
       supersededBy: null,
     });
-    expect(store.getClaim(incoming.id)?.status).toBe('archived');
-    expect(store.listDisputes(scope)).toHaveLength(0);
+    expect(store.claims.getClaim(incoming.id)?.status).toBe('archived');
+    expect(store.entities.listDisputes(scope)).toHaveLength(0);
 
-    const secondOld = store.insertClaim({
+    const secondOld = store.claims.insertClaim({
       scope,
       endId: null,
       predicate: 'works_at',
@@ -296,7 +296,7 @@ describe('memory entities', () => {
       confidence: 1,
       importance: 0.9,
     });
-    const secondNew = store.insertClaim({
+    const secondNew = store.claims.insertClaim({
       scope,
       endId: null,
       predicate: 'works_at',
@@ -307,12 +307,12 @@ describe('memory entities', () => {
       confidence: 0.8,
       importance: 0.8,
     });
-    store.resolveDispute(secondNew.id, secondOld.id, 'new', 'test');
-    expect(store.getClaim(secondNew.id)).toMatchObject({
+    store.entities.resolveDispute(secondNew.id, secondOld.id, 'new', 'test');
+    expect(store.claims.getClaim(secondNew.id)).toMatchObject({
       status: 'active',
       authority: 'user_confirmed',
     });
-    expect(store.getClaim(secondOld.id)).toMatchObject({
+    expect(store.claims.getClaim(secondOld.id)).toMatchObject({
       status: 'superseded',
       supersededBy: secondNew.id,
       validTo: 2_000,
@@ -321,76 +321,76 @@ describe('memory entities', () => {
 
   it('links personal entities across scopes and exposes link counts', () => {
     const store = openStore();
-    const life = store.upsertEntity({
+    const life = store.entities.upsertEntity({
       scope: 'workspace:life-1',
       kind: 'person',
       name: '张女士',
     });
-    const user = store.upsertEntity({ scope: 'user', kind: 'person', name: '张女士' });
+    const user = store.entities.upsertEntity({ scope: 'user', kind: 'person', name: '张女士' });
 
-    const link = store.createEntityLink(user.id, life.id, 'test');
+    const link = store.entities.createEntityLink(user.id, life.id, 'test');
     expect(link.relation).toBe('same_person');
-    expect(store.listEntityLinks('workspace:life-1')).toEqual([
+    expect(store.entities.listEntityLinks('workspace:life-1')).toEqual([
       expect.objectContaining({ id: link.id, createdBy: 'test' }),
     ]);
-    expect(store.listEntitiesWithCounts('workspace:life-1')[0]?.linkCount).toBe(1);
-    expect(store.listEntitiesWithCounts('user')[0]?.linkCount).toBe(1);
+    expect(store.entities.listEntitiesWithCounts('workspace:life-1')[0]?.linkCount).toBe(1);
+    expect(store.entities.listEntitiesWithCounts('user')[0]?.linkCount).toBe(1);
 
-    expect(store.deleteEntityLink(user.id, life.id)).toBe(true);
-    expect(store.listEntityLinks('workspace:life-1')).toHaveLength(0);
-    expect(store.deleteEntityLink(user.id, life.id)).toBe(false);
+    expect(store.entities.deleteEntityLink(user.id, life.id)).toBe(true);
+    expect(store.entities.listEntityLinks('workspace:life-1')).toHaveLength(0);
+    expect(store.entities.deleteEntityLink(user.id, life.id)).toBe(false);
   });
 
   it('rejects invalid links and deleting merge links', () => {
     const store = openStore();
-    const dev = store.upsertEntity({ scope: 'workspace:dev-a', kind: 'person', name: '张女士' });
-    const user = store.upsertEntity({ scope: 'user', kind: 'person', name: '张女士' });
-    const life = store.upsertEntity({
+    const dev = store.entities.upsertEntity({ scope: 'workspace:dev-a', kind: 'person', name: '张女士' });
+    const user = store.entities.upsertEntity({ scope: 'user', kind: 'person', name: '张女士' });
+    const life = store.entities.upsertEntity({
       scope: 'workspace:life-1',
       kind: 'person',
       name: '张女士',
     });
-    const place = store.upsertEntity({
+    const place = store.entities.upsertEntity({
       scope: 'workspace:life-1',
       kind: 'place',
       name: '上海',
     });
 
-    expect(() => store.createEntityLink(user.id, user.id, 'test')).toThrow(LinkOperationError);
-    expect(() => store.createEntityLink(life.id, place.id, 'test')).toThrow(LinkOperationError);
+    expect(() => store.entities.createEntityLink(user.id, user.id, 'test')).toThrow(LinkOperationError);
+    expect(() => store.entities.createEntityLink(life.id, place.id, 'test')).toThrow(LinkOperationError);
 
-    store.linkEntities(dev.id, user.id, 'merged', 'test');
+    store.entities.linkEntities(dev.id, user.id, 'merged', 'test');
     try {
-      store.deleteEntityLink(dev.id, user.id);
+      store.entities.deleteEntityLink(dev.id, user.id);
       throw new Error('expected delete to fail');
     } catch (err) {
       expect(err).toBeInstanceOf(LinkOperationError);
       expect((err as LinkOperationError).code).toBe('link_merge_locked');
     }
 
-    expect(store.listEntityLinks('workspace:life-1')).toHaveLength(0);
-    expect(store.listEntityLinks('user')).toHaveLength(1);
+    expect(store.entities.listEntityLinks('workspace:life-1')).toHaveLength(0);
+    expect(store.entities.listEntityLinks('user')).toHaveLength(1);
   });
 
   it('auto-links personal scopes only', () => {
     const store = openStore();
     const scopes = ['user', 'workspace:life-1'] as const;
-    const life = store.upsertEntity({
+    const life = store.entities.upsertEntity({
       scope: 'workspace:life-1',
       kind: 'person',
       name: '张女士',
     });
-    const user = store.upsertEntity({ scope: 'user', kind: 'person', name: '张女士' });
-    store.autoLinkPersonalEntity(life, scopes);
-    expect(store.listEntityLinks('workspace:life-1')).toHaveLength(1);
+    const user = store.entities.upsertEntity({ scope: 'user', kind: 'person', name: '张女士' });
+    store.entities.autoLinkPersonalEntity(life, scopes);
+    expect(store.entities.listEntityLinks('workspace:life-1')).toHaveLength(1);
 
-    const dev = store.upsertEntity({ scope: 'workspace:dev-a', kind: 'person', name: '张女士' });
-    store.autoLinkPersonalEntity(dev, scopes);
-    expect(store.listEntityLinks('workspace:dev-a')).toHaveLength(0);
+    const dev = store.entities.upsertEntity({ scope: 'workspace:dev-a', kind: 'person', name: '张女士' });
+    store.entities.autoLinkPersonalEntity(dev, scopes);
+    expect(store.entities.listEntityLinks('workspace:dev-a')).toHaveLength(0);
 
     // Idempotent: a second extraction of the same person adds no rows.
-    store.autoLinkPersonalEntity(life, scopes);
-    expect(store.listEntityLinks('workspace:life-1')).toHaveLength(1);
+    store.entities.autoLinkPersonalEntity(life, scopes);
+    expect(store.entities.listEntityLinks('workspace:life-1')).toHaveLength(1);
     expect(user.id).not.toBe(life.id);
   });
 });
