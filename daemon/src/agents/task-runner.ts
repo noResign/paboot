@@ -150,7 +150,7 @@ async function runTaskOnce(
   // A queued task can be cancelled while it waits in the per-agent queue; the
   // row we were handed is the one from creation time. Re-read before doing any
   // work, or a cancelled task would still run when its predecessor finishes.
-  const current = ctx.db.getTask(task.id);
+  const current = ctx.db.turns.getTask(task.id);
   if (!current || current.status !== 'queued') {
     return {
       taskId: task.id,
@@ -181,7 +181,7 @@ async function runTaskOnce(
     );
   }
 
-  ctx.db.updateTask(task.id, { status: 'running', startedAt: Date.now() });
+  ctx.db.turns.updateTask(task.id, { status: 'running', startedAt: Date.now() });
 
   // One sink per task: the run's frames go out on the room stream tagged with the
   // agent that produced them, so clients can label the card without a lookup.
@@ -193,7 +193,7 @@ async function runTaskOnce(
 
   // The turn owns the user's images; every task it starts — including a
   // supplement summoned from the leader's answer — sees the same set.
-  const attachmentIds = ctx.db.getTurnAttachmentIds(task.turn_id);
+  const attachmentIds = ctx.db.turns.getTurnAttachmentIds(task.turn_id);
 
   // What the rest of the room said before this task's snapshot. Own messages
   // are excluded, so nothing here duplicates this agent's own thread.
@@ -253,15 +253,15 @@ async function runTaskOnce(
         thread,
       });
     }
-    ctx.db.updateTask(task.id, { runId: handle.runId });
+    ctx.db.turns.updateTask(task.id, { runId: handle.runId });
     // The projection is in this run's prompt; the next task for this agent only
     // needs what was committed after this point.
-    ctx.db.setAgentThreadSeenSeq(thread.id, task.snapshot_seq ?? 0);
+    ctx.db.agents.setAgentThreadSeenSeq(thread.id, task.snapshot_seq ?? 0);
     const outcome = await handle.done;
     const messageId = outcome.messageId ?? null;
 
     if (outcome.status === 'succeeded') {
-      ctx.db.updateTask(task.id, { status: 'done', endedAt: Date.now(), messageId });
+      ctx.db.turns.updateTask(task.id, { status: 'done', endedAt: Date.now(), messageId });
       summonSupplements(ctx, deps, {
         session,
         workspace,
@@ -273,7 +273,7 @@ async function runTaskOnce(
     }
 
     const status = outcome.status === 'cancelled' ? 'cancelled' : 'failed';
-    ctx.db.updateTask(task.id, {
+    ctx.db.turns.updateTask(task.id, {
       status,
       endedAt: Date.now(),
       messageId,
@@ -289,7 +289,7 @@ async function runTaskOnce(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     log.warn(`task ${task.id} (${agent.name}) failed to start: ${message}`);
-    ctx.db.updateTask(task.id, { status: 'failed', endedAt: Date.now(), error: message });
+    ctx.db.turns.updateTask(task.id, { status: 'failed', endedAt: Date.now(), error: message });
     return { taskId: task.id, agentId: agent.id, status: 'failed', messageId: null, error: message };
   }
 }
@@ -317,7 +317,7 @@ function failTaskBeforeRun(
   // session's runtime is the leader's, so using it here made a failed external
   // task look like it had run on builtin.
   const failedAgent = getAgent(ctx.db, agentId);
-  ctx.db.createRun({
+  ctx.db.runs.createRun({
     id: runId,
     sessionId: session.id,
     runtime: failedAgent ? backendFor(failedAgent) : session.runtime,
@@ -330,8 +330,8 @@ function failTaskBeforeRun(
     threadId,
     turnId: task.turn_id,
   });
-  ctx.db.updateRun(runId, { status: 'failed', endedAt: now, error });
-  ctx.db.updateTask(task.id, {
+  ctx.db.runs.updateRun(runId, { status: 'failed', endedAt: now, error });
+  ctx.db.turns.updateTask(task.id, {
     status: 'failed',
     runId,
     startedAt: now,
@@ -387,7 +387,7 @@ function summonSupplements(
   if (input.agent.kind === 'peer' && input.task.source !== 'summon') return;
   if (input.task.source === 'summon') {
     const parent = input.task.parent_task_id
-      ? ctx.db.getTask(input.task.parent_task_id)
+      ? ctx.db.turns.getTask(input.task.parent_task_id)
       : undefined;
     // Depth 2 is terminal: a second-level summon may not reply or summon again.
     if (!parent || parent.source === 'summon') return;
@@ -398,10 +398,10 @@ function summonSupplements(
   if (input.task.source !== 'leader_default') return;
   const leader = getLeader(ctx.db, input.session.id);
   if (!leader || leader.id !== input.agent.id) return;
-  if (!ctx.db.getSession(input.session.id)) return;
+  if (!ctx.db.sessions.getSession(input.session.id)) return;
 
   // Nobody who is already answering this turn, and nobody who cannot run.
-  const turnTasks = ctx.db.listTasksByTurn(input.task.turn_id);
+  const turnTasks = ctx.db.turns.listTasksByTurn(input.task.turn_id);
   const budget = MAX_TASKS_PER_TURN - turnTasks.length;
   if (budget <= 0) return;
   const already = new Set(turnTasks.map((task) => task.agent_id));
@@ -418,12 +418,12 @@ function summonSupplements(
   // projection includes it (invariant I25). The task prompt must therefore be
   // a small instruction, not the leader's whole answer: otherwise the same
   // text arrives once as prompt and once inside <room-context>.
-  const snapshotSeq = ctx.db.maxCommittedSeq(input.session.id);
+  const snapshotSeq = ctx.db.messages.maxCommittedSeq(input.session.id);
   const now = Date.now();
   const summons: AgentTaskRow[] = [];
   for (const target of chosen) {
     const id = `task_${randomUUID()}`;
-    ctx.db.createTask({
+    ctx.db.turns.createTask({
       id,
       sessionId: input.session.id,
       turnId: input.task.turn_id,
@@ -436,7 +436,7 @@ function summonSupplements(
       snapshotSeq,
       now,
     });
-    const created = ctx.db.getTask(id);
+    const created = ctx.db.turns.getTask(id);
     if (created) summons.push(created);
   }
   if (summons.length === 0) return;
@@ -447,11 +447,11 @@ function summonSupplements(
   for (const summon of summons) {
     void runTask(ctx, deps, { session: input.session, workspace: input.workspace, task: summon })
       .then(() => {
-        ctx.db.finishTurnIfSettled(summon.turn_id, Date.now());
+        ctx.db.turns.finishTurnIfSettled(summon.turn_id, Date.now());
       })
       .catch((error) => {
         log.warn(`summon task ${summon.id} crashed`, error);
-        ctx.db.finishTurnIfSettled(summon.turn_id, Date.now());
+        ctx.db.turns.finishTurnIfSettled(summon.turn_id, Date.now());
       });
   }
 }
@@ -472,7 +472,7 @@ function summonSecondLevel(
   },
   text: string,
 ): void {
-  const tasks = ctx.db.listTasksByTurn(input.task.turn_id);
+  const tasks = ctx.db.turns.listTasksByTurn(input.task.turn_id);
   if (tasks.length >= MAX_TASKS_PER_TURN) return;
   // One second-level handoff per summoned answer.
   if (
@@ -492,10 +492,10 @@ function summonSecondLevel(
   const target = findSummonMentions(text, members)[0];
   if (!target) return;
 
-  const snapshotSeq = ctx.db.maxCommittedSeq(input.session.id);
+  const snapshotSeq = ctx.db.messages.maxCommittedSeq(input.session.id);
   const now = Date.now();
   const id = `task_${randomUUID()}`;
-  ctx.db.createTask({
+  ctx.db.turns.createTask({
     id,
     sessionId: input.session.id,
     turnId: input.task.turn_id,
@@ -507,18 +507,18 @@ function summonSecondLevel(
     snapshotSeq,
     now,
   });
-  const created = ctx.db.getTask(id);
+  const created = ctx.db.turns.getTask(id);
   if (!created) return;
   log.info(
     `turn ${input.task.turn_id}: ${input.agent.name} handed off to ${target.name} (depth 2)`,
   );
   void runTask(ctx, deps, { session: input.session, workspace: input.workspace, task: created })
     .then(() => {
-      ctx.db.finishTurnIfSettled(created.turn_id, Date.now());
+      ctx.db.turns.finishTurnIfSettled(created.turn_id, Date.now());
     })
     .catch((error) => {
       log.warn(`second-level summon task ${created.id} crashed`, error);
-      ctx.db.finishTurnIfSettled(created.turn_id, Date.now());
+      ctx.db.turns.finishTurnIfSettled(created.turn_id, Date.now());
     });
 }
 
@@ -544,9 +544,9 @@ function replyToLeader(
   if (input.task.source !== 'summon') return;
   const leader = getLeader(ctx.db, input.session.id);
   if (!leader || leader.id === input.agent.id || !canRunAgent(ctx, leader)) return;
-  if (!ctx.db.getSession(input.session.id)) return;
+  if (!ctx.db.sessions.getSession(input.session.id)) return;
 
-  const tasks = ctx.db.listTasksByTurn(input.task.turn_id);
+  const tasks = ctx.db.turns.listTasksByTurn(input.task.turn_id);
   if (tasks.length >= MAX_TASKS_PER_TURN) return;
   if (tasks.some((task) => task.source === 'reply' && task.parent_task_id === input.task.id)) {
     return;
@@ -559,10 +559,10 @@ function replyToLeader(
   const mentioned = findSummonMentions(text, [leader, alias]);
   if (!mentioned.some((agent) => agent.id === leader.id)) return;
 
-  const snapshotSeq = ctx.db.maxCommittedSeq(input.session.id);
+  const snapshotSeq = ctx.db.messages.maxCommittedSeq(input.session.id);
   const now = Date.now();
   const id = `task_${randomUUID()}`;
-  ctx.db.createTask({
+  ctx.db.turns.createTask({
     id,
     sessionId: input.session.id,
     turnId: input.task.turn_id,
@@ -574,17 +574,17 @@ function replyToLeader(
     snapshotSeq,
     now,
   });
-  const created = ctx.db.getTask(id);
+  const created = ctx.db.turns.getTask(id);
   if (!created) return;
   log.info(`turn ${input.task.turn_id}: ${input.agent.name} replied back to ${leader.name}`);
 
   void runTask(ctx, deps, { session: input.session, workspace: input.workspace, task: created })
     .then(() => {
-      ctx.db.finishTurnIfSettled(created.turn_id, Date.now());
+      ctx.db.turns.finishTurnIfSettled(created.turn_id, Date.now());
     })
     .catch((error) => {
       log.warn(`leader reply task ${created.id} crashed`, error);
-      ctx.db.finishTurnIfSettled(created.turn_id, Date.now());
+      ctx.db.turns.finishTurnIfSettled(created.turn_id, Date.now());
     });
 }
 
@@ -595,7 +595,7 @@ function canRunAgent(ctx: AppContext, agent: Agent): boolean {
     // A peer has no local driver; it is runnable while its outbound connection
     // is fresh. This is the same 5-minute window the roster uses, so the leader
     // cannot summon a peer the `@` picker would already show as offline.
-    const peer = agent.peerId ? ctx.db.getPeer(agent.peerId) : undefined;
+    const peer = agent.peerId ? ctx.db.peers.getPeer(agent.peerId) : undefined;
     return Boolean(
       peer &&
         peer.direction === 'out' &&

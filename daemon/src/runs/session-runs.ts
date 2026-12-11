@@ -13,9 +13,9 @@ export function runningRunIdsBySession(ctx: AppContext): Map<string, string[]> {
     if (!current) map.set(sessionId, [runId]);
     else if (!current.includes(runId)) current.push(runId);
   };
-  for (const run of ctx.db.listRunningRuns()) add(run.session_id, run.id);
+  for (const run of ctx.db.runs.listRunningRuns()) add(run.session_id, run.id);
   for (const active of listActiveRuns()) {
-    const row = ctx.db.getRun(active.id);
+    const row = ctx.db.runs.getRun(active.id);
     if (row) add(row.session_id, row.id);
   }
   return map;

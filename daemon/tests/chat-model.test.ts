@@ -34,7 +34,7 @@ interface StartRequest {
 async function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paboot-model-'));
   const db = new Db(':memory:');
-  db.seedDefaultWorkspace(dir, 'ask');
+  db.workspaces.seedDefaultWorkspace(dir, 'ask');
 
   const starts: StartRequest[] = [];
   const start = vi.fn((req: StartRequest) => {
@@ -92,10 +92,10 @@ describe('session model selection', () => {
     const first = await post({ prompt: 'first', runtime: 'claude', model: 'opus' });
     await first.text();
 
-    const session = db.listSessions()[0];
+    const session = db.sessions.listSessions()[0];
     expect(starts[0].model).toBe('opus');
     expect(session.model).toBe('opus');
-    expect(db.listRuns(session.id)[0].model).toBe('opus');
+    expect(db.runs.listRuns(session.id)[0].model).toBe('opus');
 
     const second = await post({ prompt: 'second', sessionId: session.id });
     await second.text();
@@ -106,13 +106,13 @@ describe('session model selection', () => {
     const { db, post, starts } = await setup();
 
     await (await post({ prompt: 'first', runtime: 'claude', model: 'opus' })).text();
-    const session = db.listSessions()[0];
+    const session = db.sessions.listSessions()[0];
 
     await (await post({ prompt: 'second', sessionId: session.id, model: 'sonnet' })).text();
 
     expect(starts[1].model).toBe('sonnet');
-    expect(db.getSession(session.id)?.model).toBe('opus');
-    expect(db.listRuns(session.id).at(-1)?.model).toBe('sonnet');
+    expect(db.sessions.getSession(session.id)?.model).toBe('opus');
+    expect(db.runs.listRuns(session.id).at(-1)?.model).toBe('sonnet');
   });
 
   it('treats the legacy `default` sentinel as "no explicit model"', async () => {
@@ -121,8 +121,8 @@ describe('session model selection', () => {
     await (await post({ prompt: 'first', runtime: 'claude', model: 'default' })).text();
 
     expect(starts[0].model).toBeUndefined();
-    expect(db.listSessions()[0].model).toBeNull();
-    expect(db.listRuns(db.listSessions()[0].id)[0].model).toBeNull();
+    expect(db.sessions.listSessions()[0].model).toBeNull();
+    expect(db.runs.listRuns(db.sessions.listSessions()[0].id)[0].model).toBeNull();
   });
 
   it('persists model parameters and falls back to them on later runs', async () => {
@@ -135,7 +135,7 @@ describe('session model selection', () => {
       modelParameters: { reasoningEffort: 'high' },
     })).text();
 
-    const session = db.listSessions()[0];
+    const session = db.sessions.listSessions()[0];
     expect(session.model_parameters).toBe(JSON.stringify({ reasoningEffort: 'high' }));
     expect(starts[0].modelParameters).toEqual({ reasoningEffort: 'high' });
 
@@ -146,7 +146,7 @@ describe('session model selection', () => {
   it('updates parameters without disturbing the model, and vice versa', async () => {
     const { db, post, base } = await setup();
     await (await post({ prompt: 'first', runtime: 'claude', model: 'sonnet' })).text();
-    const session = db.listSessions()[0];
+    const session = db.sessions.listSessions()[0];
     const patch = (body: Record<string, unknown>) =>
       fetch(`${base}/api/sessions/${session.id}/model`, {
         method: 'PATCH',
@@ -177,7 +177,7 @@ describe('session model selection', () => {
     const { db, post, starts, base } = await setup();
 
     await (await post({ prompt: 'first', runtime: 'claude' })).text();
-    const session = db.listSessions()[0];
+    const session = db.sessions.listSessions()[0];
     expect(session.model).toBeNull();
 
     const res = await fetch(`${base}/api/sessions/${session.id}/model`, {
@@ -200,7 +200,7 @@ describe('session model selection', () => {
     const { db, post, starts, base } = await setup();
 
     await (await post({ prompt: 'first', runtime: 'claude', model: 'opus' })).text();
-    const session = db.listSessions()[0];
+    const session = db.sessions.listSessions()[0];
 
     const res = await fetch(`${base}/api/sessions/${session.id}/model`, {
       method: 'PATCH',
@@ -208,7 +208,7 @@ describe('session model selection', () => {
       body: JSON.stringify({ model: null }),
     });
     expect(res.status).toBe(200);
-    expect(db.getSession(session.id)?.model).toBeNull();
+    expect(db.sessions.getSession(session.id)?.model).toBeNull();
 
     await (await post({ prompt: 'second', sessionId: session.id })).text();
     expect(starts[1].model).toBeUndefined();
@@ -239,7 +239,7 @@ describe('session model selection', () => {
     const { db, post, base } = await setup();
 
     await (await post({ prompt: 'first', runtime: 'codex', model: 'gpt-5' })).text();
-    const session = db.listSessions()[0];
+    const session = db.sessions.listSessions()[0];
 
     const detail = await (await fetch(`${base}/api/sessions/${session.id}`)).json();
     expect(detail.session).toMatchObject({ runtime: 'codex', model: 'gpt-5' });

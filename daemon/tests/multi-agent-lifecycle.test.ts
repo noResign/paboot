@@ -22,8 +22,8 @@ function openDb(): { db: Db; workspacePath: string } {
 }
 
 function seedWork(db: Db, workspacePath: string): { workspaceId: string; sessionId: string; agentId: string } {
-  const workspace = db.createWorkspace({ name: 'demo', path: workspacePath });
-  const session = db.createSession({
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: workspacePath });
+  const session = db.sessions.createSession({
     id: 's1',
     runtime: 'claude',
     workspaceId: workspace.id,
@@ -45,8 +45,8 @@ describe('multi-agent data lifecycle', () => {
   it('deletes turns, tasks, memberships and threads with their session', () => {
     const { db, workspacePath } = openDb();
     const { sessionId, agentId } = seedWork(db, workspacePath);
-    db.createTurn({ id: 'turn-1', sessionId, prompt: 'hi', tokenLimit: 0, now: Date.now() });
-    db.createTask({
+    db.turns.createTurn({ id: 'turn-1', sessionId, prompt: 'hi', tokenLimit: 0, now: Date.now() });
+    db.turns.createTask({
       id: 'task-1',
       sessionId,
       turnId: 'turn-1',
@@ -57,35 +57,35 @@ describe('multi-agent data lifecycle', () => {
       snapshotSeq: 0,
       now: Date.now(),
     });
-    db.appendEvent('room:s1', 1, 'status', { type: 'status', label: 'starting' }, {
+    db.runs.appendEvent('room:s1', 1, 'status', { type: 'status', label: 'starting' }, {
       sessionId,
       roomSeq: 1,
     });
 
-    db.deleteSession(sessionId);
+    db.sessions.deleteSession(sessionId);
 
-    expect(db.listTurns(sessionId, null, 10)).toHaveLength(0);
-    expect(db.listTasksByTurn('turn-1')).toHaveLength(0);
-    expect(db.listSessionAgents(sessionId)).toHaveLength(0);
-    expect(db.listAgentThreads(sessionId)).toHaveLength(0);
-    expect(db.listRoomEvents(sessionId)).toHaveLength(0);
+    expect(db.turns.listTurns(sessionId, null, 10)).toHaveLength(0);
+    expect(db.turns.listTasksByTurn('turn-1')).toHaveLength(0);
+    expect(db.agents.listSessionAgents(sessionId)).toHaveLength(0);
+    expect(db.agents.listAgentThreads(sessionId)).toHaveLength(0);
+    expect(db.runs.listRoomEvents(sessionId)).toHaveLength(0);
   });
 
   it('removes workspace agents when the workspace itself is deleted', () => {
     const { db, workspacePath } = openDb();
     const { workspaceId } = seedWork(db, workspacePath);
 
-    db.deleteWorkspace(workspaceId);
+    db.workspaces.deleteWorkspace(workspaceId);
 
-    expect(db.getWorkspace(workspaceId)).toBeUndefined();
-    expect(db.listAgents(workspaceId)).toHaveLength(0);
+    expect(db.workspaces.getWorkspace(workspaceId)).toBeUndefined();
+    expect(db.agents.listAgents(workspaceId)).toHaveLength(0);
   });
 
   it('reconciles orphaned tasks and turns when the daemon restarts', () => {
     const { db, workspacePath } = openDb();
     const { sessionId, agentId } = seedWork(db, workspacePath);
-    db.createTurn({ id: 'turn-1', sessionId, prompt: 'hi', tokenLimit: 0, now: Date.now() });
-    db.createTask({
+    db.turns.createTurn({ id: 'turn-1', sessionId, prompt: 'hi', tokenLimit: 0, now: Date.now() });
+    db.turns.createTask({
       id: 'task-1',
       sessionId,
       turnId: 'turn-1',
@@ -96,8 +96,8 @@ describe('multi-agent data lifecycle', () => {
       snapshotSeq: 0,
       now: Date.now(),
     });
-    db.updateTask('task-1', { status: 'running', startedAt: Date.now() });
-    db.createRun({
+    db.turns.updateTask('task-1', { status: 'running', startedAt: Date.now() });
+    db.runs.createRun({
       id: 'run-1',
       sessionId,
       runtime: 'codex',
@@ -108,17 +108,17 @@ describe('multi-agent data lifecycle', () => {
       turnId: 'turn-1',
     });
 
-    expect(db.interruptOrphanedRuns('daemon restarted during the run')).toBe(1);
-    expect(db.getRun('run-1')!.status).toBe('interrupted');
-    expect(db.getTask('task-1')!.status).toBe('failed');
-    expect(db.getTurn('turn-1')!.status).toBe('failed');
+    expect(db.runs.interruptOrphanedRuns('daemon restarted during the run')).toBe(1);
+    expect(db.runs.getRun('run-1')!.status).toBe('interrupted');
+    expect(db.turns.getTask('task-1')!.status).toBe('failed');
+    expect(db.turns.getTurn('turn-1')!.status).toBe('failed');
   });
 
   it('reconciles queued tasks even when no run row was ever created', () => {
     const { db, workspacePath } = openDb();
     const { sessionId, agentId } = seedWork(db, workspacePath);
-    db.createTurn({ id: 'turn-1', sessionId, prompt: 'hi', tokenLimit: 0, now: Date.now() });
-    db.createTask({
+    db.turns.createTurn({ id: 'turn-1', sessionId, prompt: 'hi', tokenLimit: 0, now: Date.now() });
+    db.turns.createTask({
       id: 'task-1',
       sessionId,
       turnId: 'turn-1',
@@ -130,8 +130,8 @@ describe('multi-agent data lifecycle', () => {
       now: Date.now(),
     });
 
-    expect(db.interruptOrphanedRuns('daemon restarted')).toBe(0);
-    expect(db.getTask('task-1')!.status).toBe('failed');
-    expect(db.getTurn('turn-1')!.status).toBe('failed');
+    expect(db.runs.interruptOrphanedRuns('daemon restarted')).toBe(0);
+    expect(db.turns.getTask('task-1')!.status).toBe('failed');
+    expect(db.turns.getTurn('turn-1')!.status).toBe('failed');
   });
 });

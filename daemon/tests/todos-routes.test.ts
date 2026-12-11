@@ -18,15 +18,15 @@ afterEach(async () => {
 async function setup() {
   const db = new Db(':memory:');
   dbs.push(db);
-  const workspace = db.createWorkspace({ name: 'demo', path: '/tmp/paboot-todos' });
-  const session = db.createSession({
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: '/tmp/paboot-todos' });
+  const session = db.sessions.createSession({
     id: 'session-1',
     runtime: 'claude',
     workspaceId: workspace.id,
     permissionMode: 'ask',
     cwd: workspace.path,
   });
-  db.createRun({
+  db.runs.createRun({
     id: 'run-1',
     sessionId: session.id,
     runtime: 'claude',
@@ -233,8 +233,8 @@ describe('agent-facing todo routes', () => {
   it('lists open todos globally and completes/deletes', async () => {
     const h = await setup();
     // A user todo in a second workspace still shows up in the global list.
-    const other = h.db.createWorkspace({ name: 'other', path: '/tmp/paboot-todos-other' });
-    h.db.createTodo({ id: 'user-1', title: 'user item', source: 'user', workspaceId: other.id });
+    const other = h.db.workspaces.createWorkspace({ name: 'other', path: '/tmp/paboot-todos-other' });
+    h.db.todos.createTodo({ id: 'user-1', title: 'user item', source: 'user', workspaceId: other.id });
 
     const created = await (
       await fetch(`${h.base}/api/internal/mcp/todos`, {
@@ -265,7 +265,7 @@ describe('agent-facing todo routes', () => {
       body: JSON.stringify({ runId: 'run-1' }),
     });
     expect(del.status).toBe(200);
-    expect(h.db.getTodo('user-1')).toBeUndefined();
+    expect(h.db.todos.getTodo('user-1')).toBeUndefined();
   });
 
   it('rejects an unknown run', async () => {

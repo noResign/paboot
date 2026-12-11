@@ -27,8 +27,8 @@ interface Harness {
 async function setup(): Promise<Harness> {
   const db = new Db(':memory:');
   dbs.push(db);
-  const workspace = db.createWorkspace({ name: 'demo', path: '/tmp/paboot-session-events' });
-  const session = db.createSession({
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: '/tmp/paboot-session-events' });
+  const session = db.sessions.createSession({
     id: 'session-1',
     runtime: 'builtin',
     workspaceId: workspace.id,
@@ -102,7 +102,7 @@ describe('session creation', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        workspaceId: h.db.getSession(h.sessionId)!.workspace_id,
+        workspaceId: h.db.sessions.getSession(h.sessionId)!.workspace_id,
         runtime: 'builtin',
         permissionMode: 'ask',
         title: '第一条消息',
@@ -117,8 +117,8 @@ describe('session creation', () => {
       runtime: 'builtin',
       running: false,
     });
-    expect(h.db.getSession(body.session.id)).toBeTruthy();
-    expect(h.db.listRuns(body.session.id)).toHaveLength(0);
+    expect(h.db.sessions.getSession(body.session.id)).toBeTruthy();
+    expect(h.db.runs.listRuns(body.session.id)).toHaveLength(0);
   });
 });
 
@@ -160,7 +160,7 @@ describe('session event stream', () => {
   it('reports every active room run instead of collapsing to one', async () => {
     const h = await setup();
     for (const id of ['r1', 'r2']) {
-      h.db.createRun({
+      h.db.runs.createRun({
         id,
         sessionId: h.sessionId,
         runtime: 'builtin',
@@ -180,7 +180,7 @@ describe('session event stream', () => {
 
   it('exposes the answer commit position used to rebuild room order', async () => {
     const h = await setup();
-    h.db.createRun({
+    h.db.runs.createRun({
       id: 'r1',
       sessionId: h.sessionId,
       runtime: 'builtin',
@@ -189,7 +189,7 @@ describe('session event stream', () => {
       status: 'succeeded',
       taskId: 'task-1',
     });
-    h.db.addMessage(h.sessionId, 'assistant', '答案', {
+    h.db.messages.addMessage(h.sessionId, 'assistant', '答案', {
       agentId: 'a1',
       taskId: 'task-1',
       commit: true,

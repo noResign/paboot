@@ -16,7 +16,7 @@ function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paboot-panel-draft-'));
   tempDirs.push(dir);
   const db = new Db(':memory:');
-  const workspace = db.seedDefaultWorkspace(dir, 'ask')!;
+  const workspace = db.workspaces.seedDefaultWorkspace(dir, 'ask')!;
   return { db, workspace, ctx: { db } as unknown as AppContext };
 }
 

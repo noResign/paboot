@@ -102,17 +102,17 @@ export function toAgentRow(agent: Agent): AgentRow {
 }
 
 export function getAgent(db: Db, id: string): Agent | null {
-  const row = db.getAgent(id);
+  const row = db.agents.getAgent(id);
   return row ? toAgent(row) : null;
 }
 
 export function listAgents(db: Db, workspaceId: string): Agent[] {
-  return db.listAgents(workspaceId).map(toAgent);
+  return db.agents.listAgents(workspaceId).map(toAgent);
 }
 
 export function listSessionAgents(db: Db, sessionId: string): { agent: Agent; role: SessionAgentRow['role'] }[] {
   const out: { agent: Agent; role: SessionAgentRow['role'] }[] = [];
-  for (const row of db.listSessionAgents(sessionId)) {
+  for (const row of db.agents.listSessionAgents(sessionId)) {
     const agent = getAgent(db, row.agent_id);
     if (agent) out.push({ agent, role: row.role });
   }
@@ -120,13 +120,13 @@ export function listSessionAgents(db: Db, sessionId: string): { agent: Agent; ro
 }
 
 export function getLeader(db: Db, sessionId: string): Agent | null {
-  const row = db.getSessionLeader(sessionId);
+  const row = db.agents.getSessionLeader(sessionId);
   if (!row) return null;
   return getAgent(db, row.agent_id);
 }
 
 export function listThreads(db: Db, sessionId: string): AgentThread[] {
-  return db.listAgentThreads(sessionId).map(toThread);
+  return db.agents.listAgentThreads(sessionId).map(toThread);
 }
 
 function parseJson<T>(value: string | null): T | null {

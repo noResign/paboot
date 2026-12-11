@@ -30,15 +30,15 @@ async function harness(permissionMode: string | null) {
   dirs.push(dir);
   const db = new Db(':memory:');
   dbs.push(db);
-  const workspace = db.seedDefaultWorkspace(dir, 'ask')!;
-  db.createSession({
+  const workspace = db.workspaces.seedDefaultWorkspace(dir, 'ask')!;
+  db.sessions.createSession({
     id: 'session-1',
     runtime: 'claude',
     workspaceId: workspace.id,
     permissionMode: 'ask',
     cwd: dir,
   });
-  db.createRun({
+  db.runs.createRun({
     id: 'run-1',
     sessionId: 'session-1',
     runtime: 'claude',
@@ -99,7 +99,7 @@ describe('internal permission create', () => {
 
   it('auto-allows a tool covered by a saved grant', async () => {
     const h = await harness('ask');
-    h.db.addPermissionGrant('session-1', 'mcp__paboot_memory__remember');
+    h.db.sessions.addPermissionGrant('session-1', 'mcp__paboot_memory__remember');
     const response = await h.create({ runId: 'run-1', toolName: 'mcp__paboot_memory__remember' });
     const body = (await response.json()) as { id: string; status: string };
     expect(body.status).toBe('allowed');
@@ -119,16 +119,16 @@ describe('permission resolution persistence', () => {
   it('records how a resolved question was settled for replay', () => {
     const db = new Db(':memory:');
     dbs.push(db);
-    db.appendEvent('run-q', 1, 'question', {
+    db.runs.appendEvent('run-q', 1, 'question', {
       type: 'question',
       toolUseId: 't1',
       questions: [],
       permissionId: 'p1',
     });
 
-    db.updateEventPermissionStatus('run-q', 'p1', 'denied');
+    db.runs.updateEventPermissionStatus('run-q', 'p1', 'denied');
 
-    const [row] = db.listReplayEvents('run-q');
+    const [row] = db.runs.listReplayEvents('run-q');
     expect(JSON.parse(row!.payload)).toMatchObject({ answerStatus: 'denied' });
   });
 
@@ -137,19 +137,19 @@ describe('permission resolution persistence', () => {
     // the user picked, so the card showed a blank form saying "已发送答案".
     const db = new Db(':memory:');
     dbs.push(db);
-    db.appendEvent('run-a', 1, 'question', {
+    db.runs.appendEvent('run-a', 1, 'question', {
       type: 'question',
       toolUseId: 't1',
       questions: [],
       permissionId: 'p1',
     });
 
-    db.updateEventPermissionStatus('run-a', 'p1', 'allowed', {
+    db.runs.updateEventPermissionStatus('run-a', 'p1', 'allowed', {
       answers: { q1: ['方案 A'], q2: ['其他：自己写的'] },
       answerText: null,
     });
 
-    const [row] = db.listReplayEvents('run-a');
+    const [row] = db.runs.listReplayEvents('run-a');
     expect(JSON.parse(row!.payload)).toMatchObject({
       answerStatus: 'allowed',
       answers: { q1: ['方案 A'], q2: ['其他：自己写的'] },
@@ -161,16 +161,16 @@ describe('permission resolution persistence', () => {
     // clients think something was chosen.
     const db = new Db(':memory:');
     dbs.push(db);
-    db.appendEvent('run-b', 1, 'question', {
+    db.runs.appendEvent('run-b', 1, 'question', {
       type: 'question',
       toolUseId: 't1',
       questions: [],
       permissionId: 'p1',
     });
 
-    db.updateEventPermissionStatus('run-b', 'p1', 'allowed', { answers: null, answerText: null });
+    db.runs.updateEventPermissionStatus('run-b', 'p1', 'allowed', { answers: null, answerText: null });
 
-    const [row] = db.listReplayEvents('run-b');
+    const [row] = db.runs.listReplayEvents('run-b');
     const payload = JSON.parse(row!.payload) as { answers?: unknown; answerText?: unknown };
     expect(payload.answers).toBeNull();
     expect(payload.answerText).toBeNull();

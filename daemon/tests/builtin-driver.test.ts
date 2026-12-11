@@ -154,9 +154,9 @@ function harness(
   const dataDir = tempDir('paboot-builtin-data-');
   const db = new Db(':memory:');
   dbs.push(db);
-  const workspace = db.seedDefaultWorkspace(root, 'ask');
+  const workspace = db.workspaces.seedDefaultWorkspace(root, 'ask');
   if (!workspace) throw new Error('workspace not created');
-  const session = db.createSession({
+  const session = db.sessions.createSession({
     id: 'session-1',
     runtime: 'builtin',
     workspaceId: workspace.id,
@@ -218,8 +218,8 @@ async function start(h: Harness, options: {
   onFrame?: (frame: SseFrame) => void;
   agent?: Agent;
 }) {
-  const session = h.db.getSession(h.sessionId)!;
-  const workspace = h.db.getWorkspace(h.workspaceId)!;
+  const session = h.db.sessions.getSession(h.sessionId)!;
+  const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
   const driver = h.ctx.registry.driver('builtin')!;
   return startSessionRun(h.ctx, {
     session,
@@ -291,10 +291,10 @@ describe('builtin driver E2E with fake provider', () => {
 
     const second = provider.requests[1] as { messages: Array<Record<string, unknown>> };
     expect(JSON.stringify(second.messages)).toContain('hello from the file');
-    expect((h.db.getRun(handle.runId)?.status)).toBe('succeeded');
+    expect((h.db.runs.getRun(handle.runId)?.status)).toBe('succeeded');
 
-    const thread = h.db.getNativeThreadForSession(h.sessionId, 'builtin');
-    const messages = h.db.listNativeMessages(thread!.id);
+    const thread = h.db.messages.getNativeThreadForSession(h.sessionId, 'builtin');
+    const messages = h.db.messages.listNativeMessages(thread!.id);
     expect(messages.map((message) => message.role)).toEqual([
       'user',
       'assistant',
@@ -333,7 +333,7 @@ describe('builtin driver E2E with fake provider', () => {
     const handle = await start(h, { prompt: 'Fix the login 500 error', frames });
     await handle.done;
 
-    expect(h.db.getSession(h.sessionId)?.title).toBe('Fix login error');
+    expect(h.db.sessions.getSession(h.sessionId)?.title).toBe('Fix login error');
     const titleRequest = provider.requests.find((request) => !Array.isArray(request['tools']));
     expect(titleRequest).toMatchObject({
       model: 'fake-model',
@@ -446,7 +446,7 @@ describe('builtin driver E2E with fake provider', () => {
     const outcome = await handle.done;
 
     expect(outcome.status).toBe('cancelled');
-    expect(h.db.getRun(handle.runId)?.status).toBe('cancelled');
+    expect(h.db.runs.getRun(handle.runId)?.status).toBe('cancelled');
     expect(frames.some((frame) => frame.event.type === 'tool_use')).toBe(false);
     expect(frames.some(
       (frame) => frame.event.type === 'turn_end' && frame.event.stopReason === 'cancelled',
@@ -494,8 +494,8 @@ describe('builtin driver E2E with fake provider', () => {
     });
     expect((await first.done).status).toBe('cancelled');
 
-    const thread = h.db.getNativeThreadForSession(h.sessionId, 'builtin')!;
-    const messages = h.db.listNativeMessages(thread.id);
+    const thread = h.db.messages.getNativeThreadForSession(h.sessionId, 'builtin')!;
+    const messages = h.db.messages.listNativeMessages(thread.id);
     const callIds = messages
       .flatMap((message) => message.blocks)
       .filter((block): block is Extract<typeof block, { type: 'tool_call' }> => block.type === 'tool_call')
@@ -616,8 +616,8 @@ describe('builtin driver E2E with fake provider', () => {
       },
     };
     const h = harness(config);
-    const thread = h.db.createNativeThread({ sessionId: h.sessionId, agentId: 'builtin' });
-    h.db.appendNativeMessage({
+    const thread = h.db.messages.createNativeThread({ sessionId: h.sessionId, agentId: 'builtin' });
+    h.db.messages.appendNativeMessage({
       threadId: thread.id,
       role: 'user',
       blocks: [{ type: 'text', text: `OLD_MARKER ${'old context '.repeat(200)}` }],
@@ -625,7 +625,7 @@ describe('builtin driver E2E with fake provider', () => {
       runId: null,
       step: null,
     });
-    h.db.appendNativeMessage({
+    h.db.messages.appendNativeMessage({
       threadId: thread.id,
       role: 'assistant',
       blocks: [{ type: 'text', text: 'old answer' }],
@@ -633,7 +633,7 @@ describe('builtin driver E2E with fake provider', () => {
       runId: null,
       step: null,
     });
-    h.db.appendNativeMessage({
+    h.db.messages.appendNativeMessage({
       threadId: thread.id,
       role: 'user',
       blocks: [{ type: 'text', text: 'earlier turn' }],
@@ -641,7 +641,7 @@ describe('builtin driver E2E with fake provider', () => {
       runId: null,
       step: null,
     });
-    h.db.appendNativeMessage({
+    h.db.messages.appendNativeMessage({
       threadId: thread.id,
       role: 'assistant',
       blocks: [{ type: 'text', text: 'earlier answer' }],
@@ -654,7 +654,7 @@ describe('builtin driver E2E with fake provider', () => {
     const handle = await start(h, { prompt: 'continue now', frames });
     expect((await handle.done).status).toBe('succeeded');
 
-    const compactions = h.db.listNativeCompactions(thread.id);
+    const compactions = h.db.messages.listNativeCompactions(thread.id);
     expect(compactions).toHaveLength(1);
     expect(compactions[0]!.summary).toBe('SUMMARY_MARKER');
     expect(frames.map((frame) => frame.event)).toContainEqual(
@@ -820,7 +820,7 @@ describe('builtin driver E2E with fake provider', () => {
     });
     expect((await handle.done).status).toBe('succeeded');
 
-    expect(h.db.getRun(handle.runId)?.permission_mode).toBe('acceptEdits');
+    expect(h.db.runs.getRun(handle.runId)?.permission_mode).toBe('acceptEdits');
     const toolResult = frames.find((frame) => frame.event.type === 'tool_result')?.event;
     expect(toolResult).toMatchObject({ isError: true });
     expect(JSON.stringify(toolResult)).toContain('outside allowed roots');
@@ -866,7 +866,7 @@ describe('builtin driver E2E with fake provider', () => {
     });
     expect((await handle.done).status).toBe('succeeded');
 
-    expect(h.db.getRun(handle.runId)?.permission_mode).toBe('bypass');
+    expect(h.db.runs.getRun(handle.runId)?.permission_mode).toBe('bypass');
     const toolResult = frames.find((frame) => frame.event.type === 'tool_result')?.event;
     expect(toolResult).toMatchObject({ isError: false });
     expect(JSON.stringify(toolResult)).toContain('OUTSIDE_MARKER');
@@ -886,7 +886,7 @@ describe('builtin driver E2E with fake provider', () => {
     setEnv('PABOOT_LLM_PROVIDERS_FILE', path.join(tempDir('paboot-builtin-empty-'), 'missing.json'));
 
     const h = harness();
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const agent = createAgent(h.db, workspace, {
       workspaceId: workspace.id,
       name: 'Advisor',

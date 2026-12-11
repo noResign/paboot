@@ -37,8 +37,8 @@ async function harness(patch: Record<string, unknown> = {}) {
 
   const db = new Db(':memory:');
   dbs.push(db);
-  const workspace = db.seedDefaultWorkspace(root, 'ask')!;
-  const session = db.createSession({
+  const workspace = db.workspaces.seedDefaultWorkspace(root, 'ask')!;
+  const session = db.sessions.createSession({
     id: 'peer-session',
     runtime: 'builtin',
     workspaceId: workspace.id,
@@ -51,14 +51,14 @@ async function harness(patch: Record<string, unknown> = {}) {
     workspacePath: root,
     patch,
   });
-  db.upsertExposedAgent({
+  db.peers.upsertExposedAgent({
     agent_id: 'exposed-1',
     contract_json: JSON.stringify(contract),
     enabled: 1,
     created_at: 1,
     updated_at: 1,
   });
-  db.createRun({
+  db.runs.createRun({
     id: 'peer-run',
     sessionId: session.id,
     runtime: 'builtin',
@@ -134,7 +134,7 @@ describe('peer run permissions', () => {
 
   it('denies after sharing is paused', async () => {
     const h = await harness();
-    h.db.setExposedAgentEnabled('exposed-1', false, Date.now());
+    h.db.peers.setExposedAgentEnabled('exposed-1', false, Date.now());
     const res = await h.create('Read', { file_path: join(h.root, 'readme.txt') });
     const body = (await res.json()) as { id: string; status: string };
     expect(body.status).toBe('denied');

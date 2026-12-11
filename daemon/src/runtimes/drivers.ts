@@ -116,7 +116,7 @@ function createCodexDriver(ctx: AppContext): RuntimeDriver {
         env: req.env ?? process.env,
         extraArgs: codexToolServerArgs(req.toolServers ?? []),
         idleTimeoutMs: ctx.config.runIdleTimeoutMs,
-        deps: { permissions: ctx.permissions, notifier: ctx.notifier, db: ctx.db },
+        deps: { permissions: ctx.permissions, notifier: ctx.notifier, db: ctx.db.sessions },
         onEvent: req.onEvent,
       });
     },
@@ -143,7 +143,7 @@ function createDeepSeekDriver(ctx: AppContext): RuntimeDriver {
         bin: DEEPSEEK_BIN,
         toolServers: req.toolServers ?? [],
         idleTimeoutMs: ctx.config.runIdleTimeoutMs,
-        deps: { permissions: ctx.permissions, notifier: ctx.notifier, db: ctx.db },
+        deps: { permissions: ctx.permissions, notifier: ctx.notifier, db: ctx.db.sessions },
         onEvent: req.onEvent,
       });
     },

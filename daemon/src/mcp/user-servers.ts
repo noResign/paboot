@@ -53,11 +53,11 @@ export interface McpServerInput {
 }
 
 export function listUserMcpServers(db: Db): UserMcpServer[] {
-  return db.listMcpServers().map(toUserMcpServer);
+  return db.mcp.listMcpServers().map(toUserMcpServer);
 }
 
 export function getUserMcpServer(db: Db, id: string): UserMcpServer | null {
-  const row = db.getMcpServer(id);
+  const row = db.mcp.getMcpServer(id);
   return row ? toUserMcpServer(row) : null;
 }
 
@@ -66,12 +66,12 @@ export function createUserMcpServer(db: Db, input: McpServerInput): UserMcpServe
   assertNameAvailable(db, normalized.name, null);
   const now = Date.now();
   const row = toRow({ id: randomUUID(), ...normalized, createdAt: now, updatedAt: now });
-  db.createMcpServer(row);
+  db.mcp.createMcpServer(row);
   return toUserMcpServer(row);
 }
 
 export function updateUserMcpServer(db: Db, id: string, input: McpServerInput): UserMcpServer {
-  const existing = db.getMcpServer(id);
+  const existing = db.mcp.getMcpServer(id);
   if (!existing) throw notFound(id);
   const normalized = normalizeInput(input, existing);
   assertNameAvailable(db, normalized.name, id);
@@ -81,12 +81,12 @@ export function updateUserMcpServer(db: Db, id: string, input: McpServerInput): 
     createdAt: existing.created_at,
     updatedAt: Date.now(),
   });
-  db.updateMcpServer(row);
+  db.mcp.updateMcpServer(row);
   return toUserMcpServer(row);
 }
 
 export function deleteUserMcpServer(db: Db, id: string): boolean {
-  return db.deleteMcpServer(id);
+  return db.mcp.deleteMcpServer(id);
 }
 
 /** Enabled rows translated to run injection specs (builtin names are never rows). */
@@ -258,7 +258,7 @@ function isHttpUrl(value: string): boolean {
 }
 
 function assertNameAvailable(db: Db, name: string, selfId: string | null): void {
-  const row = db.getMcpServerByName(name);
+  const row = db.mcp.getMcpServerByName(name);
   if (row && row.id !== selfId) {
     throw new McpServerError(`an MCP server named ${name} already exists`, 'duplicate_name', 409);
   }

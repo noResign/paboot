@@ -11,7 +11,7 @@ export interface SessionEndsScope {
 }
 
 function workspaceOf(db: Db, session: SessionRow): WorkspaceRow | null {
-  return session.workspace_id ? db.getWorkspace(session.workspace_id) ?? null : null;
+  return session.workspace_id ? db.workspaces.getWorkspace(session.workspace_id) ?? null : null;
 }
 
 /**
@@ -22,9 +22,9 @@ function workspaceOf(db: Db, session: SessionRow): WorkspaceRow | null {
 export function resolveSessionEnds(db: Db, session: SessionRow): EndRow[] {
   const workspace = workspaceOf(db, session);
   if (!workspace) return [];
-  const active = db.listEnds(workspace.id).filter((end) => end.status === 'active');
+  const active = db.ends.listEnds(workspace.id).filter((end) => end.status === 'active');
   const narrowed = db
-    .listSessionEnds(session.id)
+    .ends.listSessionEnds(session.id)
     .filter((row) => row.role === 'active')
     .map((row) => row.end_id);
   if (narrowed.length === 0) return active;
@@ -48,7 +48,7 @@ export function resolvePrimaryEnd(
   }
   let best: { end: EndRow; length: number } | null = null;
   for (const candidate of ends) {
-    for (const root of db.listEndRoots(candidate.id)) {
+    for (const root of db.ends.listEndRoots(candidate.id)) {
       if (!workspaceContains(root, session.cwd)) continue;
       if (!best || root.length > best.length) best = { end: candidate, length: root.length };
     }

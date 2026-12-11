@@ -1,5 +1,5 @@
 import { claimAllowed, type MemoryReadPolicy, type ReadScope } from './read-policy.js';
-import type { MemoryStore } from './store.js';
+import type { MemoryStore } from './store/index.js';
 import type { MemoryClaim, MemoryScope } from './types.js';
 
 export const DEFAULT_MEMORY_BRIEF_CHARS = 1200;
@@ -78,7 +78,7 @@ export function buildMemoryBrief(
 
   const current: MemoryClaim[] = [];
   for (const readScope of policy.scopes) {
-    for (const claim of store.listClaims(readScope.scope, 'active')) {
+    for (const claim of store.claims.listClaims(readScope.scope, 'active')) {
       if (!claimAllowed(claim, policy)) continue;
       if (!includePrivate && claim.sensitivity !== 'normal') continue;
       if (claim.validTo !== null && claim.validTo <= now) continue;
@@ -89,7 +89,7 @@ export function buildMemoryBrief(
   // D38: `wrong` is an explicit "this is not true" — keep it out of injection
   // entirely rather than merely ranking it lower. `stale` / `not_relevant`
   // only down-weight, because they say "not now", not "false".
-  const feedback = store.listFeedbackCounts(
+  const feedback = store.claims.listFeedbackCounts(
     current.map((claim) => claim.id),
     now - FEEDBACK_WINDOW_MS,
   );
@@ -99,7 +99,7 @@ export function buildMemoryBrief(
   // transcript, so injecting them again only spends budget that cross-session
   // knowledge needs. A claim reinforced by any earlier session survives.
   const fromThisSession = options.excludeSessionId
-    ? store.claimsOnlyFromSession(
+    ? store.claims.claimsOnlyFromSession(
         usable.map((claim) => claim.id),
         options.excludeSessionId,
       )
@@ -198,7 +198,7 @@ export function buildConfirmedProfile(
   const seen = new Set<string>();
   const claims: MemoryClaim[] = [];
   for (const readScope of policy.scopes) {
-    for (const claim of store.listClaims(readScope.scope, 'active')) {
+    for (const claim of store.claims.listClaims(readScope.scope, 'active')) {
       if (claim.authority !== 'user_confirmed') continue;
       if (!claimAllowed(claim, policy)) continue;
       if (claim.validTo !== null && claim.validTo <= now) continue;

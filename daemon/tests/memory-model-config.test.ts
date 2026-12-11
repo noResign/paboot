@@ -72,12 +72,12 @@ async function patch(url: string, body: unknown): Promise<Response> {
 describe('memory model setting', () => {
   it('prefers the settings value over the env fallback', async () => {
     const { db } = await setup('fake:env');
-    expect(configuredMemoryModel((key) => db.getSetting(key), 'fake:env')).toBe('fake:env');
-    db.setSetting('memory_model', 'fake:m1');
-    expect(configuredMemoryModel((key) => db.getSetting(key), 'fake:env')).toBe('fake:m1');
-    db.deleteSetting('memory_model');
-    expect(configuredMemoryModel((key) => db.getSetting(key), 'fake:env')).toBe('fake:env');
-    expect(configuredMemoryModel((key) => db.getSetting(key), null)).toBeNull();
+    expect(configuredMemoryModel((key) => db.misc.getSetting(key), 'fake:env')).toBe('fake:env');
+    db.misc.setSetting('memory_model', 'fake:m1');
+    expect(configuredMemoryModel((key) => db.misc.getSetting(key), 'fake:env')).toBe('fake:m1');
+    db.misc.deleteSetting('memory_model');
+    expect(configuredMemoryModel((key) => db.misc.getSetting(key), 'fake:env')).toBe('fake:env');
+    expect(configuredMemoryModel((key) => db.misc.getSetting(key), null)).toBeNull();
   });
 
   it('persists a validated model and exposes it through /api/config', async () => {
@@ -89,7 +89,7 @@ describe('memory model setting', () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as { config: { memoryModel: string | null } };
     expect(body.config.memoryModel).toBe('fake:m1');
-    expect(db.getSetting('memory_model')).toBe('fake:m1');
+    expect(db.misc.getSetting('memory_model')).toBe('fake:m1');
   });
 
   it('rejects unknown providers/models, disabled models and missing keys', async () => {
@@ -116,14 +116,14 @@ describe('memory model setting', () => {
 
   it('validates the whole patch before writing any setting', async () => {
     const { url, db } = await setup();
-    db.setSetting(SETTING_DEFAULT_PERMISSION_MODE, 'ask');
+    db.misc.setSetting(SETTING_DEFAULT_PERMISSION_MODE, 'ask');
 
     const response = await patch(url, {
       defaultPermissionMode: 'acceptEdits',
       memoryModel: 'bad id:model',
     });
     expect(response.status).toBe(400);
-    expect(db.getSetting(SETTING_DEFAULT_PERMISSION_MODE)).toBe('ask');
+    expect(db.misc.getSetting(SETTING_DEFAULT_PERMISSION_MODE)).toBe('ask');
   });
   it('clears the setting and falls back to the env value', async () => {
     const { url, db } = await setup('fake:m1');
@@ -131,11 +131,11 @@ describe('memory model setting', () => {
 
     const response = await patch(url, { memoryModel: 'fake:m1' });
     expect(response.status).toBe(200);
-    expect(db.getSetting('memory_model')).toBe('fake:m1');
+    expect(db.misc.getSetting('memory_model')).toBe('fake:m1');
 
     const cleared = await patch(url, { memoryModel: null });
     expect(cleared.status).toBe(200);
-    expect(db.getSetting('memory_model')).toBeNull();
+    expect(db.misc.getSetting('memory_model')).toBeNull();
     expect(
       ((await cleared.json()) as { config: { memoryModel: string | null } }).config.memoryModel,
     ).toBe('fake:m1');

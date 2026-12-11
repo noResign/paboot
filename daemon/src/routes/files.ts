@@ -57,7 +57,7 @@ export function registerFileRoutes(app: Express, ctx: AppContext): void {
     try {
       const root = resolveRoot(workspace, req.query.root);
       if (root !== workspace.path) {
-        ctx.db.audit('browse_root', JSON.stringify({ workspaceId: workspace.id, root }));
+        ctx.db.misc.audit('browse_root', JSON.stringify({ workspaceId: workspace.id, root }));
       }
       const result = listFiles(root, relativePath, {
         cursor: req.query.cursor,
@@ -70,7 +70,7 @@ export function registerFileRoutes(app: Express, ctx: AppContext): void {
         workspacePath: workspace.path,
         root,
         roots: workspaceRoots(ctx.db, workspace),
-        shortcutDirs: ctx.db.listWorkspaceShortcuts(workspace.id),
+        shortcutDirs: ctx.db.workspaces.listWorkspaceShortcuts(workspace.id),
         ...result,
       });
     } catch (err) {

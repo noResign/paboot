@@ -9,7 +9,7 @@ import type { AppContext } from '../src/app/context';
 import { Db } from '../src/db/db';
 import { KnowledgeStore } from '../src/knowledge/store';
 import { MemoryKnowledgeIndexer } from '../src/memory/knowledge-index';
-import { MemoryStore } from '../src/memory/store';
+import { MemoryStore } from '../src/memory/store/index';
 import { registerKnowledgeRoutes } from '../src/routes/knowledge';
 import { registerMemoryRoutes } from '../src/routes/memory';
 
@@ -41,7 +41,7 @@ function setup() {
   const memory = new MemoryStore(dataDir);
   stores.push(memory);
   const knowledge = new KnowledgeStore(dataDir);
-  const { workspace } = db.ensureLifeWorkspace(tmpDir('life'));
+  const { workspace } = db.ends.ensureLifeWorkspace(tmpDir('life'));
   const indexer = new MemoryKnowledgeIndexer(memory, knowledge);
   return { db, memory, knowledge, workspace, indexer };
 }
@@ -57,7 +57,7 @@ describe('K2 knowledge mirror', () => {
     const result = indexer.syncWorkspace(workspace.id);
     expect(result.indexed).toBe(1);
 
-    const mirrored = memory.listDocuments(`workspace:${workspace.id}`);
+    const mirrored = memory.documents.listDocuments(`workspace:${workspace.id}`);
     expect(mirrored).toHaveLength(1);
     expect(mirrored[0]).toMatchObject({
       id: doc.id,
@@ -65,9 +65,9 @@ describe('K2 knowledge mirror', () => {
       authority: 'curated',
       reviewStatus: 'confirmed',
     });
-    expect(memory.listDocumentChunks(doc.id).length).toBeGreaterThan(0);
+    expect(memory.documents.listDocumentChunks(doc.id).length).toBeGreaterThan(0);
 
-    const hits = memory.searchMemory({
+    const hits = memory.search.searchMemory({
       scopes: [`workspace:${workspace.id}`],
       query: '旧 token',
     });
@@ -83,17 +83,17 @@ describe('K2 knowledge mirror', () => {
       body: '# 构建说明\n\n使用 Gradle 构建。',
     });
     indexer.syncWorkspace(workspace.id);
-    expect(memory.searchMemory({ scopes: [`workspace:${workspace.id}`], query: 'Gradle' })).toHaveLength(1);
+    expect(memory.search.searchMemory({ scopes: [`workspace:${workspace.id}`], query: 'Gradle' })).toHaveLength(1);
 
     knowledge.update(workspace.id, doc.id, { body: '# 构建说明\n\n改用 Maven 构建。' });
     indexer.syncWorkspace(workspace.id);
-    expect(memory.searchMemory({ scopes: [`workspace:${workspace.id}`], query: 'Gradle' })).toHaveLength(0);
-    expect(memory.searchMemory({ scopes: [`workspace:${workspace.id}`], query: 'Maven' })).toHaveLength(1);
+    expect(memory.search.searchMemory({ scopes: [`workspace:${workspace.id}`], query: 'Gradle' })).toHaveLength(0);
+    expect(memory.search.searchMemory({ scopes: [`workspace:${workspace.id}`], query: 'Maven' })).toHaveLength(1);
 
     knowledge.remove(workspace.id, doc.id);
     indexer.syncWorkspace(workspace.id);
-    expect(memory.listDocuments(`workspace:${workspace.id}`)).toHaveLength(0);
-    expect(memory.searchMemory({ scopes: [`workspace:${workspace.id}`], query: 'Maven' })).toHaveLength(0);
+    expect(memory.documents.listDocuments(`workspace:${workspace.id}`)).toHaveLength(0);
+    expect(memory.search.searchMemory({ scopes: [`workspace:${workspace.id}`], query: 'Maven' })).toHaveLength(0);
   });
 
   it('maps unverified documents to derived authority', () => {
@@ -105,7 +105,7 @@ describe('K2 knowledge mirror', () => {
     });
     knowledge.verify(workspace.id, doc.id, false);
     indexer.syncWorkspace(workspace.id);
-    expect(memory.getDocument(doc.id)?.authority).toBe('derived');
+    expect(memory.documents.getDocument(doc.id)?.authority).toBe('derived');
   });
 
   it('exposes document hits through the memory search API', async () => {

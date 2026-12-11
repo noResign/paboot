@@ -46,7 +46,7 @@ export function endDto(ctx: AppContext, end: EndRow): EndDto {
     kind: end.kind,
     name: end.name,
     status: end.status,
-    roots: ctx.db.listEndRoots(end.id),
+    roots: ctx.db.ends.listEndRoots(end.id),
     createdAt: end.created_at,
     archivedAt: end.archived_at ?? null,
     summary: end.summary,
@@ -79,7 +79,7 @@ function seedEndConventions(ctx: AppContext, workspace: WorkspaceRow, end: EndRo
 }
 
 function workspaceFor(ctx: AppContext, id: string): WorkspaceRow | undefined {
-  return ctx.db.getWorkspace(id);
+  return ctx.db.workspaces.getWorkspace(id);
 }
 
 /** Life ends are managed by the life workspace; only dev ends can be archived. */
@@ -90,16 +90,16 @@ function requireDevEnd(res: Response, workspace: WorkspaceRow): boolean {
 }
 
 function endImpact(ctx: AppContext, workspace: WorkspaceRow, end: EndRow): EndImpactDto {
-  const roots = ctx.db.listEndRoots(end.id);
+  const roots = ctx.db.ends.listEndRoots(end.id);
   let cwdSessions = 0;
-  for (const session of ctx.db.listAllSessions(workspace.id)) {
+  for (const session of ctx.db.sessions.listAllSessions(workspace.id)) {
     if (session.kind === 'command' || session.end_id) continue;
     if (roots.some((root) => workspaceContains(root, session.cwd))) cwdSessions += 1;
   }
   return {
     endId: end.id,
     status: end.status,
-    explicitSessions: ctx.db.countSessionsByEnd(end.id),
+    explicitSessions: ctx.db.workspaces.countSessionsByEnd(end.id),
     cwdSessions,
     roots: roots.length,
   };
@@ -160,7 +160,7 @@ export function registerEndRoutes(app: Express, ctx: AppContext): void {
       return;
     }
     const dto: EndsResponse = {
-      ends: ctx.db.listEnds(workspace.id).map((end) => endDto(ctx, end)),
+      ends: ctx.db.ends.listEnds(workspace.id).map((end) => endDto(ctx, end)),
     };
     res.json(dto);
   });
@@ -219,22 +219,22 @@ export function registerEndRoutes(app: Express, ctx: AppContext): void {
       res.status(400).json({ error: 'notes are too long (max 4000)', code: 'bad_request' });
       return;
     }
-    const end = ctx.db.createEnd({
+    const end = ctx.db.ends.createEnd({
       workspaceId: workspace.id,
       family: 'dev',
       kind,
       name,
       status: 'draft',
     });
-    if (summary || notes) ctx.db.updateEnd(end.id, { summary, notes });
-    const dto: EndResponse = { ok: true, end: endDto(ctx, ctx.db.getEnd(end.id)!) };
+    if (summary || notes) ctx.db.ends.updateEnd(end.id, { summary, notes });
+    const dto: EndResponse = { ok: true, end: endDto(ctx, ctx.db.ends.getEnd(end.id)!) };
     res.status(201).json(dto);
   });
 
   app.patch('/api/workspaces/:id/ends/:endId', (req, res) => {
     if (!requireOperator(res)) return;
     const workspace = workspaceFor(ctx, req.params['id']!);
-    const end = ctx.db.getEnd(req.params['endId']!);
+    const end = ctx.db.ends.getEnd(req.params['endId']!);
     if (!workspace || !end || end.workspace_id !== workspace.id) {
       res.status(404).json({ error: 'end not found', code: 'end_not_found' });
       return;
@@ -269,7 +269,7 @@ export function registerEndRoutes(app: Express, ctx: AppContext): void {
     }
     let updated: EndRow | undefined;
     try {
-      updated = ctx.db.updateEnd(end.id, input);
+      updated = ctx.db.ends.updateEnd(end.id, input);
     } catch (err) {
       if (String(err).includes('UNIQUE')) {
         res.status(409).json({ error: 'an end with that name already exists', code: 'end_name_exists' });
@@ -281,7 +281,7 @@ export function registerEndRoutes(app: Express, ctx: AppContext): void {
       res.status(404).json({ error: 'end not found', code: 'end_not_found' });
       return;
     }
-    ctx.db.audit(
+    ctx.db.misc.audit(
       'end_update',
       JSON.stringify({ workspaceId: workspace.id, endId: end.id, fields: Object.keys(input) }),
     );
@@ -292,7 +292,7 @@ export function registerEndRoutes(app: Express, ctx: AppContext): void {
   app.post('/api/workspaces/:id/ends/:endId/roots', (req, res) => {
     if (!requireOperator(res)) return;
     const workspace = workspaceFor(ctx, req.params['id']!);
-    const end = ctx.db.getEnd(req.params['endId']!);
+    const end = ctx.db.ends.getEnd(req.params['endId']!);
     if (!workspace || !end || end.workspace_id !== workspace.id) {
       res.status(404).json({ error: 'end not found', code: 'end_not_found' });
       return;
@@ -310,15 +310,15 @@ export function registerEndRoutes(app: Express, ctx: AppContext): void {
       });
       return;
     }
-    ctx.db.addEndRoot(end.id, absolute);
-    const dto: EndResponse = { ok: true, end: endDto(ctx, ctx.db.getEnd(end.id)!) };
+    ctx.db.ends.addEndRoot(end.id, absolute);
+    const dto: EndResponse = { ok: true, end: endDto(ctx, ctx.db.ends.getEnd(end.id)!) };
     res.json(dto);
   });
 
   app.delete('/api/workspaces/:id/ends/:endId/roots', (req, res) => {
     if (!requireOperator(res)) return;
     const workspace = workspaceFor(ctx, req.params['id']!);
-    const end = ctx.db.getEnd(req.params['endId']!);
+    const end = ctx.db.ends.getEnd(req.params['endId']!);
     if (!workspace || !end || end.workspace_id !== workspace.id) {
       res.status(404).json({ error: 'end not found', code: 'end_not_found' });
       return;
@@ -328,15 +328,15 @@ export function registerEndRoutes(app: Express, ctx: AppContext): void {
       res.status(400).json({ error: 'path is required', code: 'bad_request' });
       return;
     }
-    ctx.db.removeEndRoot(end.id, path.resolve(root));
-    const dto: EndResponse = { ok: true, end: endDto(ctx, ctx.db.getEnd(end.id)!) };
+    ctx.db.ends.removeEndRoot(end.id, path.resolve(root));
+    const dto: EndResponse = { ok: true, end: endDto(ctx, ctx.db.ends.getEnd(end.id)!) };
     res.json(dto);
   });
 
   app.get('/api/workspaces/:id/ends/:endId/impact', (req, res) => {
     if (!requireOperator(res)) return;
     const workspace = workspaceFor(ctx, req.params['id']!);
-    const end = ctx.db.getEnd(req.params['endId']!);
+    const end = ctx.db.ends.getEnd(req.params['endId']!);
     if (!workspace || !end || end.workspace_id !== workspace.id) {
       res.status(404).json({ error: 'end not found', code: 'end_not_found' });
       return;
@@ -348,7 +348,7 @@ export function registerEndRoutes(app: Express, ctx: AppContext): void {
   app.post('/api/workspaces/:id/ends/:endId/archive', (req, res) => {
     if (!requireOperator(res)) return;
     const workspace = workspaceFor(ctx, req.params['id']!);
-    const end = ctx.db.getEnd(req.params['endId']!);
+    const end = ctx.db.ends.getEnd(req.params['endId']!);
     if (!workspace || !end || end.workspace_id !== workspace.id) {
       res.status(404).json({ error: 'end not found', code: 'end_not_found' });
       return;
@@ -363,12 +363,12 @@ export function registerEndRoutes(app: Express, ctx: AppContext): void {
       return;
     }
     const impact = endImpact(ctx, workspace, end);
-    const archived = ctx.db.setEndStatus(end.id, 'archived');
+    const archived = ctx.db.ends.setEndStatus(end.id, 'archived');
     if (!archived) {
       res.status(500).json({ error: 'failed to archive end', code: 'internal_error' });
       return;
     }
-    ctx.db.audit(
+    ctx.db.misc.audit(
       'end_archive',
       JSON.stringify({ workspaceId: workspace.id, endId: end.id, name: end.name, impact }),
     );
@@ -383,7 +383,7 @@ export function registerEndRoutes(app: Express, ctx: AppContext): void {
   app.post('/api/workspaces/:id/ends/:endId/restore', (req, res) => {
     if (!requireOperator(res)) return;
     const workspace = workspaceFor(ctx, req.params['id']!);
-    const end = ctx.db.getEnd(req.params['endId']!);
+    const end = ctx.db.ends.getEnd(req.params['endId']!);
     if (!workspace || !end || end.workspace_id !== workspace.id) {
       res.status(404).json({ error: 'end not found', code: 'end_not_found' });
       return;
@@ -397,16 +397,16 @@ export function registerEndRoutes(app: Express, ctx: AppContext): void {
       res.status(409).json({ error: 'end is not archived', code: 'end_not_archived' });
       return;
     }
-    if (ctx.db.listEndRoots(end.id).length === 0) {
+    if (ctx.db.ends.listEndRoots(end.id).length === 0) {
       res.status(409).json({ error: 'bind at least one directory first', code: 'end_has_no_roots' });
       return;
     }
-    const restored = ctx.db.setEndStatus(end.id, 'active');
+    const restored = ctx.db.ends.setEndStatus(end.id, 'active');
     if (!restored) {
       res.status(500).json({ error: 'failed to restore end', code: 'internal_error' });
       return;
     }
-    ctx.db.audit('end_restore', JSON.stringify({ workspaceId: workspace.id, endId: end.id, name: end.name }));
+    ctx.db.misc.audit('end_restore', JSON.stringify({ workspaceId: workspace.id, endId: end.id, name: end.name }));
     try {
       ctx.knowledge?.restoreEndData(workspace.id, end.id);
       seedEndConventions(ctx, workspace, restored);
@@ -419,7 +419,7 @@ export function registerEndRoutes(app: Express, ctx: AppContext): void {
   app.delete('/api/workspaces/:id/ends/:endId', (req, res) => {
     if (!requireOperator(res)) return;
     const workspace = workspaceFor(ctx, req.params['id']!);
-    const end = ctx.db.getEnd(req.params['endId']!);
+    const end = ctx.db.ends.getEnd(req.params['endId']!);
     if (!workspace || !end || end.workspace_id !== workspace.id) {
       res.status(404).json({ error: 'end not found', code: 'end_not_found' });
       return;
@@ -432,7 +432,7 @@ export function registerEndRoutes(app: Express, ctx: AppContext): void {
     const impact = endImpact(ctx, workspace, end);
     // The end only scopes context and the main-end hint; sessions stay
     // in the workspace after their end is removed.
-    ctx.db.audit(
+    ctx.db.misc.audit(
       'end_delete',
       JSON.stringify({ workspaceId: workspace.id, endId: end.id, name: end.name, impact }),
     );
@@ -442,29 +442,29 @@ export function registerEndRoutes(app: Express, ctx: AppContext): void {
     } catch (err) {
       log.warn(`end ${end.id}: failed to delete knowledge`, err);
     }
-    ctx.db.deleteEnd(end.id);
+    ctx.db.ends.deleteEnd(end.id);
     res.json({ ok: true });
   });
 
   app.post('/api/workspaces/:id/ends/:endId/activate', (req, res) => {
     if (!requireOperator(res)) return;
     const workspace = workspaceFor(ctx, req.params['id']!);
-    const end = ctx.db.getEnd(req.params['endId']!);
+    const end = ctx.db.ends.getEnd(req.params['endId']!);
     if (!workspace || !end || end.workspace_id !== workspace.id) {
       res.status(404).json({ error: 'end not found', code: 'end_not_found' });
       return;
     }
-    if (ctx.db.listEndRoots(end.id).length === 0) {
+    if (ctx.db.ends.listEndRoots(end.id).length === 0) {
       res.status(409).json({ error: 'bind at least one directory first', code: 'end_has_no_roots' });
       return;
     }
-    const active = ctx.db.setEndStatus(end.id, 'active');
+    const active = ctx.db.ends.setEndStatus(end.id, 'active');
     if (!active) {
       res.status(500).json({ error: 'failed to activate end', code: 'internal_error' });
       return;
     }
     seedEndConventions(ctx, workspace, active);
-    const dto: EndResponse = { ok: true, end: endDto(ctx, ctx.db.getEnd(end.id)!) };
+    const dto: EndResponse = { ok: true, end: endDto(ctx, ctx.db.ends.getEnd(end.id)!) };
     res.json(dto);
   });
 }

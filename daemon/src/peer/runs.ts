@@ -66,7 +66,7 @@ export function startPeerRun(
       403,
     );
   }
-  const workspace = ctx.db.getWorkspace(agent.workspaceId);
+  const workspace = ctx.db.workspaces.getWorkspace(agent.workspaceId);
   if (!workspace) {
     throw new PeerValidationError('workspace not found', 'workspace_missing', 503);
   }
@@ -164,8 +164,8 @@ function locatePeerSession(
   input: PeerRunRequest,
   agentId: string,
   workspaceId: string,
-): { session: ReturnType<AppContext['db']['createSession']>; resumed: boolean } {
-  const mapping = ctx.db.getPeerThread(input.peerId, input.threadKey);
+): { session: ReturnType<AppContext['db']['sessions']['createSession']>; resumed: boolean } {
+  const mapping = ctx.db.peers.getPeerThread(input.peerId, input.threadKey);
   if (mapping && mapping.agent_id !== agentId) {
     throw new PeerValidationError(
       'threadKey belongs to a different agent',
@@ -174,23 +174,23 @@ function locatePeerSession(
     );
   }
   if (mapping) {
-    const existing = ctx.db.getSession(mapping.session_id);
+    const existing = ctx.db.sessions.getSession(mapping.session_id);
     if (existing) return { session: existing, resumed: true };
   }
-  const agent = ctx.db.getAgent(agentId)!;
-  const session = ctx.db.createSession({
+  const agent = ctx.db.agents.getAgent(agentId)!;
+  const session = ctx.db.sessions.createSession({
     id: `ps_${randomUUID()}`,
     runtime: agent.kind === 'builtin' ? 'builtin' : (agent.runtime ?? 'claude'),
     workspaceId,
     permissionMode: 'ask',
-    cwd: agent.cwd ?? ctx.db.getWorkspace(workspaceId)!.path,
+    cwd: agent.cwd ?? ctx.db.workspaces.getWorkspace(workspaceId)!.path,
     title: `共享运行：${agent.name}`,
     purpose: 'peer',
   });
   if (mapping) {
-    ctx.db.setPeerThreadSession(input.peerId, input.threadKey, session.id);
+    ctx.db.peers.setPeerThreadSession(input.peerId, input.threadKey, session.id);
   } else {
-    ctx.db.insertPeerThread({
+    ctx.db.peers.insertPeerThread({
       peer_id: input.peerId,
       thread_key: input.threadKey,
       agent_id: agentId,

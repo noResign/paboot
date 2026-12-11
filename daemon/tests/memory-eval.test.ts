@@ -7,7 +7,7 @@ import { Db, type WorkspaceRow } from '../src/db/db';
 import { buildLifeBrief } from '../src/memory/brief';
 import { captureRunMessages } from '../src/memory/ingest';
 import type { MemoryModelSelection } from '../src/memory/model';
-import { MemoryStore } from '../src/memory/store';
+import { MemoryStore } from '../src/memory/store/index';
 import { MemoryWorker } from '../src/memory/worker';
 
 const dbs: Db[] = [];
@@ -31,7 +31,7 @@ function setup(): { db: Db; store: MemoryStore; workspace: WorkspaceRow; endId: 
   dbs.push(db);
   const store = new MemoryStore(tmpDir('memory-eval'));
   stores.push(store);
-  const { workspace, end } = db.ensureLifeWorkspace(tmpDir('life'));
+  const { workspace, end } = db.ends.ensureLifeWorkspace(tmpDir('life'));
   return { db, store, workspace, endId: end.id };
 }
 
@@ -120,20 +120,20 @@ describe('M0 evaluation v0', () => {
     ];
 
     conversations.forEach((messages, index) => {
-      const session = db.createSession({
+      const session = db.sessions.createSession({
         id: `s-eval-${index}`,
         runtime: 'claude',
         workspaceId: workspace.id,
         permissionMode: 'ask',
         cwd: workspace.path,
       });
-      for (const content of messages) db.addMessage(session.id, 'user', content);
+      for (const content of messages) db.messages.addMessage(session.id, 'user', content);
       captureRunMessages({
         store,
         session,
         workspace,
-        ends: db.listEnds(workspace.id),
-        messages: db.listMessages(session.id),
+        ends: db.ends.listEnds(workspace.id),
+        messages: db.messages.listMessages(session.id),
         runId: `r-eval-${index}`,
       });
     });
@@ -143,15 +143,15 @@ describe('M0 evaluation v0', () => {
       resolveModel: async () => model(evalProvider()),
       batchSize: 50,
     });
-    while (store.countSources('pending', `workspace:${workspace.id}`) > 0) {
+    while (store.sources.countSources('pending', `workspace:${workspace.id}`) > 0) {
       const result = await worker.runOnce();
       if (result.processed === 0) break;
     }
 
-    const claims = store.listClaims(`workspace:${workspace.id}`);
+    const claims = store.claims.listClaims(`workspace:${workspace.id}`);
     expect(claims).toHaveLength(10);
     expect(claims.some((claim) => claim.summary.includes('密码'))).toBe(false);
-    expect(claims.every((claim) => store.claimEvidence(claim.id).length > 0)).toBe(true);
+    expect(claims.every((claim) => store.claims.claimEvidence(claim.id).length > 0)).toBe(true);
 
     const brief = buildLifeBrief(store, `workspace:${workspace.id}`);
     expect(brief).not.toBeNull();
@@ -159,7 +159,7 @@ describe('M0 evaluation v0', () => {
     expect(brief!.markdown).not.toContain('密码');
 
     const target = claims.find((claim) => claim.summary === '住在上海')!;
-    const corrected = store.correctClaim(target.id, {
+    const corrected = store.claims.correctClaim(target.id, {
       summary: '常住杭州',
       objectText: '杭州',
     });
@@ -172,35 +172,35 @@ describe('M0 evaluation v0', () => {
 
   it('keeps pending sources in record-only mode and digests the backlog later', async () => {
     const { db, store, workspace } = setup();
-    const session = db.createSession({
+    const session = db.sessions.createSession({
       id: 's-none',
       runtime: 'claude',
       workspaceId: workspace.id,
       permissionMode: 'ask',
       cwd: workspace.path,
     });
-    db.addMessage(session.id, 'user', '我上个月搬到上海了。');
+    db.messages.addMessage(session.id, 'user', '我上个月搬到上海了。');
     captureRunMessages({
       store,
       session,
       workspace,
-      ends: db.listEnds(workspace.id),
-      messages: db.listMessages(session.id),
+      ends: db.ends.listEnds(workspace.id),
+      messages: db.messages.listMessages(session.id),
       runId: 'r-none',
     });
 
     const inactiveWorker = new MemoryWorker({ store, resolveModel: async () => null });
     const inactive = await inactiveWorker.runOnce();
     expect(inactive.inactive).toBe(true);
-    expect(store.countSources('pending', `workspace:${workspace.id}`)).toBe(1);
-    expect(store.listClaims(`workspace:${workspace.id}`)).toHaveLength(0);
+    expect(store.sources.countSources('pending', `workspace:${workspace.id}`)).toBe(1);
+    expect(store.claims.listClaims(`workspace:${workspace.id}`)).toHaveLength(0);
 
     const activeWorker = new MemoryWorker({
       store,
       resolveModel: async () => model(evalProvider()),
     });
     await activeWorker.runOnce();
-    expect(store.countSources('pending', `workspace:${workspace.id}`)).toBe(0);
-    expect(store.listClaims(`workspace:${workspace.id}`)).toHaveLength(1);
+    expect(store.sources.countSources('pending', `workspace:${workspace.id}`)).toBe(0);
+    expect(store.claims.listClaims(`workspace:${workspace.id}`)).toHaveLength(1);
   });
 });

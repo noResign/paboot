@@ -30,8 +30,8 @@ interface Harness {
 async function setup(): Promise<Harness> {
   const db = new Db(':memory:');
   dbs.push(db);
-  const workspace = db.createWorkspace({ name: 'demo', path: '/tmp/paboot-routes' });
-  const session = db.createSession({
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: '/tmp/paboot-routes' });
+  const session = db.sessions.createSession({
     id: 'session-1',
     runtime: 'claude',
     workspaceId: workspace.id,
@@ -158,15 +158,15 @@ describe('scheduled task routes', () => {
     expect(body.task.type).toBe('command');
     expect(body.task.schedule).toMatchObject({ cron: '0 */6 * * *', label: '每 6 小时' });
 
-    const hidden = h.db.getSession(body.task.sessionId);
+    const hidden = h.db.sessions.getSession(body.task.sessionId);
     expect(hidden).toMatchObject({ kind: 'command', runtime: 'command' });
-    expect(h.db.listSessions()).toHaveLength(1); // only the visible user session
-    expect(h.db.listAllSessions()).toHaveLength(2);
+    expect(h.db.sessions.listSessions()).toHaveLength(1); // only the visible user session
+    expect(h.db.sessions.listAllSessions()).toHaveLength(2);
 
     const removed = await fetch(`${h.base}/api/scheduled-tasks/${body.task.id}`, { method: 'DELETE' });
     expect(removed.status).toBe(200);
-    expect(h.db.getSession(body.task.sessionId)).toBeUndefined();
-    expect(h.db.getScheduledTask(body.task.id)).toBeUndefined();
+    expect(h.db.sessions.getSession(body.task.sessionId)).toBeUndefined();
+    expect(h.db.scheduledTasks.getScheduledTask(body.task.id)).toBeUndefined();
   });
 
   it('disables and re-enables a task, and deletes it with its session', async () => {
@@ -200,8 +200,8 @@ describe('scheduled task routes', () => {
     expect(enabled.task.enabled).toBe(true);
     expect(enabled.task.nextRunAt).toBeGreaterThan(Date.now());
 
-    h.db.deleteSession(h.sessionId);
-    expect(h.db.getScheduledTask(id)).toBeUndefined();
+    h.db.sessions.deleteSession(h.sessionId);
+    expect(h.db.scheduledTasks.getScheduledTask(id)).toBeUndefined();
     const rejected = await fetch(`${h.base}/api/scheduled-tasks/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -221,7 +221,7 @@ describe('scheduled task routes', () => {
       }),
     );
     const id = body.task.id;
-    h.db.createSession({
+    h.db.sessions.createSession({
       id: 'session-codex',
       runtime: 'codex',
       workspaceId: h.workspaceId,
@@ -242,7 +242,7 @@ describe('scheduled task routes', () => {
       sessionMode: 'existing',
       runtime: 'codex',
     });
-    expect(h.db.getScheduledTask(id)).toMatchObject({
+    expect(h.db.scheduledTasks.getScheduledTask(id)).toMatchObject({
       session_id: 'session-codex',
       session_mode: 'existing',
       runtime: 'codex',
@@ -283,13 +283,13 @@ describe('scheduled task routes', () => {
       await fetch(`${h.base}/api/scheduled-tasks/${id}/run-now`, { method: 'POST' }),
     );
     await vi.waitFor(() => expect(h.starts).toHaveLength(1));
-    const task = h.db.getScheduledTask(id)!;
+    const task = h.db.scheduledTasks.getScheduledTask(id)!;
     expect(task.session_id).not.toBeNull();
     expect(task.session_id).not.toBe(h.sessionId);
     expect(result.sessionId).toBe(task.session_id);
     expect(h.starts[0].sessionId).toBe(task.session_id);
     // The previous session is left alone, not deleted.
-    expect(h.db.getSession(h.sessionId)).toBeDefined();
+    expect(h.db.sessions.getSession(h.sessionId)).toBeDefined();
   });
 
   it('rejects retargeting outside the workspace or for command tasks', async () => {
@@ -302,8 +302,8 @@ describe('scheduled task routes', () => {
       }),
     );
     const id = body.task.id;
-    const other = h.db.createWorkspace({ name: 'other', path: '/tmp/paboot-other' });
-    h.db.createSession({
+    const other = h.db.workspaces.createWorkspace({ name: 'other', path: '/tmp/paboot-other' });
+    h.db.sessions.createSession({
       id: 'other-session',
       runtime: 'claude',
       workspaceId: other.id,
@@ -318,7 +318,7 @@ describe('scheduled task routes', () => {
     });
     expect(crossing.status).toBe(400);
     expect(await json(crossing)).toMatchObject({ code: 'workspace_mismatch' });
-    expect(h.db.getScheduledTask(id)?.session_id).toBe(h.sessionId);
+    expect(h.db.scheduledTasks.getScheduledTask(id)?.session_id).toBe(h.sessionId);
 
     const command = await json(
       await fetch(`${h.base}/api/scheduled-tasks`, {
@@ -359,18 +359,18 @@ describe('scheduled task routes', () => {
     const result = await json(response);
     expect(result).toMatchObject({ ok: true, sessionId: h.sessionId });
     await vi.waitFor(() => expect(h.starts).toHaveLength(1));
-    await vi.waitFor(() => expect(h.db.getRun(result.runId)?.status).not.toBe('running'));
-    const task = h.db.getScheduledTask(id)!;
+    await vi.waitFor(() => expect(h.db.runs.getRun(result.runId)?.status).not.toBe('running'));
+    const task = h.db.scheduledTasks.getScheduledTask(id)!;
     expect(task.next_run_at).toBe(nextRunAt);
     expect(task.last_run_id).toBe(result.runId);
-    const run = h.db.getRun(result.runId)!;
+    const run = h.db.runs.getRun(result.runId)!;
     expect(run).toMatchObject({ task_id: id, trigger: 'run_now', permission_mode: 'bypass' });
   });
 
   it('enforces the per-session task limit', async () => {
     const h = await setup();
     for (let i = 0; i < 20; i += 1) {
-      h.db.createScheduledTask({
+      h.db.scheduledTasks.createScheduledTask({
         id: `seed-${i}`,
         name: `seed ${i}`,
         taskType: 'ai',
@@ -407,16 +407,16 @@ describe('scheduled task routes', () => {
     expect(first.status).toBe(202);
     const firstBody = await json(first);
     expect(firstBody).toMatchObject({ ok: true, busy: false });
-    expect(h.db.getSession(firstBody.sessionId)).toMatchObject({
+    expect(h.db.sessions.getSession(firstBody.sessionId)).toMatchObject({
       title: '配置定时任务',
       kind: 'chat',
       workspace_id: h.workspaceId,
     });
-    const firstRun = h.db.getRun(firstBody.runId)!;
+    const firstRun = h.db.runs.getRun(firstBody.runId)!;
     expect(firstRun).toMatchObject({ trigger: 'user', permission_mode: 'ask' });
     expect(firstRun.prompt).toContain('[定时任务配置模式]');
     await vi.waitFor(() => {
-      expect(h.db.getRun(firstBody.runId)?.status).not.toBe('running');
+      expect(h.db.runs.getRun(firstBody.runId)?.status).not.toBe('running');
     });
 
     const second = await start();
@@ -425,8 +425,8 @@ describe('scheduled task routes', () => {
     expect(secondBody.sessionId).toBe(firstBody.sessionId);
     expect(secondBody.busy).toBe(false);
     await vi.waitFor(() => {
-      expect(h.db.getRun(secondBody.runId)?.status).not.toBe('running');
+      expect(h.db.runs.getRun(secondBody.runId)?.status).not.toBe('running');
     });
-    expect(h.db.listSessions().filter((session) => session.workspace_id === h.workspaceId)).toHaveLength(2);
+    expect(h.db.sessions.listSessions().filter((session) => session.workspace_id === h.workspaceId)).toHaveLength(2);
   });
 });

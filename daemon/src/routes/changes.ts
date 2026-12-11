@@ -48,7 +48,7 @@ export function registerChangesRoutes(app: Express, ctx: AppContext): void {
     try {
       const root = resolveRoot(workspace, req.query.root);
       if (root !== workspace.path) {
-        ctx.db.audit('browse_root', JSON.stringify({ workspaceId: workspace.id, root, endpoint: 'changes' }));
+        ctx.db.misc.audit('browse_root', JSON.stringify({ workspaceId: workspace.id, root, endpoint: 'changes' }));
       }
       const result = await listChanges(root);
       res.json({
@@ -56,7 +56,7 @@ export function registerChangesRoutes(app: Express, ctx: AppContext): void {
         workspacePath: workspace.path,
         root,
         roots: workspaceRoots(ctx.db, workspace),
-        shortcutDirs: ctx.db.listWorkspaceShortcuts(workspace.id),
+        shortcutDirs: ctx.db.workspaces.listWorkspaceShortcuts(workspace.id),
         ...result,
       });
     } catch (err) {

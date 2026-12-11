@@ -7,7 +7,7 @@ import {
 
 export function registerSessionPermissionRoutes(app: Express, ctx: AppContext): void {
   app.get('/api/sessions/:id/permissions', (req, res) => {
-    const session = ctx.db.getSession(req.params.id);
+    const session = ctx.db.sessions.getSession(req.params.id);
     if (!session) {
       res.status(404).json({ error: 'session not found', code: 'session_not_found' });
       return;
@@ -17,7 +17,7 @@ export function registerSessionPermissionRoutes(app: Express, ctx: AppContext): 
         isProductPermissionMode(session.permission_mode) ? session.permission_mode : 'ask',
         ctx.builtinConfig,
       ),
-      grants: ctx.db.listPermissionGrants(session.id).map((g) => ({
+      grants: ctx.db.sessions.listPermissionGrants(session.id).map((g) => ({
         toolName: g.tool_name,
         createdAt: g.created_at,
       })),
@@ -25,7 +25,7 @@ export function registerSessionPermissionRoutes(app: Express, ctx: AppContext): 
   });
 
   app.patch('/api/sessions/:id/permissions', (req, res) => {
-    const session = ctx.db.getSession(req.params.id);
+    const session = ctx.db.sessions.getSession(req.params.id);
     if (!session) {
       res.status(404).json({ error: 'session not found', code: 'session_not_found' });
       return;
@@ -36,30 +36,30 @@ export function registerSessionPermissionRoutes(app: Express, ctx: AppContext): 
       return;
     }
     const mode = resolveEffectivePermissionMode(body.mode, ctx.builtinConfig);
-    ctx.db.setSessionPermissionMode(session.id, mode);
-    ctx.db.audit('update_session_permissions', JSON.stringify({ sessionId: session.id, mode }));
+    ctx.db.sessions.setSessionPermissionMode(session.id, mode);
+    ctx.db.misc.audit('update_session_permissions', JSON.stringify({ sessionId: session.id, mode }));
     res.json({ ok: true, sessionId: session.id, mode, requestedMode: body.mode, effective: 'next_run' });
   });
 
   app.delete('/api/sessions/:id/permissions/grants/:toolName', (req, res) => {
-    const session = ctx.db.getSession(req.params.id);
+    const session = ctx.db.sessions.getSession(req.params.id);
     if (!session) {
       res.status(404).json({ error: 'session not found', code: 'session_not_found' });
       return;
     }
-    ctx.db.deletePermissionGrant(session.id, req.params.toolName);
-    ctx.db.audit('delete_permission_grant', JSON.stringify({ sessionId: session.id, toolName: req.params.toolName }));
+    ctx.db.sessions.deletePermissionGrant(session.id, req.params.toolName);
+    ctx.db.misc.audit('delete_permission_grant', JSON.stringify({ sessionId: session.id, toolName: req.params.toolName }));
     res.json({ ok: true });
   });
 
   app.delete('/api/sessions/:id/permissions/grants', (req, res) => {
-    const session = ctx.db.getSession(req.params.id);
+    const session = ctx.db.sessions.getSession(req.params.id);
     if (!session) {
       res.status(404).json({ error: 'session not found', code: 'session_not_found' });
       return;
     }
-    ctx.db.deletePermissionGrants(session.id);
-    ctx.db.audit('delete_permission_grants', session.id);
+    ctx.db.sessions.deletePermissionGrants(session.id);
+    ctx.db.misc.audit('delete_permission_grants', session.id);
     res.json({ ok: true });
   });
 }

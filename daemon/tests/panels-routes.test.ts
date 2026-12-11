@@ -35,7 +35,7 @@ async function setup() {
   tempDirs.push(dir, dataDir);
   const db = new Db(':memory:');
   dbs.push(db);
-  const workspace = db.seedDefaultWorkspace(dir, 'ask')!;
+  const workspace = db.workspaces.seedDefaultWorkspace(dir, 'ask')!;
   const knowledge = new KnowledgeStore(dataDir);
   const ctx = {
     db,
@@ -117,14 +117,14 @@ describe('panel routes', () => {
       body: JSON.stringify({ text: '优先考虑桌面端' }),
     });
     expect(note.status).toBe(200);
-    const panel = h.db.getPanel(created.panelId)!;
+    const panel = h.db.turns.getPanel(created.panelId)!;
     expect(panel.pending_notes).toContain('优先考虑桌面端');
 
     const cancelled = await fetch(`${h.base}/api/panels/${created.panelId}/cancel`, {
       method: 'POST',
     });
     expect(cancelled.status).toBe(200);
-    expect(h.db.getPanel(created.panelId)?.status).toBe('cancelled');
+    expect(h.db.turns.getPanel(created.panelId)?.status).toBe('cancelled');
 
     // After the meeting ends there is no round left to consume a new note.
     const late = await fetch(`${h.base}/api/panels/${created.panelId}/notes`, {
@@ -252,7 +252,7 @@ describe('panel routes', () => {
       })
     ).json()) as { sessionId: string };
 
-    const member = h.db.listSessionAgents(created.sessionId).find((row) => row.role === 'member')!;
+    const member = h.db.agents.listSessionAgents(created.sessionId).find((row) => row.role === 'member')!;
     const response = await fetch(
       `${h.base}/api/workspaces/${h.workspace.id}/advisors/from-agent`,
       {
@@ -265,7 +265,7 @@ describe('panel routes', () => {
     const saved = (await response.json()) as {
       advisor: { id: string; name: string; runtime: string | null; sourceAgentId: string | null };
     };
-    const agent = h.db.getAgent(member.agent_id)!;
+    const agent = h.db.agents.getAgent(member.agent_id)!;
     expect(saved.advisor.name).toBe(agent.name);
     expect(saved.advisor.runtime).toBeNull();
     expect(saved.advisor.sourceAgentId).toBe(agent.id);
@@ -310,7 +310,7 @@ describe('panel routes', () => {
       })
     ).json()) as { panelId: string; sessionId: string };
     const member = h.db
-      .listSessionAgents(created.sessionId)
+      .agents.listSessionAgents(created.sessionId)
       .find((row) => row.role === 'member')!;
 
     const noteRes = await fetch(`${h.base}/api/panels/${created.panelId}/notes`, {
@@ -379,7 +379,7 @@ describe('panel routes', () => {
     });
     expect(early.status).toBe(409);
 
-    h.db.updatePanel(created.panelId, { status: 'debating', phase: 'critique', round: 1 });
+    h.db.turns.updatePanel(created.panelId, { status: 'debating', phase: 'critique', round: 1 });
     const converge = await fetch(`${h.base}/api/panels/${created.panelId}/converge`, {
       method: 'POST',
     });
@@ -403,7 +403,7 @@ describe('panel routes', () => {
     ).toBe(409);
 
     const member = h.db
-      .listSessionAgents(created.sessionId)
+      .agents.listSessionAgents(created.sessionId)
       .find((row) => row.role === 'member')!;
     const rerun = await fetch(
       `${h.base}/api/panels/${created.panelId}/advisors/${member.agent_id}/rerun`,

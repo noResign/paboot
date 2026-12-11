@@ -21,13 +21,13 @@ const MAX_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Read one exposure and parse its contract; null when the agent was never exposed. */
 export function getExposure(db: Db, agentId: string): ExposedAgentDto | null {
-  const row = db.getExposedAgent(agentId);
+  const row = db.peers.getExposedAgent(agentId);
   if (!row) return null;
   return toDto(db, row);
 }
 
 export function listExposures(db: Db): ExposedAgentDto[] {
-  return db.listExposedAgents().map((row) => toDto(db, row));
+  return db.peers.listExposedAgents().map((row) => toDto(db, row));
 }
 
 /**
@@ -55,7 +55,7 @@ export function exposeAgent(
       400,
     );
   }
-  const existing = db.getExposedAgent(input.agent.id);
+  const existing = db.peers.getExposedAgent(input.agent.id);
   const previous = existing ? parseStoredContract(existing.contract_json) : undefined;
   const contract = buildContract({
     agent: input.agent,
@@ -67,23 +67,23 @@ export function exposeAgent(
   // Editing a contract must not silently re-open a paused share: default to the
   // previous `enabled` state, not to true.
   const enabled = input.enabled ?? (existing ? existing.enabled === 1 : true);
-  db.upsertExposedAgent({
+  db.peers.upsertExposedAgent({
     agent_id: input.agent.id,
     contract_json: JSON.stringify(contract),
     enabled: enabled ? 1 : 0,
     created_at: existing?.created_at ?? now,
     updated_at: now,
   });
-  return toDto(db, db.getExposedAgent(input.agent.id) as ExposedAgentRow);
+  return toDto(db, db.peers.getExposedAgent(input.agent.id) as ExposedAgentRow);
 }
 
 /** Pause/resume without touching the contract body. */
 export function setExposureEnabled(db: Db, agentId: string, enabled: boolean, now = Date.now()): ExposedAgentDto {
-  if (!db.getExposedAgent(agentId)) {
+  if (!db.peers.getExposedAgent(agentId)) {
     throw new PeerValidationError(`agent is not exposed: ${agentId}`, 'not_found', 404);
   }
-  db.setExposedAgentEnabled(agentId, enabled, now);
-  return toDto(db, db.getExposedAgent(agentId) as ExposedAgentRow);
+  db.peers.setExposedAgentEnabled(agentId, enabled, now);
+  return toDto(db, db.peers.getExposedAgent(agentId) as ExposedAgentRow);
 }
 
 /**
@@ -105,7 +105,7 @@ export function createInvite(
     );
   }
   for (const agentId of agentIds) {
-    const agent = db.getAgent(agentId);
+    const agent = db.agents.getAgent(agentId);
     if (!agent || !isShareableBackend(agent.kind, agent.runtime)) {
       throw new PeerValidationError(
         `agent backend is not shareable: ${agentId}`,
@@ -113,7 +113,7 @@ export function createInvite(
         409,
       );
     }
-    const row = db.getExposedAgent(agentId);
+    const row = db.peers.getExposedAgent(agentId);
     if (!row || row.enabled !== 1) {
       throw new PeerValidationError(`agent is not exposed and enabled: ${agentId}`, 'agent_not_exposed', 409);
     }
@@ -125,7 +125,7 @@ export function createInvite(
   }
   const id = randomUUID();
   const token = generatePeerToken();
-  db.insertPeerInvite({
+  db.peers.insertPeerInvite({
     id,
     token_hash: hashPeerToken(token),
     agent_ids: JSON.stringify(agentIds),
@@ -155,7 +155,7 @@ export function redeemInvite(
   // transaction: two concurrent redemptions must not both mint a token, and the
   // second one sees `consumed_at` set by the first.
   return db.transaction(() => {
-    const invite = db.getPeerInviteByHash(hash);
+    const invite = db.peers.getPeerInviteByHash(hash);
     if (!invite) {
       throw new PeerValidationError('invite not found', 'invite_not_found', 404);
     }
@@ -167,14 +167,14 @@ export function redeemInvite(
     }
     const agentIds = parseStringArray(invite.agent_ids);
     const peerId = readPeerId(input.peerId);
-    const existing = db.getPeer(peerId);
+    const existing = db.peers.getPeer(peerId);
     if (existing && existing.direction !== 'in') {
       // The same serverId cannot be both the machine we call and a caller.
       throw new PeerValidationError('peer id already used by an outbound peer', 'peer_id_conflict', 409);
     }
     const tokenId = peerTokenId();
     if (!existing) {
-      db.upsertPeer({
+      db.peers.upsertPeer({
         id: peerId,
         direction: 'in',
         server_id: peerId,
@@ -187,7 +187,7 @@ export function redeemInvite(
         created_at: now,
       });
     }
-    db.insertPeerToken({
+    db.peers.insertPeerToken({
       id: tokenId,
       peer_id: peerId,
       token_hash: hash,
@@ -199,7 +199,7 @@ export function redeemInvite(
       revoked_at: null,
       last_used_at: now,
     });
-    db.consumePeerInvite(invite.id, now);
+    db.peers.consumePeerInvite(invite.id, now);
     return { tokenId, peerId, agentIds };
   });
 }
@@ -215,13 +215,13 @@ function readPeerId(raw: string | undefined): string {
 
 /** Resolve a presented guest token. Revoked/unknown tokens return null. */
 export function findGuestToken(db: Db, rawToken: string, now = Date.now()): GuestTokenInfo | null {
-  const row = db.getPeerTokenByHash(hashPeerToken(rawToken));
+  const row = db.peers.getPeerTokenByHash(hashPeerToken(rawToken));
   if (!row || row.revoked_at !== null) return null;
   if (row.expires_at !== null && row.expires_at <= now) return null;
   // `last_used_at` is informational; writing it on every stream tick would
   // turn auth into a hot write path for no operational gain.
   if (row.last_used_at === null || now - row.last_used_at > 60_000) {
-    db.touchPeerToken(row.id, now);
+    db.peers.touchPeerToken(row.id, now);
   }
   return { tokenId: row.id, peerId: row.peer_id, agentIds: parseStringArray(row.scopes) };
 }
@@ -238,7 +238,7 @@ export function findGuestCredential(
 ): GuestCredential | null {
   const issued = findGuestToken(db, rawToken, now);
   if (issued) return issued;
-  const invite = db.getPeerInviteByHash(hashPeerToken(rawToken));
+  const invite = db.peers.getPeerInviteByHash(hashPeerToken(rawToken));
   if (!invite || invite.consumed_at !== null || invite.expires_at <= now) return null;
   return {
     tokenId: '',
@@ -254,19 +254,19 @@ export function findGuestCredential(
  */
 export function revokeAgentAccess(db: Db, agentId: string, now = Date.now()): { revoked: number } {
   let revoked = 0;
-  for (const token of db.listAllPeerTokens()) {
+  for (const token of db.peers.listAllPeerTokens()) {
     if (token.revoked_at !== null) continue;
     const scopes = parseStringArray(token.scopes);
     if (!scopes.includes(agentId)) continue;
     const remaining = scopes.filter((id) => id !== agentId);
     // Narrow the scope first; a token left with no agents is revoked outright.
-    db.setPeerTokenScopes(token.id, JSON.stringify(remaining));
+    db.peers.setPeerTokenScopes(token.id, JSON.stringify(remaining));
     if (remaining.length === 0) {
-      db.revokePeerToken(token.id, now);
+      db.peers.revokePeerToken(token.id, now);
       revoked += 1;
     }
   }
-  db.setExposedAgentEnabled(agentId, false, now);
+  db.peers.setExposedAgentEnabled(agentId, false, now);
   return { revoked };
 }
 
@@ -277,7 +277,7 @@ export function revokeAgentAccess(db: Db, agentId: string, now = Date.now()): { 
  */
 export function removeExposure(db: Db, agentId: string, now = Date.now()): void {
   revokeAgentAccess(db, agentId, now);
-  db.deleteExposedAgent(agentId);
+  db.peers.deleteExposedAgent(agentId);
 }
 
 function toDto(db: Db, row: ExposedAgentRow): ExposedAgentDto {
@@ -287,7 +287,7 @@ function toDto(db: Db, row: ExposedAgentRow): ExposedAgentDto {
     enabled: row.enabled === 1,
     contract,
     hasTokens: db
-      .listAllPeerTokens()
+      .peers.listAllPeerTokens()
       .some((token: PeerTokenRow) => token.revoked_at === null && parseStringArray(token.scopes).includes(row.agent_id)),
   };
 }

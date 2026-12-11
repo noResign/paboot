@@ -28,8 +28,8 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(
 async function setup(detecting = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paboot-lifecycle-'));
   const db = new Db(':memory:');
-  const workspace = db.seedDefaultWorkspace(dir, 'ask')!;
-  db.createSession({ id: 's', runtime: 'claude', workspaceId: workspace.id, permissionMode: 'ask', cwd: dir });
+  const workspace = db.workspaces.seedDefaultWorkspace(dir, 'ask')!;
+  db.sessions.createSession({ id: 's', runtime: 'claude', workspaceId: workspace.id, permissionMode: 'ask', cwd: dir });
   const outcome = deferred<RunOutcome>();
   const detection = deferred<{ available: boolean }>();
   const start = vi.fn(
@@ -68,7 +68,7 @@ describe('chat lifecycle serialization', () => {
     const second = await post('two');
     expect(second.status).toBe(409);
     expect(await second.json()).toMatchObject({ code: 'session_busy' });
-    expect(db.listRuns('s')).toHaveLength(1);
+    expect(db.runs.listRuns('s')).toHaveLength(1);
     outcome.resolve(finished);
     await (await first).text();
   });
@@ -82,7 +82,7 @@ describe('chat lifecycle serialization', () => {
     const replay = retry.text().then((text) => { ended = true; return text; });
     await new Promise((resolve) => setImmediate(resolve));
     expect(ended).toBe(false);
-    expect(db.listRuns('s')).toHaveLength(1);
+    expect(db.runs.listRuns('s')).toHaveLength(1);
     outcome.resolve(finished);
     const [original, repeated] = await Promise.all([(await first).text(), replay]);
     expect(repeated).toContain('"terminal":true');
@@ -112,7 +112,7 @@ describe('chat lifecycle serialization', () => {
     outcome.resolve(finished);
     const texts = await Promise.all(responses.map((r) => r.text()));
     expect(texts[0]).toBe(texts[1]);
-    expect(db.listRuns('s')).toHaveLength(1);
+    expect(db.runs.listRuns('s')).toHaveLength(1);
     expect(start).toHaveBeenCalledOnce();
   });
 
@@ -131,8 +131,8 @@ describe('chat lifecycle serialization', () => {
     expect(text).not.toContain('thinking_delta');
     expect(text).not.toContain('secret thought');
 
-    const run = db.listRuns('s')[0];
-    expect(db.listEvents(run.id).map((row) => row.type)).toEqual([
+    const run = db.runs.listRuns('s')[0];
+    expect(db.runs.listEvents(run.id).map((row) => row.type)).toEqual([
       'status',
       'thinking_start',
       'text_delta',
@@ -147,13 +147,13 @@ describe('chat lifecycle serialization', () => {
     outcome.resolve(finished);
     await response.text();
 
-    const run = db.listRuns('s')[0];
+    const run = db.runs.listRuns('s')[0];
     // Rows recorded before the daemon stopped persisting thinking content.
-    db.appendEvent(run.id, 100, 'thinking_delta', { type: 'thinking_delta', delta: 'old thought' });
+    db.runs.appendEvent(run.id, 100, 'thinking_delta', { type: 'thinking_delta', delta: 'old thought' });
 
     // The exclusion must happen in SQL, not after loading every payload in Node.
-    expect(db.listEvents(run.id).some((row) => row.type === 'thinking_delta')).toBe(true);
-    expect(db.listReplayEvents(run.id).some((row) => row.type === 'thinking_delta')).toBe(false);
+    expect(db.runs.listEvents(run.id).some((row) => row.type === 'thinking_delta')).toBe(true);
+    expect(db.runs.listReplayEvents(run.id).some((row) => row.type === 'thinking_delta')).toBe(false);
 
     const replay = await fetch(`${base}/api/runs/${run.id}/events`).then((r) => r.json());
     expect(replay.events.some((frame: { event: { type: string } }) => frame.event.type === 'thinking_delta')).toBe(false);
@@ -167,7 +167,7 @@ describe('chat lifecycle serialization', () => {
     const { post, outcome, db, start, base } = await setup();
     const first = await post('one');
     start.mock.calls[0][0].onEvent({ type: 'error', code: 'provider_error', message: 'early', terminal: true });
-    const run = db.listRuns('s')[0];
+    const run = db.runs.listRuns('s')[0];
     expect(run.status).toBe('running');
     const live = await fetch(`${base}/api/runs`).then((response) => response.json());
     expect(live.runs).toEqual([expect.objectContaining({ id: run.id })]);
@@ -177,25 +177,25 @@ describe('chat lifecycle serialization', () => {
     const text = await first.text();
     expect(text).toContain('"terminal":false');
     expect(text.match(/"terminal":true/g)).toHaveLength(1);
-    expect(db.listRuns('s')[0].status).toBe('succeeded');
+    expect(db.runs.listRuns('s')[0].status).toBe('succeeded');
   });
 
   it('bumps session recency when the run starts, not only when it ends', async () => {
     const { post, outcome, db, start } = await setup();
-    const cwd = db.getSession('s')!.cwd;
-    const workspaceId = db.getDefaultWorkspace()!.id;
+    const cwd = db.sessions.getSession('s')!.cwd;
+    const workspaceId = db.workspaces.getDefaultWorkspace()!.id;
 
     // A newer session sits above `s` until `s` actually starts a run.
     await new Promise((resolve) => setTimeout(resolve, 10));
-    const other = db.createSession({ id: 'other', runtime: 'claude', workspaceId, permissionMode: 'ask', cwd });
-    expect(other.last_active_at).toBeGreaterThan(db.getSession('s')!.last_active_at);
+    const other = db.sessions.createSession({ id: 'other', runtime: 'claude', workspaceId, permissionMode: 'ask', cwd });
+    expect(other.last_active_at).toBeGreaterThan(db.sessions.getSession('s')!.last_active_at);
 
     const pending = post('recency');
     await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
 
     // Still running (the driver promise has not settled), yet `s` is on top.
-    expect(db.listSessions()[0].id).toBe('s');
-    expect(db.getSession('s')!.last_active_at).toBeGreaterThan(other.last_active_at);
+    expect(db.sessions.listSessions()[0].id).toBe('s');
+    expect(db.sessions.getSession('s')!.last_active_at).toBeGreaterThan(other.last_active_at);
 
     outcome.resolve(finished);
     await (await pending).text();
@@ -203,7 +203,7 @@ describe('chat lifecycle serialization', () => {
 
   it('clears a native session the runtime no longer has, and asks for a resend', async () => {
     const { db, post, start, outcome } = await setup();
-    db.setNativeSessionId('s', 'dead-native');
+    db.sessions.setNativeSessionId('s', 'dead-native');
 
     const response = await post('resume-dead');
     await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
@@ -219,8 +219,8 @@ describe('chat lifecycle serialization', () => {
     expect(text).toContain('会话记录已不存在，已重置；请重新发送');
     // The next run must start a fresh conversation instead of resuming the id
     // that the runtime no longer knows.
-    expect(db.getSession('s')?.native_session_id).toBeNull();
-    expect(db.listRuns('s')[0]).toMatchObject({
+    expect(db.sessions.getSession('s')?.native_session_id).toBeNull();
+    expect(db.runs.listRuns('s')[0]).toMatchObject({
       status: 'failed',
       error: '会话记录已不存在，已重置；请重新发送',
     });

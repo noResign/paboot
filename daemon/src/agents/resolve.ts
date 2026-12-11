@@ -44,7 +44,7 @@ export function resolveSessionAgent(
   if (fromDefault) {
     // Adopt it as leader so the next resolution takes step 1 instead of
     // re-deriving the same fallback on every message.
-    db.upsertSessionAgent({
+    db.agents.upsertSessionAgent({
       session_id: session.id,
       agent_id: fromDefault.id,
       role: 'leader',
@@ -60,11 +60,11 @@ export function resolveSessionAgent(
   }
 
   const implicit = db
-    .listAgents(workspace.id)
+    .agents.listAgents(workspace.id)
     .map(toAgent)
     .find((agent) => agent.isImplicit && agent.runtime === session.runtime);
   if (implicit) {
-    db.upsertSessionAgent({
+    db.agents.upsertSessionAgent({
       session_id: session.id,
       agent_id: implicit.id,
       role: 'leader',
@@ -91,7 +91,7 @@ export function resolveSessionAgent(
  * one. Returns null only for a workspace with no agents at all.
  */
 export function defaultAgentFor(db: Db, workspaceId: string): Agent | null {
-  const pinned = db.getWorkspaceDefaultAgentId(workspaceId);
+  const pinned = db.agents.getWorkspaceDefaultAgentId(workspaceId);
   if (pinned) {
     const agent = getAgent(db, pinned);
     // A peer or ephemeral cabinet member must never become a room's default
@@ -99,7 +99,7 @@ export function defaultAgentFor(db: Db, workspaceId: string): Agent | null {
     if (agent && agent.enabled && agent.kind !== 'peer' && !agent.panelId) return agent;
   }
   const implicit = db
-    .listAgents(workspaceId)
+    .agents.listAgents(workspaceId)
     .map(toAgent)
     .find((agent) => agent.isImplicit && agent.enabled);
   return implicit ?? null;

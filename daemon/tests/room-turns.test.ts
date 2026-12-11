@@ -87,7 +87,7 @@ interface Harness {
 async function startApi(): Promise<Harness> {
   const workspacePath = fs.realpathSync(tempDir('paboot-room-'));
   const db = new Db(':memory:');
-  const workspace = db.createWorkspace({ name: 'demo', path: workspacePath });
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: workspacePath });
 
   const attachments = new AttachmentStore(db, tempDir('paboot-room-attachments-'));
   const starts: RuntimeDriverRequest[] = [];
@@ -205,8 +205,8 @@ async function startApi(): Promise<Harness> {
 
 /** A session with a leader plus N read-only members. */
 function seedRoom(h: Harness, extra: string[]): string {
-  const workspace = h.db.getWorkspace(h.workspaceId)!;
-  const session = h.db.createSession({
+  const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
+  const session = h.db.sessions.createSession({
     id: 's1',
     runtime: 'claude',
     workspaceId: h.workspaceId,
@@ -251,7 +251,7 @@ describe('POST /api/sessions/:id/turns', () => {
   it('starts one task per addressed agent', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, ['审阅']);
-    const review = h.db.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
+    const review = h.db.agents.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
 
     const response = await turns(h, sessionId, { prompt: '都看看', mentions: [review.agent_id] });
     expect(response.status).toBe(202);
@@ -268,7 +268,7 @@ describe('POST /api/sessions/:id/turns', () => {
     await turns(h, sessionId, { prompt: '先说这句' });
     await waitFor(() => h.starts.length === 1);
 
-    const committed = h.db.listCommittedMessages(sessionId);
+    const committed = h.db.messages.listCommittedMessages(sessionId);
     expect(committed).toHaveLength(1);
     expect(committed[0]!.role).toBe('user');
     expect(committed[0]!.content).toBe('先说这句');
@@ -280,7 +280,7 @@ describe('POST /api/sessions/:id/turns', () => {
   it('admits a workspace agent the user @s, upgrading the session to a room', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, []);
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const recorder = createAgent(h.db, workspace, {
       workspaceId: h.workspaceId,
       name: '记录',
@@ -288,21 +288,21 @@ describe('POST /api/sessions/:id/turns', () => {
       runtime: 'codex',
       readOnly: true,
     });
-    expect(h.db.listSessionAgents(sessionId).some((row) => row.agent_id === recorder.id)).toBe(false);
+    expect(h.db.agents.listSessionAgents(sessionId).some((row) => row.agent_id === recorder.id)).toBe(false);
     const hints: Array<{ type: string }> = [];
     h.ctx.sessionNotifier.subscribe(sessionId, (event) => hints.push(event));
 
     const response = await turns(h, sessionId, { prompt: '记一下', mentions: [recorder.id] });
     expect(response.status).toBe(202);
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
 
     // The picker is workspace-level: addressing someone outside the room joins
     // them first, then routes the task to them.
-    expect(h.db.listSessionAgents(sessionId).some((row) => row.agent_id === recorder.id)).toBe(
+    expect(h.db.agents.listSessionAgents(sessionId).some((row) => row.agent_id === recorder.id)).toBe(
       true,
     );
     expect(hints.some((event) => event.type === 'members_changed')).toBe(true);
-    const tasks = h.db.listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id);
+    const tasks = h.db.turns.listTasksByTurn(h.db.turns.listTurns(sessionId, null, 1)[0]!.id);
     expect(tasks).toHaveLength(1);
     expect(tasks[0]!.agent_id).toBe(recorder.id);
     expect(tasks[0]!.source).toBe('mention');
@@ -311,7 +311,7 @@ describe('POST /api/sessions/:id/turns', () => {
   it('refuses to admit a second writable agent', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, []);
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const writer = createAgent(h.db, workspace, {
       workspaceId: h.workspaceId,
       name: '另一个写者',
@@ -323,7 +323,7 @@ describe('POST /api/sessions/:id/turns', () => {
     const response = await turns(h, sessionId, { prompt: '你来写', mentions: [writer.id] });
     expect(response.status).toBe(400);
     expect(((await response.json()) as { code: string }).code).toBe('writable_agent_exists');
-    expect(h.db.listSessionAgents(sessionId).some((row) => row.agent_id === writer.id)).toBe(
+    expect(h.db.agents.listSessionAgents(sessionId).some((row) => row.agent_id === writer.id)).toBe(
       false,
     );
   });
@@ -331,7 +331,7 @@ describe('POST /api/sessions/:id/turns', () => {
   it('admits a peer even when the room already has a local writer', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, []);
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const remote = createAgent(h.db, workspace, {
       workspaceId: h.workspaceId,
       name: '远端',
@@ -342,19 +342,19 @@ describe('POST /api/sessions/:id/turns', () => {
 
     const response = await turns(h, sessionId, { prompt: '你来写', mentions: [remote.id] });
     expect(response.status).toBe(202);
-    expect(h.db.listSessionAgents(sessionId).some((row) => row.agent_id === remote.id)).toBe(true);
-    const turn = h.db.listTurns(sessionId, null, 1)[0]!;
+    expect(h.db.agents.listSessionAgents(sessionId).some((row) => row.agent_id === remote.id)).toBe(true);
+    const turn = h.db.turns.listTurns(sessionId, null, 1)[0]!;
     // It writes on the other machine, so it never holds this room's write slot.
-    expect(h.db.listTasksByTurn(turn.id)[0]!.needs_write).toBe(0);
+    expect(h.db.turns.listTasksByTurn(turn.id)[0]!.needs_write).toBe(0);
   });
 
   it('will not admit past the room capacity, even through @', async () => {
     const h = await startApi();
     // Leader + 7 read-only members = the cap (03-room §A3).
     const sessionId = seedRoom(h, ['a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6']);
-    expect(h.db.listSessionAgents(sessionId)).toHaveLength(8);
+    expect(h.db.agents.listSessionAgents(sessionId)).toHaveLength(8);
 
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const outsider = createAgent(h.db, workspace, {
       workspaceId: h.workspaceId,
       name: '后来者',
@@ -367,15 +367,15 @@ describe('POST /api/sessions/:id/turns', () => {
     expect(response.status).toBe(409);
     expect(((await response.json()) as { code: string }).code).toBe('room_full');
     // Nothing was written: the cap check runs before the user's message lands.
-    expect(h.db.listSessionAgents(sessionId)).toHaveLength(8);
-    expect(h.db.listTurns(sessionId, null, 10)).toHaveLength(0);
+    expect(h.db.agents.listSessionAgents(sessionId)).toHaveLength(8);
+    expect(h.db.turns.listTurns(sessionId, null, 10)).toHaveLength(0);
   });
 
   it('reports a dropped mention by name so the client can explain it', async () => {
     const h = await startApi();
     // Leader + 6 = 7 members, so one more fits and the next one does not.
     const sessionId = seedRoom(h, ['a0', 'a1', 'a2', 'a3', 'a4', 'a5']);
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
 
     // A member that is already in the room answers; a disabled one does not, and
     // the turn still succeeds. Both facts come back in the same 202.
@@ -404,7 +404,7 @@ describe('POST /api/sessions/:id/turns', () => {
     const body = (await response.json()) as {
       dropped: { id: string; name: string; reason: string }[];
     };
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
 
     // The name travels with the drop so a client without the roster can still
     // say who it was; an unknown mention echoes back what the user typed.
@@ -439,7 +439,7 @@ describe('POST /api/sessions/:id/turns', () => {
     });
     expect(response.status).toBe(400);
     expect(((await response.json()) as { code: string }).code).toBe('too_many_mentions');
-    expect(h.db.listSessionAgents(sessionId)).toHaveLength(1);
+    expect(h.db.agents.listSessionAgents(sessionId)).toHaveLength(1);
   });
 
   it('404s for an unknown session', async () => {
@@ -453,14 +453,14 @@ describe('POST /api/sessions/:id/cancel', () => {
     const h = await startApi();
     const sessionId = seedRoom(h, []);
     const leader = getLeader(h.db, sessionId)!;
-    h.db.createTurn({
+    h.db.turns.createTurn({
       id: 'turn-manual',
       sessionId,
       prompt: '排队',
       tokenLimit: 0,
       now: Date.now(),
     });
-    h.db.createTask({
+    h.db.turns.createTask({
       id: 'task-manual',
       sessionId,
       turnId: 'turn-manual',
@@ -475,8 +475,8 @@ describe('POST /api/sessions/:id/cancel', () => {
     const response = await h.request('POST', `/api/sessions/${sessionId}/cancel`);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ ok: true, cancelled: 1 });
-    expect(h.db.getTask('task-manual')!.status).toBe('cancelled');
-    expect(h.db.getTurn('turn-manual')!.status).toBe('done');
+    expect(h.db.turns.getTask('task-manual')!.status).toBe('cancelled');
+    expect(h.db.turns.getTurn('turn-manual')!.status).toBe('done');
   });
 
   it('404s for an unknown session', async () => {
@@ -500,30 +500,30 @@ describe('POST /api/tasks/:id/cancel', () => {
     const secondBody = (await (
       await turns(h, sessionId, { prompt: '二', mentions: [leader.id] })
     ).json()) as { tasks: { id: string }[] };
-    const queued = h.db.getTask(secondBody.tasks[0]!.id)!;
+    const queued = h.db.turns.getTask(secondBody.tasks[0]!.id)!;
     expect(queued.status).toBe('queued');
 
     const response = await h.request('POST', `/api/tasks/${queued.id}/cancel`);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ ok: true, status: 'cancelled' });
-    expect(h.db.getTask(queued.id)!.status).toBe('cancelled');
+    expect(h.db.turns.getTask(queued.id)!.status).toBe('cancelled');
 
     // The running sibling is untouched, and the cancelled task must not start
     // once the queue frees up.
-    const running = h.db.getTask(firstBody.tasks[0]!.id)!;
+    const running = h.db.turns.getTask(firstBody.tasks[0]!.id)!;
     expect(running.status).toBe('running');
     const startsBefore = h.starts.length;
     h.releases.get(running.run_id!)?.();
-    await waitFor(() => h.db.getTask(running.id)!.status === 'done');
+    await waitFor(() => h.db.turns.getTask(running.id)!.status === 'done');
     expect(h.starts).toHaveLength(startsBefore);
-    expect(h.db.getTask(queued.id)!.status).toBe('cancelled');
+    expect(h.db.turns.getTask(queued.id)!.status).toBe('cancelled');
   });
 
   it('cancels one running task without stopping its sibling', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, ['审阅']);
     const leader = getLeader(h.db, sessionId)!;
-    const review = h.db.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
+    const review = h.db.agents.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
     h.holds.add('claude');
     h.holds.add('codex');
 
@@ -532,17 +532,17 @@ describe('POST /api/tasks/:id/cancel', () => {
     ).json()) as { tasks: { id: string; agentId: string }[] };
     const leaderTask = body.tasks.find((task) => task.agentId === leader.id)!;
     const reviewTask = body.tasks.find((task) => task.agentId === review.agent_id)!;
-    await waitFor(() => h.db.getTask(leaderTask.id)!.status === 'running');
+    await waitFor(() => h.db.turns.getTask(leaderTask.id)!.status === 'running');
 
     const response = await h.request('POST', `/api/tasks/${reviewTask.id}/cancel`);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ ok: true, status: 'cancelling' });
 
-    await waitFor(() => h.db.getTask(reviewTask.id)!.status === 'cancelled');
-    expect(h.db.getTask(leaderTask.id)!.status).toBe('running');
+    await waitFor(() => h.db.turns.getTask(reviewTask.id)!.status === 'cancelled');
+    expect(h.db.turns.getTask(leaderTask.id)!.status).toBe('running');
 
-    h.releases.get(h.db.getTask(leaderTask.id)!.run_id!)?.();
-    await waitFor(() => h.db.getTask(leaderTask.id)!.status === 'done');
+    h.releases.get(h.db.turns.getTask(leaderTask.id)!.run_id!)?.();
+    await waitFor(() => h.db.turns.getTask(leaderTask.id)!.status === 'done');
   });
 
   it('404s for a task that already ended', async () => {
@@ -552,7 +552,7 @@ describe('POST /api/tasks/:id/cancel', () => {
       tasks: { id: string }[];
     };
     const taskId = body.tasks[0]!.id;
-    await waitFor(() => h.db.getTask(taskId)!.status === 'done');
+    await waitFor(() => h.db.turns.getTask(taskId)!.status === 'done');
 
     expect((await h.request('POST', `/api/tasks/${taskId}/cancel`)).status).toBe(404);
     expect((await h.request('POST', '/api/tasks/nope/cancel')).status).toBe(404);
@@ -564,7 +564,7 @@ describe('room attachments', () => {
   it('shares one turn attachment with every addressed agent and run', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, ['审阅']);
-    const review = h.db.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
+    const review = h.db.agents.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
     const leader = getLeader(h.db, sessionId)!;
     const attachment = await h.attachments.saveImage(pngBytes(), 'image/png');
 
@@ -578,20 +578,20 @@ describe('room attachments', () => {
     expect(body.tasks).toHaveLength(2);
 
     await waitFor(() =>
-      h.db.listTasksByTurn(body.turnId).every((task) => task.status === 'done'),
+      h.db.turns.listTasksByTurn(body.turnId).every((task) => task.status === 'done'),
     );
 
     // One user message, one turn-owned attachment list, and one copy of the
     // image for each agent's own provider conversation.
-    expect(h.db.listMessages(sessionId).filter((row) => row.role === 'user')).toHaveLength(1);
-    expect(h.db.getTurnAttachmentIds(body.turnId)).toEqual([attachment.id]);
+    expect(h.db.messages.listMessages(sessionId).filter((row) => row.role === 'user')).toHaveLength(1);
+    expect(h.db.turns.getTurnAttachmentIds(body.turnId)).toEqual([attachment.id]);
     expect(h.starts).toHaveLength(2);
     for (const start of h.starts) {
       expect(start.attachmentIds).toEqual([attachment.id]);
       expect(start.images?.map((image) => image.id)).toEqual([attachment.id]);
     }
-    for (const task of h.db.listTasksByTurn(body.turnId)) {
-      expect(h.db.getRun(task.run_id!)!.attachment_ids).toBe(JSON.stringify([attachment.id]));
+    for (const task of h.db.turns.listTasksByTurn(body.turnId)) {
+      expect(h.db.runs.getRun(task.run_id!)!.attachment_ids).toBe(JSON.stringify([attachment.id]));
     }
     expect(h.attachments.get(attachment.id)?.sessionId).toBe(sessionId);
   });
@@ -606,9 +606,9 @@ describe('room attachments', () => {
       prompt: '先由主答看',
       attachmentIds: [attachment.id],
     });
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
 
-    const tasks = h.db.listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id);
+    const tasks = h.db.turns.listTasksByTurn(h.db.turns.listTurns(sessionId, null, 1)[0]!.id);
     expect(tasks.map((task) => task.source).sort()).toEqual(['leader_default', 'summon']);
     expect(h.starts).toHaveLength(2);
     for (const start of h.starts) {
@@ -628,14 +628,14 @@ describe('room attachments', () => {
     });
     expect(response.status).toBe(403);
     expect(((await response.json()) as { code: string }).code).toBe('attachment_forbidden');
-    expect(h.db.listTurns(sessionId, null, 10)).toHaveLength(0);
-    expect(h.db.listMessages(sessionId)).toHaveLength(0);
+    expect(h.db.turns.listTurns(sessionId, null, 10)).toHaveLength(0);
+    expect(h.db.messages.listMessages(sessionId)).toHaveLength(0);
   });
 
   it('refuses the whole turn when an addressed agent cannot receive images', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, ['审阅']);
-    const review = h.db.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
+    const review = h.db.agents.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
     const attachment = await h.attachments.saveImage(pngBytes(), 'image/png');
     h.imageCapable.delete('codex');
 
@@ -648,8 +648,8 @@ describe('room attachments', () => {
     const body = (await response.json()) as { code: string; error: string };
     expect(body.code).toBe('attachments_unsupported_agent');
     expect(body.error).toContain('审阅');
-    expect(h.db.listTurns(sessionId, null, 10)).toHaveLength(0);
-    expect(h.db.listMessages(sessionId)).toHaveLength(0);
+    expect(h.db.turns.listTurns(sessionId, null, 10)).toHaveLength(0);
+    expect(h.db.messages.listMessages(sessionId)).toHaveLength(0);
     expect(h.starts).toHaveLength(0);
   });
 
@@ -665,7 +665,7 @@ describe('room attachments', () => {
         .status,
     ).toBe(400);
     expect((await turns(h, sessionId, { prompt: '没有', attachmentIds: ['missing'] })).status).toBe(404);
-    expect(h.db.listTurns(sessionId, null, 10)).toHaveLength(0);
+    expect(h.db.turns.listTurns(sessionId, null, 10)).toHaveLength(0);
   });
 });
 
@@ -676,9 +676,9 @@ describe('summon parsing', () => {
     h.replies.set('claude', '我建议以后可以用 @审阅 来复核这类改动。');
 
     await turns(h, sessionId, { prompt: '随便说说' });
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
 
-    const tasks = h.db.listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id);
+    const tasks = h.db.turns.listTasksByTurn(h.db.turns.listTurns(sessionId, null, 1)[0]!.id);
     expect(tasks).toHaveLength(1);
     expect(tasks.some((task) => task.source === 'summon')).toBe(false);
   });
@@ -693,15 +693,15 @@ describe('turn idempotency', () => {
     expect(first.status).toBe(202);
     const firstBody = (await first.json()) as { turnId: string };
     // The runner is fire-and-forget; let the first attempt actually start.
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
     const startsAfterFirst = h.starts.length;
 
     const second = await turns(h, sessionId, { prompt: '一次', commandId: 'cmd-1' });
     expect(second.status).toBe(202);
     expect(((await second.json()) as { turnId: string }).turnId).toBe(firstBody.turnId);
 
-    expect(h.db.listTurns(sessionId, null, 10)).toHaveLength(1);
-    expect(h.db.listMessages(sessionId).filter((row) => row.role === 'user')).toHaveLength(1);
+    expect(h.db.turns.listTurns(sessionId, null, 10)).toHaveLength(1);
+    expect(h.db.messages.listMessages(sessionId).filter((row) => row.role === 'user')).toHaveLength(1);
     // The retry must not start the same tasks a second time.
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(h.starts.length).toBe(startsAfterFirst);
@@ -710,7 +710,7 @@ describe('turn idempotency', () => {
   it('refuses a commandId that another session already used, before writing', async () => {
     const h = await startApi();
     const first = seedRoom(h, []);
-    const other = h.db.createSession({
+    const other = h.db.sessions.createSession({
       id: 's2',
       runtime: 'claude',
       workspaceId: h.workspaceId,
@@ -724,8 +724,8 @@ describe('turn idempotency', () => {
     expect(((await second.json()) as { code: string }).code).toBe('command_id_conflict');
 
     // Nothing was written for the refused session: no orphan question, no turn.
-    expect(h.db.listTurns(other.id, null, 10)).toHaveLength(0);
-    expect(h.db.listMessages(other.id)).toHaveLength(0);
+    expect(h.db.turns.listTurns(other.id, null, 10)).toHaveLength(0);
+    expect(h.db.messages.listMessages(other.id)).toHaveLength(0);
   });
 });
 
@@ -733,12 +733,12 @@ describe('a turn is a batch, not a barrier', () => {
   it('gives every task the same snapshot so siblings cannot see each other', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, ['审阅']);
-    const review = h.db.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
+    const review = h.db.agents.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
     const leader = getLeader(h.db, sessionId)!;
 
     await turns(h, sessionId, { prompt: '都上', mentions: [leader.id, review.agent_id] });
 
-    const tasks = h.db.listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id);
+    const tasks = h.db.turns.listTasksByTurn(h.db.turns.listTurns(sessionId, null, 1)[0]!.id);
     expect(tasks).toHaveLength(2);
     // Same frozen position for both: neither can observe the other's answer.
     expect(new Set(tasks.map((task) => task.snapshot_seq)).size).toBe(1);
@@ -747,24 +747,24 @@ describe('a turn is a batch, not a barrier', () => {
   it('commits every answer onto one timeline, labelled by agent', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, ['审阅']);
-    const review = h.db.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
+    const review = h.db.agents.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
     const leader = getLeader(h.db, sessionId)!;
 
     await turns(h, sessionId, { prompt: '都上', mentions: [leader.id, review.agent_id] });
     // The runner is fire-and-forget; wait for the turn to settle.
-    await waitFor(() => h.db.listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id)
+    await waitFor(() => h.db.turns.listTasksByTurn(h.db.turns.listTurns(sessionId, null, 1)[0]!.id)
       .every((task) => task.status !== 'queued' && task.status !== 'running'));
 
-    const tasks = h.db.listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id);
+    const tasks = h.db.turns.listTasksByTurn(h.db.turns.listTurns(sessionId, null, 1)[0]!.id);
     expect(tasks.every((task) => task.status === 'done')).toBe(true);
     // Each task has its own conversation handle.
-    const threads = h.db.listAgentThreads(sessionId);
+    const threads = h.db.agents.listAgentThreads(sessionId);
     expect(threads.length).toBeGreaterThanOrEqual(2);
     expect(new Set(threads.map((thread) => thread.agent_id)).size).toBe(threads.length);
 
     // Exactly one user row (the turn committed it; the task runs must not add
     // one each), and each answer belongs to the agent that produced it.
-    const messages = h.db.listMessages(sessionId);
+    const messages = h.db.messages.listMessages(sessionId);
     expect(messages.filter((message) => message.role === 'user')).toHaveLength(1);
     const answers = messages.filter((message) => message.role === 'assistant');
     expect(answers).toHaveLength(2);
@@ -778,17 +778,17 @@ describe('a turn is a batch, not a barrier', () => {
 
     // Clients draw the user question once per turn, so every task run must
     // carry the turn id it belongs to.
-    const turnId = h.db.listTurns(sessionId, null, 1)[0]!.id;
+    const turnId = h.db.turns.listTurns(sessionId, null, 1)[0]!.id;
     for (const task of tasks) {
       expect(task.run_id).toBeTruthy();
-      expect(h.db.getRun(task.run_id!)!.turn_id).toBe(turnId);
+      expect(h.db.runs.getRun(task.run_id!)!.turn_id).toBe(turnId);
     }
   });
 
   it('uses the agent\'s model parameters on its room run', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, []);
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const tuned = createAgent(h.db, workspace, {
       workspaceId: h.workspaceId,
       name: '深思',
@@ -799,7 +799,7 @@ describe('a turn is a batch, not a barrier', () => {
     });
 
     await turns(h, sessionId, { prompt: '仔细想', mentions: [tuned.id] });
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
 
     expect(h.starts.at(-1)!.modelParameters).toEqual({ reasoningEffort: 'high' });
   });
@@ -808,11 +808,11 @@ describe('a turn is a batch, not a barrier', () => {
     const h = await startApi();
     const sessionId = seedRoom(h, []);
     await turns(h, sessionId, { prompt: '一次' });
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
 
-    const [task] = h.db.listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id);
+    const [task] = h.db.turns.listTasksByTurn(h.db.turns.listTurns(sessionId, null, 1)[0]!.id);
     expect(task!.run_id).toBeTruthy();
-    const events = h.db.listEvents(task!.run_id!);
+    const events = h.db.runs.listEvents(task!.run_id!);
     expect(events.length).toBeGreaterThan(0);
     // (run_id, seq) must be unique: the room path tags the per-run row rather
     // than inserting a second copy of every frame.
@@ -824,7 +824,7 @@ describe('a turn is a batch, not a barrier', () => {
   it('publishes a failed task when its driver never starts', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, []);
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const missing = createAgent(h.db, workspace, {
       workspaceId: h.workspaceId,
       name: '失踪运行时',
@@ -840,13 +840,13 @@ describe('a turn is a batch, not a barrier', () => {
     });
     expect(response.status).toBe(202);
     const body = (await response.json()) as { turnId: string };
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
 
-    const [task] = h.db.listTasksByTurn(body.turnId);
+    const [task] = h.db.turns.listTasksByTurn(body.turnId);
     expect(task!.status).toBe('failed');
     expect(task!.run_id).toBeTruthy();
-    expect(h.db.getRun(task!.run_id!)!.status).toBe('failed');
-    const events = h.db.listRoomEvents(sessionId);
+    expect(h.db.runs.getRun(task!.run_id!)!.status).toBe('failed');
+    const events = h.db.runs.listRoomEvents(sessionId);
     expect(events.some((event) => {
       const payload = JSON.parse(event.payload) as { type?: string; code?: string };
       return payload.type === 'error' && payload.code === 'task_failed';
@@ -856,16 +856,16 @@ describe('a turn is a batch, not a barrier', () => {
   it('does not cancel siblings when one agent fails', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, ['审阅']);
-    const review = h.db.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
+    const review = h.db.agents.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
     const leader = getLeader(h.db, sessionId)!;
     // The member runs on codex; make that one fail.
     h.failures.add('codex');
 
     await turns(h, sessionId, { prompt: '都上', mentions: [leader.id, review.agent_id] });
-    await waitFor(() => h.db.listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id)
+    await waitFor(() => h.db.turns.listTasksByTurn(h.db.turns.listTurns(sessionId, null, 1)[0]!.id)
       .every((task) => task.status !== 'queued' && task.status !== 'running'));
 
-    const tasks = h.db.listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id);
+    const tasks = h.db.turns.listTasksByTurn(h.db.turns.listTurns(sessionId, null, 1)[0]!.id);
     const byAgent = new Map(tasks.map((task) => [task.agent_id, task.status]));
     expect(byAgent.get(leader.id)).toBe('done');
     expect(byAgent.get(review.agent_id)).toBe('failed');
@@ -875,15 +875,15 @@ describe('a turn is a batch, not a barrier', () => {
     const h = await startApi();
     const sessionId = seedRoom(h, []);
     await turns(h, sessionId, { prompt: '一个任务' });
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
-    expect(h.db.listTurns(sessionId, null, 1)[0]!.status).toBe('done');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    expect(h.db.turns.listTurns(sessionId, null, 1)[0]!.status).toBe('done');
   });
 });
 
 describe('single writable rule', () => {
   it('refuses a second writable member at save time', async () => {
     const h = await startApi();
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const sessionId = seedRoom(h, []);
     const writer = createAgent(h.db, workspace, {
       workspaceId: h.workspaceId,
@@ -901,14 +901,14 @@ describe('single writable rule', () => {
 
   it('refuses turning an existing read-only member into a second writer', async () => {
     const h = await startApi();
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const sessionId = seedRoom(h, ['审阅']);
-    const review = h.db.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
+    const review = h.db.agents.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
 
     expect(() => updateAgent(h.db, workspace, review.agent_id, { readOnly: false })).toThrowError(
       /already has a writable agent/,
     );
-    expect(h.db.getAgent(review.agent_id)!.read_only).toBe(1);
+    expect(h.db.agents.getAgent(review.agent_id)!.read_only).toBe(1);
   });
 });
 
@@ -916,17 +916,17 @@ describe('room projection into a task prompt', () => {
   it('shows what was committed before the snapshot, minus the agent itself', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, ['审阅']);
-    const review = h.db.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
+    const review = h.db.agents.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
     const leader = getLeader(h.db, sessionId)!;
 
     // One batch: same snapshot, so neither sibling can see the other.
     await turns(h, sessionId, { prompt: '都上', mentions: [leader.id, review.agent_id] });
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
     expect(h.starts.every((start) => !start.prompt.includes('<room-context'))).toBe(true);
 
     // Addressed alone, the member sees the user and the leader — not itself.
     await turns(h, sessionId, { prompt: '审阅再看看', mentions: [review.agent_id] });
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
 
     const prompt = h.starts.at(-1)!.prompt;
     expect(prompt).toContain('<room-context');
@@ -937,15 +937,15 @@ describe('room projection into a task prompt', () => {
     expect(prompt.split('审阅再看看')).toHaveLength(2);
 
     // Its room cursor advanced to the point it was shown.
-    const turn = h.db.listTurns(sessionId, null, 1)[0]!;
-    const [task] = h.db.listTasksByTurn(turn.id);
-    expect(h.db.getAgentThread(sessionId, review.agent_id)!.last_seen_seq).toBe(
+    const turn = h.db.turns.listTurns(sessionId, null, 1)[0]!;
+    const [task] = h.db.turns.listTasksByTurn(turn.id);
+    expect(h.db.agents.getAgentThread(sessionId, review.agent_id)!.last_seen_seq).toBe(
       task!.snapshot_seq,
     );
 
     // The leader's next turn sees the reviewer and not its own earlier answer.
     await turns(h, sessionId, { prompt: '默认怎么看', mentions: [leader.id] });
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
     const leaderPrompt = h.starts.at(-1)!.prompt;
     expect(leaderPrompt).toContain('[审阅] codex 回答');
     expect(leaderPrompt).not.toContain('[默认] claude 回答');
@@ -956,15 +956,15 @@ describe('leader summon', () => {
   it('turns the leader’s @ into a supplement task that can see the main answer', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, ['审阅']);
-    const review = h.db.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
+    const review = h.db.agents.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
     const leader = getLeader(h.db, sessionId)!;
     h.replies.set('claude', '我怀疑是连接池太小。\n@审阅 补充一下');
 
     await turns(h, sessionId, { prompt: '并发有问题吗' });
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
 
-    const turn = h.db.listTurns(sessionId, null, 1)[0]!;
-    const tasks = h.db.listTasksByTurn(turn.id);
+    const turn = h.db.turns.listTurns(sessionId, null, 1)[0]!;
+    const tasks = h.db.turns.listTasksByTurn(turn.id);
     const main = tasks.find((task) => task.agent_id === leader.id)!;
     const summon = tasks.find((task) => task.agent_id === review.agent_id)!;
 
@@ -973,7 +973,7 @@ describe('leader summon', () => {
     expect(summon.source).toBe('summon');
     expect(summon.parent_task_id).toBe(main.id);
     // I25: the supplement was created after the main answer committed.
-    const mainMessage = h.db.listMessages(sessionId).find((m) => m.id === main.message_id)!;
+    const mainMessage = h.db.messages.listMessages(sessionId).find((m) => m.id === main.message_id)!;
     expect(summon.snapshot_seq!).toBeGreaterThanOrEqual(mainMessage.committed_seq!);
 
     const start = h.starts.at(-1)!;
@@ -988,10 +988,10 @@ describe('leader summon', () => {
   it('lets the leader summon an online peer member', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, []);
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const leader = getLeader(h.db, sessionId)!;
 
-    h.db.upsertPeer({
+    h.db.peers.upsertPeer({
       id: 'peer_test',
       direction: 'out',
       server_id: 'server_test',
@@ -1013,7 +1013,7 @@ describe('leader summon', () => {
     });
     addToSession(h.db, { id: sessionId, workspaceId: h.workspaceId }, peer.id);
 
-    const session = h.db.getSession(sessionId)!;
+    const session = h.db.sessions.getSession(sessionId)!;
     const created = createTurn(h.db, {
       session,
       workspace,
@@ -1046,25 +1046,25 @@ describe('leader summon', () => {
     await waitFor(() => peerCalls === 1);
 
     const summon = h.db
-      .listTasksByTurn(created.turn.id)
+      .turns.listTasksByTurn(created.turn.id)
       .find((task) => task.agent_id === peer.id)!;
     expect(summon.source).toBe('summon');
     expect(summon.parent_task_id).toBe(leaderTask.id);
     // A peer writes on its own machine; it must not take this room's write slot.
     expect(summon.needs_write).toBe(0);
-    await waitFor(() => h.db.getTask(summon.id)?.status === 'done');
+    await waitFor(() => h.db.turns.getTask(summon.id)?.status === 'done');
 
     // The summoned peer may reply to the leader once; that reply is a local
     // leader run and cannot start another remote run.
     await waitFor(() =>
-      h.db.listTasksByTurn(created.turn.id).some((task) => task.source === 'reply'),
+      h.db.turns.listTasksByTurn(created.turn.id).some((task) => task.source === 'reply'),
     );
     const reply = h.db
-      .listTasksByTurn(created.turn.id)
+      .turns.listTasksByTurn(created.turn.id)
       .find((task) => task.source === 'reply')!;
     expect(reply.agent_id).toBe(leader.id);
     expect(reply.parent_task_id).toBe(summon.id);
-    await waitFor(() => h.db.getTask(reply.id)?.status === 'done');
+    await waitFor(() => h.db.turns.getTask(reply.id)?.status === 'done');
     expect(h.starts.filter((start) => start.agent?.id === peer.id)).toHaveLength(0);
   });
 
@@ -1074,17 +1074,17 @@ describe('leader summon', () => {
     const leader = getLeader(h.db, sessionId)!;
     const byName = new Map(
       h.db
-        .listSessionAgents(sessionId)
-        .map((row) => [h.db.getAgent(row.agent_id)!.name, row.agent_id] as const),
+        .agents.listSessionAgents(sessionId)
+        .map((row) => [h.db.agents.getAgent(row.agent_id)!.name, row.agent_id] as const),
     );
     h.replies.set('claude', '先给结论。\n@甲 补充');
     h.replies.set('codex', '@乙 也看一下');
 
     await turns(h, sessionId, { prompt: '一起判断' });
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
 
-    const turn = h.db.listTurns(sessionId, null, 1)[0]!;
-    const tasks = h.db.listTasksByTurn(turn.id);
+    const turn = h.db.turns.listTurns(sessionId, null, 1)[0]!;
+    const tasks = h.db.turns.listTasksByTurn(turn.id);
     expect(tasks.map((task) => task.source).sort()).toEqual([
       'leader_default',
       'summon',
@@ -1099,7 +1099,7 @@ describe('leader summon', () => {
     expect(second.agent_id).toBe(byName.get('乙'));
     expect(second.parent_task_id).toBe(first.id);
     // 乙's own @乙 line is depth 3 and must not create anything else.
-    expect(h.db.getTask(second.id)?.status).not.toBe('failed');
+    expect(h.db.turns.getTask(second.id)?.status).not.toBe('failed');
   });
 
   it('caps every task created in one turn at eight', async () => {
@@ -1112,15 +1112,15 @@ describe('leader summon', () => {
     h.replies.set('codex', `@${leader.name} 收到\n@D\n@E\n@F`);
 
     await turns(h, sessionId, { prompt: '一起看' });
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
     await waitFor(() => {
       const running = h.db
-        .listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id)
+        .turns.listTasksByTurn(h.db.turns.listTurns(sessionId, null, 1)[0]!.id)
         .some((task) => task.status === 'running' || task.status === 'queued');
       return !running;
     });
 
-    const tasks = h.db.listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id);
+    const tasks = h.db.turns.listTasksByTurn(h.db.turns.listTurns(sessionId, null, 1)[0]!.id);
     expect(tasks).toHaveLength(8);
     expect(tasks.filter((task) => task.status === 'queued')).toHaveLength(0);
   });
@@ -1128,16 +1128,16 @@ describe('leader summon', () => {
   it('lets a summoned agent reply to the leader exactly once', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, ['审阅']);
-    const review = h.db.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
+    const review = h.db.agents.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
     const leader = getLeader(h.db, sessionId)!;
     h.replies.set('claude', '我先给出主结论。\n@审阅 请你补充');
     h.replies.set('codex', `@${leader.name} 我的补充结论是 X`);
 
     const response = await turns(h, sessionId, { prompt: '一起判断一下' });
     expect(response.status).toBe(202);
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
 
-    const tasks = h.db.listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id);
+    const tasks = h.db.turns.listTasksByTurn(h.db.turns.listTurns(sessionId, null, 1)[0]!.id);
     expect(tasks.map((task) => task.source).sort()).toEqual([
       'leader_default',
       'reply',
@@ -1155,13 +1155,13 @@ describe('leader summon', () => {
   it('does not let an explicitly addressed member summon back', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, ['审阅']);
-    const review = h.db.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
+    const review = h.db.agents.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
     h.replies.set('codex', '好的。@默认 你也看看');
 
     await turns(h, sessionId, { prompt: '审阅看下', mentions: [review.agent_id] });
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
 
-    const tasks = h.db.listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id);
+    const tasks = h.db.turns.listTasksByTurn(h.db.turns.listTurns(sessionId, null, 1)[0]!.id);
     expect(tasks).toHaveLength(1);
     expect(tasks[0]!.source).toBe('mention');
   });
@@ -1173,12 +1173,12 @@ describe('leader summon', () => {
     h.replies.set('claude', '@审阅 @审阅 @记录 @性能 @安全 @默认 大家都看看');
 
     await turns(h, sessionId, { prompt: '都看看' });
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
 
     const summons = h.db
-      .listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id)
+      .turns.listTasksByTurn(h.db.turns.listTurns(sessionId, null, 1)[0]!.id)
       .filter((task) => task.source === 'summon');
-    expect(summons.map((task) => h.db.getAgent(task.agent_id)!.name)).toEqual([
+    expect(summons.map((task) => h.db.agents.getAgent(task.agent_id)!.name)).toEqual([
       '审阅',
       '记录',
       '性能',
@@ -1191,7 +1191,7 @@ describe('room stream', () => {
   it('carries frames for every task with a single session cursor', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, ['审阅']);
-    const review = h.db.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
+    const review = h.db.agents.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
     const leader = getLeader(h.db, sessionId)!;
 
     const controller = new AbortController();
@@ -1201,7 +1201,7 @@ describe('room stream', () => {
     await turns(h, sessionId, { prompt: '都上', mentions: [leader.id, review.agent_id] });
     await waitFor(() => {
       const agentIds = new Set(frames.map((frame) => frame.agentId).filter(Boolean));
-      const settled = h.db.listTasksByTurn(h.db.listTurns(sessionId, null, 1)[0]!.id)
+      const settled = h.db.turns.listTasksByTurn(h.db.turns.listTurns(sessionId, null, 1)[0]!.id)
         .every((task) => task.status === 'done' || task.status === 'failed');
       return agentIds.size === 2 && settled;
     });
@@ -1221,7 +1221,7 @@ describe('room stream', () => {
     const h = await startApi();
     const sessionId = seedRoom(h, []);
     await turns(h, sessionId, { prompt: '第一句' });
-    await waitFor(() => h.db.listTurns(sessionId, null, 1)[0]!.status !== 'running');
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status !== 'running');
 
     const controller = new AbortController();
     const frames: { roomSeq: number }[] = [];
@@ -1292,7 +1292,7 @@ async function waitFor(predicate: () => boolean, timeoutMs = 3000): Promise<void
 describe('direct chat with a chosen assistant', () => {
   it('creates the session with that assistant as leader', async () => {
     const h = await startApi();
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const agent = createAgent(h.db, workspace, {
       workspaceId: h.workspaceId,
       name: '审阅',
@@ -1309,12 +1309,12 @@ describe('direct chat with a chosen assistant', () => {
     expect(body.session.runtime).toBe('claude');
     expect(getLeader(h.db, body.session.id)?.id).toBe(agent.id);
     // The implicit stand-in leader is removed, not kept as an extra member.
-    expect(h.db.listSessionAgents(body.session.id)).toHaveLength(1);
+    expect(h.db.agents.listSessionAgents(body.session.id)).toHaveLength(1);
   });
 
   it('allows a remote assistant to lead its own 1:1 chat', async () => {
     const h = await startApi();
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const remote = createAgent(h.db, workspace, {
       workspaceId: h.workspaceId,
       name: '远端',
@@ -1337,7 +1337,7 @@ describe('direct chat with a chosen assistant', () => {
 describe('POST /api/sessions with a first prompt', () => {
   it('creates the session and starts its first turn in one request', async () => {
     const h = await startApi();
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const agent = createAgent(h.db, workspace, {
       workspaceId: h.workspaceId,
       name: '审稿',
@@ -1360,15 +1360,15 @@ describe('POST /api/sessions with a first prompt', () => {
     expect(body.turn.tasks[0]!.agentId).toBe(agent.id);
     // Same commit-then-run behavior as POST /turns.
     expect(
-      h.db.listMessages(body.session.id).filter((message) => message.role === 'user'),
+      h.db.messages.listMessages(body.session.id).filter((message) => message.role === 'user'),
     ).toHaveLength(1);
     await waitFor(() => h.starts.length === 1);
-    expect(h.db.listTurns(body.session.id, null, 1)[0]!.id).toBe(body.turn.turnId);
+    expect(h.db.turns.listTurns(body.session.id, null, 1)[0]!.id).toBe(body.turn.turnId);
   });
 
   it('drops the created session when the first turn is rejected', async () => {
     const h = await startApi();
-    const before = h.db.listAllSessions(h.workspaceId).length;
+    const before = h.db.sessions.listAllSessions(h.workspaceId).length;
 
     const res = await h.request('POST', '/api/sessions', {
       workspaceId: h.workspaceId,
@@ -1379,7 +1379,7 @@ describe('POST /api/sessions with a first prompt', () => {
     expect(res.status).toBe(404);
     expect(((await res.json()) as { code: string }).code).toBe('attachment_not_found');
     // A rejected first turn must not leave an empty session for the client.
-    expect(h.db.listAllSessions(h.workspaceId)).toHaveLength(before);
+    expect(h.db.sessions.listAllSessions(h.workspaceId)).toHaveLength(before);
     expect(h.starts).toHaveLength(0);
   });
 
@@ -1397,7 +1397,7 @@ describe('POST /api/sessions with a first prompt', () => {
 
   it('carries a first-turn attachment through creation', async () => {
     const h = await startApi();
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const agent = createAgent(h.db, workspace, {
       workspaceId: h.workspaceId,
       name: '看图',
@@ -1418,12 +1418,12 @@ describe('POST /api/sessions with a first prompt', () => {
     // The upload is owned by the newly created session, same as POST /turns.
     expect(h.attachments.get(attachment.id)?.sessionId).toBe(body.session.id);
     expect(h.starts[0]!.attachmentIds).toEqual([attachment.id]);
-    expect(h.db.listTurns(body.session.id, null, 1)[0]!.id).toBe(body.turn.turnId);
+    expect(h.db.turns.listTurns(body.session.id, null, 1)[0]!.id).toBe(body.turn.turnId);
   });
 
   it('rolls back when the first turn image is unsupported', async () => {
     const h = await startApi();
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const agent = createAgent(h.db, workspace, {
       workspaceId: h.workspaceId,
       name: '无图',
@@ -1432,7 +1432,7 @@ describe('POST /api/sessions with a first prompt', () => {
     });
     h.imageCapable.delete('codex');
     const attachment = await h.attachments.saveImage(pngBytes(), 'image/png');
-    const before = h.db.listAllSessions(h.workspaceId).length;
+    const before = h.db.sessions.listAllSessions(h.workspaceId).length;
 
     const res = await h.request('POST', '/api/sessions', {
       workspaceId: h.workspaceId,
@@ -1442,14 +1442,14 @@ describe('POST /api/sessions with a first prompt', () => {
     });
     expect(res.status).toBe(400);
     expect(((await res.json()) as { code: string }).code).toBe('attachments_unsupported_agent');
-    expect(h.db.listAllSessions(h.workspaceId)).toHaveLength(before);
+    expect(h.db.sessions.listAllSessions(h.workspaceId)).toHaveLength(before);
     expect(h.starts).toHaveLength(0);
   });
 });
 
 describe('group creation and leader handover', () => {
   function makeAgent(h: Harness, name: string, readOnly: boolean, runtime = 'claude') {
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     return createAgent(h.db, workspace, {
       workspaceId: h.workspaceId,
       name,
@@ -1480,10 +1480,10 @@ describe('group creation and leader handover', () => {
     const res = await createGroup(h, leader.id, [review.id, risk.id]);
     expect(res.status).toBe(201);
     const body = (await res.json()) as { session: { id: string } };
-    const roster = h.db.listSessionAgents(body.session.id);
+    const roster = h.db.agents.listSessionAgents(body.session.id);
     expect(roster).toHaveLength(3);
     expect(roster.find((row) => row.role === 'leader')?.agent_id).toBe(leader.id);
-    expect(h.db.getSession(body.session.id)?.runtime).toBe('claude');
+    expect(h.db.sessions.getSession(body.session.id)?.runtime).toBe('claude');
   });
 
   it('uses the runtime implicit leader when no assistant is chosen', async () => {
@@ -1495,11 +1495,11 @@ describe('group creation and leader handover', () => {
     });
     expect(res.status).toBe(201);
     const body = (await res.json()) as { session: { id: string } };
-    const roster = h.db.listSessionAgents(body.session.id);
+    const roster = h.db.agents.listSessionAgents(body.session.id);
     expect(roster).toHaveLength(2);
     const leader = getLeader(h.db, body.session.id)!;
     expect(leader.isImplicit).toBe(true);
-    expect(leader.runtime).toBe(h.db.getSession(body.session.id)!.runtime);
+    expect(leader.runtime).toBe(h.db.sessions.getSession(body.session.id)!.runtime);
     expect(roster.some((row) => row.role === 'member' && row.agent_id === member.id)).toBe(true);
   });
 
@@ -1512,7 +1512,7 @@ describe('group creation and leader handover', () => {
     });
     expect(res.status).toBe(400);
     expect(((await res.json()) as { code: string }).code).toBe('writable_agent_exists');
-    expect(h.db.listAllSessions(h.workspaceId)).toHaveLength(0);
+    expect(h.db.sessions.listAllSessions(h.workspaceId)).toHaveLength(0);
   });
 
   it('lets a read-only leader invite one writable member', async () => {
@@ -1530,7 +1530,7 @@ describe('group creation and leader handover', () => {
     const res = await createGroup(h, leader.id, [writer.id]);
     expect(res.status).toBe(400);
     expect(((await res.json()) as { code: string }).code).toBe('writable_agent_exists');
-    expect(h.db.listAllSessions(h.workspaceId)).toHaveLength(0);
+    expect(h.db.sessions.listAllSessions(h.workspaceId)).toHaveLength(0);
   });
 
   it('hands the default-answer role to a member', async () => {
@@ -1551,7 +1551,7 @@ describe('group creation and leader handover', () => {
     expect(hints.some((event) => event.type === 'members_changed')).toBe(true);
     expect(getLeader(h.db, sessionId)?.id).toBe(review.id);
     // The mirror follows the new leader's backend for the scheduler/old readers.
-    expect(h.db.getSession(sessionId)?.runtime).toBe('codex');
+    expect(h.db.sessions.getSession(sessionId)?.runtime).toBe('codex');
 
     // The old leader is now an ordinary member and can be removed.
     const removed = await h.request(
@@ -1577,7 +1577,7 @@ describe('group creation and leader handover', () => {
       session: { id: string };
     };
     const sessionId = created.session.id;
-    h.db.createPanel({
+    h.db.turns.createPanel({
       id: 'panel_test',
       sessionId,
       workspaceId: h.workspaceId,

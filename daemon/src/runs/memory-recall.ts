@@ -63,12 +63,12 @@ export function memoryRecall(
   const cue = shouldRecall(prompt);
 
   try {
-    const settings = ctx.db.getMemorySettings(workspace.id);
+    const settings = ctx.db.workspaces.getMemorySettings(workspace.id);
     if (!isMemoryInjectionEnabled(workspace, settings)) return null;
     const policy = resolveReadPolicy({
       workspace,
-      workspaces: ctx.db.listWorkspaces(),
-      getSettings: (workspaceId) => ctx.db.getMemorySettings(workspaceId),
+      workspaces: ctx.db.workspaces.listWorkspaces(),
+      getSettings: (workspaceId) => ctx.db.workspaces.getMemorySettings(workspaceId),
     });
     if (policy.scopes.length === 0) return null;
     const query = recallQuery(prompt);
@@ -78,7 +78,7 @@ export function memoryRecall(
     const hits =
       query === ''
         ? []
-        : ctx.memory.searchMemory({
+        : ctx.memory.search.searchMemory({
             scopes: policy.scopes.map((item) => item.scope),
             query,
             limit: 16,
@@ -98,18 +98,18 @@ export function memoryRecall(
     const feedback =
       claimHits.length === 0
         ? new Map<string, Record<string, number>>()
-        : ctx.memory.listFeedbackCounts(claimHits, Date.now() - FEEDBACK_WINDOW_MS);
+        : ctx.memory.claims.listFeedbackCounts(claimHits, Date.now() - FEEDBACK_WINDOW_MS);
     // D39: same echo rule as the brief — a claim distilled out of this session
     // is already in the transcript, so "recalling" it adds nothing.
     const fromThisSession =
       claimHits.length === 0
         ? new Set<string>()
-        : ctx.memory.claimsOnlyFromSession(claimHits, session.id);
+        : ctx.memory.claims.claimsOnlyFromSession(claimHits, session.id);
     // Open loops are the best continuation hint when another session left work
     // unfinished; include up to two before regular hits.
     for (const readScope of policy.scopes) {
       if (lines.length >= 2) break;
-      for (const loop of ctx.memory.listOpenLoops(readScope.scope)) {
+      for (const loop of ctx.memory.loops.listOpenLoops(readScope.scope)) {
         if (!cue && !isRelevant(loop.title, terms)) {
           drop({ kind: 'loop', refId: loop.id, reason: 'not_relevant' });
           continue;
@@ -195,12 +195,12 @@ function renderHit(
   policy: ReturnType<typeof resolveReadPolicy>,
 ): string | null {
   if (hit.kind === 'claim') {
-    const claim = ctx.memory!.getClaim(hit.refId);
+    const claim = ctx.memory!.claims.getClaim(hit.refId);
     if (!claim || claim.status !== 'active' || !claimAllowed(claim, policy)) return null;
     return `- [记忆] ${compact(claim.summary, 200)} #claim_${short(claim.id)}`;
   }
   if (hit.kind === 'observation') {
-    const observation = ctx.memory!.getObservation(hit.refId);
+    const observation = ctx.memory!.observations.getObservation(hit.refId);
     if (
       !observation ||
       observation.status !== 'active' ||
@@ -212,13 +212,13 @@ function renderHit(
       ` #obs_${short(observation.id)}`;
   }
   if (hit.kind === 'summary') {
-    const summary = ctx.memory!.getSessionSummary(hit.refId);
+    const summary = ctx.memory!.observations.getSessionSummary(hit.refId);
     if (!summary || !scopeAllowsSensitivity(policy, summary.scope, summary.sensitivity)) return null;
     const detail = summary.completed !== '' ? ` — ${compact(summary.completed, 160)}` : '';
     return `- [摘要] ${compact(summary.request, 100)}${detail} #sum_${short(summary.id)}`;
   }
   if (hit.kind === 'document') {
-    const document = ctx.memory!.getDocument(hit.refId);
+    const document = ctx.memory!.documents.getDocument(hit.refId);
     if (
       !document ||
       document.reviewStatus === 'missing' ||
@@ -269,7 +269,7 @@ function recentFallback(
 ): string[] {
   const candidates: Array<{ createdAt: number; line: string }> = [];
   for (const readScope of policy.scopes) {
-    for (const summary of ctx.memory!.listSessionSummaries(readScope.scope, undefined, 4)) {
+    for (const summary of ctx.memory!.observations.listSessionSummaries(readScope.scope, undefined, 4)) {
       if (summary.sessionId === currentSessionId) continue;
       if (!scopeAllowsSensitivity(policy, summary.scope, summary.sensitivity)) continue;
       const detail =
@@ -279,7 +279,7 @@ function recentFallback(
         line: `- [最近] ${compact(summary.request, 100)}${detail} #sum_${short(summary.id)}`,
       });
     }
-    for (const observation of ctx.memory!.listObservations(readScope.scope, 4)) {
+    for (const observation of ctx.memory!.observations.listObservations(readScope.scope, 4)) {
       if (observation.sessionId === currentSessionId) continue;
       if (!scopeAllowsSensitivity(policy, observation.scope, observation.sensitivity)) continue;
       candidates.push({

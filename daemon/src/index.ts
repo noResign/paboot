@@ -12,7 +12,7 @@ import { createKnowledgeStore } from './knowledge/store.js';
 import { scaffoldWorkspaceKnowledge } from './knowledge/scaffold.js';
 import { MemoryKnowledgeIndexer } from './memory/knowledge-index.js';
 import { configuredMemoryModel, resolveMemoryModel } from './memory/model.js';
-import { MemoryStore } from './memory/store.js';
+import { MemoryStore } from './memory/store/index.js';
 import { MemoryWorker } from './memory/worker.js';
 import { AttachmentStore } from './attachments/store.js';
 import { DEFAULT_PROVIDERS_FILE } from './llm/credentials.js';
@@ -128,12 +128,12 @@ async function main(): Promise<void> {
   const { Db } = await import('./db/db.js');
   const db = new Db(path.join(config.dataDir, 'paboot.sqlite'));
   const knowledge = createKnowledgeStore(config.dataDir, (workspaceId) => {
-    const workspace = db.getWorkspace(workspaceId);
+    const workspace = db.workspaces.getWorkspace(workspaceId);
     return workspace
       ? { builtinKey: workspace.builtin_key, path: workspace.path }
       : undefined;
   });
-  const workspacePathsBeforeSeed = new Set(db.listWorkspaces().map((workspace) => workspace.path));
+  const workspacePathsBeforeSeed = new Set(db.workspaces.listWorkspaces().map((workspace) => workspace.path));
   // Built-in spaces are product assets shipped with the daemon. Their
   // definitions/content are read-only package files; their fixed cwd is created
   // below `<dataDir>/spaces/<key>/` so installed packages need no write access.
@@ -151,11 +151,11 @@ async function main(): Promise<void> {
   // Remove the retired `defaultworkspace` fallback. Empty rows disappear; the
   // rare old row that still owns sessions is demoted to a normal workspace so
   // history is never silently destroyed.
-  db.migrateLegacyBuiltinFallback();
+  db.workspaces.migrateLegacyBuiltinFallback();
   const seededWorkspace =
     config.workspaceSource === 'default'
-      ? db.finalizeWorkspaceDefaults(fromLegacyPermissionMode(config.permissionMode))
-      : db.seedDefaultWorkspace(
+      ? db.workspaces.finalizeWorkspaceDefaults(fromLegacyPermissionMode(config.permissionMode))
+      : db.workspaces.seedDefaultWorkspace(
           config.workspace,
           fromLegacyPermissionMode(config.permissionMode),
           config.workspaceSource,
@@ -171,7 +171,7 @@ async function main(): Promise<void> {
   // Runs are only ever `running` while a process is live. After a restart the
   // active-run registry is empty, so anything still `running` is a run the
   // previous process left behind — reconcile it before serving requests.
-  const orphanedRuns = db.interruptOrphanedRuns('daemon restarted while the run was in flight');
+  const orphanedRuns = db.runs.interruptOrphanedRuns('daemon restarted while the run was in flight');
   if (orphanedRuns > 0) log.warn(`interrupted ${orphanedRuns} orphaned run(s) left by a previous process`);
   // Multi-agent shadow tables: fill agents/session_agents/agent_threads so the
   // next phase has real data to read. Additive and failure-tolerant — a bug
@@ -204,7 +204,7 @@ async function main(): Promise<void> {
 
   // Older daemons disabled tasks when their session disappeared. Tidy those
   // dangling rows once at boot so the task list cannot show broken entries.
-  const orphanedTasks = db.deleteOrphanedScheduledTasks();
+  const orphanedTasks = db.scheduledTasks.deleteOrphanedScheduledTasks();
   if (orphanedTasks > 0) log.warn(`deleted ${orphanedTasks} scheduled task(s) whose session no longer exists`);
   const registry = createRegistry();
 
@@ -255,7 +255,7 @@ async function main(): Promise<void> {
       (req) => {
         // Questions are persisted with the answer the user gave, not just the
         // fact that they answered: a replayed card has to show the choice.
-        db.updateEventPermissionStatus(req.runId, req.id, req.status, answerForEvent(req.response));
+        db.runs.updateEventPermissionStatus(req.runId, req.id, req.status, answerForEvent(req.response));
         // Pending requests may be resolved by timeout / run cleanup / allow-all
         // without a direct client action. Push the new status so every attached
         // client can remove it from its approval queue.
@@ -305,7 +305,7 @@ async function main(): Promise<void> {
   };
   // A restart cannot resume an in-flight orchestrator; say so instead of
   // leaving the meeting stuck in "debating" forever.
-  ctx.db.markRunningPanelsInterrupted();
+  ctx.db.turns.markRunningPanelsInterrupted();
   // Only a workspace created by this boot gets the universal docs; existing
   // workspaces are never backfilled (the knowledge page gets an init action).
   if (
@@ -320,7 +320,7 @@ async function main(): Promise<void> {
   // for every known workspace at boot, then keep it fresh from knowledge routes.
   const knowledgeIndex = new MemoryKnowledgeIndexer(memory, ctx.knowledge);
   ctx.knowledgeIndex = knowledgeIndex;
-  for (const workspace of db.listWorkspaces()) {
+  for (const workspace of db.workspaces.listWorkspaces()) {
     try {
       knowledgeIndex.syncWorkspace(workspace.id);
     } catch (err) {
@@ -332,7 +332,7 @@ async function main(): Promise<void> {
   try {
     syncAllSkills({
       dataDir: config.dataDir,
-      workspacePaths: db.listWorkspaces().map((workspace) => workspace.path),
+      workspacePaths: db.workspaces.listWorkspaces().map((workspace) => workspace.path),
       homes: config.runtimeHomes,
     });
   } catch (err) {
@@ -344,9 +344,9 @@ async function main(): Promise<void> {
     // Settings saved from the desktop pick a model; the env var is the
     // headless fallback. Neither = record-only.
     resolveModel: () =>
-      resolveMemoryModel(configuredMemoryModel((key) => ctx.db.getSetting(key), config.memoryModel)),
+      resolveMemoryModel(configuredMemoryModel((key) => ctx.db.misc.getSetting(key), config.memoryModel)),
     personalScopes: () => {
-      const life = db.listWorkspaces().find((workspace) => workspace.family === 'life');
+      const life = db.workspaces.listWorkspaces().find((workspace) => workspace.family === 'life');
       return life ? ['user', `workspace:${life.id}`] : ['user'];
     },
     // [debug] mirror background memory model calls into the live page
@@ -374,7 +374,7 @@ async function main(): Promise<void> {
   });
   ctx.memoryWorker = memoryWorker;
   const effectiveMemoryModel = configuredMemoryModel(
-    (key) => ctx.db.getSetting(key),
+    (key) => ctx.db.misc.getSetting(key),
     config.memoryModel,
   );
   if (effectiveMemoryModel) {

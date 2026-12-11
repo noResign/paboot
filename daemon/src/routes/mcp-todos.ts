@@ -25,13 +25,13 @@ function resolveScope(
   if (typeof runId !== 'string' || !runId) {
     return { ok: false, status: 400, code: 'bad_request', message: 'runId is required' };
   }
-  const run = ctx.db.getRun(runId);
+  const run = ctx.db.runs.getRun(runId);
   if (!run) return { ok: false, status: 404, code: 'run_not_found', message: 'run not found' };
-  const session = ctx.db.getSession(run.session_id);
+  const session = ctx.db.sessions.getSession(run.session_id);
   if (!session || session.kind !== 'chat') {
     return { ok: false, status: 404, code: 'session_not_found', message: 'session not found' };
   }
-  const workspace = ctx.db.getWorkspace(session.workspace_id ?? '');
+  const workspace = ctx.db.workspaces.getWorkspace(session.workspace_id ?? '');
   if (!workspace) {
     return { ok: false, status: 404, code: 'workspace_not_found', message: 'workspace not found' };
   }
@@ -54,7 +54,7 @@ export function registerMcpTodoRoutes(app: Express, ctx: AppContext): void {
       sendError(res, 400, parsed.code, parsed.message);
       return;
     }
-    const row = ctx.db.createTodo({
+    const row = ctx.db.todos.createTodo({
       id: randomUUID(),
       ...parsed.value,
       source: 'ai',
@@ -62,7 +62,7 @@ export function registerMcpTodoRoutes(app: Express, ctx: AppContext): void {
       workspaceId: scope.workspace.id,
       sourceSessionId: scope.session.id,
     });
-    ctx.db.audit('todo_create_mcp', JSON.stringify({ id: row.id, runId: scope.run.id }));
+    ctx.db.misc.audit('todo_create_mcp', JSON.stringify({ id: row.id, runId: scope.run.id }));
     res.status(201).json({ ok: true, todo: todoDto(ctx, row) });
   });
 
@@ -78,7 +78,7 @@ export function registerMcpTodoRoutes(app: Express, ctx: AppContext): void {
       return trimmed ? trimmed : undefined;
     };
     const todos = ctx.db
-      .listTodos({
+      .todos.listTodos({
         status: readParam(req.query.status) ?? 'open',
         workspaceId: readParam(req.query.workspaceId),
         source: readParam(req.query.source),
@@ -96,7 +96,7 @@ export function registerMcpTodoRoutes(app: Express, ctx: AppContext): void {
       sendError(res, scope.status, scope.code, scope.message);
       return;
     }
-    if (!ctx.db.getTodo(req.params.id)) {
+    if (!ctx.db.todos.getTodo(req.params.id)) {
       sendError(res, 404, 'todo_not_found', 'todo not found');
       return;
     }
@@ -108,12 +108,12 @@ export function registerMcpTodoRoutes(app: Express, ctx: AppContext): void {
       return;
     }
     const { workspaceId: _ignored, ...patch } = parsed.value;
-    const row = ctx.db.updateTodo(req.params.id, patch);
+    const row = ctx.db.todos.updateTodo(req.params.id, patch);
     if (!row) {
       sendError(res, 404, 'todo_not_found', 'todo not found');
       return;
     }
-    ctx.db.audit('todo_update_mcp', JSON.stringify({ id: row.id, runId: scope.run.id }));
+    ctx.db.misc.audit('todo_update_mcp', JSON.stringify({ id: row.id, runId: scope.run.id }));
     res.json({ ok: true, todo: todoDto(ctx, row) });
   });
 
@@ -123,12 +123,12 @@ export function registerMcpTodoRoutes(app: Express, ctx: AppContext): void {
       sendError(res, scope.status, scope.code, scope.message);
       return;
     }
-    const row = ctx.db.updateTodo(req.params.id, { status: 'done' });
+    const row = ctx.db.todos.updateTodo(req.params.id, { status: 'done' });
     if (!row) {
       sendError(res, 404, 'todo_not_found', 'todo not found');
       return;
     }
-    ctx.db.audit('todo_complete_mcp', JSON.stringify({ id: row.id, runId: scope.run.id }));
+    ctx.db.misc.audit('todo_complete_mcp', JSON.stringify({ id: row.id, runId: scope.run.id }));
     res.json({ ok: true, todo: todoDto(ctx, row) });
   });
 
@@ -138,12 +138,12 @@ export function registerMcpTodoRoutes(app: Express, ctx: AppContext): void {
       sendError(res, scope.status, scope.code, scope.message);
       return;
     }
-    if (!ctx.db.getTodo(req.params.id)) {
+    if (!ctx.db.todos.getTodo(req.params.id)) {
       sendError(res, 404, 'todo_not_found', 'todo not found');
       return;
     }
-    ctx.db.deleteTodo(req.params.id);
-    ctx.db.audit('todo_delete_mcp', JSON.stringify({ id: req.params.id, runId: scope.run.id }));
+    ctx.db.todos.deleteTodo(req.params.id);
+    ctx.db.misc.audit('todo_delete_mcp', JSON.stringify({ id: req.params.id, runId: scope.run.id }));
     res.json({ ok: true, id: req.params.id });
   });
 
@@ -154,7 +154,7 @@ export function registerMcpTodoRoutes(app: Express, ctx: AppContext): void {
       sendError(res, scope.status, scope.code, scope.message);
       return;
     }
-    if (!ctx.db.getTodo(req.params.id)) {
+    if (!ctx.db.todos.getTodo(req.params.id)) {
       sendError(res, 404, 'todo_not_found', 'todo not found');
       return;
     }
@@ -163,8 +163,8 @@ export function registerMcpTodoRoutes(app: Express, ctx: AppContext): void {
       sendError(res, 400, 'bad_request', 'title is required');
       return;
     }
-    ctx.db.addTodoSubtask({ id: randomUUID(), todoId: req.params.id, title });
-    res.status(201).json({ ok: true, todo: todoDto(ctx, ctx.db.getTodo(req.params.id)!) });
+    ctx.db.todos.addTodoSubtask({ id: randomUUID(), todoId: req.params.id, title });
+    res.status(201).json({ ok: true, todo: todoDto(ctx, ctx.db.todos.getTodo(req.params.id)!) });
   });
 
   app.post('/api/internal/mcp/todos/:id/subtasks/:subtaskId/toggle', (req, res) => {
@@ -174,14 +174,14 @@ export function registerMcpTodoRoutes(app: Express, ctx: AppContext): void {
       sendError(res, scope.status, scope.code, scope.message);
       return;
     }
-    const existing = ctx.db.getTodoSubtask(req.params.subtaskId);
+    const existing = ctx.db.todos.getTodoSubtask(req.params.subtaskId);
     if (!existing || existing.todo_id !== req.params.id) {
       sendError(res, 404, 'subtask_not_found', 'subtask not found');
       return;
     }
     const done = typeof body.done === 'boolean' ? body.done : existing.done !== 1;
-    ctx.db.updateTodoSubtask(req.params.id, req.params.subtaskId, { done });
-    res.json({ ok: true, todo: todoDto(ctx, ctx.db.getTodo(req.params.id)!) });
+    ctx.db.todos.updateTodoSubtask(req.params.id, req.params.subtaskId, { done });
+    res.json({ ok: true, todo: todoDto(ctx, ctx.db.todos.getTodo(req.params.id)!) });
   });
 
   app.post('/api/internal/mcp/todos/:id/subtasks/:subtaskId/delete', (req, res) => {
@@ -190,12 +190,12 @@ export function registerMcpTodoRoutes(app: Express, ctx: AppContext): void {
       sendError(res, scope.status, scope.code, scope.message);
       return;
     }
-    const existing = ctx.db.getTodoSubtask(req.params.subtaskId);
+    const existing = ctx.db.todos.getTodoSubtask(req.params.subtaskId);
     if (!existing || existing.todo_id !== req.params.id) {
       sendError(res, 404, 'subtask_not_found', 'subtask not found');
       return;
     }
-    ctx.db.deleteTodoSubtask(req.params.id, req.params.subtaskId);
-    res.json({ ok: true, todo: todoDto(ctx, ctx.db.getTodo(req.params.id)!) });
+    ctx.db.todos.deleteTodoSubtask(req.params.id, req.params.subtaskId);
+    res.json({ ok: true, todo: todoDto(ctx, ctx.db.todos.getTodo(req.params.id)!) });
   });
 }

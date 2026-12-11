@@ -33,7 +33,7 @@ export function registerFsRoutes(app: Express, ctx: AppContext): void {
         .filter((entry) => showHidden || !entry.name.startsWith('.'))
         .map((entry) => ({
           ...entry,
-          isWorkspace: ctx.db.getWorkspaceByPath(entry.path) !== undefined,
+          isWorkspace: ctx.db.workspaces.getWorkspaceByPath(entry.path) !== undefined,
         }));
       res.json({
         path: dir,

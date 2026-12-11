@@ -78,9 +78,9 @@ describe('workspace knowledge scaffolding', () => {
     const db = new Db(':memory:');
     dbs.push(db);
     const workspacePath = tmpDir('knowledge-extra-ws');
-    const workspace = db.createWorkspace({ name: 'demo', path: workspacePath });
+    const workspace = db.workspaces.createWorkspace({ name: 'demo', path: workspacePath });
     const store = new KnowledgeStore(tmpDir('knowledge-extra-data'));
-    const session = db.createSession({
+    const session = db.sessions.createSession({
       id: 's-1',
       runtime: 'builtin',
       workspaceId: workspace.id,
@@ -91,8 +91,8 @@ describe('workspace knowledge scaffolding', () => {
 
     expect(extraDirsForRun(ctx, session, workspace, session.cwd)).toContain(store.root(workspace.id));
 
-    const { workspace: life } = db.ensureLifeWorkspace(tmpDir('knowledge-extra-life'));
-    const lifeSession = db.createSession({
+    const { workspace: life } = db.ends.ensureLifeWorkspace(tmpDir('knowledge-extra-life'));
+    const lifeSession = db.sessions.createSession({
       id: 's-life',
       runtime: 'builtin',
       workspaceId: life.id,

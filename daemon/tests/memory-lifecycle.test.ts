@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { extractionSystemPrompt, parseExtraction } from '../src/memory/extract';
-import { MemoryStore } from '../src/memory/store';
+import { MemoryStore } from '../src/memory/store/index';
 
 const stores: MemoryStore[] = [];
 const tmpDirs: string[] = [];
@@ -25,7 +25,7 @@ const SCOPE = 'workspace:dev-1' as const;
 const END = 'dev-end';
 
 function source(store: MemoryStore, messageId: number, content: string) {
-  return store.insertSource({
+  return store.sources.insertSource({
     scope: SCOPE,
     workspaceId: 'dev-1',
     endId: END,
@@ -54,7 +54,7 @@ function insert(
   messageId: number,
 ) {
   const src = source(store, messageId, `${input.predicate}:${input.object}`);
-  return store.insertClaim(
+  return store.claims.insertClaim(
     {
       scope: SCOPE,
       endId: END,
@@ -73,7 +73,7 @@ function insert(
 
 function activeObjects(store: MemoryStore, predicate: string): string[] {
   return store
-    .listClaims(SCOPE, 'active')
+    .claims.listClaims(SCOPE, 'active')
     .filter((claim) => claim.predicate === predicate)
     .map((claim) => claim.objectText ?? '');
 }
@@ -85,7 +85,7 @@ describe('single-valued claim lifecycle', () => {
     const second = insert(store, { predicate: 'focus', object: '先做 C1 抓包代理' }, 2);
 
     expect(activeObjects(store, 'focus')).toEqual(['先做 C1 抓包代理']);
-    const superseded = store.getClaim(first.id);
+    const superseded = store.claims.getClaim(first.id);
     expect(superseded?.status).toBe('superseded');
     expect(superseded?.supersededBy).toBe(second.id);
     expect(superseded?.validTo).not.toBeNull();
@@ -99,7 +99,7 @@ describe('single-valued claim lifecycle', () => {
 
     expect(activeObjects(store, 'focus')).toEqual(['路线 C']);
     expect(
-      store.listClaims(SCOPE, 'superseded').filter((claim) => claim.predicate === 'focus'),
+      store.claims.listClaims(SCOPE, 'superseded').filter((claim) => claim.predicate === 'focus'),
     ).toHaveLength(2);
   });
 
@@ -117,16 +117,16 @@ describe('single-valued claim lifecycle', () => {
     );
 
     // A backfilled older decision must not evict the current main line.
-    expect(store.getClaim(newer.id)?.status).toBe('active');
-    expect(store.getClaim(older.id)?.status).toBe('active');
+    expect(store.claims.getClaim(newer.id)?.status).toBe('active');
+    expect(store.claims.getClaim(older.id)?.status).toBe('active');
 
     const latest = insert(
       store,
       { predicate: 'focus', object: '先做抓包回放', validFrom: Date.UTC(2026, 10, 12) },
       3,
     );
-    expect(store.getClaim(newer.id)?.status).toBe('superseded');
-    expect(store.getClaim(newer.id)?.supersededBy).toBe(latest.id);
+    expect(store.claims.getClaim(newer.id)?.status).toBe('superseded');
+    expect(store.claims.getClaim(newer.id)?.supersededBy).toBe(latest.id);
   });
 
   it('never auto-supersedes a user-confirmed focus', () => {
@@ -138,8 +138,8 @@ describe('single-valued claim lifecycle', () => {
     );
     const incoming = insert(store, { predicate: 'focus', object: '模型推断的主线' }, 2);
 
-    expect(store.getClaim(confirmed.id)?.status).toBe('active');
-    expect(store.getClaim(incoming.id)?.status).toBe('disputed');
+    expect(store.claims.getClaim(confirmed.id)?.status).toBe('active');
+    expect(store.claims.getClaim(incoming.id)?.status).toBe('disputed');
   });
 
   it('keeps plan multi-valued so parallel plans still coexist', () => {

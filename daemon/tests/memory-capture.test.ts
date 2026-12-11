@@ -6,7 +6,7 @@ import { Db, type SessionRow, type WorkspaceRow } from '../src/db/db';
 import { filterCaptureText, isPrivate } from '../src/memory/capture-filter';
 import { captureRunMessages } from '../src/memory/ingest';
 import { resolveRunMemoryScope, shouldCaptureSession } from '../src/memory/scope-resolver';
-import { hashContent, MemoryStore } from '../src/memory/store';
+import { hashContent, MemoryStore } from '../src/memory/store/index';
 
 const dbs: Db[] = [];
 const stores: MemoryStore[] = [];
@@ -34,12 +34,12 @@ function setup(): {
   dbs.push(db);
   const store = new MemoryStore(tmpDir('memory'));
   stores.push(store);
-  const { workspace, end } = db.ensureLifeWorkspace(tmpDir('life'));
+  const { workspace, end } = db.ends.ensureLifeWorkspace(tmpDir('life'));
   return { db, store, workspace, lifeEndId: end.id };
 }
 
 function lifeSession(db: Db, workspace: WorkspaceRow, id = 's-life'): SessionRow {
-  return db.createSession({
+  return db.sessions.createSession({
     id,
     runtime: 'claude',
     workspaceId: workspace.id,
@@ -59,8 +59,8 @@ function capture(
     store,
     session,
     workspace,
-    ends: db.listEnds(workspace.id),
-    messages: db.listMessages(session.id),
+    ends: db.ends.listEnds(workspace.id),
+    messages: db.messages.listMessages(session.id),
     runId,
   });
 }
@@ -92,7 +92,7 @@ describe('memory scope resolver', () => {
   it('writes life chats to the life workspace scope and tags the life end', () => {
     const { db, workspace, lifeEndId } = setup();
     const session = lifeSession(db, workspace);
-    const scope = resolveRunMemoryScope(session, workspace, db.listEnds(workspace.id), 'run-1');
+    const scope = resolveRunMemoryScope(session, workspace, db.ends.listEnds(workspace.id), 'run-1');
 
     expect(scope).toMatchObject({
       scope: `workspace:${workspace.id}`,
@@ -106,21 +106,21 @@ describe('memory scope resolver', () => {
   it('does not capture dev workspaces in M0', () => {
     const db = new Db(':memory:');
     dbs.push(db);
-    const dev = db.seedDefaultWorkspace(tmpDir('repo'), 'ask');
+    const dev = db.workspaces.seedDefaultWorkspace(tmpDir('repo'), 'ask');
     if (!dev) throw new Error('expected dev workspace');
-    const session = db.createSession({
+    const session = db.sessions.createSession({
       id: 's-dev',
       runtime: 'claude',
       workspaceId: dev.id,
       permissionMode: 'ask',
       cwd: dev.path,
     });
-    expect(resolveRunMemoryScope(session, dev, db.listEnds(dev.id))).toBeNull();
+    expect(resolveRunMemoryScope(session, dev, db.ends.listEnds(dev.id))).toBeNull();
   });
 
   it('skips command and task-config sessions, and off-mode chats', () => {
     const { db, workspace } = setup();
-    const command = db.createSession({
+    const command = db.sessions.createSession({
       id: 's-command',
       runtime: 'command',
       workspaceId: workspace.id,
@@ -128,7 +128,7 @@ describe('memory scope resolver', () => {
       cwd: workspace.path,
       kind: 'command',
     });
-    const authoring = db.createSession({
+    const authoring = db.sessions.createSession({
       id: 's-authoring',
       runtime: 'claude',
       workspaceId: workspace.id,
@@ -136,7 +136,7 @@ describe('memory scope resolver', () => {
       cwd: workspace.path,
       purpose: 'task_config',
     });
-    const cabinet = db.createSession({
+    const cabinet = db.sessions.createSession({
       id: 's-cabinet',
       runtime: 'claude',
       workspaceId: workspace.id,
@@ -145,17 +145,17 @@ describe('memory scope resolver', () => {
       purpose: 'cabinet',
     });
     const off = lifeSession(db, workspace, 's-off');
-    db.setSessionMemoryMode(off.id, 'off');
+    db.sessions.setSessionMemoryMode(off.id, 'off');
 
     expect(shouldCaptureSession(command)).toBe(false);
     expect(shouldCaptureSession(authoring)).toBe(false);
     expect(shouldCaptureSession(cabinet)).toBe(false);
-    expect(shouldCaptureSession(db.getSession(off.id) as SessionRow)).toBe(false);
+    expect(shouldCaptureSession(db.sessions.getSession(off.id) as SessionRow)).toBe(false);
   });
 
   it('skips hidden peer sessions and peer-authored messages', () => {
     const { db, workspace } = setup();
-    const peer = db.createSession({
+    const peer = db.sessions.createSession({
       id: 's-peer',
       runtime: 'claude',
       workspaceId: workspace.id,
@@ -169,8 +169,8 @@ describe('memory scope resolver', () => {
   it('still captures a session set to no_injection', () => {
     const { db, workspace } = setup();
     const session = lifeSession(db, workspace);
-    db.setSessionMemoryMode(session.id, 'no_injection');
-    expect(resolveRunMemoryScope(session, workspace, db.listEnds(workspace.id))).not.toBeNull();
+    db.sessions.setSessionMemoryMode(session.id, 'no_injection');
+    expect(resolveRunMemoryScope(session, workspace, db.ends.listEnds(workspace.id))).not.toBeNull();
   });
 });
 
@@ -178,11 +178,11 @@ describe('run ingest', () => {
   it('captures user and assistant messages idempotently', () => {
     const { db, store, workspace } = setup();
     const session = lifeSession(db, workspace);
-    db.addMessage(session.id, 'user', '我上个月搬到上海了');
-    db.addMessage(session.id, 'assistant', '好的，记下了。');
+    db.messages.addMessage(session.id, 'user', '我上个月搬到上海了');
+    db.messages.addMessage(session.id, 'assistant', '好的，记下了。');
 
     expect(capture(store, db, session, workspace)).toBe(2);
-    const sources = store.listSources(`workspace:${workspace.id}`);
+    const sources = store.sources.listSources(`workspace:${workspace.id}`);
     expect(sources).toHaveLength(2);
     expect(sources[0]?.kind).toBe('message');
     expect(sources[0]?.sourceTable).toBe('messages');
@@ -190,17 +190,17 @@ describe('run ingest', () => {
     expect(sources[0]?.runId).toBe('r-1');
 
     expect(capture(store, db, session, workspace, 'r-2')).toBe(0);
-    expect(store.listSources(`workspace:${workspace.id}`)).toHaveLength(2);
+    expect(store.sources.listSources(`workspace:${workspace.id}`)).toHaveLength(2);
   });
 
   it('never captures messages returned by another daemon', () => {
     const { db, store, workspace } = setup();
     const session = lifeSession(db, workspace);
-    db.addMessage(session.id, 'user', '帮我问一下远端');
-    db.addMessage(session.id, 'assistant', '远端说：一切正常。', { source: 'peer' });
+    db.messages.addMessage(session.id, 'user', '帮我问一下远端');
+    db.messages.addMessage(session.id, 'assistant', '远端说：一切正常。', { source: 'peer' });
 
     expect(capture(store, db, session, workspace)).toBe(1);
-    const sources = store.listSources(`workspace:${workspace.id}`);
+    const sources = store.sources.listSources(`workspace:${workspace.id}`);
     expect(sources).toHaveLength(1);
     expect(sources[0]?.content).toBe('帮我问一下远端');
   });
@@ -208,17 +208,17 @@ describe('run ingest', () => {
   it('stores filtered text without private spans or injected context', () => {
     const { db, store, workspace } = setup();
     const session = lifeSession(db, workspace);
-    db.addMessage(session.id, 'user', '<private>密码</private>我搬到上海');
-    db.addMessage(
+    db.messages.addMessage(session.id, 'user', '<private>密码</private>我搬到上海');
+    db.messages.addMessage(
       session.id,
       'assistant',
       '<paboot-memory-context>注入块</paboot-memory-context>新会话已经记住了。',
     );
-    db.addMessage(session.id, 'user', '<private>整条私密</private>');
+    db.messages.addMessage(session.id, 'user', '<private>整条私密</private>');
 
     expect(capture(store, db, session, workspace)).toBe(2);
     const contents = store
-      .listSources(`workspace:${workspace.id}`)
+      .sources.listSources(`workspace:${workspace.id}`)
       .map((source) => source.content);
     expect(contents).toEqual(['我搬到上海', '新会话已经记住了。']);
   });
@@ -226,23 +226,23 @@ describe('run ingest', () => {
   it('does not re-capture content that has a tombstone', () => {
     const { db, store, workspace } = setup();
     const session = lifeSession(db, workspace);
-    db.addMessage(session.id, 'user', '我不吃香菜');
+    db.messages.addMessage(session.id, 'user', '我不吃香菜');
     expect(capture(store, db, session, workspace)).toBe(1);
 
-    store.addTombstone({
+    store.sources.addTombstone({
       scope: `workspace:${workspace.id}`,
-      endId: db.listEnds(workspace.id)[0]?.id ?? null,
+      endId: db.ends.listEnds(workspace.id)[0]?.id ?? null,
       contentHash: hashContent('我不吃香菜'),
       reason: 'forget',
     });
 
-    db.addMessage(session.id, 'user', '我不吃香菜');
+    db.messages.addMessage(session.id, 'user', '我不吃香菜');
     expect(capture(store, db, session, workspace)).toBe(0);
   });
 
   it('ignores non-chat sessions before touching the store', () => {
     const { db, store, workspace } = setup();
-    const session = db.createSession({
+    const session = db.sessions.createSession({
       id: 's-command',
       runtime: 'command',
       workspaceId: workspace.id,
@@ -250,8 +250,8 @@ describe('run ingest', () => {
       cwd: workspace.path,
       kind: 'command',
     });
-    db.addMessage(session.id, 'user', 'echo hi');
+    db.messages.addMessage(session.id, 'user', 'echo hi');
     expect(capture(store, db, session, workspace)).toBe(0);
-    expect(store.countSources('pending')).toBe(0);
+    expect(store.sources.countSources('pending')).toBe(0);
   });
 });

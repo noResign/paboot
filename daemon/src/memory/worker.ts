@@ -7,7 +7,7 @@ import {
 import type { LlmCompletion, LlmRequest } from '../llm/types.js';
 import { createCompletionMatcher, isCompletionMatch } from './loop-match.js';
 import type { MemoryModelSelection } from './model.js';
-import type { MemoryStore } from './store.js';
+import type { MemoryStore } from './store/index.js';
 import type { MemoryScope, MemorySource } from './types.js';
 import { log } from '../platform/log.js';
 
@@ -223,7 +223,7 @@ export class MemoryWorker {
     if (this.stopped) return;
     try {
       this.clearDebounce();
-      const stats = this.store.pendingSessionStats();
+      const stats = this.store.sources.pendingSessionStats();
       if (stats.length === 0) return;
       if (stats.some((session) => session.count >= this.minBatchSources)) {
         setImmediate(() => this.safeRun());
@@ -242,7 +242,7 @@ export class MemoryWorker {
   /** Interval/sweep entry: per-session threshold or idle window. */
   tick(): void {
     if (this.running) return;
-    const stats = this.store.pendingSessionStats();
+    const stats = this.store.sources.pendingSessionStats();
     if (stats.length === 0) return;
     const now = this.now();
     const ready = stats.some(
@@ -259,7 +259,7 @@ export class MemoryWorker {
     this.running = true;
     this.clearDebounce();
     try {
-      const pending = this.store.listPendingSources(this.batchSize);
+      const pending = this.store.sources.listPendingSources(this.batchSize);
       if (pending.length === 0) return BUSY;
 
       const model = await this.resolveModel().catch((err: unknown) => {
@@ -285,7 +285,7 @@ export class MemoryWorker {
           const context =
             session.sessionId === null
               ? []
-              : this.store.listSessionSourcesBefore(
+              : this.store.sources.listSessionSourcesBefore(
                   first.scope,
                   session.sessionId,
                   first.rowId,
@@ -327,14 +327,14 @@ export class MemoryWorker {
       );
       const entityIds = new Map<string, string>();
       for (const entity of extraction.entities) {
-        const row = this.store.upsertEntity({
+        const row = this.store.entities.upsertEntity({
           scope: first.scope,
           kind: entity.kind,
           name: entity.name,
           aliases: entity.aliases,
         });
         try {
-          this.store.autoLinkPersonalEntity(row, this.personalScopes?.() ?? []);
+          this.store.entities.autoLinkPersonalEntity(row, this.personalScopes?.() ?? []);
         } catch (err) {
           log.warn('memory entity auto-link failed', err);
         }
@@ -342,7 +342,7 @@ export class MemoryWorker {
       }
       const claims = extraction.claims;
       for (const [index, claim] of claims.entries()) {
-        const claimRow = this.store.insertClaim(
+        const claimRow = this.store.claims.insertClaim(
           {
             scope: first.scope,
             endId: first.endId,
@@ -371,7 +371,7 @@ export class MemoryWorker {
             relation: 'supports' as const,
           })),
         );
-        this.store.recordOp({
+        this.store.sources.recordOp({
           batchKey,
           opIndex: index,
           op: 'add',
@@ -384,11 +384,11 @@ export class MemoryWorker {
       const sourceId = first.id;
       // Mechanical files are server-authoritative; keep them when the LLM
       // observation replaces the baseline row.
-      const baseline = this.store.findObservationForSource(first.scope, sourceId);
+      const baseline = this.store.observations.findObservationForSource(first.scope, sourceId);
       if (extraction.observations.length > 0) {
-        this.store.replaceObservationsForSource(first.scope, sourceId);
+        this.store.observations.replaceObservationsForSource(first.scope, sourceId);
         for (const observation of extraction.observations) {
-          this.store.upsertObservation({
+          this.store.observations.upsertObservation({
             scope: first.scope,
             endId: first.endId,
             sessionId: first.sessionId,
@@ -408,7 +408,7 @@ export class MemoryWorker {
         }
       }
       if (extraction.summary && first.sessionId) {
-        this.store.upsertSessionSummary({
+        this.store.observations.upsertSessionSummary({
           scope: first.scope,
           endId: first.endId,
           sessionId: first.sessionId,
@@ -427,17 +427,17 @@ export class MemoryWorker {
         // nextSteps loop so a freshly created loop cannot match itself.
         if (extraction.summary.completed.trim() !== '') {
           const match = createCompletionMatcher(extraction.summary.completed);
-          for (const loop of this.store.listOpenLoops(first.scope)) {
+          for (const loop of this.store.loops.listOpenLoops(first.scope)) {
             const candidate = match(loop.title);
             if (!isCompletionMatch(candidate)) continue;
-            this.store.markLoopCandidateDone(first.scope, loop.id, candidate.sentence);
+            this.store.loops.markLoopCandidateDone(first.scope, loop.id, candidate.sentence);
             log.info(
               `run ${first.runId ?? '-'}: loop ${loop.id.slice(0, 8)} marked candidate_done`,
             );
           }
         }
         if (extraction.summary.nextSteps.trim() !== '') {
-          this.store.upsertLoopCandidate({
+          this.store.loops.upsertLoopCandidate({
             scope: first.scope,
             endId: first.endId,
             title: extraction.summary.nextSteps.trim().slice(0, 200),
@@ -453,7 +453,7 @@ export class MemoryWorker {
         extraction.summary !== null;
       const status = durable ? 'extracted' : 'skipped';
       for (const source of sources) {
-        this.store.setSourceStatus(source.id, status);
+        this.store.sources.setSourceStatus(source.id, status);
         this.store.setState(`extract_failures:${source.id}`, '0');
         result.processed += 1;
         if (status === 'extracted') result.extracted += 1;
@@ -608,7 +608,7 @@ export class MemoryWorker {
     const failures = Number(this.store.getState(key) ?? 0) + 1;
     this.store.setState(key, String(failures));
     if (failures >= this.failureLimit) {
-      this.store.setSourceStatus(source.id, 'skipped');
+      this.store.sources.setSourceStatus(source.id, 'skipped');
       this.store.setState(`extract_dead:${source.id}`, message);
     }
   }

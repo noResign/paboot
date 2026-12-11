@@ -19,11 +19,15 @@ function fakeContext(): AppContext {
   fs.mkdirSync(path.join(root, 'desktop'));
   return {
     db: {
-      getWorkspace: (id: string) => ({ id, name: 'Paboot', path: root }),
-      listEnds: () => [
-        { id: 'e1', name: 'Android', summary: '移动端', notes: null, status: 'active' },
-      ],
-      listEndRoots: () => [path.join(root, 'android')],
+      workspaces: {
+        getWorkspace: (id: string) => ({ id, name: 'Paboot', path: root }),
+      },
+      ends: {
+        listEnds: () => [
+          { id: 'e1', name: 'Android', summary: '移动端', notes: null, status: 'active' },
+        ],
+        listEndRoots: () => [path.join(root, 'android')],
+      },
     },
     knowledge: { list: () => [{ title: '构建约定' }] },
   } as unknown as AppContext;

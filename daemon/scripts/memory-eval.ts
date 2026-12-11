@@ -31,7 +31,7 @@ import { buildMemoryBrief } from '../src/memory/brief.js';
 import type { MemoryModelSelection } from '../src/memory/model.js';
 import { resolveMemoryModel } from '../src/memory/model.js';
 import type { MemoryReadPolicy } from '../src/memory/read-policy.js';
-import { MemoryStore } from '../src/memory/store.js';
+import { MemoryStore } from '../src/memory/store/index.js';
 import type { MemoryScope } from '../src/memory/types.js';
 import { MemoryWorker } from '../src/memory/worker.js';
 import { memoryRecall } from '../src/runs/memory-recall.js';
@@ -225,18 +225,18 @@ async function runScenario(sample: EvalSample, options: RunOptions): Promise<Sce
   const db = new Db(':memory:');
 
   try {
-    const workspace = db.createWorkspace({
+    const workspace = db.workspaces.createWorkspace({
       id: workspaceId,
       name: `eval-${sampleId}`,
       path: workspaceDir,
       family,
     });
-    db.putMemorySettings(workspace.id, {
+    db.workspaces.putMemorySettings(workspace.id, {
       enabled: true,
       injectionEnabled: true,
       providerOverride: null,
     });
-    const session = db.createSession({
+    const session = db.sessions.createSession({
       id: `s-${sampleId}`,
       runtime: 'claude',
       workspaceId: workspace.id,
@@ -317,7 +317,7 @@ async function runScenario(sample: EvalSample, options: RunOptions): Promise<Sce
     if (sample.probe?.prompt) {
       // Probe from a *different* session: D39 drops claims whose evidence comes
       // only from the asking session, which is the real cross-session case.
-      const probeSession = db.createSession({
+      const probeSession = db.sessions.createSession({
         id: `s-${sampleId}-probe`,
         runtime: 'claude',
         workspaceId: workspace.id,
@@ -328,8 +328,8 @@ async function runScenario(sample: EvalSample, options: RunOptions): Promise<Sce
       const ctx = { db, memory: store, config: {} } as unknown as AppContext;
       const hit = memoryRecall(
         ctx,
-        db.getSession(probeSession.id)!,
-        db.getWorkspace(workspace.id)!,
+        db.sessions.getSession(probeSession.id)!,
+        db.workspaces.getWorkspace(workspace.id)!,
         sample.probe.prompt,
       );
       const text = hit?.prefix ?? '';

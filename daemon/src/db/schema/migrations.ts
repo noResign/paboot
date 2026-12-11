@@ -1,0 +1,269 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { BASE_SCHEMA_SQL } from './tables.js';
+
+export interface SchemaMigration {
+  readonly version: number;
+  readonly name: string;
+  up(sql: DatabaseSync): void;
+}
+
+/** SQLite has no `ADD COLUMN IF NOT EXISTS`; probe PRAGMA before altering. */
+export function ensureColumn(sql: DatabaseSync, table: string, column: string, ddl: string): void {
+  if (hasColumn(sql, table, column)) return;
+  sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+}
+
+/** Rename is a no-op on a fresh database, where the new name already exists. */
+export function ensureRenamedColumn(sql: DatabaseSync, table: string, from: string, to: string): void {
+  if (!hasColumn(sql, table, from) || hasColumn(sql, table, to)) return;
+  sql.exec(`ALTER TABLE ${table} RENAME COLUMN ${from} TO ${to}`);
+}
+
+export function hasColumn(sql: DatabaseSync, table: string, column: string): boolean {
+  const columns = sql.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[];
+  return columns.some((c) => c.name === column);
+}
+
+/**
+ * Move agent-name uniqueness from workspace-wide to scope-aware:
+ * workspace assistants are unique by name; temporary cabinet members are
+ * unique only inside their own meeting. Older databases carry an inline
+ * UNIQUE(workspace_id, name) constraint, which SQLite can only remove by
+ * rebuilding the table.
+ */
+function migrateAgentNamesToPanelScope(sql: DatabaseSync): void {
+  const row = sql
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agents'`)
+    .get() as unknown as { sql?: string } | undefined;
+  const legacyGlobalUnique =
+    typeof row?.sql === 'string' &&
+    /UNIQUE\s*\(\s*workspace_id\s*,\s*name\s*\)/i.test(row.sql);
+
+  if (legacyGlobalUnique) {
+    // The legacy table has no dependants (no FKs/views), but SQLite would
+    // otherwise re-parse every trigger on RENAME. Keep the rename local.
+    sql.exec('PRAGMA legacy_alter_table = ON');
+    try {
+      // The migration runner owns the outer transaction. Derive the new
+      // definition from the live table instead of hardcoding columns: older
+      // databases may carry columns this tree no longer names.
+      const createSql = row.sql!
+        .replace(/^CREATE TABLE\s+["`]?agents["`]?/i, 'CREATE TABLE agents_new')
+        .replace(/,\s*UNIQUE\s*\(\s*workspace_id\s*,\s*name\s*\)/i, '');
+      sql.exec('DROP TABLE IF EXISTS agents_new');
+      sql.exec(createSql);
+      const columns = (
+        sql.prepare(`PRAGMA table_info("agents")`).all() as unknown as {
+          name: string;
+        }[]
+      ).map((column) => column.name);
+      const quoted = columns.map((name) => `"${name.replace(/"/g, '""')}"`).join(', ');
+      sql.exec(`INSERT INTO agents_new (${quoted}) SELECT ${quoted} FROM agents`);
+      sql.exec(`DROP TABLE agents`);
+      sql.exec(`ALTER TABLE agents_new RENAME TO agents`);
+    } finally {
+      sql.exec('PRAGMA legacy_alter_table = OFF');
+    }
+  }
+
+  // Hosts created under the old constraint may carry a numeric suffix.
+  sql.exec(`
+    UPDATE agents SET name = '首辅'
+    WHERE panel_id IS NOT NULL
+      AND name <> '首辅'
+      AND (name LIKE '首辅·%' OR name GLOB '首辅[0-9]*')
+      AND NOT EXISTS (
+        SELECT 1 FROM agents other
+        WHERE other.panel_id = agents.panel_id AND other.name = '首辅'
+      )
+  `);
+
+  sql.exec(
+    `CREATE INDEX IF NOT EXISTS idx_agents_workspace ON agents (workspace_id, enabled);`,
+  );
+  sql.exec(`CREATE INDEX IF NOT EXISTS idx_agents_panel ON agents (panel_id);`);
+  sql.exec(
+    `CREATE UNIQUE INDEX IF NOT EXISTS ux_agents_workspace_name
+       ON agents (workspace_id, name) WHERE panel_id IS NULL;`,
+  );
+  sql.exec(
+    `CREATE UNIQUE INDEX IF NOT EXISTS ux_agents_panel_name
+       ON agents (panel_id, name) WHERE panel_id IS NOT NULL;`,
+  );
+}
+
+/**
+ * Ordered schema migrations. New schema changes must append a new entry with
+ * an incremented `version` instead of adding `ensureColumn` calls to v1.
+ */
+export const MIGRATIONS: readonly SchemaMigration[] = [
+  {
+    version: 1,
+    name: 'baseline',
+    up(sql: DatabaseSync): void {
+      sql.exec(BASE_SCHEMA_SQL);
+    // Renaming a column makes SQLite reparse existing triggers. The ends
+    // guards reference workspaces.family, which predates this migration on
+    // legacy databases, so provide it before any RENAME COLUMN runs.
+    ensureColumn(sql, 'workspaces', 'family', "TEXT NOT NULL DEFAULT 'dev'");
+    // Only Claude existed when this column was named for it; Codex stores its
+    // thread id in the same slot. Rename before any read so old daemons keep
+    // their sessions instead of silently starting fresh ones.
+    ensureRenamedColumn(sql, 'sessions', 'claude_session_id', 'native_session_id');
+    ensureColumn(sql, 'sessions', 'workspace_id', 'TEXT');
+    ensureColumn(sql, 'sessions', 'permission_mode', "TEXT NOT NULL DEFAULT 'ask'");
+    ensureColumn(sql, 'sessions', 'model', 'TEXT');
+    ensureColumn(sql, 'sessions', 'model_parameters', 'TEXT');
+    sql.exec(`CREATE INDEX IF NOT EXISTS idx_sessions_workspace ON sessions (workspace_id, last_active_at DESC);`);
+    // A client-supplied command id makes `POST /api/chat` idempotent: a retry
+    // (dropped response, flaky link) re-attaches to the run it already started
+    // instead of starting a second one. NULL for callers that don't send one.
+    ensureColumn(sql, 'runs', 'command_id', 'TEXT');
+    ensureColumn(sql, 'sessions', 'kind', "TEXT NOT NULL DEFAULT 'chat'");
+    ensureColumn(sql, 'sessions', 'purpose', 'TEXT');
+    ensureColumn(sql, 'sessions', 'plan_id', 'TEXT');
+    sql.exec(
+      `CREATE INDEX IF NOT EXISTS idx_sessions_plan ON sessions (workspace_id, plan_id);`,
+    );
+    ensureColumn(sql, 'agents', 'panel_id', 'TEXT');
+    sql.exec(
+      `CREATE INDEX IF NOT EXISTS idx_agents_panel ON agents (panel_id);`,
+    );
+    migrateAgentNamesToPanelScope(sql);
+    ensureColumn(sql, 'advisor_templates', 'runtime', 'TEXT');
+    ensureColumn(sql, 'advisor_templates', 'source_agent_id', 'TEXT');
+    sql.exec(
+      `CREATE UNIQUE INDEX IF NOT EXISTS ux_advisor_templates_source
+         ON advisor_templates (workspace_id, source_agent_id)
+         WHERE source_agent_id IS NOT NULL`,
+    );
+    ensureColumn(sql, 'agent_tasks', 'panel_id', 'TEXT');
+    ensureColumn(sql, 'agent_tasks', 'panel_phase', 'TEXT');
+    ensureColumn(sql, 'agent_tasks', 'panel_round', 'INTEGER');
+    sql.exec(
+      `CREATE INDEX IF NOT EXISTS idx_agent_tasks_panel ON agent_tasks (panel_id, created_at);`,
+    );
+    ensureColumn(sql, 'runs', 'task_id', 'TEXT');
+    ensureColumn(sql, 'runs', 'trigger', "TEXT NOT NULL DEFAULT 'user'");
+    ensureColumn(sql, 'runs', 'permission_mode', 'TEXT');
+    sql.exec(
+      `CREATE INDEX IF NOT EXISTS idx_runs_task ON runs (task_id, started_at DESC);`,
+    );
+    ensureColumn(sql, 'runs', 'model_parameters', 'TEXT');
+    ensureColumn(sql, 'runs', 'attachment_ids', "TEXT NOT NULL DEFAULT '[]'");
+
+    // ── Multi-agent shadow columns (P0) ───────────────────────────────
+    // Same contract as the shadow tables above: written, never read by the
+    // request path yet. `session_id`/`runtime` stay the source of truth until
+    // P1 flips the read path over.
+    ensureColumn(sql, 'workspaces', 'default_agent_id', 'TEXT');
+    ensureColumn(sql, 'runs', 'agent_id', 'TEXT');
+    ensureColumn(sql, 'runs', 'thread_id', 'TEXT');
+    ensureColumn(sql, 'runs', 'turn_id', 'TEXT');
+    ensureColumn(sql, 'runs', 'parent_run_id', 'TEXT');
+    // NULL = authored by the user; set once a message is attributed to an agent.
+    ensureColumn(sql, 'messages', 'agent_id', 'TEXT');
+    ensureColumn(sql, 'messages', 'turn_id', 'TEXT');
+    ensureColumn(sql, 'messages', 'task_id', 'TEXT');
+    // Timeline position. NULL while streaming; assigned once at commit time so
+    // the order users see can never be reshuffled by a late-finishing task.
+    ensureColumn(sql, 'messages', 'committed_seq', 'INTEGER');
+    // Room-level multiplexed SSE: room_seq orders frames within one session.
+    ensureColumn(sql, 'events', 'session_id', 'TEXT');
+    ensureColumn(sql, 'events', 'room_seq', 'INTEGER');
+    sql.exec(
+      `CREATE INDEX IF NOT EXISTS idx_events_room ON events (session_id, room_seq);`,
+    );
+    sql.exec(
+      `CREATE INDEX IF NOT EXISTS idx_runs_agent ON runs (agent_id, started_at DESC);`,
+    );
+    sql.exec(
+      `CREATE INDEX IF NOT EXISTS idx_messages_committed ON messages (session_id, committed_seq);`,
+    );
+
+    // ── Peer / P3 columns ─────────────────────────────────────────────
+    // `messages.source='peer'` is written when the text came from another
+    // daemon; memory capture skips those rows structurally (no tag parsing).
+    // `client_run_id` is B's idempotency key; `remote_run_id` is what B must
+    // cancel/reconcile against A after a restart.
+    ensureColumn(sql, 'messages', 'source', 'TEXT');
+    ensureColumn(sql, 'runs', 'peer_id', 'TEXT');
+    ensureColumn(sql, 'runs', 'client_run_id', 'TEXT');
+    ensureColumn(sql, 'runs', 'remote_run_id', 'TEXT');
+    ensureColumn(sql, 'peer_tokens', 'expires_at', 'INTEGER');
+    ensureColumn(sql, 'peers', 'server_id', "TEXT NOT NULL DEFAULT ''");
+    ensureColumn(sql, 'peers', 'remote_agent_id', 'TEXT');
+    // P3.1 shipped machine-wide rows keyed by serverId; they remain valid as
+    // one-agent connections, so backfill the server identity instead of dropping.
+    sql.exec(`UPDATE peers SET server_id = id WHERE server_id = ''`);
+    sql.exec(
+      `CREATE INDEX IF NOT EXISTS idx_peers_remote
+         ON peers (direction, server_id, remote_agent_id);`,
+    );
+    // Idempotency is per peer: two machines may both number their calls "1".
+    // The early global index shipped in P3.1; replace it with the composite one.
+    sql.exec(`DROP INDEX IF EXISTS idx_runs_client_run;`);
+    sql.exec(
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_peer_client_run
+         ON runs (peer_id, client_run_id);`,
+    );
+    // A turn retry (dropped response, double Enter, flaky link) must not become
+    // a second question. NULL is allowed for turns sent by older clients.
+    ensureColumn(sql, 'session_turns', 'command_id', 'TEXT');
+    // Room turns share one attachment list across every task/run they start.
+    ensureColumn(sql, 'session_turns', 'attachment_ids', "TEXT NOT NULL DEFAULT '[]'");
+    sql.exec(
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_turns_command ON session_turns (command_id);`,
+    );
+
+    ensureColumn(sql, 'workspaces', 'is_builtin', 'INTEGER NOT NULL DEFAULT 0');
+    ensureColumn(sql, 'workspaces', 'family', "TEXT NOT NULL DEFAULT 'dev'");
+    ensureColumn(sql, 'workspaces', 'profile_mode', "TEXT NOT NULL DEFAULT 'portable'");
+    ensureColumn(sql, 'workspaces', 'life_readable', 'INTEGER NOT NULL DEFAULT 0');
+    ensureColumn(sql, 'workspaces', 'default_runtime', 'TEXT');
+    ensureColumn(sql, 'workspaces', 'default_permission_mode', 'TEXT');
+    ensureColumn(sql, 'workspaces', 'builtin_key', 'TEXT');
+    ensureColumn(sql, 'workspaces', 'builtin_hold_default', 'INTEGER NOT NULL DEFAULT 0');
+    // Must run after ensureColumn: an old database has no `builtin_key` column
+    // when the initial CREATE TABLE executes.
+    sql.exec(
+      `CREATE UNIQUE INDEX IF NOT EXISTS ux_workspaces_builtin_key
+         ON workspaces(builtin_key) WHERE builtin_key IS NOT NULL;`,
+    );
+    ensureColumn(sql, 'sessions', 'end_id', 'TEXT');
+    ensureColumn(sql, 'ends', 'summary', "TEXT NOT NULL DEFAULT ''");
+    ensureColumn(sql, 'ends', 'notes', "TEXT NOT NULL DEFAULT ''");
+    ensureColumn(sql, 'sessions', 'memory_mode', "TEXT NOT NULL DEFAULT 'normal'");
+    ensureColumn(sql, 'sessions', 'memory_capture_after_message_id', 'INTEGER NOT NULL DEFAULT 0');
+    sql.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_command ON runs (command_id);`);
+
+    // 一次性清理：早期版本只在「加快捷」时去重，反向（先有书签、后把同一目录授权）
+    // 会留下重复行，tab 行上于是出现两个相同目录。`addWorkspaceDir` 现在顺手删书签，
+    // 但已经写进去的重复行得在这里抹掉。幂等，之后每次都查不到东西。
+    sql.exec(`
+      DELETE FROM workspace_shortcut_dirs
+      WHERE EXISTS (
+        SELECT 1 FROM workspaces w WHERE w.id = workspace_shortcut_dirs.workspace_id
+          AND w.path = workspace_shortcut_dirs.path
+      ) OR EXISTS (
+        SELECT 1 FROM workspace_dirs d WHERE d.workspace_id = workspace_shortcut_dirs.workspace_id
+          AND d.path = workspace_shortcut_dirs.path
+      );
+    `);
+    },
+  },
+  {
+    version: 2,
+    name: 'restore-split-plan-indexes',
+    up(sql: DatabaseSync): void {
+      // The first split schema accidentally omitted three indexes that were
+      // present in the original monolith. Keep this as a migration as well as
+      // restoring the baseline so databases already stamped v1 are repaired.
+      sql.exec(`
+        CREATE INDEX IF NOT EXISTS idx_events_run_seq ON events (run_id, seq);
+        CREATE INDEX IF NOT EXISTS idx_deploy_jobs_created ON deploy_jobs (created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_peer_threads_session ON peer_threads (session_id);
+      `);
+    },
+  },
+];

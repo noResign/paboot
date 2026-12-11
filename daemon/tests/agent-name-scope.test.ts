@@ -91,17 +91,17 @@ describe('agent name scope migration', () => {
   it('allows duplicate names across panels and normalizes legacy hosts', () => {
     const db = new Db(legacyDb());
     try {
-      const names = db.listAgents('ws').map((agent) => agent.name);
+      const names = db.agents.listAgents('ws').map((agent) => agent.name);
       expect(names.sort()).toEqual(['首辅', '首辅']);
 
-      db.insertAgent(agentRow('a3', '架构', 'p1'));
-      db.insertAgent(agentRow('a4', '架构', 'p2'));
-      expect(db.agentNameConflict('ws', '架构', null, 'p1')).toBe(true);
-      expect(db.agentNameConflict('ws', '架构', null, 'p3')).toBe(false);
+      db.agents.insertAgent(agentRow('a3', '架构', 'p1'));
+      db.agents.insertAgent(agentRow('a4', '架构', 'p2'));
+      expect(db.agents.agentNameConflict('ws', '架构', null, 'p1')).toBe(true);
+      expect(db.agents.agentNameConflict('ws', '架构', null, 'p3')).toBe(false);
 
-      db.insertAgent(agentRow('a5', '架构', null));
-      expect(db.agentNameConflict('ws', '架构', null, null)).toBe(true);
-      expect(() => db.insertAgent(agentRow('a6', '架构', null))).toThrow();
+      db.agents.insertAgent(agentRow('a5', '架构', null));
+      expect(db.agents.agentNameConflict('ws', '架构', null, null)).toBe(true);
+      expect(() => db.agents.insertAgent(agentRow('a6', '架构', null))).toThrow();
     } finally {
       db.close();
     }

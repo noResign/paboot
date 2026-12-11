@@ -85,21 +85,21 @@ function sessionDto(
 
 /** Command-task sessions are an internal detail; clients must not see them. */
 function visibleSession(ctx: AppContext, id: string): SessionRow | undefined {
-  const session = ctx.db.getSession(id);
+  const session = ctx.db.sessions.getSession(id);
   return session && session.kind === 'chat' ? session : undefined;
 }
 
 export function registerSessionRoutes(app: Express, ctx: AppContext): void {
   app.get('/api/sessions', (req, res) => {
     const workspaceId = typeof req.query.workspaceId === 'string' && req.query.workspaceId ? req.query.workspaceId : undefined;
-    if (workspaceId && !ctx.db.getWorkspace(workspaceId)) {
+    if (workspaceId && !ctx.db.workspaces.getWorkspace(workspaceId)) {
       res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
       return;
     }
     const running = runningRunIdsBySession(ctx);
-    const taskCounts = ctx.db.countScheduledTasksBySession();
+    const taskCounts = ctx.db.workspaces.countScheduledTasksBySession();
     const sessions = ctx.db
-      .listSessions(workspaceId)
+      .sessions.listSessions(workspaceId)
       .map((s) => sessionDto(ctx, s, running.get(s.id) ?? [], taskCounts.get(s.id) ?? 0));
     res.json({ sessions });
   });
@@ -249,7 +249,7 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
     const modelParameters =
       body.modelParameters !== undefined ? normalizeModelParameters(body.modelParameters) : null;
     const promptTitle = typeof body.title === 'string' ? body.title : '';
-    const session = ctx.db.createSession({
+    const session = ctx.db.sessions.createSession({
       id: randomUUID(),
       runtime,
       workspaceId: workspace.id,
@@ -266,7 +266,7 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
           addToSession(ctx.db, { id: session.id, workspaceId: workspace.id }, id);
         }
       } catch (err) {
-        ctx.db.deleteSession(session.id);
+        ctx.db.sessions.deleteSession(session.id);
         if (err instanceof AgentValidationError) {
           res.status(400).json({ error: err.message, code: err.code });
           return;
@@ -284,9 +284,9 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
         res.status(201).json({
           session: sessionDto(
             ctx,
-            ctx.db.getSession(session.id) ?? session,
+            ctx.db.sessions.getSession(session.id) ?? session,
             [],
-            ctx.db.countScheduledTasksForSession(session.id),
+            ctx.db.workspaces.countScheduledTasksForSession(session.id),
           ),
           turn,
         });
@@ -294,7 +294,7 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
         if (err instanceof TurnHttpError) {
           // The session exists only for this request; a rejected first turn
           // must not leave an empty one behind in the client's list.
-          ctx.db.deleteSession(session.id);
+          ctx.db.sessions.deleteSession(session.id);
           res.status(err.status).json({ error: err.message, code: err.code });
           return;
         }
@@ -308,9 +308,9 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
     res.status(201).json({
       session: sessionDto(
         ctx,
-        ctx.db.getSession(session.id) ?? session,
+        ctx.db.sessions.getSession(session.id) ?? session,
         [],
-        ctx.db.countScheduledTasksForSession(session.id),
+        ctx.db.workspaces.countScheduledTasksForSession(session.id),
       ),
     });
   }));
@@ -345,7 +345,7 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
       res.status(400).json({ error: 'agent belongs to another workspace', code: 'cross_workspace' });
       return;
     }
-    const roster = ctx.db.listSessionAgents(session.id);
+    const roster = ctx.db.agents.listSessionAgents(session.id);
     if (!roster.some((row) => row.agent_id === agent.id)) {
       res.status(409).json({
         error: 'the new leader must already be a room member',
@@ -353,11 +353,11 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
       });
       return;
     }
-    if (ctx.db.getSessionLeader(session.id)?.agent_id === agent.id) {
+    if (ctx.db.agents.getSessionLeader(session.id)?.agent_id === agent.id) {
       res.json({ ok: true, leaderId: agent.id } satisfies SetSessionLeaderResponse);
       return;
     }
-    const panel = ctx.db.getPanelBySession(session.id);
+    const panel = ctx.db.turns.getPanelBySession(session.id);
     if (
       panel &&
       (panel.status === 'pending' ||
@@ -391,16 +391,16 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
       return;
     }
     const running = runningRunIdsBySession(ctx);
-    const messages = ctx.db.listMessages(s.id);
+    const messages = ctx.db.messages.listMessages(s.id);
     const committedByTask = new Map(
       messages
         .filter((row) => row.role === 'assistant' && row.task_id && row.committed_seq !== null)
         .map((row) => [row.task_id!, row.committed_seq!] as const),
     );
     res.json({
-      session: sessionDto(ctx, s, running.get(s.id) ?? [], ctx.db.countScheduledTasksForSession(s.id)),
+      session: sessionDto(ctx, s, running.get(s.id) ?? [], ctx.db.workspaces.countScheduledTasksForSession(s.id)),
       messages,
-      runs: ctx.db.listRuns(s.id).map((r) => ({
+      runs: ctx.db.runs.listRuns(s.id).map((r) => ({
         ...runDto(r, s.workspace_id),
         answerCommittedSeq: r.task_id ? (committedByTask.get(r.task_id) ?? null) : null,
       })),
@@ -429,7 +429,7 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
     const running = runningRunIdsBySession(ctx);
     send({
       type: 'state',
-      session: sessionDto(ctx, s, running.get(s.id) ?? [], ctx.db.countScheduledTasksForSession(s.id)),
+      session: sessionDto(ctx, s, running.get(s.id) ?? [], ctx.db.workspaces.countScheduledTasksForSession(s.id)),
     });
 
     const unsubscribe = ctx.sessionNotifier.subscribe(s.id, send);
@@ -455,12 +455,12 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
       res.status(400).json({ error: 'title is required', code: 'bad_request' });
       return;
     }
-    ctx.db.setSessionTitle(s.id, title.slice(0, 200));
+    ctx.db.sessions.setSessionTitle(s.id, title.slice(0, 200));
     ctx.sessionNotifier.publish(s.id, { type: 'session_updated', sessionId: s.id, title: title.slice(0, 200) });
-    ctx.db.audit('rename_session', s.id);
+    ctx.db.misc.audit('rename_session', s.id);
     const running = runningRunIdsBySession(ctx);
-    const updated = ctx.db.getSession(s.id) as SessionRow;
-    res.json({ ok: true, session: sessionDto(ctx, updated, running.get(s.id) ?? [], ctx.db.countScheduledTasksForSession(updated.id)) });
+    const updated = ctx.db.sessions.getSession(s.id) as SessionRow;
+    res.json({ ok: true, session: sessionDto(ctx, updated, running.get(s.id) ?? [], ctx.db.workspaces.countScheduledTasksForSession(updated.id)) });
   });
 
   // Switch the model used by this session's subsequent runs. An in-flight run
@@ -492,20 +492,20 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
     const modelParameters = hasParameters
       ? normalizeModelParameters(body.modelParameters)
       : parseStoredModelParameters(s.model_parameters);
-    ctx.db.setSessionModelSelection(s.id, model, modelParameters);
-    ctx.db.audit('set_session_model', JSON.stringify({ sessionId: s.id, model, modelParameters }));
+    ctx.db.sessions.setSessionModelSelection(s.id, model, modelParameters);
+    ctx.db.misc.audit('set_session_model', JSON.stringify({ sessionId: s.id, model, modelParameters }));
     const running = runningRunIdsBySession(ctx);
-    const updated = ctx.db.getSession(s.id) as SessionRow;
-    res.json({ ok: true, effective: 'next_run', session: sessionDto(ctx, updated, running.get(s.id) ?? [], ctx.db.countScheduledTasksForSession(updated.id)) });
+    const updated = ctx.db.sessions.getSession(s.id) as SessionRow;
+    res.json({ ok: true, effective: 'next_run', session: sessionDto(ctx, updated, running.get(s.id) ?? [], ctx.db.workspaces.countScheduledTasksForSession(updated.id)) });
   });
 
   function sessionEndsPayload(ctx: AppContext, session: SessionRow): SessionEndsResponse {
     const scope = resolveSessionEndsScope(ctx.db, session);
-    const rows = ctx.db.listSessionEnds(session.id);
+    const rows = ctx.db.ends.listSessionEnds(session.id);
     const activeIds = new Set(scope.ends.map((end) => end.id));
     const reference = rows
       .filter((row) => row.role === 'reference' && !activeIds.has(row.end_id))
-      .map((row) => ctx.db.getEnd(row.end_id))
+      .map((row) => ctx.db.ends.getEnd(row.end_id))
       .filter((end): end is EndRow => !!end && end.workspace_id === session.workspace_id);
     return {
       primaryEndId: scope.primary?.id ?? null,
@@ -539,14 +539,14 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
     // null / [] clears the narrowing and falls back to every active end.
     const endIds = Array.isArray(raw) ? (raw as string[]) : [];
     if (endIds.length > 0) {
-      const workspace = s.workspace_id ? ctx.db.getWorkspace(s.workspace_id) : undefined;
+      const workspace = s.workspace_id ? ctx.db.workspaces.getWorkspace(s.workspace_id) : undefined;
       if (!workspace) {
         res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
         return;
       }
       const valid = new Set(
         ctx.db
-          .listEnds(workspace.id)
+          .ends.listEnds(workspace.id)
           .filter((end) => end.status === 'active')
           .map((end) => end.id),
       );
@@ -555,11 +555,11 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
         res.status(400).json({ error: `end is not active in this workspace: ${invalid}`, code: 'end_not_allowed' });
         return;
       }
-      ctx.db.replaceSessionEnds(s.id, [...new Set(endIds)]);
+      ctx.db.ends.replaceSessionEnds(s.id, [...new Set(endIds)]);
     } else {
-      ctx.db.clearSessionEnds(s.id);
+      ctx.db.ends.clearSessionEnds(s.id);
     }
-    ctx.db.audit('session_ends', JSON.stringify({ sessionId: s.id, endIds }));
+    ctx.db.misc.audit('session_ends', JSON.stringify({ sessionId: s.id, endIds }));
     res.json(sessionEndsPayload(ctx, s));
   });
 
@@ -572,17 +572,17 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
       return;
     }
     for (const active of listActiveRuns()) {
-      const row = ctx.db.getRun(active.id);
+      const row = ctx.db.runs.getRun(active.id);
       if (row && row.session_id === s.id) {
         active.cancel('session deleted');
       }
     }
     await ctx.attachments?.deleteForSession(s.id);
     closeSessionRoomStreams(s.id);
-    ctx.db.deleteSession(s.id);
+    ctx.db.sessions.deleteSession(s.id);
     ctx.permissions.clearSession(s.id);
     ctx.spill?.removeSession(s.id);
-    ctx.db.audit('delete_session', s.id);
+    ctx.db.misc.audit('delete_session', s.id);
     res.json({ ok: true, id: s.id });
   });
 }

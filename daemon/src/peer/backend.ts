@@ -41,16 +41,16 @@ export function startPeerTaskRun(ctx: AppContext, input: PeerTaskRunInput): Peer
   if (!peerId || !remoteAgentId) {
     throw new PeerValidationError('peer agent is missing its remote binding', 'peer_not_connected', 503);
   }
-  const peer = ctx.db.getPeer(peerId);
+  const peer = ctx.db.peers.getPeer(peerId);
   if (!peer || peer.direction !== 'out' || !peer.token_cipher) {
     throw new PeerValidationError('peer is not connected', 'peer_not_connected', 503);
   }
   const threadKey = input.thread.remoteThreadKey ?? `tk_${randomUUID()}`;
-  if (!input.thread.remoteThreadKey) ctx.db.setAgentThreadRemoteKey(input.thread.id, threadKey);
+  if (!input.thread.remoteThreadKey) ctx.db.agents.setAgentThreadRemoteKey(input.thread.id, threadKey);
 
   const runId = randomUUID();
   const clientRunId = input.task.id;
-  ctx.db.createRun({
+  ctx.db.runs.createRun({
     id: runId,
     sessionId: input.session.id,
     runtime: `peer:${peer.id}`,
@@ -112,20 +112,20 @@ export function startPeerTaskRun(ctx: AppContext, input: PeerTaskRunInput): Peer
           },
           controller.signal,
         );
-        ctx.db.touchPeer(peer!.id, Date.now());
+        ctx.db.peers.touchPeer(peer!.id, Date.now());
         for await (const frame of readPeerFrames(response)) {
           if (frame.seq !== 0 && frame.seq <= lastSeq) continue;
           if (frame.event['type'] === 'peer_meta') {
             const meta = frame.event as { runId?: string };
             if (typeof meta.runId === 'string') {
               remoteRunId = meta.runId;
-              ctx.db.setRunRemoteRunId(runId, remoteRunId);
+              ctx.db.runs.setRunRemoteRunId(runId, remoteRunId);
             }
             continue;
           }
           const event = frame.event as unknown as NormalizedEvent;
           if (frame.seq > lastSeq) lastSeq = frame.seq;
-          ctx.db.appendEvent(runId, frame.seq, event.type, event);
+          ctx.db.runs.appendEvent(runId, frame.seq, event.type, event);
           const out: SseFrame = { runId, seq: frame.seq, event };
           try {
             input.sink.frame(out);
@@ -162,7 +162,7 @@ export function startPeerTaskRun(ctx: AppContext, input: PeerTaskRunInput): Peer
     const finalStatus = status;
     let messageId: number | null = null;
     if (text.trim()) {
-      messageId = ctx.db.addMessage(input.session.id, 'assistant', text.trim(), {
+      messageId = ctx.db.messages.addMessage(input.session.id, 'assistant', text.trim(), {
         agentId: input.agent.id,
         turnId: input.task.turn_id,
         taskId: input.task.id,
@@ -170,13 +170,13 @@ export function startPeerTaskRun(ctx: AppContext, input: PeerTaskRunInput): Peer
         commit: true,
       });
     }
-    ctx.db.updateRun(runId, {
+    ctx.db.runs.updateRun(runId, {
       status: finalStatus,
       endedAt: Date.now(),
       exitCode: null,
       error: finalStatus === 'succeeded' ? null : error,
     });
-    ctx.db.audit(
+    ctx.db.misc.audit(
       'peer_call',
       JSON.stringify({
         peerId: peer!.id,

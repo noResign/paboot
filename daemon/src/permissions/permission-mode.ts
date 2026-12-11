@@ -25,7 +25,7 @@ export function toClaudePermissionMode(mode: ProductPermissionMode): string {
 }
 
 export function getDefaultPermissionMode(db: Db, config: Config): ProductPermissionMode {
-  const saved = db.getSetting(SETTING_DEFAULT_PERMISSION_MODE);
+  const saved = db.misc.getSetting(SETTING_DEFAULT_PERMISSION_MODE);
   if (isProductPermissionMode(saved)) return saved;
   return fromLegacyPermissionMode(config.permissionMode);
 }

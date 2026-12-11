@@ -19,7 +19,7 @@ import { registerKnowledgeRoutes } from '../routes/knowledge.js';
 import { registerPlanRoutes } from '../routes/plans.js';
 import { registerPanelRoutes } from '../routes/panels.js';
 import { registerMcpServerRoutes } from '../routes/mcp-servers.js';
-import { registerMemoryRoutes } from '../routes/memory.js';
+import { registerMemoryRoutes } from '../routes/memory/index.js';
 import { registerSkillRoutes } from '../routes/skills.js';
 import { registerPermissionRoutes } from '../routes/permissions.js';
 import { registerProviderRoutes } from '../routes/providers.js';

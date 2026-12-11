@@ -126,7 +126,7 @@ export function registerChatRoutes(app: Express, ctx: AppContext): void {
     // a retry must attach whether the original run is still live or finished.
     const commandId = typeof body.commandId === 'string' && body.commandId.trim() ? body.commandId.trim() : undefined;
     if (commandId) {
-      const existing = ctx.db.getRunByCommandId(commandId);
+      const existing = ctx.db.runs.getRunByCommandId(commandId);
       if (existing) {
         // Reusing a command id for a different session would stream a run the
         // caller never asked for; refuse instead of silently reporting it.
@@ -140,7 +140,7 @@ export function registerChatRoutes(app: Express, ctx: AppContext): void {
     }
 
     // Resolve or create the session, and decide resume vs. fresh-start.
-    let session = body.sessionId ? ctx.db.getSession(body.sessionId) : undefined;
+    let session = body.sessionId ? ctx.db.sessions.getSession(body.sessionId) : undefined;
     if (body.sessionId && !session) {
       res.status(404).json({ error: 'session not found', code: 'session_not_found' });
       return;
@@ -244,7 +244,7 @@ export function registerChatRoutes(app: Express, ctx: AppContext): void {
     // Detection may yield before a run row exists. Recheck both guards before
     // the synchronous session/run creation below claims the session.
     if (commandId) {
-      const existing = ctx.db.getRunByCommandId(commandId);
+      const existing = ctx.db.runs.getRunByCommandId(commandId);
       if (existing) {
         if (body.sessionId && existing.session_id !== body.sessionId) {
           res.status(409).json({ error: 'commandId already used for another session', code: 'command_id_conflict' });
@@ -261,7 +261,7 @@ export function registerChatRoutes(app: Express, ctx: AppContext): void {
         return;
       }
       // Another request may have established the native id during detection.
-      session = ctx.db.getSession(session.id);
+      session = ctx.db.sessions.getSession(session.id);
       if (!session) {
         res.status(404).json({ error: 'session not found', code: 'session_not_found' });
         return;
@@ -305,7 +305,7 @@ export function registerChatRoutes(app: Express, ctx: AppContext): void {
     // names it up front; one that allocates its own (Codex) reports it later.
     if (!session) {
       const id = randomUUID();
-      session = ctx.db.createSession({
+      session = ctx.db.sessions.createSession({
         id,
         runtime,
         workspaceId: workspace.id,
@@ -328,8 +328,8 @@ export function registerChatRoutes(app: Express, ctx: AppContext): void {
     // Mirror the leader's backend onto the session row so older clients and the
     // scheduler keep reading a correct value.
     if (resolved && session.runtime !== resolved.thread.backend) {
-      ctx.db.setSessionRuntime(session.id, resolved.thread.backend);
-      session = ctx.db.getSession(session.id) ?? session;
+      ctx.db.sessions.setSessionRuntime(session.id, resolved.thread.backend);
+      session = ctx.db.sessions.getSession(session.id) ?? session;
     }
 
     const sink = new ChatSseSink(res);

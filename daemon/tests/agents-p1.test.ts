@@ -70,7 +70,7 @@ interface Harness {
 async function startApi(): Promise<Harness> {
   const workspacePath = fs.realpathSync(tempDir('paboot-agent-ws-'));
   const db = new Db(':memory:');
-  const workspace = db.createWorkspace({ name: 'demo', path: workspacePath });
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: workspacePath });
 
   const starts: RuntimeDriverRequest[] = [];
   const makeDriver = (id: string): RuntimeDriver => ({
@@ -143,7 +143,7 @@ async function chat(base: string, body: Record<string, unknown>): Promise<Respon
 }
 
 function workspaceOf(db: Db, id: string) {
-  return db.getWorkspace(id)!;
+  return db.workspaces.getWorkspace(id)!;
 }
 
 /**
@@ -164,7 +164,7 @@ async function runAgent(
   const thread = ensureThread(h.db, session, agent, workspace);
   const driver = h.ctx.registry.driver(backendFor(agent));
   if (!driver) throw new Error(`no driver for ${agent.id}`);
-  const current = h.db.getSession(session.id) ?? session;
+  const current = h.db.sessions.getSession(session.id) ?? session;
   const handle = startSessionRun(h.ctx, {
     session: current,
     workspace,
@@ -185,7 +185,7 @@ async function runAgent(
 describe('agent definitions', () => {
   it('creates an agent with defaults that fail closed', () => {
     const h = new Db(':memory:');
-    const workspace = h.createWorkspace({ name: 'w', path: tempDir('agent-crud-') });
+    const workspace = h.workspaces.createWorkspace({ name: 'w', path: tempDir('agent-crud-') });
     const agent = createAgent(h, workspace, { workspaceId: workspace.id, name: '审阅', kind: 'builtin' });
 
     expect(agent.readOnly).toBe(false);
@@ -199,7 +199,7 @@ describe('agent definitions', () => {
 
   it('refuses a duplicate name regardless of case', () => {
     const db = new Db(':memory:');
-    const workspace = db.createWorkspace({ name: 'w', path: tempDir('agent-name-') });
+    const workspace = db.workspaces.createWorkspace({ name: 'w', path: tempDir('agent-name-') });
     createAgent(db, workspace, { workspaceId: workspace.id, name: 'Review', kind: 'builtin' });
     expect(() =>
       createAgent(db, workspace, { workspaceId: workspace.id, name: 'review', kind: 'builtin' }),
@@ -208,7 +208,7 @@ describe('agent definitions', () => {
 
   it('refuses a cwd or extra dir outside the workspace', () => {
     const db = new Db(':memory:');
-    const workspace = db.createWorkspace({ name: 'w', path: tempDir('agent-path-') });
+    const workspace = db.workspaces.createWorkspace({ name: 'w', path: tempDir('agent-path-') });
     expect(() =>
       createAgent(db, workspace, {
         workspaceId: workspace.id,
@@ -230,7 +230,7 @@ describe('agent definitions', () => {
   it('accepts a subdirectory of the workspace as the working directory', () => {
     const db = new Db(':memory:');
     const workspacePath = fs.realpathSync(tempDir('agent-subdir-'));
-    const workspace = db.createWorkspace({ name: 'w', path: workspacePath });
+    const workspace = db.workspaces.createWorkspace({ name: 'w', path: workspacePath });
     fs.mkdirSync(path.join(workspacePath, 'docs'));
     const agent = createAgent(db, workspace, {
       workspaceId: workspace.id,
@@ -244,10 +244,10 @@ describe('agent definitions', () => {
   it('bumps the version on every edit and moves existing threads with the cwd', () => {
     const db = new Db(':memory:');
     const workspacePath = fs.realpathSync(tempDir('agent-version-'));
-    const workspace = db.createWorkspace({ name: 'w', path: workspacePath });
+    const workspace = db.workspaces.createWorkspace({ name: 'w', path: workspacePath });
     fs.mkdirSync(path.join(workspacePath, 'docs'));
     const agent = createAgent(db, workspace, { workspaceId: workspace.id, name: 'a', kind: 'builtin' });
-    const session = db.createSession({
+    const session = db.sessions.createSession({
       id: 's1',
       runtime: 'builtin',
       workspaceId: workspace.id,
@@ -267,9 +267,9 @@ describe('agent definitions', () => {
   it('rejects removing the fixed leader but lets a member leave', () => {
     const db = new Db(':memory:');
     const workspacePath = fs.realpathSync(tempDir('agent-remove-'));
-    const workspace = db.createWorkspace({ name: 'w', path: workspacePath });
+    const workspace = db.workspaces.createWorkspace({ name: 'w', path: workspacePath });
     const member = createAgent(db, workspace, { workspaceId: workspace.id, name: 'mate', kind: 'builtin' });
-    const session = db.createSession({
+    const session = db.sessions.createSession({
       id: 's1',
       runtime: 'builtin',
       workspaceId: workspace.id,
@@ -291,7 +291,7 @@ describe('agent definitions', () => {
 
   it('requires wiring that matches the kind', () => {
     const db = new Db(':memory:');
-    const workspace = db.createWorkspace({ name: 'w', path: tempDir('agent-wiring-') });
+    const workspace = db.workspaces.createWorkspace({ name: 'w', path: tempDir('agent-wiring-') });
     expect(() =>
       createAgent(db, workspace, { workspaceId: workspace.id, name: 'x', kind: 'runtime' }),
     ).toThrowError(/runtime id/);
@@ -320,7 +320,7 @@ describe('one session, several agents, separate conversations', () => {
 
     // First message creates the session; pin both agents into it afterwards.
     await (await chat(h.base, { prompt: 'first', runtime: 'claude' })).text();
-    const session = h.db.listSessions()[0]!;
+    const session = h.db.sessions.listSessions()[0]!;
     addToSession(h.db, { id: session.id, workspaceId: h.workspaceId }, reader.id);
     addToSession(h.db, { id: session.id, workspaceId: h.workspaceId }, writer.id);
 
@@ -356,7 +356,7 @@ describe('one session, several agents, separate conversations', () => {
     });
 
     await (await chat(h.base, { prompt: 'a', runtime: 'claude' })).text();
-    const session = h.db.listSessions()[0]!;
+    const session = h.db.sessions.listSessions()[0]!;
     addToSession(h.db, { id: session.id, workspaceId: h.workspaceId }, first.id);
     addToSession(h.db, { id: session.id, workspaceId: h.workspaceId }, second.id);
 
@@ -393,7 +393,7 @@ describe('one session, several agents, separate conversations', () => {
     });
 
     await (await chat(h.base, { prompt: 'a' })).text();
-    const session = h.db.listSessions()[0]!;
+    const session = h.db.sessions.listSessions()[0]!;
     addToSession(h.db, { id: session.id, workspaceId: h.workspaceId }, reader.id);
     addToSession(h.db, { id: session.id, workspaceId: h.workspaceId }, writer.id);
 
@@ -416,7 +416,7 @@ describe('one session, several agents, separate conversations', () => {
     });
 
     await (await chat(h.base, { prompt: 'a', model: 'session-model' })).text();
-    const session = h.db.listSessions()[0]!;
+    const session = h.db.sessions.listSessions()[0]!;
     addToSession(h.db, { id: session.id, workspaceId: h.workspaceId }, agent.id);
 
     await runAgent(h, session, agent, 'b');
@@ -427,11 +427,11 @@ describe('one session, several agents, separate conversations', () => {
   it('keeps the legacy session columns pointing at the leader', async () => {
     const h = await startApi();
     await (await chat(h.base, { prompt: 'a', runtime: 'codex' })).text();
-    const session = h.db.listSessions()[0]!;
+    const session = h.db.sessions.listSessions()[0]!;
     const leader = getLeader(h.db, session.id)!;
 
     await (await chat(h.base, { prompt: 'b', sessionId: session.id })).text();
-    const after = h.db.getSession(session.id)!;
+    const after = h.db.sessions.getSession(session.id)!;
     // Old clients read these two columns; they must describe the leader.
     expect(after.runtime).toBe('codex');
     const leaderThread = listThreads(h.db, session.id).find((thread) => thread.agentId === leader.id)!;
@@ -447,7 +447,7 @@ describe('resolution behaves like the daemon before agents existed', () => {
     expect(h.starts[0]!.resumeNativeSessionId).toBeUndefined();
     // The workspace's implicit agent carries the session; no user-facing agent
     // is invented, and the run still lands on the session's own runtime.
-    const agents = h.db.listAgents(h.workspaceId);
+    const agents = h.db.agents.listAgents(h.workspaceId);
     expect(agents).toHaveLength(1);
     expect(agents[0]!.is_implicit).toBe(1);
     expect(agents[0]!.runtime).toBe('codex');
@@ -456,8 +456,8 @@ describe('resolution behaves like the daemon before agents existed', () => {
   it('reports which fallback answered', () => {
     const db = new Db(':memory:');
     const workspacePath = fs.realpathSync(tempDir('agent-resolve-'));
-    const workspace = db.createWorkspace({ name: 'w', path: workspacePath });
-    const session = db.createSession({
+    const workspace = db.workspaces.createWorkspace({ name: 'w', path: workspacePath });
+    const session = db.sessions.createSession({
       id: 's1',
       runtime: 'claude',
       workspaceId: workspace.id,
@@ -485,7 +485,7 @@ describe('agent permission ceiling', () => {
       permissionCeiling: ceiling,
     });
     await (await chat(h.base, { prompt: 'a' })).text();
-    const session = h.db.listSessions()[0]!;
+    const session = h.db.sessions.listSessions()[0]!;
     addToSession(h.db, { id: session.id, workspaceId: h.workspaceId }, agent.id);
     return { session, agent };
   }
@@ -517,8 +517,8 @@ describe('builtin transcripts are keyed by agent', () => {
   it('re-keys a pre-agent transcript onto the leader instead of orphaning it', () => {
     const db = new Db(':memory:');
     const workspacePath = fs.realpathSync(tempDir('builtin-rekey-'));
-    const workspace = db.createWorkspace({ name: 'w', path: workspacePath });
-    const session = db.createSession({
+    const workspace = db.workspaces.createWorkspace({ name: 'w', path: workspacePath });
+    const session = db.sessions.createSession({
       id: 's1',
       runtime: 'builtin',
       workspaceId: workspace.id,
@@ -531,19 +531,19 @@ describe('builtin transcripts are keyed by agent', () => {
       .prepare(`INSERT INTO native_threads (id, session_id, agent_id, created_at) VALUES (?, ?, 'builtin', ?)`)
       .run('legacy-thread', session.id, Date.now());
 
-    const moved = db.backfillNativeThreadAgents();
+    const moved = db.agents.backfillNativeThreadAgents();
     expect(moved).toBe(1);
-    const row = db.getNativeThreadForSession(session.id, leader.id);
+    const row = db.messages.getNativeThreadForSession(session.id, leader.id);
     expect(row?.id).toBe('legacy-thread');
     // Idempotent: nothing left to move.
-    expect(db.backfillNativeThreadAgents()).toBe(0);
+    expect(db.agents.backfillNativeThreadAgents()).toBe(0);
   });
 
   it('gives two builtin agents their own transcript inside one session', () => {
     const db = new Db(':memory:');
     const workspacePath = fs.realpathSync(tempDir('builtin-split-'));
-    const workspace = db.createWorkspace({ name: 'w', path: workspacePath });
-    const session = db.createSession({
+    const workspace = db.workspaces.createWorkspace({ name: 'w', path: workspacePath });
+    const session = db.sessions.createSession({
       id: 's1',
       runtime: 'builtin',
       workspaceId: workspace.id,
@@ -562,8 +562,8 @@ describe('builtin transcripts are keyed by agent', () => {
 
     // The builtin runtime resolves its transcript by (session, agent): two
     // distinct ids mean two distinct conversations.
-    const resolvedA = db.getNativeThreadForSession(session.id, a.id);
-    const resolvedB = db.getNativeThreadForSession(session.id, b.id);
+    const resolvedA = db.messages.getNativeThreadForSession(session.id, a.id);
+    const resolvedB = db.messages.getNativeThreadForSession(session.id, b.id);
     expect(resolvedA).toBeUndefined();
     expect(resolvedB).toBeUndefined();
     // ...and they are addressed by different keys, which is the whole point.
@@ -585,7 +585,7 @@ describe("a new session's leader follows the runtime the user picked", () => {
 
     await (await chat(h.base, { prompt: 'hi', runtime: 'codex' })).text();
 
-    const session = h.db.listSessions()[0]!;
+    const session = h.db.sessions.listSessions()[0]!;
     const leader = getLeader(h.db, session.id)!;
     expect(leader.isImplicit).toBe(true);
     expect(leader.runtime).toBe('codex');
@@ -599,7 +599,7 @@ describe("a new session's leader follows the runtime the user picked", () => {
     await (await chat(h.base, { prompt: 'a', runtime: 'claude' })).text();
     await (await chat(h.base, { prompt: 'b', runtime: 'codex' })).text();
 
-    const sessions = h.db.listSessions();
+    const sessions = h.db.sessions.listSessions();
     expect(sessions).toHaveLength(2);
     for (const session of sessions) {
       const leader = getLeader(h.db, session.id)!;
@@ -612,7 +612,7 @@ describe('read-only agents', () => {
   async function seed(h: Harness, runtime: 'claude' | 'codex', mode: 'ask' | 'acceptEdits') {
     const workspace = workspaceOf(h.db, h.workspaceId);
     await (await chat(h.base, { prompt: 'a', runtime })).text();
-    const session = h.db.listSessions()[0]!;
+    const session = h.db.sessions.listSessions()[0]!;
     const agent = createAgent(h.db, workspace, {
       workspaceId: h.workspaceId,
       name: `readonly-${runtime}`,
@@ -624,7 +624,7 @@ describe('read-only agents', () => {
       permissionCeiling: 'bypass',
     });
     addToSession(h.db, { id: session.id, workspaceId: h.workspaceId }, agent.id);
-    h.db.setSessionPermissionMode(session.id, mode);
+    h.db.sessions.setSessionPermissionMode(session.id, mode);
     return { session, agent };
   }
 

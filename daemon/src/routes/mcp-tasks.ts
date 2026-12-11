@@ -30,13 +30,13 @@ export function resolveScope(
   if (typeof runId !== 'string' || !runId) {
     return { ok: false, status: 400, code: 'bad_request', message: 'runId is required' };
   }
-  const run = ctx.db.getRun(runId);
+  const run = ctx.db.runs.getRun(runId);
   if (!run) return { ok: false, status: 404, code: 'run_not_found', message: 'run not found' };
-  const session = ctx.db.getSession(run.session_id);
+  const session = ctx.db.sessions.getSession(run.session_id);
   if (!session || session.kind !== 'chat') {
     return { ok: false, status: 404, code: 'session_not_found', message: 'session not found' };
   }
-  const workspace = ctx.db.getWorkspace(session.workspace_id ?? '');
+  const workspace = ctx.db.workspaces.getWorkspace(session.workspace_id ?? '');
   if (!workspace) {
     return { ok: false, status: 404, code: 'workspace_not_found', message: 'workspace not found' };
   }
@@ -102,7 +102,7 @@ export function registerMcpTaskRoutes(app: Express, ctx: AppContext): void {
       let targetSession = scope.session;
       if (targetMode === 'existing') {
         const targetId = typeof target.sessionId === 'string' ? target.sessionId : '';
-        const found = targetId ? ctx.db.getSession(targetId) : undefined;
+        const found = targetId ? ctx.db.sessions.getSession(targetId) : undefined;
         if (!found || found.kind !== 'chat' || found.workspace_id !== scope.workspace.id) {
           sendError(res, 400, 'target_not_found', 'target session not found in this workspace');
           return;
@@ -126,7 +126,7 @@ export function registerMcpTaskRoutes(app: Express, ctx: AppContext): void {
       sendError(res, result.code === 'task_limit_reached' ? 409 : 400, result.code, result.message);
       return;
     }
-    ctx.db.audit(
+    ctx.db.misc.audit(
       'scheduled_task_create_mcp',
       JSON.stringify({
         id: result.task.id,
@@ -144,7 +144,7 @@ export function registerMcpTaskRoutes(app: Express, ctx: AppContext): void {
       sendError(res, scope.status, scope.code, scope.message);
       return;
     }
-    const sessions = ctx.db.listSessions(scope.workspace.id).map((session) => ({
+    const sessions = ctx.db.sessions.listSessions(scope.workspace.id).map((session) => ({
       id: session.id,
       title: session.title,
       cwd: session.cwd,
@@ -161,7 +161,7 @@ export function registerMcpTaskRoutes(app: Express, ctx: AppContext): void {
       return;
     }
     const tasks = ctx.db
-      .listScheduledTasks({ workspaceId: scope.workspace.id })
+      .scheduledTasks.listScheduledTasks({ workspaceId: scope.workspace.id })
       .map((task) => scheduledTaskDto(ctx, task));
     res.json({ currentSessionId: scope.session.id, tasks });
   });
@@ -173,14 +173,14 @@ export function registerMcpTaskRoutes(app: Express, ctx: AppContext): void {
       sendError(res, scope.status, scope.code, scope.message);
       return;
     }
-    const task = ctx.db.getScheduledTask(req.params.id);
+    const task = ctx.db.scheduledTasks.getScheduledTask(req.params.id);
     if (!task || task.workspace_id !== scope.workspace.id) {
       sendError(res, 404, 'task_not_found', 'scheduled task not found');
       return;
     }
-    ctx.db.deleteScheduledTask(task.id);
-    if (task.task_type === 'command' && task.session_id) ctx.db.deleteSession(task.session_id);
-    ctx.db.audit('scheduled_task_delete_mcp', JSON.stringify({ id: task.id, runId: scope.run.id }));
+    ctx.db.scheduledTasks.deleteScheduledTask(task.id);
+    if (task.task_type === 'command' && task.session_id) ctx.db.sessions.deleteSession(task.session_id);
+    ctx.db.misc.audit('scheduled_task_delete_mcp', JSON.stringify({ id: task.id, runId: scope.run.id }));
     res.json({ ok: true, id: task.id });
   });
 }

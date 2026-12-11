@@ -83,11 +83,11 @@ export function registerProviderRoutes(app: Express, ctx: AppContext): void {
 async function clearInvalidMemoryModelSetting(ctx: AppContext): Promise<void> {
   if (!ctx.db) return;
   try {
-    const configured = ctx.db.getSetting(SETTING_MEMORY_MODEL)?.trim();
+    const configured = ctx.db.misc.getSetting(SETTING_MEMORY_MODEL)?.trim();
     if (!configured) return;
     const providers = await ctx.providers.list();
     if (normalizeMemoryModelSelection(configured, providers) === null) {
-      ctx.db.deleteSetting(SETTING_MEMORY_MODEL);
+      ctx.db.misc.deleteSetting(SETTING_MEMORY_MODEL);
       log.info('memory: cleared stale model setting after provider change');
     }
   } catch (err) {

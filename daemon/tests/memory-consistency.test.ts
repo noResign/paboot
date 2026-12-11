@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { MemoryStore } from '../src/memory/store';
+import { MemoryStore } from '../src/memory/store/index';
 import type { CreateClaimInput } from '../src/memory/types';
 
 const stores: MemoryStore[] = [];
@@ -40,60 +40,60 @@ function claim(overrides: Partial<CreateClaimInput>): CreateClaimInput {
 describe('claim consistency (M2.1)', () => {
   it('merges an exact object even without a dedup key and reinforces once per day', () => {
     const store = openStore();
-    const first = store.insertClaim(claim({}), [{ sourceId: 's1', quote: '我住在上海' }]);
-    const second = store.insertClaim(claim({}), [{ sourceId: 's2', quote: '我在上海' }]);
+    const first = store.claims.insertClaim(claim({}), [{ sourceId: 's1', quote: '我住在上海' }]);
+    const second = store.claims.insertClaim(claim({}), [{ sourceId: 's2', quote: '我在上海' }]);
     expect(second.id).toBe(first.id);
-    expect(store.listClaims(SCOPE)).toHaveLength(1);
-    expect(store.claimEvidence(first.id)).toHaveLength(2);
+    expect(store.claims.listClaims(SCOPE)).toHaveLength(1);
+    expect(store.claims.claimEvidence(first.id)).toHaveLength(2);
 
-    const reinforced = store.reinforceClaim(first.id)!;
+    const reinforced = store.claims.reinforceClaim(first.id)!;
     expect(reinforced.reinforcementDates).toHaveLength(1);
-    expect(store.reinforceClaim(first.id)!.reinforcementDates).toHaveLength(1);
+    expect(store.claims.reinforceClaim(first.id)!.reinforcementDates).toHaveLength(1);
     expect(reinforced.confidence).toBe(first.confidence);
   });
 
   it('supersedes an older functional value with a newer validFrom', () => {
     const store = openStore();
-    const old = store.insertClaim(
+    const old = store.claims.insertClaim(
       claim({ objectText: '上海', summary: '住在上海', validFrom: Date.UTC(2026, 8, 1) }),
     );
-    const next = store.insertClaim(
+    const next = store.claims.insertClaim(
       claim({ objectText: '杭州', summary: '住在杭州', validFrom: Date.UTC(2026, 9, 1) }),
     );
 
-    const reloaded = store.getClaim(old.id)!;
+    const reloaded = store.claims.getClaim(old.id)!;
     expect(reloaded.status).toBe('superseded');
     expect(reloaded.supersededBy).toBe(next.id);
     expect(reloaded.validTo).toBe(Date.UTC(2026, 9, 1));
-    expect(store.getClaim(next.id)?.status).toBe('active');
+    expect(store.claims.getClaim(next.id)?.status).toBe('active');
   });
 
   it('never supersedes a user-confirmed claim automatically', () => {
     const store = openStore();
-    const confirmed = store.insertClaim(claim({ objectText: '上海', summary: '住在上海' }));
-    store.correctClaim(confirmed.id, { objectText: '上海', summary: '我确认住在上海' });
-    const incoming = store.insertClaim(claim({ objectText: '杭州', summary: '住在杭州' }));
+    const confirmed = store.claims.insertClaim(claim({ objectText: '上海', summary: '住在上海' }));
+    store.claims.correctClaim(confirmed.id, { objectText: '上海', summary: '我确认住在上海' });
+    const incoming = store.claims.insertClaim(claim({ objectText: '杭州', summary: '住在杭州' }));
 
-    expect(store.getClaim(confirmed.id)?.status).toBe('active');
-    expect(store.getClaim(incoming.id)?.status).toBe('disputed');
+    expect(store.claims.getClaim(confirmed.id)?.status).toBe('active');
+    expect(store.claims.getClaim(incoming.id)?.status).toBe('disputed');
   });
 
   it('leaves multi-valued preferences active', () => {
     const store = openStore();
-    const first = store.insertClaim(
+    const first = store.claims.insertClaim(
       claim({ predicate: 'likes', objectText: '香菜', summary: '喜欢香菜' }),
     );
-    const second = store.insertClaim(
+    const second = store.claims.insertClaim(
       claim({ predicate: 'likes', objectText: '火锅', summary: '喜欢火锅' }),
     );
-    expect(store.getClaim(first.id)?.status).toBe('active');
-    expect(store.getClaim(second.id)?.status).toBe('active');
+    expect(store.claims.getClaim(first.id)?.status).toBe('active');
+    expect(store.claims.getClaim(second.id)?.status).toBe('active');
   });
 
   it('records Tier-1 approximate duplicates as pending candidates only', () => {
     const store = openStore();
     for (let index = 0; index < 20; index += 1) {
-      store.insertClaim(
+      store.claims.insertClaim(
         claim({
           predicate: `filler_${index}`,
           objectText: `填充分子 ${index}`,
@@ -101,7 +101,7 @@ describe('claim consistency (M2.1)', () => {
         }),
       );
     }
-    const first = store.insertClaim(
+    const first = store.claims.insertClaim(
       claim({
         predicate: 'likes',
         objectText: '手冲咖啡',
@@ -109,7 +109,7 @@ describe('claim consistency (M2.1)', () => {
       }),
     );
     // A different object (so Tier-0 does not merge) but very similar wording.
-    store.insertClaim(
+    store.claims.insertClaim(
       claim({
         predicate: 'likes',
         objectText: '手冲黑咖啡',
@@ -117,17 +117,17 @@ describe('claim consistency (M2.1)', () => {
       }),
     );
 
-    const candidates = store.listClaimDuplicates(SCOPE);
+    const candidates = store.claims.listClaimDuplicates(SCOPE);
     expect(candidates.length).toBeGreaterThan(0);
     expect(candidates[0]?.duplicateOf).toBe(first.id);
-    expect(store.listClaims(SCOPE).filter((row) => row.status === 'active').length)
+    expect(store.claims.listClaims(SCOPE).filter((row) => row.status === 'active').length)
       .toBeGreaterThan(1);
   });
 
   it('merges an accepted Tier-1 candidate and archives the duplicate', () => {
     const store = openStore();
     for (let index = 0; index < 20; index += 1) {
-      store.insertClaim(
+      store.claims.insertClaim(
         claim({
           predicate: `filler_${index}`,
           objectText: `填充 ${index}`,
@@ -135,35 +135,35 @@ describe('claim consistency (M2.1)', () => {
         }),
       );
     }
-    const target = store.insertClaim(
+    const target = store.claims.insertClaim(
       claim({
         predicate: 'likes',
         objectText: '手冲咖啡',
         summary: '喜欢手冲咖啡',
       }),
     );
-    const source = store.insertClaim(
+    const source = store.claims.insertClaim(
       claim({
         predicate: 'likes',
         objectText: '手冲黑咖啡',
         summary: '喜欢手冲咖啡',
       }),
     );
-    const candidate = store.listClaimDuplicates(SCOPE)[0]!;
+    const candidate = store.claims.listClaimDuplicates(SCOPE)[0]!;
     expect(candidate).toBeTruthy();
-    const merged = store.mergeClaimDuplicate(candidate.id, 'test')!;
+    const merged = store.claims.mergeClaimDuplicate(candidate.id, 'test')!;
     expect(merged.id).toBe(target.id);
-    expect(store.getClaim(source.id)).toMatchObject({
+    expect(store.claims.getClaim(source.id)).toMatchObject({
       status: 'archived',
       supersededBy: target.id,
     });
-    expect(store.getClaimDuplicate(candidate.id)?.status).toBe('merged');
+    expect(store.claims.getClaimDuplicate(candidate.id)?.status).toBe('merged');
   });
 
   it('vetoes a Tier-1 candidate over a rare identifier token', () => {
     const store = openStore();
     for (let index = 0; index < 20; index += 1) {
-      store.insertClaim(
+      store.claims.insertClaim(
         claim({
           predicate: `filler_${index}`,
           objectText: `填充分子 ${index}`,
@@ -171,21 +171,21 @@ describe('claim consistency (M2.1)', () => {
         }),
       );
     }
-    store.insertClaim(
+    store.claims.insertClaim(
       claim({ predicate: 'project_note', objectText: 'ffmpeg-7.1', summary: '使用 ffmpeg-7.1 构建' }),
     );
-    store.insertClaim(
+    store.claims.insertClaim(
       claim({ predicate: 'project_note', objectText: 'ffmpeg-6.1', summary: '使用 ffmpeg-7.1 构建' }),
     );
-    expect(store.listClaimDuplicates(SCOPE)).toHaveLength(0);
+    expect(store.claims.listClaimDuplicates(SCOPE)).toHaveLength(0);
   });
 
   it('marks equal-time, similar-confidence contradictions disputed', () => {
     const store = openStore();
     const when = Date.UTC(2026, 9, 1);
-    const a = store.insertClaim(claim({ objectText: '上海', summary: '住在上海', validFrom: when }));
-    const b = store.insertClaim(claim({ objectText: '杭州', summary: '住在杭州', validFrom: when }));
-    expect(store.getClaim(a.id)?.status).toBe('disputed');
-    expect(store.getClaim(b.id)?.status).toBe('disputed');
+    const a = store.claims.insertClaim(claim({ objectText: '上海', summary: '住在上海', validFrom: when }));
+    const b = store.claims.insertClaim(claim({ objectText: '杭州', summary: '住在杭州', validFrom: when }));
+    expect(store.claims.getClaim(a.id)?.status).toBe('disputed');
+    expect(store.claims.getClaim(b.id)?.status).toBe('disputed');
   });
 });

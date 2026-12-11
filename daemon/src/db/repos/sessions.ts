@@ -1,0 +1,365 @@
+import type { DatabaseSync } from 'node:sqlite';
+import type { Db } from '../db.js';
+import { serializeModelParameters } from '../model-selection.js';
+import type { PermissionGrantRow, SessionRow } from '../rows/index.js';
+import { DbRepo } from './base.js';
+
+export class SessionRepo extends DbRepo {
+  constructor(
+    readonly root: Db,
+    db: DatabaseSync,
+  ) {
+    super(db);
+  }
+
+  // ---- sessions ----
+
+  createSession(input: {
+    id: string;
+    runtime: string;
+    workspaceId: string;
+    permissionMode: string;
+    cwd: string;
+    model?: string | null;
+    modelParameters?: Record<string, string> | null;
+    native_session_id?: string | null;
+    title?: string | null;
+    /** Hidden command-task sessions use `command`; visible chat sessions use `chat`. */
+    kind?: 'chat' | 'command';
+    /** `task_config` marks the reusable AI authoring chat; `peer` hides remote runs. */
+    purpose?: 'task_config' | 'peer' | 'cabinet' | null;
+    /** Implementation session bound to a plan document. */
+    planId?: string | null;
+  }): SessionRow {
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO sessions (id, runtime, native_session_id, workspace_id, permission_mode, model, model_parameters, cwd, title, kind, purpose, plan_id, created_at, last_active_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.runtime,
+        input.native_session_id ?? null,
+        input.workspaceId,
+        input.permissionMode,
+        input.model ?? null,
+        serializeModelParameters(input.modelParameters ?? null),
+        input.cwd,
+        input.title ?? null,
+        input.kind ?? 'chat',
+        input.purpose ?? null,
+        input.planId ?? null,
+        now,
+        now,
+      );
+    // Shadow rows (P0): give a brand-new session its leader and thread right
+    // away, so the shadow tables stay complete without waiting for a backfill
+    // run. Nothing reads them yet.
+    this.ensureShadowSessionRows(input.id);
+    return this.getSession(input.id) as SessionRow;
+  }
+
+  /**
+   * Create the (leader, thread) pair for a session if it is missing.
+   *
+   * Idempotent and failure-tolerant: P0's shadow tables must never fail a user
+   * request, so anything unexpected here is swallowed.
+   */
+  ensureShadowSessionRows(sessionId: string): void {
+    try {
+      const session = this.getSession(sessionId);
+      if (!session) return;
+      if (session.kind !== 'chat' && session.kind !== 'command') return;
+      const workspaceId = session.workspace_id;
+      if (!workspaceId || !this.root.workspaces.getWorkspace(workspaceId)) return;
+      const agent = this.root.agents.ensureImplicitAgent(workspaceId, session.runtime);
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO session_agents (session_id, agent_id, role, added_by, joined_at)
+           VALUES (?, ?, 'leader', NULL, ?)`,
+        )
+        .run(sessionId, agent.id, session.created_at);
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO agent_threads
+             (id, session_id, agent_id, backend, native_session_id, cwd,
+              agent_version, status, last_seen_seq, created_at, last_used_at)
+           VALUES (?, ?, ?, ?, ?, ?, 1, 'idle', 0, ?, ?)`,
+        )
+        .run(
+          `th_${sessionId}`,
+          sessionId,
+          agent.id,
+          session.runtime,
+          session.native_session_id,
+          session.cwd,
+          session.created_at,
+          session.last_active_at,
+        );
+    } catch {
+      // Shadow-only: never block or fail session creation.
+    }
+  }
+
+  getSession(id: string): SessionRow | undefined {
+    return this.db.prepare(`SELECT * FROM sessions WHERE id = ?`).get(id) as unknown as SessionRow | undefined;
+  }
+
+  /** Latest implementation session bound to a plan in this workspace. */
+  findSessionByPlanId(workspaceId: string, planId: string): SessionRow | undefined {
+    return this.db
+      .prepare(
+        `SELECT * FROM sessions WHERE workspace_id = ? AND plan_id = ? AND kind = 'chat'
+         ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(workspaceId, planId) as unknown as SessionRow | undefined;
+  }
+
+  /** Visible sessions for clients. Hidden command-task sessions are excluded. */
+  listSessions(workspaceId?: string): SessionRow[] {
+    if (workspaceId) {
+      return this.db
+        .prepare(
+          `SELECT * FROM sessions WHERE workspace_id = ? AND kind = 'chat'
+             AND (purpose IS NULL OR purpose <> 'peer')
+           ORDER BY last_active_at DESC`,
+        )
+        .all(workspaceId) as unknown as SessionRow[];
+    }
+    return this.db
+      .prepare(
+        `SELECT * FROM sessions WHERE kind = 'chat' AND (purpose IS NULL OR purpose <> 'peer')
+         ORDER BY last_active_at DESC`,
+      )
+      .all() as unknown as SessionRow[];
+  }
+
+  /** Hidden sessions a remote peer is driving (`purpose='peer'`), newest first. */
+  listPeerSessions(workspaceId?: string): SessionRow[] {
+    if (workspaceId) {
+      return this.db
+        .prepare(
+          `SELECT * FROM sessions WHERE workspace_id = ? AND kind = 'chat' AND purpose = 'peer'
+           ORDER BY last_active_at DESC`,
+        )
+        .all(workspaceId) as unknown as SessionRow[];
+    }
+    return this.db
+      .prepare(
+        `SELECT * FROM sessions WHERE kind = 'chat' AND purpose = 'peer'
+         ORDER BY last_active_at DESC`,
+      )
+      .all() as unknown as SessionRow[];
+  }
+
+  /** Internal cleanup view: includes hidden command sessions. */
+  listAllSessions(workspaceId?: string): SessionRow[] {
+    if (workspaceId) {
+      return this.db
+        .prepare(`SELECT * FROM sessions WHERE workspace_id = ? ORDER BY last_active_at DESC`)
+        .all(workspaceId) as unknown as SessionRow[];
+    }
+    return this.db
+      .prepare(`SELECT * FROM sessions ORDER BY last_active_at DESC`)
+      .all() as unknown as SessionRow[];
+  }
+
+  touchSession(id: string): void {
+    this.db.prepare(`UPDATE sessions SET last_active_at = ? WHERE id = ?`).run(Date.now(), id);
+  }
+
+  /** `normal` | `no_injection` | `off`; the capture pipeline reads this. */
+  setSessionMemoryMode(id: string, mode: 'normal' | 'no_injection' | 'off'): void {
+    this.db.prepare(`UPDATE sessions SET memory_mode = ? WHERE id = ?`).run(mode, id);
+  }
+
+  /** Highest message id currently stored for a session (0 when empty). */
+  maxMessageId(sessionId: string): number {
+    const row = this.db
+      .prepare(`SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE session_id = ?`)
+      .get(sessionId) as { id: number } | undefined;
+    return Number(row?.id ?? 0);
+  }
+
+  /** Exclude messages at/below this id from automatic memory capture. */
+  setSessionMemoryCaptureAfterMessageId(id: string, messageId: number): void {
+    this.db
+      .prepare(`UPDATE sessions SET memory_capture_after_message_id = ? WHERE id = ?`)
+      .run(Math.max(0, Math.trunc(messageId)), id);
+  }
+
+  setSessionTitle(id: string, title: string): void {
+    this.db.prepare(`UPDATE sessions SET title = ? WHERE id = ?`).run(title, id);
+  }
+
+  /**
+   * Mirror the leader's backend onto the session row.
+   *
+   * `sessions.runtime` predates agents and is still what older clients read and
+   * what the scheduler looks up. Keeping it equal to the leader's backend means
+   * that old read path stays correct without changing those callers.
+   */
+  setSessionRuntime(id: string, runtime: string): void {
+    this.db.prepare(`UPDATE sessions SET runtime = ? WHERE id = ?`).run(runtime, id);
+  }
+
+  setSessionModelSelection(
+    id: string,
+    model: string | null,
+    modelParameters: Record<string, string> | null,
+  ): void {
+    this.db
+      .prepare(`UPDATE sessions SET model = ?, model_parameters = ? WHERE id = ?`)
+      .run(model, serializeModelParameters(modelParameters), id);
+  }
+
+  setNativeSessionId(id: string, nativeSessionId: string): void {
+    this.db.prepare(`UPDATE sessions SET native_session_id = ? WHERE id = ?`).run(nativeSessionId, id);
+    // Legacy mirror: keep the session's own column in step for readers that
+    // have not moved to threads yet. The authoritative per-agent write is
+    // `setAgentThreadNativeId` — this one must not touch other agents' threads.
+    this.db
+      .prepare(
+        `UPDATE agent_threads SET native_session_id = ?, last_used_at = ?
+         WHERE session_id = ? AND agent_id = (
+           SELECT agent_id FROM session_agents WHERE session_id = ? AND role = 'leader'
+         )`,
+      )
+      .run(nativeSessionId, Date.now(), id, id);
+  }
+
+  /**
+   * Record the provider's handle on one specific thread.
+   *
+   * `sessions.native_session_id` mirrors the leader's conversation for readers
+   * that predate agents (and for the scheduler, which looks the session up by
+   * runtime), so it is kept in step whenever the leader's thread is written.
+   * Other agents' threads never touch it — that is what stops one agent's
+   * conversation from being handed to its room-mates.
+   */
+  setAgentThreadNativeId(threadId: string, nativeSessionId: string): void {
+    const row = this.db
+      .prepare(`SELECT session_id AS sessionId, agent_id AS agentId FROM agent_threads WHERE id = ?`)
+      .get(threadId) as unknown as { sessionId: string; agentId: string } | undefined;
+    this.db
+      .prepare(`UPDATE agent_threads SET native_session_id = ?, status = 'idle', last_used_at = ? WHERE id = ?`)
+      .run(nativeSessionId, Date.now(), threadId);
+    if (!row) return;
+    const leader = this.root.agents.getSessionLeader(row.sessionId);
+    if (leader?.agent_id === row.agentId) {
+      this.db
+        .prepare(`UPDATE sessions SET native_session_id = ? WHERE id = ?`)
+        .run(nativeSessionId, row.sessionId);
+    }
+  }
+
+  /** Forget a native id the runtime no longer recognizes; the next run starts fresh. */
+  clearNativeSessionId(id: string): void {
+    this.db.prepare(`UPDATE sessions SET native_session_id = NULL WHERE id = ?`).run(id);
+    this.db
+      .prepare(
+        `UPDATE agent_threads SET native_session_id = NULL
+         WHERE session_id = ? AND agent_id = (
+           SELECT agent_id FROM session_agents WHERE session_id = ? AND role = 'leader'
+         )`,
+      )
+      .run(id, id);
+  }
+
+  setSessionPermissionMode(id: string, mode: string): void {
+    this.db.prepare(`UPDATE sessions SET permission_mode = ? WHERE id = ?`).run(mode, id);
+  }
+
+  /** Drop one run's persisted events. */
+  deleteEventsForRun(runId: string): void {
+    this.db.prepare(`DELETE FROM events WHERE run_id = ?`).run(runId);
+  }
+
+  /** Delete a session and all its messages, runs, events and permission grants. */
+  deleteSession(id: string): void {
+    // A task is meaningless without its bound session: delete it together with
+    // the session instead of leaving a broken row in the task list.
+    this.root.scheduledTasks.deleteScheduledTasksForSession(id);
+    const runs = this.root.runs.listRuns(id);
+    for (const run of runs) {
+      this.deleteEventsForRun(run.id);
+    }
+    // Room-only events use a synthetic run id (session notices), so clearing by
+    // event owner is not enough. session_id is the actual lifetime boundary.
+    this.db.prepare(`DELETE FROM events WHERE session_id = ?`).run(id);
+    this.db.prepare(`DELETE FROM runs WHERE session_id = ?`).run(id);
+    this.db.prepare(`DELETE FROM messages WHERE session_id = ?`).run(id);
+    this.db.prepare(`DELETE FROM session_permission_grants WHERE session_id = ?`).run(id);
+    // Multi-agent rows have no foreign keys. A deleted session must not leave
+    // turns/tasks/memberships/threads behind for roster and reconcile queries.
+    this.db.prepare(`DELETE FROM agent_tasks WHERE session_id = ?`).run(id);
+    this.db.prepare(`DELETE FROM session_turns WHERE session_id = ?`).run(id);
+    this.db.prepare(`DELETE FROM session_agents WHERE session_id = ?`).run(id);
+    this.db.prepare(`DELETE FROM agent_threads WHERE session_id = ?`).run(id);
+    this.db
+      .prepare(
+        `DELETE FROM native_compactions WHERE thread_id IN
+           (SELECT id FROM native_threads WHERE session_id = ?)`,
+      )
+      .run(id);
+    this.db
+      .prepare(
+        `DELETE FROM native_messages WHERE thread_id IN
+           (SELECT id FROM native_threads WHERE session_id = ?)`,
+      )
+      .run(id);
+    this.db.prepare(`DELETE FROM native_threads WHERE session_id = ?`).run(id);
+    this.db.prepare(`DELETE FROM session_ends WHERE session_id = ?`).run(id);
+    // A cabinet meeting and its ephemeral members die with the room. Bench
+    // templates saved from those members keep their content but drop the now
+    // dangling source link, so the next save can adopt them by name/legacy.
+    const panel = this.root.turns.getPanelBySession(id);
+    if (panel) {
+      this.db
+        .prepare(
+          `UPDATE advisor_templates SET source_agent_id = NULL
+           WHERE source_agent_id IN (SELECT id FROM agents WHERE panel_id = ?)`,
+        )
+        .run(panel.id);
+      this.db.prepare(`DELETE FROM agents WHERE panel_id = ?`).run(panel.id);
+      this.db.prepare(`DELETE FROM panels WHERE id = ?`).run(panel.id);
+    }
+    this.db.prepare(`DELETE FROM sessions WHERE id = ?`).run(id);
+  }
+
+  // ---- session permission grants ----
+
+  listPermissionGrants(sessionId: string): PermissionGrantRow[] {
+    return this.db
+      .prepare(`SELECT * FROM session_permission_grants WHERE session_id = ? ORDER BY tool_name ASC`)
+      .all(sessionId) as unknown as PermissionGrantRow[];
+  }
+
+  hasPermissionGrant(sessionId: string, toolName: string): boolean {
+    const row = this.db
+      .prepare(`SELECT 1 AS ok FROM session_permission_grants WHERE session_id = ? AND tool_name = ? LIMIT 1`)
+      .get(sessionId, toolName) as unknown as { ok: number } | undefined;
+    return row !== undefined;
+  }
+
+  addPermissionGrant(sessionId: string, toolName: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO session_permission_grants (session_id, tool_name, created_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(session_id, tool_name) DO NOTHING`,
+      )
+      .run(sessionId, toolName, Date.now());
+  }
+
+  deletePermissionGrant(sessionId: string, toolName: string): void {
+    this.db
+      .prepare(`DELETE FROM session_permission_grants WHERE session_id = ? AND tool_name = ?`)
+      .run(sessionId, toolName);
+  }
+
+  deletePermissionGrants(sessionId: string): void {
+    this.db.prepare(`DELETE FROM session_permission_grants WHERE session_id = ?`).run(sessionId);
+  }
+}

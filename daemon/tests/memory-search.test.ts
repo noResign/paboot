@@ -7,7 +7,7 @@ import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../src/app/context';
 import { Db } from '../src/db/db';
-import { MemoryStore } from '../src/memory/store';
+import { MemoryStore } from '../src/memory/store/index';
 import { registerMemoryRoutes } from '../src/routes/memory';
 
 const dbs: Db[] = [];
@@ -36,9 +36,9 @@ function setup() {
   dbs.push(db);
   const store = new MemoryStore(tmpDir('memory'));
   stores.push(store);
-  const { workspace: life, end } = db.ensureLifeWorkspace(tmpDir('life'));
-  db.addMessage(
-    db.createSession({
+  const { workspace: life, end } = db.ends.ensureLifeWorkspace(tmpDir('life'));
+  db.messages.addMessage(
+    db.sessions.createSession({
       id: 's-life',
       runtime: 'claude',
       workspaceId: life.id,
@@ -52,7 +52,7 @@ function setup() {
 }
 
 function source(store: MemoryStore, scope: `workspace:${string}`, content: string, sensitivity: 'normal' | 'private' | 'secret' = 'normal') {
-  return store.insertSource({
+  return store.sources.insertSource({
     scope,
     endId: null,
     kind: 'message',
@@ -65,7 +65,7 @@ function source(store: MemoryStore, scope: `workspace:${string}`, content: strin
 }
 
 function claim(store: MemoryStore, scope: `workspace:${string}`, summary: string) {
-  return store.insertClaim({
+  return store.claims.insertClaim({
     scope,
     endId: null,
     predicate: 'lives_in',
@@ -84,10 +84,10 @@ describe('memory search (D31)', () => {
     const src = source(store, scope, '我搬到上海了');
     const fact = claim(store, scope, '住在上海');
 
-    const long = store.searchMemory({ scopes: [scope], query: '上海' });
+    const long = store.search.searchMemory({ scopes: [scope], query: '上海' });
     expect(long.map((hit) => hit.refId).sort()).toEqual([src.id, fact.id].sort());
 
-    const short = store.searchMemory({ scopes: [scope], query: '搬' });
+    const short = store.search.searchMemory({ scopes: [scope], query: '搬' });
     expect(short.map((hit) => hit.refId)).toEqual([src.id]);
   });
 
@@ -98,7 +98,7 @@ describe('memory search (D31)', () => {
     source(store, scope, '今天搬家');
     source(store, `workspace:other`, '上海另一个工作区');
 
-    const hits = store.searchMemory({ scopes: [scope], query: '上海 搬家' });
+    const hits = store.search.searchMemory({ scopes: [scope], query: '上海 搬家' });
     expect(hits).toHaveLength(2);
     expect(hits.every((hit) => hit.scope === scope)).toBe(true);
   });
@@ -107,21 +107,21 @@ describe('memory search (D31)', () => {
     const { store, life } = setup();
     const scope = `workspace:${life.id}` as const;
     const fact = claim(store, scope, '住在上海');
-    expect(store.searchMemory({ scopes: [scope], query: '上海' })).toHaveLength(1);
+    expect(store.search.searchMemory({ scopes: [scope], query: '上海' })).toHaveLength(1);
 
-    store.correctClaim(fact.id, { objectText: '杭州', summary: '住在杭州' });
-    expect(store.searchMemory({ scopes: [scope], query: '杭州' })).toHaveLength(1);
-    expect(store.searchMemory({ scopes: [scope], query: '上海' })).toHaveLength(0);
+    store.claims.correctClaim(fact.id, { objectText: '杭州', summary: '住在杭州' });
+    expect(store.search.searchMemory({ scopes: [scope], query: '杭州' })).toHaveLength(1);
+    expect(store.search.searchMemory({ scopes: [scope], query: '上海' })).toHaveLength(0);
 
-    store.forgetClaim(fact.id);
-    expect(store.searchMemory({ scopes: [scope], query: '杭州' })).toHaveLength(0);
+    store.claims.forgetClaim(fact.id);
+    expect(store.search.searchMemory({ scopes: [scope], query: '杭州' })).toHaveLength(0);
   });
 
   it('never indexes secret content', () => {
     const { store, life } = setup();
     const scope = `workspace:${life.id}` as const;
     source(store, scope, '银行卡密码是 123456', 'secret');
-    expect(store.searchMemory({ scopes: [scope], query: '银行卡' })).toHaveLength(0);
+    expect(store.search.searchMemory({ scopes: [scope], query: '银行卡' })).toHaveLength(0);
   });
 });
 
@@ -147,7 +147,7 @@ describe('memory search routes', () => {
     const privateSrc = source(store, scope, '私密上海信息', 'private');
     source(store, scope, '绝密上海信息', 'secret');
 
-    const session = db.createSession({
+    const session = db.sessions.createSession({
       id: 's-search',
       runtime: 'claude',
       workspaceId: life.id,

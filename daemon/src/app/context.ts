@@ -3,7 +3,7 @@ import type { Db } from '../db/db.js';
 import type { AttachmentStore } from '../attachments/store.js';
 import type { KnowledgeStore } from '../knowledge/store.js';
 import type { MemoryKnowledgeIndexer } from '../memory/knowledge-index.js';
-import type { MemoryStore } from '../memory/store.js';
+import type { MemoryStore } from '../memory/store/index.js';
 import type { MemoryWorker } from '../memory/worker.js';
 import type { ProviderManager } from '../providers/provider-manager.js';
 import type { PermissionManager } from '../permissions/permissions.js';

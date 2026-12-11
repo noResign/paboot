@@ -23,7 +23,7 @@ export function ensureBuiltinSpaces(
   const ensured: Array<{ workspace: WorkspaceRow; end: EndRow | null }> = [];
   for (const definition of definitions) {
     try {
-      const result = db.ensureBuiltinWorkspace(definition, options);
+      const result = db.ends.ensureBuiltinWorkspace(definition, options);
       let workspace = result.workspace;
 
       if (options.knowledge && definition.sourceDir) {
@@ -33,8 +33,8 @@ export function ensureBuiltinSpaces(
         // Only migrate a name the user never changed: the marker remembers the
         // definition name applied last.
         if (marker && workspace.name === marker.seededName && workspace.name !== definition.name) {
-          db.updateWorkspace(workspace.id, { name: definition.name });
-          workspace = db.getWorkspace(workspace.id) as WorkspaceRow;
+          db.workspaces.updateWorkspace(workspace.id, { name: definition.name });
+          workspace = db.workspaces.getWorkspace(workspace.id) as WorkspaceRow;
           seededName = definition.name;
         }
         seedBuiltinSpace({

@@ -39,7 +39,7 @@ afterEach(async () => {
 async function startApi() {
   const db = new Db(':memory:');
   const dataDir = tempDir('paboot-skills-api-');
-  const workspace = db.createWorkspace({ name: 'demo', path: tempDir('paboot-skills-ws-') });
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: tempDir('paboot-skills-ws-') });
   const homes = {
     claude: tempDir('paboot-home-claude-'),
     codex: tempDir('paboot-home-codex-'),

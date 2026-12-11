@@ -70,7 +70,7 @@ function harness(family: 'dev' | 'life' = 'dev', nativeSystemPrompt = false): Ha
   const dataDir = tempDir('paboot-kn-inject-data-');
   const workspacePath = tempDir('paboot-kn-inject-ws-');
   const db = new Db(':memory:');
-  const workspace = db.createWorkspace({ name: 'demo', path: workspacePath, family });
+  const workspace = db.workspaces.createWorkspace({ name: 'demo', path: workspacePath, family });
   const knowledge = new KnowledgeStore(dataDir);
   const ctx = {
     config: { dataDir },
@@ -94,7 +94,7 @@ function setSessionEnd(db: Db, sessionId: string, endId: string): void {
 }
 
 function createSession(h: Harness, runtime = 'claude') {
-  return h.db.createSession({
+  return h.db.sessions.createSession({
     id: `session-${runtime}-${Math.random().toString(36).slice(2)}`,
     runtime,
     workspaceId: h.workspaceId,
@@ -112,7 +112,7 @@ describe('knowledgePrelude', () => {
       kind: 'convention',
     });
     const session = createSession(h);
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
 
     const prelude = knowledgePrelude(h.ctx, session, workspace);
     expect(prelude?.documents).toBe(1);
@@ -134,7 +134,7 @@ describe('knowledgePrelude', () => {
       kind: 'convention',
     });
     const session = createSession(h);
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
 
     const prelude = knowledgePrelude(h.ctx, session, workspace);
     expect(prelude?.documents).toBe(1);
@@ -146,10 +146,10 @@ describe('knowledgePrelude', () => {
     const h = harness();
     h.knowledge.create(h.workspaceId, { title: 'Build', body: '# Build', kind: 'convention' });
     const session = createSession(h);
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
 
-    h.db.setNativeSessionId(session.id, 'native-1');
-    expect(knowledgePrelude(h.ctx, h.db.getSession(session.id)!, workspace)).toBeNull();
+    h.db.sessions.setNativeSessionId(session.id, 'native-1');
+    expect(knowledgePrelude(h.ctx, h.db.sessions.getSession(session.id)!, workspace)).toBeNull();
 
     const command = createSession(h, 'command');
     expect(knowledgePrelude(h.ctx, command, workspace)).toBeNull();
@@ -157,20 +157,20 @@ describe('knowledgePrelude', () => {
     const life = harness('life');
     life.knowledge.create(life.workspaceId, { title: 'Life', body: '# Life', kind: 'note' });
     const lifeSession = createSession(life);
-    const lifeWorkspace = life.db.getWorkspace(life.workspaceId)!;
+    const lifeWorkspace = life.db.workspaces.getWorkspace(life.workspaceId)!;
     expect(knowledgePrelude(life.ctx, lifeSession, lifeWorkspace)).toBeNull();
   });
 
   it('drops end-scoped knowledge once the end is archived', () => {
     const h = harness();
-    const end = h.db.createEnd({
+    const end = h.db.ends.createEnd({
       workspaceId: h.workspaceId,
       family: 'dev',
       kind: 'android',
       name: 'Pixel',
       status: 'active',
     });
-    h.db.addEndRoot(end.id, h.workspacePath);
+    h.db.ends.addEndRoot(end.id, h.workspacePath);
     h.knowledge.create(h.workspaceId, {
       title: 'Android',
       body: '# Android',
@@ -179,28 +179,28 @@ describe('knowledgePrelude', () => {
     });
     const session = createSession(h);
     setSessionEnd(h.db, session.id, end.id);
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
 
-    const before = knowledgePrelude(h.ctx, h.db.getSession(session.id)!, workspace);
+    const before = knowledgePrelude(h.ctx, h.db.sessions.getSession(session.id)!, workspace);
     expect(before?.documents).toBe(1);
     expect(before?.prefix).toContain('Android');
 
-    h.db.setEndStatus(end.id, 'archived');
-    expect(knowledgePrelude(h.ctx, h.db.getSession(session.id)!, workspace)).toBeNull();
+    h.db.ends.setEndStatus(end.id, 'archived');
+    expect(knowledgePrelude(h.ctx, h.db.sessions.getSession(session.id)!, workspace)).toBeNull();
   });
 
   it('skips builtin because it has no provider-native session id (P3 uses the assembler)', () => {
     const h = harness();
     h.knowledge.create(h.workspaceId, { title: 'Build', body: '# Build', kind: 'convention' });
     const session = createSession(h, 'builtin');
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     expect(knowledgePrelude(h.ctx, session, workspace)).toBeNull();
   });
 
   it('keeps injecting for task_config sessions by decision', () => {
     const h = harness();
     h.knowledge.create(h.workspaceId, { title: 'Build', body: '# Build', kind: 'convention' });
-    const session = h.db.createSession({
+    const session = h.db.sessions.createSession({
       id: 'session-task-config',
       runtime: 'claude',
       workspaceId: h.workspaceId,
@@ -208,7 +208,7 @@ describe('knowledgePrelude', () => {
       cwd: h.workspacePath,
       purpose: 'task_config',
     });
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const prelude = knowledgePrelude(h.ctx, session, workspace);
     expect(prelude?.documents).toBe(1);
     expect(prelude?.prefix).toContain('<paboot-memory-context>');
@@ -220,7 +220,7 @@ describe('knowledgePrelude', () => {
     fs.mkdirSync(path.join(root, 'knowledge'), { recursive: true });
     fs.writeFileSync(path.join(root, 'knowledge', 'build.md'), '# Build\n\nScanned.');
     const session = createSession(h);
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
 
     const prelude = knowledgePrelude(h.ctx, session, workspace);
     expect(prelude?.documents).toBe(1);
@@ -235,7 +235,7 @@ describe('knowledgePrelude', () => {
       kind: 'convention',
     });
     const session = createSession(h);
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const version = (hash: string) => hash.replace(/^sha256:/, '').slice(0, 8);
 
     const first = knowledgePrelude(h.ctx, session, workspace);
@@ -260,7 +260,7 @@ describe('knowledgePrelude', () => {
     fs.writeFileSync(path.join(root, 'knowledge', '.meta.json'), '{"version":99,"documents":{}}');
     fs.writeFileSync(path.join(root, 'knowledge', 'build.md'), '# Build\n\nPending.');
     const session = createSession(h);
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     expect(knowledgePrelude(h.ctx, session, workspace)).toBeNull();
   });
 });
@@ -273,14 +273,14 @@ describe('run-service knowledge injection', () => {
       body: '# Build\n\nUse pnpm.',
       kind: 'convention',
     });
-    const session = h.db.createSession({
+    const session = h.db.sessions.createSession({
       id: 'session-run',
       runtime: 'claude',
       workspaceId: h.workspaceId,
       permissionMode: 'ask',
       cwd: h.workspacePath,
     });
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const starts: RuntimeDriverRequest[] = [];
     const driver: RuntimeDriver = {
       id: 'claude',
@@ -311,8 +311,8 @@ describe('run-service knowledge injection', () => {
     expect(starts[0]?.prompt).toContain('<paboot-memory-context>');
     expect(starts[0]?.prompt).toContain('- [convention] Build —');
     expect(starts[0]?.prompt?.endsWith('\n\nhello')).toBe(true);
-    expect(h.db.listMessages(session.id).find((message) => message.role === 'user')?.content).toBe('hello');
-    expect(h.db.listRuns(session.id)[0]?.prompt).toBe('hello');
+    expect(h.db.messages.listMessages(session.id).find((message) => message.role === 'user')?.content).toBe('hello');
+    expect(h.db.runs.listRuns(session.id)[0]?.prompt).toBe('hello');
   });
 
   it('passes knowledge as a native system prompt when the runtime supports it', async () => {
@@ -322,14 +322,14 @@ describe('run-service knowledge injection', () => {
       body: '# Build\n\nUse pnpm.',
       kind: 'convention',
     });
-    const session = h.db.createSession({
+    const session = h.db.sessions.createSession({
       id: 'session-native',
       runtime: 'claude',
       workspaceId: h.workspaceId,
       permissionMode: 'ask',
       cwd: h.workspacePath,
     });
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const starts: RuntimeDriverRequest[] = [];
     const driver: RuntimeDriver = {
       id: 'claude',
@@ -359,21 +359,21 @@ describe('run-service knowledge injection', () => {
     expect(starts[0]?.prompt).toBe('hello');
     expect(starts[0]?.systemContext).toContain('<paboot-memory-context>');
     expect(starts[0]?.systemContext).toContain('- [convention] Build — Use pnpm.');
-    expect(h.db.listMessages(session.id).find((message) => message.role === 'user')?.content).toBe('hello');
+    expect(h.db.messages.listMessages(session.id).find((message) => message.role === 'user')?.content).toBe('hello');
   });
 
   it('does not re-inject when the session already has a native id', async () => {
     const h = harness();
     h.knowledge.create(h.workspaceId, { title: 'Build', body: '# Build', kind: 'convention' });
-    const session = h.db.createSession({
+    const session = h.db.sessions.createSession({
       id: 'session-resume',
       runtime: 'claude',
       workspaceId: h.workspaceId,
       permissionMode: 'ask',
       cwd: h.workspacePath,
     });
-    h.db.setNativeSessionId(session.id, 'native-1');
-    const workspace = h.db.getWorkspace(h.workspaceId)!;
+    h.db.sessions.setNativeSessionId(session.id, 'native-1');
+    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
     const starts: RuntimeDriverRequest[] = [];
     const driver: RuntimeDriver = {
       id: 'claude',
@@ -388,7 +388,7 @@ describe('run-service knowledge injection', () => {
     };
 
     await startSessionRun(h.ctx, {
-      session: h.db.getSession(session.id)!,
+      session: h.db.sessions.getSession(session.id)!,
       workspace,
       prompt: 'again',
       driver,

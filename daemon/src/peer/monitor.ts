@@ -14,7 +14,7 @@ export async function probeOutboundPeers(
   ctx: AppContext,
   probe: PeerProbe = (peerId) => probeConnection(ctx, peerId),
 ): Promise<void> {
-  const peers = ctx.db.listPeers('out');
+  const peers = ctx.db.peers.listPeers('out');
   await Promise.all(
     peers.map(async (peer) => {
       try {

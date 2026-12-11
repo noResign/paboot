@@ -126,6 +126,10 @@ paboot/
 - **分层规则**：只有 `app/` 可以全量依赖；其他层对 `app/` 只允许 `import type`；`db/`、
   `runtimes/`、业务领域都不依赖 `routes/`。边界由 `tests/architecture.test.ts` 扫描 import
   守护，改目录后先跑它。
+- **数据模型**：新表的数据访问写进 `src/db/repos/<domain>.ts`，DDL 放
+  `src/db/schema/tables/<domain>.ts`；业务代码按领域调用 `db.<domain>.*`。
+- **迁移**：表结构变更必须在 `src/db/schema/migrations.ts` 追加新版本 migration，
+  不得修改已发布的 migration 或继续往构造函数里加 `ensureColumn`。
 - **路由归属**：daemon 域端点放 `src/routes/<domain>.ts`，只有进程级元数据（health）留在
   `app/server.ts`。
 - **安全边界**：认证、`--permission-mode`、PreToolUse hook、只读白名单、工作目录、
