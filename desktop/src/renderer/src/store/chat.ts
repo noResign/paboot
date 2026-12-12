@@ -10,7 +10,7 @@ import {
 } from './chat/applyEvent';
 import { dismissPermission, enqueuePermission, setInputError, setSubmitting } from './chat/permissions';
 import { emptyChat, emptyPermissions } from './chat/types';
-import type { PendingAnswer, PendingPermission } from './chat/types';
+import type { PendingAnswer, PendingPermission, PermissionState } from './chat/types';
 import type { ChatMessage, ChatSessionState, ContentBlock, TodoItem } from './chat/types';
 import type { ContextUsage } from '../../../shared/format';
 import type {
@@ -239,6 +239,9 @@ export const useChat = create<ChatStore>((set, get) => ({
         // history. Without this handoff, a live-only stream can drop the
         // prefix of an answer that was in flight while the session opened.
         roomCursor: rebuilt.roomCursor,
+        // Requests the run is still blocked on cannot come from the transcript
+        // replay; carry them so re-opening a session does not hide the popup.
+        permissions: hydratePermissions(rebuilt.pendingPermissions),
         historyLoading: false,
       })),
     }));
@@ -1419,6 +1422,8 @@ interface RebuiltHistory {
   contextUsage: ContextUsage | null;
   /** Last room position represented by the fetched run events. */
   roomCursor: number | null;
+  /** Requests still awaiting a decision, newest state from the events table. */
+  pendingPermissions: PendingPermission[];
 }
 
 /**
@@ -1445,11 +1450,29 @@ async function rebuildHistory(
   // one as completed and render truncated cards.
   const fetched = await mapLimit(runs, 4, async (run) => await api.runEvents(run.id));
   let roomCursor: number | null = null;
-  for (const response of fetched) {
+  // Approvals are not transcript (`buildAssistantFromEvents` drops them), but a
+  // still-pending one is live state the run is blocked on. Re-opening a session
+  // resumes the room *after* these events, so without carrying them here the
+  // request would vanish from the UI while the daemon keeps waiting on it.
+  const pendingPermissions = new Map<string, PendingPermission>();
+  for (const [index, response] of fetched.entries()) {
     if (!response?.ok) continue;
+    const runActive = runs[index]?.status === 'running';
     for (const frame of response.data.events) {
       if (typeof frame.roomSeq === 'number') {
         roomCursor = Math.max(roomCursor ?? 0, frame.roomSeq);
+      }
+      const event = frame.event;
+      // Only a running run can still be waiting: a settled run's requests were
+      // resolved (denied) when it ended, so anything left is a phantom.
+      if (runActive && event.type === 'permission_request' && event.status === 'pending') {
+        pendingPermissions.set(event.permissionId, {
+          permissionId: event.permissionId,
+          runId: frame.runId,
+          toolName: event.toolName,
+          toolInput: event.toolInput,
+          status: event.status,
+        });
       }
     }
   }
@@ -1533,11 +1556,23 @@ async function rebuildHistory(
     }
   }
 
-  return { messages, pendingAnswers, todos, contextUsage, roomCursor };
+  return {
+    messages,
+    pendingAnswers,
+    todos,
+    contextUsage,
+    roomCursor,
+    pendingPermissions: [...pendingPermissions.values()],
+  };
 }
 
 type SetState = (updater: (state: ChatStore) => Partial<ChatStore>) => void;
 type GetState = () => ChatStore;
+
+/** Rebuild the approval queue from history; the first request becomes active. */
+function hydratePermissions(requests: readonly PendingPermission[]): PermissionState {
+  return requests.reduce((state, request) => enqueuePermission(state, request), emptyPermissions());
+}
 
 /** Keep a session watch open for as long as its chat is on screen. */
 async function startSessionWatch(
@@ -1733,6 +1768,7 @@ async function syncSessionFromDaemon(set: SetState, get: GetState, key: string):
       todos: rebuilt.todos,
       contextUsage: rebuilt.contextUsage,
       roomCursor: rebuilt.roomCursor,
+      permissions: hydratePermissions(rebuilt.pendingPermissions),
       displayQueue: [],
       turnSending: false,
       dispatchedTasks: [],

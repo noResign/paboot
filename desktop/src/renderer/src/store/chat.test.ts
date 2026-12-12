@@ -9,6 +9,7 @@ vi.mock('../ipc/client', () => ({
     cancelSessionRuns: vi.fn(),
     cancelTask: vi.fn(),
     decidePermission: vi.fn(),
+    runEvents: vi.fn(),
   },
   connectionApi: { streamStart: vi.fn(), streamCancel: vi.fn() },
 }));
@@ -1485,5 +1486,133 @@ describe('leader discovery', () => {
     expect(chat.leaderAgentId).toBe('a1');
     expect(chat.pendingAnswers).toHaveLength(1);
     expect(chat.messages.filter((message) => message.kind === 'assistant')).toHaveLength(0);
+  });
+});
+
+describe('re-opening a session with a pending approval', () => {
+  it('restores the request the run is still blocked on', async () => {
+    // A turn run (room-owned): opening a session does not attach a per-run
+    // stream, so the room cursor skips the approval the run is waiting on.
+    const running = {
+      id: 'run-1',
+      status: 'running',
+      prompt: '整理方案',
+      startedAt: 1,
+      turnId: 'turn-1',
+      agentId: 'a1',
+      attachmentIds: [],
+      answerCommittedSeq: null,
+    } as unknown as RunDto;
+    vi.mocked(api.session).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        session: {
+          id: 's',
+          title: '审阅远程代理方案',
+          runtime: 'codex',
+          cwd: '/w',
+          permissionMode: 'acceptEdits',
+          running: true,
+          runningRunId: 'run-1',
+        },
+        messages: [],
+        runs: [running],
+      },
+    } as never);
+    vi.mocked(api.runEvents).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        runId: 'run-1',
+        events: [
+          {
+            runId: 'run-1',
+            seq: 1,
+            roomSeq: 10,
+            event: { type: 'tool_use', id: 'c1', name: 'Edit', input: { changes: [] } },
+          },
+          {
+            runId: 'run-1',
+            seq: 2,
+            roomSeq: 11,
+            event: {
+              type: 'permission_request',
+              permissionId: 'p1',
+              toolName: 'Edit',
+              toolInput: { changes: [] },
+              status: 'pending',
+            },
+          },
+        ],
+      },
+    } as never);
+    vi.mocked(connectionApi.streamStart).mockResolvedValue({ ok: true } as never);
+
+    await useChat.getState().openSession('host', 's');
+
+    const chat = useChat.getState().byKey['host::s']!;
+    expect(chat.permissions.active).toMatchObject({
+      permissionId: 'p1',
+      runId: 'run-1',
+      toolName: 'Edit',
+      status: 'pending',
+    });
+  });
+
+  it('ignores a stale pending row left by a run that already ended', async () => {
+    const ended = {
+      id: 'run-1',
+      status: 'succeeded',
+      prompt: '整理方案',
+      startedAt: 1,
+      turnId: 'turn-1',
+      agentId: 'a1',
+      attachmentIds: [],
+      answerCommittedSeq: 2,
+    } as unknown as RunDto;
+    vi.mocked(api.session).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        session: {
+          id: 's',
+          title: 't',
+          runtime: 'codex',
+          cwd: '/w',
+          permissionMode: 'acceptEdits',
+          running: false,
+          runningRunId: null,
+        },
+        messages: [],
+        runs: [ended],
+      },
+    } as never);
+    vi.mocked(api.runEvents).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        runId: 'run-1',
+        events: [
+          {
+            runId: 'run-1',
+            seq: 1,
+            roomSeq: 10,
+            event: {
+              type: 'permission_request',
+              permissionId: 'p1',
+              toolName: 'Edit',
+              toolInput: {},
+              status: 'pending',
+            },
+          },
+        ],
+      },
+    } as never);
+    vi.mocked(connectionApi.streamStart).mockResolvedValue({ ok: true } as never);
+
+    await useChat.getState().openSession('host', 's');
+
+    expect(useChat.getState().byKey['host::s']!.permissions.active).toBeNull();
   });
 });

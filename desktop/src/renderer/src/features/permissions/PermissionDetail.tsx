@@ -24,6 +24,40 @@ export function PermissionDetail({ toolName, toolInput }: { toolName: string; to
   }
 
   if (toolName === 'Edit' || toolName === 'MultiEdit') {
+    // Codex asks for a whole file-change batch (`changes`), not one old/new
+    // pair: `path`, `kind` and a unified `diff` per file. Without this branch
+    // the card showed "(未提供路径)" and an empty diff for every Codex edit.
+    if (input && 'changes' in input) {
+      const changes = Array.isArray(input['changes']) ? (input['changes'] as unknown[]) : null;
+      return (
+        <div className="perm-stack">
+          {stringOf(input['reason']) && <div className="perm-meta">{stringOf(input['reason'])}</div>}
+          {changes && changes.length > 0 ? (
+            changes.map((raw, index) => {
+              const change = asRecord(raw);
+              const kind = asRecord(change?.['kind']);
+              const movePath = stringOf(kind?.['move_path']) ?? stringOf(kind?.['movePath']);
+              return (
+                <div className="perm-stack" key={index}>
+                  <PathLine path={stringOf(change?.['path'])} />
+                  <div className="perm-meta">
+                    {stringOf(kind?.['type']) ?? 'update'}
+                    {movePath ? ` → ${movePath}` : ''}
+                  </div>
+                  <pre className="perm-code mono">
+                    {stringOf(change?.['diff']) ?? JSON.stringify(change ?? raw, null, 2)}
+                  </pre>
+                </div>
+              );
+            })
+          ) : (
+            // Codex may ask without a preceding fileChange item; show the raw
+            // request rather than an empty card.
+            <pre className="perm-code mono">{JSON.stringify(toolInput, null, 2)}</pre>
+          )}
+        </div>
+      );
+    }
     const edits = Array.isArray(input?.['edits']) ? (input.edits as unknown[]) : null;
     if (edits) {
       return (

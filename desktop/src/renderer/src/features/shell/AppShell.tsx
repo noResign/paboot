@@ -434,7 +434,11 @@ export function AppShell() {
     // A run another device started while this one was elsewhere: the rail knows
     // it (its poll says running) but the store has no stream, so a plain render
     // would show a stale transcript. Re-opening is how the stream is attached.
-    const missedRun = live && !activeChat.streamId && sessions.some((s) => s.id === id && s.running);
+    // Room sessions never have a per-run `streamId`; without the room check,
+    // clicking the already-open session mid-run rebuilds (and detaches) it.
+    const streaming =
+      activeChat !== undefined && (activeChat.streamId !== null || activeChat.roomStreamId !== null);
+    const missedRun = live && !streaming && sessions.some((s) => s.id === id && s.running);
     if (!live || missedRun) {
       void openSession(connectionId, id);
     }
