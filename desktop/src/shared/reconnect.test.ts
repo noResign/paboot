@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { backoffMs, decide, isNonRetryable, UNREACHABLE_BUDGET_MS } from './reconnect';
+import {
+  backoffMs,
+  decide,
+  isNonRetryable,
+  isRetryableInitialStreamFailure,
+  UNREACHABLE_BUDGET_MS,
+} from './reconnect';
 
 const base = { terminal: false, httpCode: null, runActive: true, unreachableMs: 0, attempt: 0, jitter: 0 };
 
@@ -14,6 +20,15 @@ describe('reconnect policy', () => {
       expect(decide({ ...base, httpCode: code }).kind).toBe('giveup');
     }
     expect(decide({ ...base, httpCode: 500 }).kind).toBe('retry');
+  });
+
+  it('retries only transient failures during the initial stream handshake', () => {
+    for (const code of [null, -1, 0, 200, 408, 429, 500, 503]) {
+      expect(isRetryableInitialStreamFailure(code)).toBe(true);
+    }
+    for (const code of [400, 401, 403, 404]) {
+      expect(isRetryableInitialStreamFailure(code)).toBe(false);
+    }
   });
 
   it('settles when the run is no longer on the daemon', () => {

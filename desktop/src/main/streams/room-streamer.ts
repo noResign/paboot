@@ -1,4 +1,9 @@
 import { ROUTES } from '../../shared/routes';
+import {
+  backoffMs,
+  INITIAL_STREAM_RETRIES,
+  isRetryableInitialStreamFailure,
+} from '../../shared/reconnect';
 import { LineSplitter, SseParser } from '../../shared/sse-parse';
 import type { SseFrame } from '../../shared/contract';
 import type { DaemonClient } from '../daemon/client';
@@ -57,6 +62,7 @@ export class RoomStreamer {
     let first = true;
     let readySettled = false;
     let attempt = 0;
+    let initialFailures = 0;
 
     while (!this.stopped) {
       this.deps.emit({
@@ -74,6 +80,18 @@ export class RoomStreamer {
         ready.resolve({ ok: true, streamId: this.streamId });
       });
       if (this.stopped) return;
+
+      if (
+        first &&
+        !outcome.headersOk &&
+        initialFailures < INITIAL_STREAM_RETRIES &&
+        isRetryableInitialStreamFailure(outcome.httpCode)
+      ) {
+        initialFailures += 1;
+        attempt = initialFailures;
+        await this.deps.sleep(backoffMs(initialFailures - 1, 0.5));
+        continue;
+      }
 
       if (first) {
         first = false;

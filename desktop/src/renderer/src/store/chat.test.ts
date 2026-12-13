@@ -23,13 +23,28 @@ vi.mock('../notify/notifier', () => ({
   closeQuestionNotification: vi.fn(),
 }));
 import { api, connectionApi } from '../ipc/client';
-import { reduceRoomFrames, useChat } from './chat';
+import { reduceRoomFrames, streamStartErrorMessage, useChat } from './chat';
 import { emptyChat } from './chat/types';
 import type { ChatMessage } from './chat/types';
 import type { RunDto } from '../../../shared/contract';
 
 const run = { id: 'r', status: 'succeeded' } as RunDto;
 const key = 'host::s';
+
+describe('stream start errors', () => {
+  it('does not claim the daemon is offline after one failed transcript handshake', () => {
+    const message = streamStartErrorMessage({
+      ok: false,
+      httpCode: -1,
+      apiCode: null,
+      message: 'network reset',
+    });
+
+    expect(message).toContain('任务可能仍在运行');
+    expect(message).not.toContain('无法连接 daemon');
+  });
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   useChat.setState({

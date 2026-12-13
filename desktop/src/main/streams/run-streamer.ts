@@ -6,7 +6,9 @@ import {
   backoffMs,
   decide as decideReconnect,
   HEALTHY_ATTEMPT_MS,
+  INITIAL_STREAM_RETRIES,
   isNonRetryable,
+  isRetryableInitialStreamFailure,
   UNREACHABLE_BUDGET_MS,
   type ReconnectDecision,
 } from '../../shared/reconnect';
@@ -108,6 +110,7 @@ export class RunStreamer {
     // An attach already knows its run; a new chat learns it from the first frame.
     if (spec.kind === 'attach') this.runId = spec.runId;
     let attempt = 0;
+    let initialFailures = 0;
     let unreachableSince: number | null = null;
     let first = true;
 
@@ -117,6 +120,19 @@ export class RunStreamer {
       const outcome = await this.attempt(current, after, gen, attempt);
 
       if (this.stopped || gen !== this.gen) return;
+
+      if (
+        first &&
+        !outcome.headersOk &&
+        initialFailures < INITIAL_STREAM_RETRIES &&
+        isRetryableInitialStreamFailure(outcome.httpCode)
+      ) {
+        initialFailures += 1;
+        attempt = initialFailures;
+        this.deps.emit({ streamId: this.streamId, kind: 'phase', phase: 'reconnecting', attempt });
+        await this.deps.sleep(backoffMs(initialFailures - 1, this.deps.random()));
+        continue;
+      }
 
       if (first) {
         first = false;

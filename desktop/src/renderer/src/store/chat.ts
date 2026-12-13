@@ -26,6 +26,7 @@ import type {
   AttachStreamSpec,
   RoomStreamSpec,
   SessionStreamSpec,
+  StartStreamResult,
   StreamEvent,
   StreamSpec,
 } from '../../../shared/ipc';
@@ -51,6 +52,13 @@ export function chatKey(connectionId: string, sessionId: string | null): string 
 
 let idCounter = 0;
 const nextId = (prefix: string): string => `${prefix}${++idCounter}`;
+
+export function streamStartErrorMessage(result: Extract<StartStreamResult, { ok: false }>): string {
+  if (result.httpCode === -1 || result.httpCode === 0) {
+    return '实时连接未建立；任务可能仍在运行，请重新打开会话或稍后重试';
+  }
+  return friendlyMessage(result.apiCode, result.httpCode, result.message);
+}
 
 /**
  * Which "what is on screen" request is the current one.
@@ -1182,7 +1190,7 @@ async function startStream(set: SetState, key: string, spec: StreamRequest): Pro
 
   const result = await connectionApi.streamStart(request);
   if (!result.ok) {
-    const message = friendlyMessage(result.apiCode, result.httpCode, result.message);
+    const message = streamStartErrorMessage(result);
     set((state) => ({
       streamKeys: withoutKey(state.streamKeys, streamId),
       byKey: patch(state, key, (chat) => ({

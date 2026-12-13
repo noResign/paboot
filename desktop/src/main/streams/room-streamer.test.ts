@@ -49,4 +49,78 @@ describe('RoomStreamer startup', () => {
     streamer.cancel();
     controller.close();
   });
+
+  it('retries a transient first connection instead of reporting the daemon offline', async () => {
+    let calls = 0;
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const client = {
+      open: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error('temporary network reset');
+        const body = new ReadableStream<Uint8Array>({
+          start(value) {
+            controller = value;
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      },
+    } as unknown as RoomStreamerDeps['client'];
+    const sleeps: number[] = [];
+    const streamer = new RoomStreamer('room-retry', {
+      client,
+      emit: () => {},
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+      now: () => 0,
+      finished: () => {},
+    });
+
+    const result = await streamer.start({
+      kind: 'room',
+      streamId: 'room-retry',
+      connectionId: 'c1',
+      sessionId: 's1',
+      after: null,
+    });
+
+    expect(result).toMatchObject({ ok: true, streamId: 'room-retry' });
+    expect(calls).toBe(2);
+    expect(sleeps).toHaveLength(1);
+    streamer.cancel();
+    controller.close();
+  });
+
+  it('does not retry a definitive authorization failure', async () => {
+    let calls = 0;
+    const client = {
+      open: async () => {
+        calls += 1;
+        return new Response(null, { status: 401 });
+      },
+    } as unknown as RoomStreamerDeps['client'];
+    const streamer = new RoomStreamer('room-denied', {
+      client,
+      emit: () => {},
+      sleep: async () => {
+        throw new Error('authorization failures must not retry');
+      },
+      now: () => 0,
+      finished: () => {},
+    });
+
+    const result = await streamer.start({
+      kind: 'room',
+      streamId: 'room-denied',
+      connectionId: 'c1',
+      sessionId: 's1',
+      after: null,
+    });
+
+    expect(result).toMatchObject({ ok: false, httpCode: 401 });
+    expect(calls).toBe(1);
+  });
 });

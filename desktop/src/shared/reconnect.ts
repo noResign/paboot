@@ -33,9 +33,31 @@ export const HEALTHY_ATTEMPT_MS = 5_000;
  */
 export const UNREACHABLE_BUDGET_MS = 60_000;
 
+/** Keep the initial handshake responsive; later reconnects use the full budget. */
+export const INITIAL_STREAM_RETRIES = 2;
+
 /** Status codes where retrying is pointless: the request is wrong, not the link. */
 export function isNonRetryable(httpCode: number | null): boolean {
   return httpCode === 400 || httpCode === 401 || httpCode === 403 || httpCode === 404;
+}
+
+/**
+ * Whether the first stream request is worth retrying.
+ *
+ * Before headers arrive, a network error or transient server failure is often
+ * a single bad TCP/TLS/proxy handshake. Treating it as a permanent daemon
+ * outage produces a stale error even though the task kept running.
+ */
+export function isRetryableInitialStreamFailure(httpCode: number | null): boolean {
+  if (isNonRetryable(httpCode)) return false;
+  return (
+    httpCode === null ||
+    httpCode <= 0 ||
+    httpCode === 200 ||
+    httpCode === 408 ||
+    httpCode === 429 ||
+    httpCode >= 500
+  );
 }
 
 /** Backoff for `attempt` (0-based, clamped to the table); `jitter` in [0, 1). */
