@@ -447,7 +447,7 @@ export type SessionEvent =
   /** Cabinet status/round changed; drives meeting notifications. */
   | { type: 'panel_updated'; sessionId: string; panel: PanelSummaryDto }
   /** A member joined/left or the leader changed; refetch the roster. */
-  | { type: 'members_changed'; sessionId: string };
+  | { type: 'members_changed'; sessionId: string }
 
 export type PermissionDecision = 'allow' | 'deny';
 
@@ -1502,6 +1502,8 @@ export interface AgentProfileDto {
    * daemons; treat unknown as writable when validating group membership.
    */
   readOnly?: boolean;
+  /** `kind='peer'`: access level advertised by the remote daemon. */
+  peerAccess?: 'read' | 'write' | null;
   /** Synthesized room leader ("默认"): shown in the roster, not an @ candidate. */
   isImplicit?: boolean;
 }
@@ -1611,9 +1613,7 @@ export interface PeerContractDto {
   agentId: string;
   publicName: string;
   summary: string;
-  access: 'full' | 'custom';
-  dirs: string[];
-  approvalPolicy: 'relay' | 'local_prompt' | 'auto_deny';
+  access: 'read' | 'write';
   maxConcurrentRuns: number;
   quota: {
     runsPerHour: number;
@@ -1638,6 +1638,7 @@ export interface PeerPublicAgentDto {
   agentId: string;
   publicName: string;
   summary: string;
+  access: 'read' | 'write';
   contractVersion: number;
 }
 
@@ -1667,6 +1668,7 @@ export interface PeerRemoteAgentDto {
   remoteAgentId: string;
   name: string;
   summary: string;
+  peerAccess: 'read' | 'write' | null;
   enabled: boolean;
 }
 

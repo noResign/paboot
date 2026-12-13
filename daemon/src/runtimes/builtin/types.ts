@@ -79,6 +79,10 @@ export type PathPolicyMode = 'local' | 'server-strict' | 'bypass';
  */
 export interface ResolvedPathPolicy {
   mode: PathPolicyMode;
+  /** When true, local-profile reads stay inside grants instead of being global. */
+  readRootsOnly?: boolean;
+  /** Hide common credential filenames from read/list tools. */
+  protectSensitiveFiles?: boolean;
   grants: PathGrant[];
   denyRoots: string[];
   /**

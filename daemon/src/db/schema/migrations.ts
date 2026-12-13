@@ -266,4 +266,34 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
       `);
     },
   },
+  {
+    version: 3,
+    name: 'reset-peer-access-contracts',
+    up(sql: DatabaseSync): void {
+      // v2 replaces the machine-trust/full-access contract with read/write.
+      // Old bearer credentials and pairings cannot be safely reinterpreted, so
+      // disable projected peers and clear only the sharing state. Chat history
+      // remains in place; users can remove now-disabled remote agents manually.
+      sql.exec(`UPDATE agents SET enabled = 0, updated_at = updated_at WHERE kind = 'peer';`);
+      sql.exec(`DELETE FROM peer_threads;`);
+      sql.exec(`DELETE FROM peer_tokens;`);
+      sql.exec(`DELETE FROM peer_invites;`);
+      sql.exec(`DELETE FROM peers;`);
+      sql.exec(`DELETE FROM exposed_agents;`);
+    },
+  },
+  {
+    version: 4,
+    name: 'cache-peer-access-on-projected-agents',
+    up(sql: DatabaseSync): void {
+      ensureColumn(sql, 'agents', 'peer_access', 'TEXT');
+    },
+  },
+  {
+    version: 5,
+    name: 'run-untrusted-input',
+    up(sql: DatabaseSync): void {
+      ensureColumn(sql, 'runs', 'untrusted_input', 'INTEGER NOT NULL DEFAULT 0');
+    },
+  },
 ];

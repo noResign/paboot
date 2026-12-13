@@ -54,7 +54,7 @@ import { createLoadSkillTool } from './skills/load-tool.js';
 import { createSaveSkillTool } from './skills/save-tool.js';
 import { SkillRegistry } from '../../skills/registry.js';
 import { skillRootsFor } from '../../skills/roots.js';
-import { createPermissionBroker, withToolPolicy } from './tools/permission-broker.js';
+import { createPermissionBroker } from './tools/permission-broker.js';
 import { ToolExecutor } from './tools/executor.js';
 import { ToolRegistry } from './tools/registry.js';
 import type { ToolProvider } from './tools/types.js';
@@ -67,6 +67,7 @@ import { hardDenyRoots } from './security/deny-roots.js';
 import { parseStructuredAnswers, readAnswerText } from '../../permissions/question-answers.js';
 import { resolveReadPolicy } from '../../memory/read-policy.js';
 import { isMemoryInjectionEnabled } from '../../memory/settings.js';
+import { blocksAfterUntrustedInput } from '../../permissions/taint.js';
 
 export function createBuiltinDriver(ctx: AppContext): RuntimeDriver {
   return {
@@ -248,18 +249,15 @@ async function runBuiltin(
       denyRoots,
       allowRoots,
       unrestrictedRoots,
+      readRootsOnly: req.readRootsOnly === true,
+      protectSensitiveFiles: req.protectSensitiveFiles === true,
     });
     const permissionBroker = createPermissionBroker({
       permissions: ctx.permissions,
       notifier: ctx.notifier,
       grants: ctx.db.sessions,
     });
-    // Peer runs carry the exposure's policy: the builtin kernel creates its own
-    // approvals, so without this wrapper a paused share or `auto_deny` contract
-    // would still surface write tools to the visitor.
-    agent.permissionBroker = req.peerToolPolicy
-      ? withToolPolicy(permissionBroker, req.peerToolPolicy)
-      : permissionBroker;
+    agent.permissionBroker = permissionBroker;
 
     // Read-before-write survives resume: seed from the persisted transcript.
     const readFiles = ReadFilesTracker.fromTranscript(transcript.list(thread.id), session.cwd);
@@ -339,15 +337,19 @@ async function runBuiltin(
         measure,
         recordRead: (path) => readFiles.add(path),
       }),
-      createBashTool({
-        defaultTimeoutMs: builtinConfig.tools.bash.defaultTimeoutMs,
-        maxTimeoutMs: builtinConfig.tools.bash.maxTimeoutMs,
-        maxOutputBytes: builtinConfig.tools.bash.maxOutputBytes,
-        envAllow: builtinConfig.tools.bash.envAllow,
-        ...(req.env ? { env: req.env } : {}),
-        ...(ctx.spill ? { spill: ctx.spill } : {}),
-        ...(agent.readOnly ? { readOnly: true } : {}),
-      }),
+      ...(req.disableShell
+        ? []
+        : [
+            createBashTool({
+              defaultTimeoutMs: builtinConfig.tools.bash.defaultTimeoutMs,
+              maxTimeoutMs: builtinConfig.tools.bash.maxTimeoutMs,
+              maxOutputBytes: builtinConfig.tools.bash.maxOutputBytes,
+              envAllow: builtinConfig.tools.bash.envAllow,
+              ...(req.env ? { env: req.env } : {}),
+              ...(ctx.spill ? { spill: ctx.spill } : {}),
+              ...(agent.readOnly ? { readOnly: true } : {}),
+            }),
+          ]),
       ...writeTools,
       createGrepTool({
         maxResults: builtinConfig.tools.grep.maxResults,
@@ -400,7 +402,7 @@ async function runBuiltin(
     const toolProviders: ToolProvider[] = [nativeProvider];
     // The daemon assembled this run's MCP servers; mount the entries that
     // actually exist (the dev tsx runner may not have compiled dist/).
-    const mcpServers = (req.toolServers ?? []).filter((spec) => {
+    const mcpServers = (req.readOnly ? [] : (req.toolServers ?? [])).filter((spec) => {
       if (spec.transport !== 'stdio') return true;
       const entry = spec.args[0];
       return typeof entry === 'string' && fs.existsSync(entry);
@@ -413,6 +415,15 @@ async function runBuiltin(
     const visibleTools = resolved.snapshot.supportsTools ? toolDescriptors : [];
     executor = new ToolExecutor({
       registry: toolsRegistry,
+      boundaryPolicy: (toolName, toolInput) => {
+        if (
+          ctx.db.runs.isRunUntrusted(req.runId) &&
+          blocksAfterUntrustedInput(toolName)
+        ) {
+          return 'deny';
+        }
+        return req.peerToolPolicy?.(toolName, toolInput);
+      },
       maxResultTokens: budget.maxResultTokens,
       measure,
     });
@@ -610,6 +621,8 @@ function makeAgentContext(input: {
   denyRoots: string[];
   allowRoots: string[];
   unrestrictedRoots: string[];
+  readRootsOnly: boolean;
+  protectSensitiveFiles: boolean;
 }): AgentRunContext {
   const roots = unique([input.req.cwd, ...(input.req.extraDirs ?? [])]);
   const grants: PathGrant[] = roots.map((root) => ({
@@ -622,6 +635,8 @@ function makeAgentContext(input: {
     ? { mode: 'bypass', grants: [], denyRoots: [], allowRoots: [], unrestrictedRoots: [] }
     : {
         mode: input.securityProfile,
+        readRootsOnly: input.readRootsOnly,
+        protectSensitiveFiles: input.protectSensitiveFiles,
         grants,
         denyRoots: input.denyRoots,
         allowRoots: input.allowRoots,

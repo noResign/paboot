@@ -473,12 +473,6 @@ export const api = {
     request<{ ok: boolean }>({ method: 'DELETE', path: ROUTES.peer(id) }),
   probePeer: (id: string) =>
     request<{ online: boolean }>({ method: 'POST', path: ROUTES.peerProbe(id) }),
-  decidePeerPermission: (runId: string, permissionId: string, decision: 'allow' | 'deny') =>
-    request<{ ok: boolean }>({
-      method: 'POST',
-      path: ROUTES.peerRunPermission(runId),
-      body: { permissionId, decision },
-    }),
   /** 发一次输入：202 + 任务列表，答案是走房间流的。 */
   sendTurn: (
     sessionId: string,

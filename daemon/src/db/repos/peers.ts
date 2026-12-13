@@ -1,6 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Db } from '../db.js';
-import type { ExposedAgentRow, PeerInviteRow, PeerRow, PeerThreadRow, PeerTokenRow } from '../rows/index.js';
+import type {
+  ExposedAgentRow,
+  PeerInviteRow,
+  PeerRow,
+  PeerThreadRow,
+  PeerTokenRow,
+} from '../rows/index.js';
 import { DbRepo } from './base.js';
 
 export class PeerRepo extends DbRepo {
@@ -215,4 +221,5 @@ export class PeerRepo extends DbRepo {
       .prepare(`UPDATE peer_threads SET session_id = ? WHERE peer_id = ? AND thread_key = ?`)
       .run(sessionId, peerId, threadKey);
   }
+
 }

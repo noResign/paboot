@@ -40,7 +40,24 @@ export interface RoomProjectionInput {
   sinceSeq: number;
 }
 
+export interface RoomProjectionResult {
+  text: string;
+  /**
+   * Some message in the projected window came from another daemon. That text
+   * is untrusted: the run that reads it may not write, execute, or reach out
+   * until the user sends a new explicit turn.
+   */
+  hasPeerContent: boolean;
+}
+
 export function buildRoomProjection(db: Db, input: RoomProjectionInput): string | null {
+  return buildRoomProjectionDetailed(db, input)?.text ?? null;
+}
+
+export function buildRoomProjectionDetailed(
+  db: Db,
+  input: RoomProjectionInput,
+): RoomProjectionResult | null {
   if (input.snapshotSeq <= input.sinceSeq) return null;
   const rows = db.messages.messagesForProjection(
     input.sessionId,
@@ -81,7 +98,10 @@ export function buildRoomProjection(db: Db, input: RoomProjectionInput): string 
     chosen[0] = clip(chosen[0]!, Math.max(1, ROOM_CONTEXT_MAX_CHARS - measuredEnvelope));
   }
 
-  return render();
+  // Conservative: omitted or clipped entries still count, the agent may have
+  // been told about them.
+  const hasPeerContent = rows.some((row) => row.source === 'peer');
+  return { text: render(), hasPeerContent };
 }
 
 function speakerLabels(

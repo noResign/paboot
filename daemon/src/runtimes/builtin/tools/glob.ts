@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { resolvePathAccess } from '../security/path-policy.js';
+import { isSensitivePath, resolvePathAccess } from '../security/path-policy.js';
 import type { ToolDescriptor } from '../types.js';
 import { isRecord } from './file-utils.js';
 import type { ToolCallContext, ToolImplementation, ToolResult } from './types.js';
@@ -62,7 +62,8 @@ export function createGlobTool(options: GlobToolOptions = {}): ToolImplementatio
             truncated = true;
             break;
           }
-          found.push(path.resolve(root, String(entry)));
+          const resolved = path.resolve(root, String(entry));
+          if (!isSensitivePath(resolved, context.agent.pathPolicy)) found.push(resolved);
         }
       } catch (error) {
         throw new ToolError(

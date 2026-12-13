@@ -787,21 +787,6 @@ export const useChat = create<ChatStore>((set, get) => ({
     let status = local.status;
     let payload: unknown = local.data;
 
-    // A peer run's approval lives on the other machine: this daemon has no
-    // PermissionManager entry, so the local answer 404s. Relay it instead.
-    if (!local.ok && local.status === 404 && pending.runId) {
-      const relayed = await api.decidePeerPermission(
-        pending.runId,
-        pending.permissionId,
-        decision === 'deny' ? 'deny' : 'allow',
-      );
-      if (relayed.ok || relayed.status === 404 || relayed.status === 409) {
-        ok = relayed.ok;
-        status = relayed.status;
-        payload = relayed.data;
-      }
-    }
-
     const { apiCode, message } = apiErrorOf(payload);
 
     set((state) => ({
@@ -1638,6 +1623,7 @@ function applySessionEvent(
     publishMembersChanged(event.sessionId);
     return;
   }
+
 
   // run_started / run_finished. The daemon publishes these for *every* run,
   // including the one this client is streaming, so the hint has to be

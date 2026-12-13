@@ -1,10 +1,12 @@
 import type { Express } from 'express';
+import { getAgent } from '../agents/index.js';
 import type { AppContext } from '../app/context.js';
 import { evaluatePeerTool, getExposure } from '../peer/index.js';
 import type { PermissionDecision, PermissionRequest } from '../permissions/permissions.js';
 import type { PermissionDto } from '../types/api.js';
 import { isReadOnlyBash } from '../permissions/command-safety.js';
 import { grantKeyCandidates, toGrantKey } from '../permissions/tool-grants.js';
+import { blocksAfterUntrustedInput } from '../permissions/taint.js';
 
 function toDto(p: PermissionRequest): PermissionDto {
   return {
@@ -107,20 +109,36 @@ export function registerPermissionRoutes(app: Express, ctx: AppContext): void {
     }
     const sessionId = run.session_id;
     const p = ctx.permissions.create(runId, sessionId, toolName, body.toolInput ?? null);
+    if (ctx.db.runs.isRunUntrusted(runId) && blocksAfterUntrustedInput(toolName)) {
+      ctx.permissions.decide(p.id, 'deny', 'remote peer content requires a new explicit turn');
+      res.json({ id: p.id, status: p.status });
+      return;
+    }
     if (run.trigger === 'peer') {
       const exposure = run.agent_id ? getExposure(ctx.db, run.agent_id) : null;
+      if (!exposure) {
+        ctx.permissions.decide(p.id, 'deny', 'peer exposure no longer exists');
+        res.json({ id: p.id, status: p.status });
+        return;
+      }
+      const agent = run.agent_id ? getAgent(ctx.db, run.agent_id) : undefined;
+      const session = ctx.db.sessions.getSession(sessionId);
+      const workspace = agent ? ctx.db.workspaces.getWorkspace(agent.workspaceId) : undefined;
       const verdict = evaluatePeerTool({
-        enabled: exposure?.enabled === true,
-        approvalPolicy: exposure?.contract.approvalPolicy ?? 'auto_deny',
+        enabled: exposure.enabled,
+        contract: exposure.contract,
+        agentReadOnly: agent?.readOnly === true,
+        cwd: session?.cwd ?? workspace?.path ?? '',
+        roots: [session?.cwd, workspace?.path, ...(agent?.extraDirs ?? [])].filter(
+          (root): root is string => typeof root === 'string' && root !== '',
+        ),
         dataDir: ctx.config.dataDir,
         toolName,
         toolInput: body.toolInput ?? null,
       });
-      if (verdict.decision !== 'ask') {
-        ctx.permissions.decide(p.id, verdict.decision === 'allow' ? 'allow' : 'deny', verdict.reason);
-        res.json({ id: p.id, status: p.status });
-        return;
-      }
+      ctx.permissions.decide(p.id, verdict.decision === 'allow' ? 'allow' : 'deny', verdict.reason);
+      res.json({ id: p.id, status: p.status });
+      return;
     }
     // `runs.permission_mode` is the effective mode resolved at the API boundary.
     // Bypass auto-approves without broadcasting; ask / acceptEdits still ask.

@@ -33,7 +33,11 @@ describe('taskToolServer', () => {
 describe('perRunToolServers', () => {
   it('mounts tasks, todos, and memory', () => {
     const specs = perRunToolServers(ctx(), 'run-1', 'builtin', 'session-1');
-    expect(specs.map((spec) => spec.name)).toEqual(['paboot_tasks', 'paboot_todos', 'paboot_memory']);
+    expect(specs.map((spec) => spec.name)).toEqual([
+      'paboot_tasks',
+      'paboot_todos',
+      'paboot_memory',
+    ]);
     expect(specs[2]?.env).toMatchObject({
       PABOOT_SESSION_ID: 'session-1',
       PABOOT_TOKEN: 'server-token',
@@ -55,6 +59,7 @@ describe('perRunToolServers', () => {
     );
     expect(specs).toEqual([]);
   });
+
 
   it('mounts the plan tool only for cabinet meetings', () => {
     const base = ctx();

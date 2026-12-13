@@ -1,7 +1,7 @@
 /**
  * PreToolUse matcher passed to Claude Code (P0.5).
  *
- * `mcp__paboot_memory__*` self-gates inside the MCP server, so routing it
+ * `mcp__paboot_memory__*` self-gates inside its MCP server, so routing it
  * through the hook would ask twice. `paboot_plans` is mounted only for cabinet
  * meetings and its internal endpoint re-checks the purpose and workspace, so it
  * is not gated. `paboot_tasks` stays gated: it can create unattended recurring

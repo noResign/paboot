@@ -3,6 +3,7 @@ import { backendFor, ensureThread, getAgent } from '../agents/index.js';
 import type { AppContext } from '../app/context.js';
 import { getActiveRun } from '../runtimes/active-runs.js';
 import { startSessionRun, type RunSink } from '../runs/run-service.js';
+import { workspaceRoots } from '../workspaces/workspace-service.js';
 import { isShareableBackend, PeerValidationError } from './contract.js';
 import { getExposure } from './service.js';
 import { evaluatePeerTool } from './tool-policy.js';
@@ -61,7 +62,7 @@ export function startPeerRun(
   if (!isShareableBackend(agent.kind, agent.runtime)) {
     // Legacy exposures created before this gate must fail closed too.
     throw new PeerValidationError(
-      'only builtin and Claude agents can be shared in v1',
+      'only builtin and Claude agents can be shared in v2',
       'backend_not_supported',
       403,
     );
@@ -79,13 +80,21 @@ export function startPeerRun(
   // could keep minting sessions by retrying with fresh threadKeys.
   const release = reservePeerQuota(input.peerId, agent.id, input.contract);
   const runId = input.runId;
-  // Re-read the live exposure on every tool call so pausing a share or switching
-  // to auto_deny takes effect on runs that are already in flight.
+  const roots = [
+    agent.cwd ?? workspace.path,
+    ...workspaceRoots(ctx.db, workspace),
+    ...agent.extraDirs,
+  ];
+  // Re-read the live exposure on every tool call so pause and access changes
+  // take effect on runs that are already in flight.
   const peerToolPolicy = (toolName: string, toolInput: unknown) => {
     const live = getExposure(ctx.db, agent.id);
     return evaluatePeerTool({
       enabled: live?.enabled === true,
-      approvalPolicy: live?.contract.approvalPolicy ?? input.contract.approvalPolicy,
+      contract: live?.contract ?? input.contract,
+      agentReadOnly: agent.readOnly,
+      cwd: agent.cwd ?? workspace.path,
+      roots,
       dataDir: ctx.config.dataDir ?? '',
       toolName,
       toolInput,
@@ -109,6 +118,10 @@ export function startPeerRun(
       trigger: 'peer',
       peerId: input.peerId,
       clientRunId: input.clientRunId,
+      readOnly: agent.readOnly || input.contract.access === 'read',
+      disableShell: input.contract.access === 'read',
+      readRootsOnly: input.contract.access === 'read',
+      protectSensitiveFiles: input.contract.access === 'read',
       ...(ctx.config.dataDir ? { denyRoots: [ctx.config.dataDir] } : {}),
       peerToolPolicy,
       agent,

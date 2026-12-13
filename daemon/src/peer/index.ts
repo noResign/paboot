@@ -7,11 +7,24 @@
  * never import it (agents describe who runs, peer decides who may reach them).
  */
 export {
+  type NormalizedPeerToolCall,
+  type PeerAuthorizationResult,
+  type PeerCapabilities,
+  type PeerToolDecision,
+  PEER_READ_TOOLS,
+  decideTool,
+  deniedPathReason,
+  isSensitivePath,
+  normalizeToolCall,
+  resolveCapabilities,
+} from './access.js';
+export {
   buildContract,
   DEFAULT_QUOTA,
   isShareableBackend,
   parseStoredContract,
   PeerValidationError,
+  shareableAccess,
 } from './contract.js';
 
 export {
@@ -31,9 +44,6 @@ export { generatePeerToken, hashPeerToken, peerTokenId } from './token.js';
 
 export {
   evaluatePeerTool,
-  PEER_READ_TOOLS,
-  toolTouchesDataDir,
-  type PeerToolDecision,
   type PeerToolPolicyInput,
   type PeerToolPolicyResult,
 } from './tool-policy.js';
@@ -45,7 +55,6 @@ export {
   probePeer,
   readPeerFrames,
   redeemPeer,
-  relayPermissionDecision,
 } from './client.js';
 export { joinPeer, listPeerConnections, probeConnection, removePeerConnection } from './join.js';
 export { probeOutboundPeers, startPeerMonitor } from './monitor.js';
@@ -76,8 +85,6 @@ export type {
   GuestTokenInfo,
   PeerMetaEvent,
   PeerAccess,
-  PeerApprovalPolicy,
-  PeerRoomHistory,
 } from './types.js';
 
 export { PEER_PROTOCOL_VERSION } from './types.js';

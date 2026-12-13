@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -7,13 +7,19 @@ import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../src/app/context';
 import { Db } from '../src/db/db';
-import { buildContract, evaluatePeerTool } from '../src/peer';
+import { buildContract, evaluatePeerTool, resolveCapabilities } from '../src/peer';
 import { PermissionManager } from '../src/permissions/permissions';
 import { registerPermissionRoutes } from '../src/routes/permissions';
 import { RunNotifier } from '../src/runs/run-notifier';
 import { SessionNotifier } from '../src/runs/session-notifier';
-import { withToolPolicy } from '../src/runtimes/builtin/tools/permission-broker';
-import type { PermissionBroker } from '../src/runtimes/builtin/types';
+import { blocksAfterUntrustedInput } from '../src/permissions/taint';
+import { ToolExecutor } from '../src/runtimes/builtin/tools/executor';
+import { createGlobTool } from '../src/runtimes/builtin/tools/glob';
+import { createGrepTool } from '../src/runtimes/builtin/tools/grep';
+import { NativeToolProvider } from '../src/runtimes/builtin/tools/native';
+import { createReadTool } from '../src/runtimes/builtin/tools/read';
+import { ToolRegistry } from '../src/runtimes/builtin/tools/registry';
+import type { AgentRunContext } from '../src/runtimes/builtin/types';
 
 const servers: Server[] = [];
 const dbs: Db[] = [];
@@ -109,7 +115,7 @@ describe('peer run permissions', () => {
     const res = await h.create('Read', { file_path: join(h.root, 'readme.txt') });
     const body = (await res.json()) as { id: string; status: string };
     expect(body.status).toBe('allowed');
-    expect(h.permissions.get(body.id)?.decisionReason).toBe('peer read');
+    expect(h.permissions.get(body.id)?.decisionReason).toBe('peer read access');
     expect(h.events).toEqual([]);
   });
 
@@ -124,12 +130,20 @@ describe('peer run permissions', () => {
     expect(((await viaLink.json()) as { status: string }).status).toBe('denied');
   });
 
-  it('honours auto_deny for write-class tools', async () => {
-    const h = await harness({ approvalPolicy: 'auto_deny' });
-    const res = await h.create('Bash', { command: 'rm -rf build' });
-    const body = (await res.json()) as { id: string; status: string };
-    expect(body.status).toBe('denied');
-    expect(h.permissions.get(body.id)?.decisionReason).toContain('auto_deny');
+  it('denies sensitive files inside the shared workspace', async () => {
+    const h = await harness();
+    writeFileSync(join(h.root, '.env'), 'SECRET=1');
+    const res = await h.create('Read', { file_path: join(h.root, '.env') });
+    expect(((await res.json()) as { status: string }).status).toBe('denied');
+  });
+
+  it('does not mistake a ..foo directory for a parent traversal', async () => {
+    const h = await harness();
+    const directory = join(h.root, '..foo');
+    mkdirSync(directory);
+    writeFileSync(join(directory, 'inside.txt'), 'safe');
+    const res = await h.create('Read', { file_path: join(directory, 'inside.txt') });
+    expect(((await res.json()) as { status: string }).status).toBe('allowed');
   });
 
   it('denies after sharing is paused', async () => {
@@ -140,75 +154,202 @@ describe('peer run permissions', () => {
     expect(body.status).toBe('denied');
     expect(h.permissions.get(body.id)?.decisionReason).toContain('paused');
   });
+
+  it('taints the local run after remote content is consumed', async () => {
+    const h = await harness();
+    h.db.runs.markRunUntrusted('peer-run');
+    const res = await h.create('Write', { file_path: join(h.root, 'a.ts'), content: 'x' });
+    const body = (await res.json()) as { id: string; status: string };
+    expect(body.status).toBe('denied');
+    expect(h.permissions.get(body.id)?.decisionReason).toContain('explicit turn');
+  });
 });
 
-describe('builtin peer runs honour the same contract', () => {
-  function brokerFor(input: { enabled: boolean; approvalPolicy: 'relay' | 'auto_deny' }) {
-    const asked: string[] = [];
-    const inner: PermissionBroker = {
-      async request(request) {
-        asked.push(request.toolName);
-        return { status: 'allowed', reason: 'asked' };
-      },
-    };
-    const policy = (toolName: string, toolInput: unknown) =>
+describe('peer capabilities', () => {
+  it('taint blocks writes and shell while allowing reads and controls', () => {
+    for (const name of ['Read', 'Grep', 'Glob']) {
+      expect(blocksAfterUntrustedInput(name)).toBe(false);
+    }
+    for (const name of ['Write', 'Edit', 'Bash', 'WebFetch', 'mcp__github__create_issue']) {
+      expect(blocksAfterUntrustedInput(name)).toBe(true);
+    }
+  });
+
+  it('read access is read-only and currently mounts no shell', () => {
+    expect(resolveCapabilities({ access: 'read' }, false)).toMatchObject({
+      readOnly: true,
+      tools: 'read-set',
+      shell: 'none',
+      pathScope: 'workspace',
+    });
+  });
+
+  it('write access is explicit local execution', () => {
+    expect(resolveCapabilities({ access: 'write' }, false)).toMatchObject({
+      readOnly: false,
+      tools: 'all',
+      shell: 'full',
+      pathScope: 'local',
+    });
+  });
+
+  it('the local agent read-only flag cannot be upgraded by a write contract', () => {
+    expect(resolveCapabilities({ access: 'write' }, true)).toMatchObject({
+      access: 'read',
+      readOnly: true,
+      shell: 'none',
+    });
+  });
+
+  it('denies writes, shell and MCP in read access', () => {
+    const contract = buildContract({
+      agent: { id: 'a', name: '审阅', summary: '', kind: 'builtin' },
+      workspacePath: '/tmp',
+    });
+    const evaluate = (toolName: string) =>
       evaluatePeerTool({
-        enabled: input.enabled,
-        approvalPolicy: input.approvalPolicy,
+        enabled: true,
+        contract,
+        agentReadOnly: false,
+        cwd: '/tmp',
+        roots: ['/tmp'],
         dataDir: '/home/u/.paboot',
         toolName,
-        toolInput,
+        toolInput: { path: '/tmp/a.ts', file_path: '/tmp/a.ts' },
       }).decision;
-    return { broker: withToolPolicy(inner, policy), asked };
-  }
-
-  it('denies auto_deny writes without surfacing them to the visitor', async () => {
-    const { broker, asked } = brokerFor({ enabled: true, approvalPolicy: 'auto_deny' });
-    const decision = await broker.request({
-      runId: 'r',
-      sessionId: 's',
-      toolName: 'Bash',
-      toolInput: { command: 'rm -rf build' },
-    });
-    expect(decision.status).toBe('denied');
-    expect(asked).toEqual([]);
+    expect(evaluate('Read')).toBe('allow');
+    expect(evaluate('Write')).toBe('deny');
+    expect(evaluate('Bash')).toBe('deny');
+    expect(evaluate('mcp__server__write')).toBe('deny');
   });
 
-  it('denies once the share is paused', async () => {
-    const { broker, asked } = brokerFor({ enabled: false, approvalPolicy: 'relay' });
-    const decision = await broker.request({
-      runId: 'r',
-      sessionId: 's',
-      toolName: 'Write',
-      toolInput: { file_path: '/home/u/project/a.ts' },
+  it('a write contract allows the local execution surface', () => {
+    const contract = buildContract({
+      agent: { id: 'a', name: '审阅', summary: '', kind: 'builtin' },
+      workspacePath: '/tmp',
+      patch: { access: 'write' },
     });
-    expect(decision.status).toBe('denied');
-    expect(asked).toEqual([]);
+    for (const toolName of ['Read', 'Write', 'Bash', 'mcp__server__write']) {
+      expect(
+        evaluatePeerTool({
+          enabled: true,
+          contract,
+          agentReadOnly: false,
+          cwd: '/tmp',
+          roots: ['/tmp'],
+          dataDir: '/home/u/.paboot',
+          toolName,
+          toolInput: { path: '/tmp/a.ts', file_path: '/tmp/a.ts' },
+        }).decision,
+      ).toBe('allow');
+    }
   });
 
-  it('auto-allows reads and still asks for writes under relay', async () => {
-    const { broker, asked } = brokerFor({ enabled: true, approvalPolicy: 'relay' });
-    expect(
-      (
-        await broker.request({
-          runId: 'r',
-          sessionId: 's',
-          toolName: 'Read',
-          toolInput: { file_path: '/home/u/project/a.ts' },
-        })
-      ).status,
-    ).toBe('allowed');
-    expect(asked).toEqual([]);
-    expect(
-      (
-        await broker.request({
-          runId: 'r',
-          sessionId: 's',
-          toolName: 'Write',
-          toolInput: { file_path: '/home/u/project/a.ts' },
-        })
-      ).status,
-    ).toBe('allowed');
-    expect(asked).toEqual(['Write']);
+  it('peer denial runs before the generic read auto-allow policy', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'paboot-peer-boundary-'));
+    dirs.push(root);
+    writeFileSync(join(root, 'readme.txt'), 'hello');
+    let executed = false;
+    const read = createReadTool();
+    const registry = new ToolRegistry([
+      new NativeToolProvider([
+        {
+          descriptor: read.descriptor,
+          call(input, context) {
+            executed = true;
+            return read.call(input, context);
+          },
+        },
+      ]),
+    ]);
+    const events: string[] = [];
+    const agent: AgentRunContext = {
+      runId: 'r',
+      sessionId: 's',
+      actor: { id: 'a', name: 'a' },
+      workspace: { id: 'w', name: 'w', family: 'dev', root },
+      cwd: root,
+      extraDirs: [],
+      pathPolicy: {
+        mode: 'local',
+        readRootsOnly: true,
+        protectSensitiveFiles: true,
+        grants: [{ root, capabilities: ['read', 'list'] }],
+        denyRoots: [],
+        allowRoots: [],
+        unrestrictedRoots: [],
+      },
+      permissionMode: 'ask',
+      readOnly: true,
+      signal: new AbortController().signal,
+      budget: { maxSteps: 1, maxToolCalls: 1 },
+      eventSink: { emit: (event) => events.push(event.type) },
+      permissionBroker: {
+        async request() {
+          return { status: 'denied' };
+        },
+      },
+    };
+    const executor = new ToolExecutor({
+      registry,
+      boundaryPolicy: () => 'deny',
+    });
+    const result = await executor.execute(
+      { id: 't1', name: 'Read', input: { file_path: join(root, 'readme.txt') } },
+      agent,
+    );
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain('peer access policy');
+    expect(executed).toBe(false);
+    expect(events).toEqual(['tool_use', 'tool_result']);
+  });
+
+  it('Grep and Glob omit protected files from restricted peer reads', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'paboot-peer-sensitive-'));
+    dirs.push(root);
+    writeFileSync(join(root, 'visible.txt'), 'SECRET is visible');
+    writeFileSync(join(root, '.env'), 'SECRET=hidden');
+    mkdirSync(join(root, '.ssh'));
+    writeFileSync(join(root, '.ssh', 'config'), 'SECRET ssh');
+    const agent: AgentRunContext = {
+      runId: 'r',
+      sessionId: 's',
+      actor: { id: 'a', name: 'a' },
+      workspace: { id: 'w', name: 'w', family: 'dev', root },
+      cwd: root,
+      extraDirs: [],
+      pathPolicy: {
+        mode: 'local',
+        readRootsOnly: true,
+        protectSensitiveFiles: true,
+        grants: [{ root, capabilities: ['read', 'list'] }],
+        denyRoots: [],
+        allowRoots: [],
+        unrestrictedRoots: [],
+      },
+      permissionMode: 'ask',
+      readOnly: true,
+      signal: new AbortController().signal,
+      budget: { maxSteps: 1, maxToolCalls: 1 },
+      eventSink: { emit: () => undefined },
+      permissionBroker: {
+        async request() {
+          return { status: 'denied' };
+        },
+      },
+    };
+    const context = { agent, signal: agent.signal, callId: 't1' };
+    const grep = await createGrepTool({ preferRg: false }).call(
+      { pattern: 'SECRET', path: root, output_mode: 'content' },
+      context,
+    );
+    expect(grep.content).toContain('visible.txt');
+    expect(grep.content).not.toContain('.env');
+    expect(grep.content).not.toContain('.ssh');
+
+    const glob = await createGlobTool().call({ pattern: '**/*', path: root }, context);
+    expect(glob.content).toContain('visible.txt');
+    expect(glob.content).not.toContain('.env');
+    expect(glob.content).not.toContain('.ssh');
   });
 });

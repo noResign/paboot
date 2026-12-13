@@ -84,6 +84,7 @@ export function createAgent(
     runtime: wiring.runtime,
     peerId: wiring.peerId,
     remoteAgentId: wiring.remoteAgentId,
+    peerAccess: input.peerAccess ?? null,
     panelId: input.panelId ?? null,
     model: input.model ?? null,
     modelParameters: input.modelParameters ?? null,
@@ -147,6 +148,7 @@ export function updateAgent(db: Db, workspace: WorkspaceRow, id: string, patch: 
     model: patch.model !== undefined ? patch.model : current.model,
     modelParameters:
       patch.modelParameters !== undefined ? patch.modelParameters : current.modelParameters,
+    peerAccess: patch.peerAccess !== undefined ? patch.peerAccess : current.peerAccess,
     instructions:
       patch.instructions !== undefined ? normalizeInstructions(patch.instructions) : current.instructions,
     cwd: paths.cwd,

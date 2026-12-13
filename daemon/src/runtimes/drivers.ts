@@ -11,7 +11,7 @@ import { codexToolServerArgs } from '../mcp/injection.js';
 import { claudePermissionHookMatcher } from '../permissions/hook-matcher.js';
 import { defaultCapabilities, type RuntimeAdapter, type RuntimeCapabilities } from './types.js';
 import type { Registry } from './registry.js';
-import type { RuntimeDriver } from './RuntimeDriver.js';
+import type { RuntimeDriver, RuntimeDriverRequest } from './RuntimeDriver.js';
 
 /**
  * Execution drivers keyed by runtime id. argv-driven runtimes (Claude) reuse the
@@ -42,7 +42,6 @@ function createArgvDriver(adapter: RuntimeAdapter, deps: ArgvDriverDeps): Runtim
   const { config, hookPath } = deps.ctx;
   const daemonHost = ['0.0.0.0', '::'].includes(config.host) ? '127.0.0.1' : config.host;
   const daemonUrl = `${config.tls ? 'https' : 'http'}://${daemonHost}:${config.port}`;
-
   return {
     id: adapter.id,
     start(req) {
@@ -113,6 +112,7 @@ function createCodexDriver(ctx: AppContext): RuntimeDriver {
         onNativeSessionId: req.onNativeSessionId,
         permissionMode: req.permissionMode,
         readOnly: req.readOnly,
+        isUntrustedInput: req.isUntrustedInput,
         env: req.env ?? process.env,
         extraArgs: codexToolServerArgs(req.toolServers ?? []),
         idleTimeoutMs: ctx.config.runIdleTimeoutMs,
@@ -139,6 +139,7 @@ function createDeepSeekDriver(ctx: AppContext): RuntimeDriver {
         images: req.images,
         onNativeSessionId: req.onNativeSessionId,
         permissionMode: req.permissionMode,
+        isUntrustedInput: req.isUntrustedInput,
         env: req.env ?? process.env,
         bin: DEEPSEEK_BIN,
         toolServers: req.toolServers ?? [],

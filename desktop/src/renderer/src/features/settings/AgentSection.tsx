@@ -35,15 +35,22 @@ const EMPTY_DRAFT: Draft = {
   readOnly: true,
 };
 
-const POLICY_LABEL: Record<string, string> = {
-  relay: '对端用户批准',
-  local_prompt: '本机批准',
-  auto_deny: '一律拒绝',
-};
+type ShareAccess = 'read' | 'write';
 
 /** v1 shares only the two backends whose read path the daemon can hard-restrict. */
 function canShare(agent: AgentProfileDto): boolean {
-  return agent.kind !== 'peer' && (agent.backend === 'builtin' || agent.backend === 'claude');
+  return (
+    agent.kind !== 'peer' &&
+    (agent.backend === 'builtin' || (agent.backend === 'claude' && !agent.readOnly))
+  );
+}
+
+function canShareRead(agent: AgentProfileDto): boolean {
+  return agent.backend === 'builtin';
+}
+
+function defaultShareAccess(agent: AgentProfileDto): ShareAccess {
+  return canShareRead(agent) ? 'read' : 'write';
 }
 
 /**
@@ -87,6 +94,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
   /** Cross-machine sharing: loaded lazily when the row is expanded. */
   const [sharing, setSharing] = useState<string | null>(null);
   const [exposures, setExposures] = useState<Record<string, PeerExposedAgentDto | null>>({});
+  const [shareAccess, setShareAccess] = useState<Record<string, ShareAccess>>({});
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
   /** Add-a-remote-assistant form; connections are per agent, not per machine. */
   const [remoteOpen, setRemoteOpen] = useState(false);
@@ -96,6 +104,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
 
   const selected: WorkspaceDto | undefined =
     workspaces.find((workspace) => workspace.id === workspaceId) ?? workspaces[0];
+
 
   useEffect(() => {
     if (workspaces.length === 0) return;
@@ -386,7 +395,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
       setExposures((current) => ({ ...current, [agent.id]: res.data }));
       setNotice(
         res.data.enabled
-          ? `「${agent.name}」已共享。把邀请链接交给对方，它就能使用这个助手的全部工具与上下文。`
+          ? `「${agent.name}」已${res.data.contract.access === 'read' ? '只读' : '可读写'}共享。`
           : `「${agent.name}」已暂停共享。`,
       );
     }
@@ -551,6 +560,11 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                   <span className="agent-badges">
                     {details[agent.id]?.isImplicit && <span className="badge">默认</span>}
                     {agent.kind === 'peer' && <span className="badge">远程助手</span>}
+                    {agent.kind === 'peer' && agent.peerAccess && (
+                      <span className={`badge${agent.peerAccess === 'write' ? ' warn' : ''}`}>
+                        {agent.peerAccess === 'read' ? '只读' : '可读写'}
+                      </span>
+                    )}
                     {agent.heavy && <span className="badge">外部 CLI</span>}
                     {!agent.enabled && <span className="badge">已停用</span>}
                     {agent.enabled && !agent.online && <span className="badge warn">当前离线</span>}
@@ -681,45 +695,83 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                   {!(agent.id in exposures) ? (
                     <div className="hint">正在读取共享状态…</div>
                   ) : exposures[agent.id] === null ? (
-                    <>
-                      <div className="hint">
-                        共享 = 对方能使用这个助手的<b>全部工具、上下文和记忆</b>。只共享给你愿意给出
-                        shell 的人；v1 只支持同一局域网 / Tailscale / SSH 隧道。
-                      </div>
-                      <div>
-                        <button
-                          className="btn primary"
-                          disabled={busy}
-                          onClick={() => void enableShare(agent, {})}
-                        >
-                          开启共享
-                        </button>
-                      </div>
-                    </>
+                    (() => {
+                      const access = shareAccess[agent.id] ?? defaultShareAccess(agent);
+                      return (
+                        <>
+                          <div className="hint">
+                            首版是可信网络直连。只读模式不能改文件、调用 MCP 或执行 shell；
+                            可读写模式等同本机执行权限，包括执行命令和读取密钥文件。
+                          </div>
+                          <label className="hint" style={{ display: 'flex', gap: 6 }}>
+                            共享权限
+                            <select
+                              className="model-select"
+                              value={access}
+                              disabled={busy}
+                              onChange={(event) =>
+                                setShareAccess((current) => ({
+                                  ...current,
+                                  [agent.id]: event.target.value as ShareAccess,
+                                }))
+                              }
+                            >
+                              {canShareRead(agent) && <option value="read">只读（推荐）</option>}
+                              <option value="write" disabled={agent.readOnly}>
+                                可读写
+                              </option>
+                            </select>
+                          </label>
+                          {access === 'write' && (
+                            <div className="hint danger">
+                              ⚠ 可读写会开放本机 shell、文件操作和密钥读取能力，仅用于完全可信的机器。
+                            </div>
+                          )}
+                          <div>
+                            <button
+                              className="btn primary"
+                              disabled={busy}
+                              onClick={() => void enableShare(agent, { access })}
+                            >
+                              开启共享
+                            </button>
+                          </div>
+                        </>
+                      );
+                    })()
                   ) : (
                     (() => {
                       const exposure = exposures[agent.id]!;
                       return (
                         <>
                           <div className="hint">
-                            {exposure.enabled ? '已启用' : '已暂停'} · 审批：
-                            {POLICY_LABEL[exposure.contract.approvalPolicy]} · 合同版本{' '}
+                            {exposure.enabled ? '已启用' : '已暂停'} ·{' '}
+                            {exposure.contract.access === 'read' ? '只读' : '可读写'} · 合同版本{' '}
                             {exposure.contract.version}
                           </div>
                           <label className="hint" style={{ display: 'flex', gap: 6 }}>
-                            审批策略
+                            共享权限
                             <select
                               className="model-select"
-                              value={exposure.contract.approvalPolicy}
+                              value={exposure.contract.access}
                               disabled={busy}
                               onChange={(event) =>
-                                void enableShare(agent, { approvalPolicy: event.target.value })
+                                void enableShare(agent, {
+                                  access: event.target.value as ShareAccess,
+                                })
                               }
                             >
-                              <option value="relay">对端用户批准（默认）</option>
-                              <option value="auto_deny">一律拒绝（只读）</option>
+                              {canShareRead(agent) && <option value="read">只读（推荐）</option>}
+                              <option value="write" disabled={agent.readOnly}>
+                                可读写
+                              </option>
                             </select>
                           </label>
+                          {exposure.contract.access === 'write' && (
+                            <div className="hint danger">
+                              ⚠ 对方可以执行命令、改文件、调用 MCP，并可能读取本机密钥；仅用于完全可信的机器。
+                            </div>
+                          )}
                           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                             <button
                               className="btn"

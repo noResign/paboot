@@ -30,6 +30,14 @@ export interface RuntimeDriverRequest {
    * tightens them to approval mode.
    */
   readOnly?: boolean;
+  /** Read live from the run row; becomes true after remote content is consumed. */
+  isUntrustedInput?: () => boolean;
+  /** Peer read access with no platform sandbox: do not mount Bash. */
+  disableShell?: boolean;
+  /** Restrict read/list operations to the run roots instead of local reads. */
+  readRootsOnly?: boolean;
+  /** Reject common credential filenames even when they sit inside a granted root. */
+  protectSensitiveFiles?: boolean;
   /**
    * Skill ids this agent may use; undefined means every discovered skill.
    * A bare string list for the same reason `agentId` is bare: runtimes must
@@ -70,12 +78,8 @@ export interface RuntimeDriverRequest {
    * Peer runs set this to the daemon data dir.
    */
   denyRoots?: string[];
-  /**
-   * Peer runs only: pre-decide a tool call before asking the client. Set by the
-   * peer executor so every backend (Claude, builtin) honours the same contract
-   * (paused share / `auto_deny` / data-dir deny / ungated reads).
-   */
-  peerToolPolicy?: (toolName: string, toolInput: unknown) => 'allow' | 'deny' | 'ask';
+  /** Peer runs only: synchronous access boundary before ordinary approvals. */
+  peerToolPolicy?: (toolName: string, toolInput: unknown) => 'allow' | 'deny';
   /** Image attachments admitted for this prompt. */
   attachmentIds?: string[];
   /** The same attachments resolved to disk rows, ready for the runtime. */

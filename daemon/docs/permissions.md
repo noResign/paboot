@@ -49,9 +49,10 @@ lookahead 排除 `mcp__paboot_memory__*`（该 server 自己 gate，见下文）
 > `allowRoots` 单独放行只读；内置空间的 `WORKSPACE.md`、conventions、knowledge、ends 都在自己的
 > cwd 下。一个空间里的 agent 仍可能读到其他运行时空间；需要隔离时另做 per-space deny。
 >
-> **分享 / peer run**：peer 会 deny 整个 `dataDir`，但把被分享工作区的 `workspace.path` 放进
-> `unrestrictedRoots`，因此内置空间 cwd 可读写；写仍受 grant 与 peer tool policy（暂停分享 /
-> auto_deny）约束，其它空间和其它 daemon 数据仍被 deny。
+> **分享 / peer run**：合同只有 `read` / `write`。`read` 在通用工具策略之前执行 peer 边界：
+> 只挂载读文件/搜索工具，读取限制在被分享的工作区与附加目录内，并拒绝 `.env*`、私钥、
+> `.ssh`、`.aws` 等敏感文件；不挂载 Write/Edit/MCP/Bash。`write` 明确等同本机执行能力，
+> 不提供工作区沙箱。两种模式都会 deny `dataDir`，但共享的内置空间 cwd 仍按现有 grant 规则工作。
 
 **MCP 工具**（`mcp__<server>__<tool>`）和 **WebSearch / WebFetch** 与 Bash/Write/Edit 是平级的顶层
 工具，不属于其中任何一类，但**在 `ask` 和 `acceptEdits` 下都纳入客户端审批**（内置

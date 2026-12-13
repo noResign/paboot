@@ -9,6 +9,12 @@ import { ToolNotFoundError } from './types.js';
 export interface ToolExecutorOptions {
   registry: ToolRegistry;
   policy?: ToolApprovalPolicy;
+  /**
+   * Higher-precedence run boundary (peer access). It runs before the ordinary
+   * approval matrix; an allow still goes through path/tool implementation
+   * checks, while a deny cannot be auto-approved by a session grant.
+   */
+  boundaryPolicy?: (toolName: string, input: unknown) => 'allow' | 'deny' | undefined;
   /** Fallback when a descriptor does not set timeoutMs. */
   defaultTimeoutMs?: number;
   /** Model-visible tool result cap; applied before the event and transcript. */
@@ -132,6 +138,14 @@ export class ToolExecutor {
     agent: AgentRunContext,
   ): Promise<ToolResult> {
     if (agent.signal.aborted) return interruptedResult('run cancelled before tool start');
+
+    const boundary = this.options.boundaryPolicy?.(descriptor.name, call.input);
+    if (boundary === 'deny') {
+      return { content: 'tool call denied by peer access policy', isError: true };
+    }
+    if (boundary === 'allow') {
+      return this.executeWithLimits(descriptor, call, agent);
+    }
 
     const decision = this.policy.decide({ descriptor, input: call.input, agent });
     if (decision === 'deny') {

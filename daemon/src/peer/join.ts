@@ -16,6 +16,7 @@ import type { WorkspaceRow } from '../db/db.js';
 import type { PeerConnectionDto } from '../types/api.js';
 import { parseInvite, probePeer, redeemPeer } from './client.js';
 import { PeerValidationError } from './contract.js';
+import { PEER_PROTOCOL_VERSION } from './types.js';
 
 /**
  * B-side ("we joined them"): probe the invite, redeem it once, store the
@@ -31,7 +32,7 @@ export async function joinPeer(
   }
   const workspace = resolveWorkspace(ctx, input.workspaceId);
   const info = await probePeer(invite.baseUrl, invite.token);
-  if (info.protocolVersion !== 1) {
+  if (info.protocolVersion !== PEER_PROTOCOL_VERSION) {
     throw new PeerValidationError(
       `unsupported peer protocol ${info.protocolVersion}`,
       'protocol_mismatch',
@@ -96,7 +97,7 @@ export async function joinPeer(
       agent.remoteAgentId === remoteAgentId,
   );
   if (current) {
-    updateRemoteAgent(ctx.db, workspace, current, remote.publicName, remote.summary);
+    updateRemoteAgent(ctx.db, workspace, current, remote.publicName, remote.summary, remote.access);
   } else {
     createRemoteAgent(
       ctx.db,
@@ -105,6 +106,7 @@ export async function joinPeer(
       remoteAgentId,
       remote.publicName,
       remote.summary,
+      remote.access,
     );
   }
   return toConnection(ctx, connectionId)!;
@@ -157,8 +159,24 @@ export async function probeConnection(ctx: AppContext, peerId: string): Promise<
   const peer = ctx.db.peers.getPeer(peerId);
   if (!peer) throw new PeerValidationError('peer not found', 'not_found', 404);
   try {
-    await probePeer(peer.base_url, peer.token_cipher ?? undefined);
+    const info = await probePeer(peer.base_url, peer.token_cipher ?? undefined);
     ctx.db.peers.touchPeer(peerId, Date.now());
+    for (const workspace of ctx.db.workspaces.listWorkspaces()) {
+      for (const agent of listAgents(ctx.db, workspace.id)) {
+        if (agent.kind !== 'peer' || agent.peerId !== peerId) continue;
+        const remote = info.agents.find((candidate) => candidate.agentId === agent.remoteAgentId);
+        if (!remote) continue;
+        updateRemoteAgent(
+          ctx.db,
+          workspace,
+          agent,
+          remote.publicName,
+          remote.summary,
+          remote.access,
+          false,
+        );
+      }
+    }
     return { online: true };
   } catch {
     return { online: false };
@@ -176,6 +194,7 @@ function toConnection(ctx: AppContext, peerId: string): PeerConnectionDto | null
         remoteAgentId: agent.remoteAgentId ?? '',
         name: agent.name,
         summary: agent.summary || agent.name,
+        peerAccess: agent.peerAccess,
         enabled: agent.enabled,
       })),
   );
@@ -204,6 +223,7 @@ function createRemoteAgent(
   remoteAgentId: string,
   publicName: string,
   summary: string,
+  access: 'read' | 'write',
 ): void {
   const base = publicName.trim() || '远端助手';
   for (const name of [base, `${base}·远端`]) {
@@ -215,6 +235,8 @@ function createRemoteAgent(
         kind: 'peer',
         peerId,
         remoteAgentId,
+        peerAccess: access,
+        readOnly: access === 'read',
       });
       return;
     } catch (error) {
@@ -235,15 +257,23 @@ function updateRemoteAgent(
   agent: Agent,
   name: string,
   summary: string,
+  access: 'read' | 'write',
+  enable = true,
 ): void {
+  const patch = {
+    summary,
+    peerAccess: access,
+    readOnly: access === 'read',
+    enabled: enable ? true : agent.enabled,
+  } as const;
   try {
     updateAgent(db, workspace, agent.id, {
+      ...patch,
       name: name.trim() || agent.name,
-      summary,
-      enabled: true,
     });
   } catch (error) {
-    // A rename that collides locally must not break re-joining the same machine.
     if ((error as { code?: string }).code !== 'name_taken') throw error;
+    // A rename that collides locally must not hide a permission change.
+    updateAgent(db, workspace, agent.id, patch);
   }
 }

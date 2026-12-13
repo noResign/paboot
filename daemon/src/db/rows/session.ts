@@ -91,6 +91,8 @@ export interface RunRow {
   client_run_id?: string | null;
   /** A-side run id of the remote execution. */
   remote_run_id?: string | null;
+  /** Once remote content entered this run, risky local tools require a new boundary. */
+  untrusted_input?: number;
 }
 
 export interface EventRow {

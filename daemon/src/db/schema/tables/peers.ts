@@ -59,4 +59,5 @@ CREATE TABLE IF NOT EXISTS peer_threads (
   PRIMARY KEY (peer_id, thread_key)
 );
 CREATE INDEX IF NOT EXISTS idx_peer_threads_session ON peer_threads (session_id);
+
 `;

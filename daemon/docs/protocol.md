@@ -25,7 +25,7 @@
 | `session_permission_grants` | Session 级「允许全部」授权：`session_id`、`tool_name`（普通工具名，或 MCP 的 `mcp__<server>__*`）、`created_at` |
 | `settings` | 运行期可变配置：`key`、`value`、`updated_at` |
 | `messages` | 对话转录：user prompt + assistant 聚合后的可见文本；`agent_id` / `turn_id` / `task_id` 记录发言人归属，`source='peer'` 表示这段文本来自另一台 daemon（**永不进记忆**），`committed_seq` 是时间线位置（NULL = 尚未定稿） |
-| `runs` | 一次 spawn：`status`（running/succeeded/failed/cancelled）、`exit_code`、`error`、实际使用的 `model` / `model_parameters`、`task_id`、`trigger`（`user\|scheduled\|run_now\|peer`）、`permission_mode`、`agent_id` / `thread_id` / `turn_id`（产生这一轮的 agent 与对话）、`peer_id` / `client_run_id`（B 侧幂等键，按 peer 唯一）/ `remote_run_id`（对端 run，用于取消与对账） |
+| `runs` | 一次 spawn：`status`（running/succeeded/failed/cancelled）、`exit_code`、`error`、实际使用的 `model` / `model_parameters`、`task_id`、`trigger`（`user\|scheduled\|run_now\|peer`）、`permission_mode`、`agent_id` / `thread_id` / `turn_id`（产生这一轮的 agent 与对话）、`peer_id` / `client_run_id`（B 侧幂等键，按 peer 唯一）/ `remote_run_id`（对端 run，用于取消与对账）、`untrusted_input`（已消费远端内容，危险工具从此 fail closed） |
 | `scheduled_tasks` | 定时任务：任务类型/目标会话/工作区/runtime、prompt 或 command、`cron_expr` + `timezone` + `schedule_preset`、`next_run_at`、执行状态、`enabled` / `disabled_reason`、`created_by`（见 [scheduled-tasks.md](scheduled-tasks.md)） |
 | `events` | 归一化事件流，键 `(run_id, seq)`，用于断线重连回放；`session_id` / `room_seq` 是房间流的游标（同一行，不重复写） |
 | `audit_log` | 审计：chat / cancel / permission_decision / 权限模式与 grant 变更 / session 重命名与删除 / config 更新 / workspace 增删改与目录、书签变更 / browse_root |
@@ -385,21 +385,20 @@ API、数据模型与编排细节见 [panels.md](panels.md)；方案工件见 [k
 
 ## 跨机共享（peer，P3）
 
-> **v1 是「可信对端」模式**：只承诺同一 LAN / Tailscale / SSH 隧道；合同是 `access='full'`，
-> 工具 / 上下文 / 记忆与本地 run 一致。安全边界在网络 + `guest` 端点白名单 +
-> **`~/.paboot/**` 尽力拒绝（路径/命令启发式，不是沙箱）**。**只有 builtin / Claude 的
-> agent 可以被共享**；Codex / DeepSeek 返回 `backend_not_supported`。
+> **v2 是「可信网络直连」模式**：协议版本为 2，支持 LAN 直接互连和连接有公网地址的
+> daemon；TLS / 客户端身份 / 证书钉扎尚未实现。合同只有 `access='read' | 'write'`：
+> `read` 是内置 agent 的强制只读边界，`write` 明确等同本机执行权限。
+> builtin 支持两档，Claude 仅支持 `write`；Codex / DeepSeek 返回 `backend_not_supported`。
 
 | 方法 & 路径 | 鉴权 | 说明 |
 |---|---|---|
-| `GET /api/peer/info` | 匿名 / guest | 匿名只返回 `serverId` / 协议版本；带 token 时只返回该 token 名下的**一个** agent（`publicName` / `summary` / 合同版本），**不含目录、token 状态** |
+| `GET /api/peer/info` | 匿名 / guest | 匿名只返回 `serverId` / 协议版本；带 token 时只返回该 token 名下的**一个** agent（`publicName` / `summary` / `access` / 合同版本），**不含目录、token 状态** |
 | `GET /api/peer/agent?agentId=` | guest | 自己的合同（B 用来渲染能力与发现版本变化） |
 | `POST /api/peer/redeem` | guest | 把邀请 token 绑定成 `peers(in)` + `peer_tokens`；body 可带 `{peerId,label,baseUrl}`（B 的 serverId），重复调用幂等 |
-| `POST /api/peer/runs` | guest | 发起一轮，直接返回 SSE。body `{agentId, clientRunId, threadKey, prompt, room?, attachments?}`；同一 `(peerId, clientRunId)` 重放不会新建 run |
+| `POST /api/peer/runs` | guest | 发起一轮，直接返回 SSE。body `{agentId, clientRunId, threadKey, prompt, room?, attachments?, trace?}`；同一 `(peerId, clientRunId)` 重放不会新建 run；trace 的 hop 上限为 2 |
 | `GET /api/peer/runs/:id/stream?after=` | guest | 断线重连：先回放持久化事件，再续直播 |
 | `POST /api/peer/runs/:id/cancel` | guest | 取消对端 run（A 侧同时有墙钟兜底） |
-| `POST /api/peer/runs/:id/permission` | guest | `relay` 决策回传：`{permissionId, decision:'allow'|'deny'}` |
-| `POST /api/agent-profiles/:id/exposed` | operator | 写入合同（v1 只接受 `access='full'`；`custom` → 400） |
+| `POST /api/agent-profiles/:id/exposed` | operator | 写入合同（只接受 `access='read'|'write'`；默认 `read`） |
 | `GET /api/agent-profiles/:id/exposed` | operator | 读合同 |
 | `POST /api/agent-profiles/:id/exposed/invites` | operator | 生成本 agent 的一次性邀请（一个邀请只能对应一个 agent），返回 `paboot://join?host&port&fp&t&exp`。请求来自 `127.0.0.1` 时 `host` 不写回环地址，而是取本机可用网卡（优先私有 IPv4 / Tailscale） |
 | `DELETE /api/agent-profiles/:id/exposed/tokens` | operator | 一键吊销：缩小所有相关 token 的 scopes，空则吊销；同时 `enabled=0` |
@@ -407,7 +406,7 @@ API、数据模型与编排细节见 [panels.md](panels.md)；方案工件见 [k
 
 **A 侧只读监控**：被远端驱动的隐藏会话不进普通 `GET /api/sessions`（`purpose <> 'peer'`），
 主人只能通过 `GET /api/peer/sessions` 看到它们、按 id 打开回放/直播 run 事件；`POST /api/sessions/:id/turns`
-对这类会话返回 `403 peer_session_read_only`。发言与审批仍归远端访客，主人不能接管。
+对这类会话返回 `403 peer_session_read_only`。发言仍归远端访客，主人不能接管。
 
 **`guest` 是第四 token 角色**：只允许 `/peer/info`、`/peer/agent`、`/peer/redeem` 与 `/peer/runs*`。其余路径一律 403；`/peer/peers` 等 B 侧管理端点不对 guest 开放。**未兑换的邀请**只能访问 `/peer/agent` 与 `/peer/redeem`。
 
@@ -420,15 +419,28 @@ run 相同的 `NormalizedEvent` 序列，最后一帧是 `terminal:true` 的 `st
 `events`（run id 用 B 的），回答落 `messages.source='peer'`。A 用 `(peer_id, client_run_id)` 去重；
 B 的 `clientRunId` 是 task id，重启对账（P3.3）会用它取消孤儿 run。
 
-**默认值**：`approvalPolicy='relay'`、`capture=false`、并发 1、每小时 20 次、单次输入 20k、
+**默认值**：`access='read'`、`capture=false`、并发 1、每小时 20 次、单次输入 20k、
 墙钟 10 分钟；这些数字在 `peer/runs.ts` 真正执行，不只是展示。`capture=false` 时，peer 触发的
 隐藏会话（`sessions.purpose='peer'`）与 `messages.source='peer'` 的文本都不进本机记忆。
 
-**`~/.paboot` 尽力拒绝（启发式）**：peer run 带 `denyRoots=[dataDir]`——builtin 的路径策略在
-`local` 下也会先查 denyRoots，Claude 的 hook matcher 额外包含 `Read|Grep|Glob` 并只做这一条
-检查；Bash 侧是命令文本里 `dataDir` / `~/.paboot` 的子串匹配。**它挡的是误用，不是有意的
-绕过**（`cat ${HOME}/.paboot/token` 之类仍可绕过），真正的边界是「可信对端 + 网络」。
-**读类工具在检查通过后自动放行，不产生审批**；写类才走合同审批策略。
+**read 的强制边界**：builtin peer 授权在普通工具策略之前执行。只挂载 Read / Grep / Glob /
+LS / NotebookRead，不挂载 Write / Edit / SaveSkill / MCP / Bash；文件读取限制在本次 run 的
+工作区根目录和附加目录内，并拒绝 `.env*`、`.pem`、`id_rsa*`、`id_ed25519`、
+`.git-credentials`、`.ssh/**`、`.aws/**` 等敏感文件。路径按 realpath 处理，symlink 不能逃逸。
+只读 Bash 在 M0 沙箱验收通过前不可用。
+
+`write` 不提供工作区沙箱：它明确允许与本机 agent 相同范围的 shell、文件写入和 MCP 调用。
+因此它只适用于完全可信的机器。两种模式都对 `~/.paboot` 保持 deny；网络明文和公网暴露仍是
+本阶段的已知风险，不能作为安全公网共享承诺。
+
+**跨机任务指挥走房间 `@`，不使用单独 MCP**：远端 agent 加入 workspace 后投影为普通房间成员。
+用户 `@远端agent` 时，`createTurn` 创建普通 `agent_tasks`；task-runner 根据 `agent.kind='peer'`
+选择 peer 执行器，否则选择本地 RuntimeDriver。每个 peer task 仍通过 `/api/peer/runs` 发到远端，
+远端事件沿用同一房间 SSE、task id 和 agent id，不需要第二套任务存储或 MCP server。
+
+Leader 在回复行末 `@成员` 时复用现有 summon 逻辑创建子 task；peer 作为被召唤成员时结果同样提交到
+房间。为阻止远端决定本地工作，peer leader 不能反向 summon 本机成员。任务状态、取消和断线回放统一
+使用 `/api/tasks/:id`、session room stream 和 `agent_tasks.parent_task_id`。
 
 ## 文件改动的查看
 

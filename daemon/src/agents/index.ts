@@ -61,6 +61,7 @@ export { buildRoomSystem, type RoomSystemInput } from './roster.js';
 
 export {
   buildRoomProjection,
+  buildRoomProjectionDetailed,
   ROOM_CONTEXT_MAX_CHARS,
   ROOM_CONTEXT_RECENT,
   type RoomProjectionInput,

@@ -301,8 +301,10 @@ to deny:
   writes, not an OS sandbox. Reads outside the workspace are neither gated nor added to the cwd.
 - **Data**: SQLite / token / memory / knowledge / providers live under `~/.paboot`; paboot needs no
   account and collects no data.
-- **Peers**: peer mode trusts the other machine; `~/.paboot` is best-effort denied rather than
-  sandboxed, and only builtin / Claude agents can be shared.
+- **Peers**: v2 supports `read` and `write` sharing over trusted direct connections. Builtin read
+  access enforces a workspace/sensitive-file boundary and mounts no shell; `write` is equivalent
+  to local execution. TLS and cryptographic peer identity are not implemented yet, so do not treat
+  public-network sharing as safe.
 
 > ⚠️ Exposing the daemon to the internet is handing a shell-capable machine to anyone who can
 > connect. Prefer Tailscale / ZeroTier / WireGuard; use an SSH tunnel only temporarily, and never

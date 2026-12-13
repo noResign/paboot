@@ -266,7 +266,6 @@ const GUEST_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['POST', /^\/peer\/runs$/],
   ['POST', /^\/peer\/runs\/[^/]+\/cancel$/],
   ['GET', /^\/peer\/runs\/[^/]+\/stream$/],
-  ['POST', /^\/peer\/runs\/[^/]+\/permission$/],
 ];
 
 /**

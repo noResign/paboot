@@ -16,7 +16,11 @@ const MCP_PREFIX = 'mcp__';
  * `delete_todo`, so "allow all" must not silently grant deletion along with
  * adding a todo. Grants must not leak to tools added to these servers later.
  */
-const EXACT_GRANT_SERVERS = new Set(['paboot_tasks', 'paboot_memory', 'paboot_todos']);
+const EXACT_GRANT_SERVERS = new Set([
+  'paboot_tasks',
+  'paboot_memory',
+  'paboot_todos',
+]);
 
 function mcpServer(toolName: string): string | undefined {
   if (!toolName.startsWith(MCP_PREFIX)) return undefined;

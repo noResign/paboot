@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { runExecutable } from '../../../platform/executable.js';
-import { resolvePathAccess } from '../security/path-policy.js';
+import { isSensitivePath, resolvePathAccess } from '../security/path-policy.js';
 import type { ToolDescriptor } from '../types.js';
 import { isRecord, looksBinary } from './file-utils.js';
 import type { ToolCallContext, ToolImplementation, ToolResult } from './types.js';
@@ -97,9 +97,11 @@ export function createGrepTool(options: GrepToolOptions = {}): ToolImplementatio
       }).path;
       compilePattern(args.pattern, args.caseInsensitive);
 
-      const rg = preferRg ? await tryRipgrep(args, root, maxResults, maxLineChars) : null;
+      const rg = preferRg
+        ? await tryRipgrep(args, root, maxResults, maxLineChars, context.agent.pathPolicy)
+        : null;
       const hits =
-        rg ?? (await walkSearch(args, root, maxResults, maxFileBytes, maxLineChars));
+        rg ?? (await walkSearch(args, root, maxResults, maxFileBytes, maxLineChars, context.agent.pathPolicy));
       return renderHits(hits, args.outputMode, maxResults);
     },
   };
@@ -157,6 +159,7 @@ async function tryRipgrep(
   root: string,
   maxResults: number,
   maxLineChars: number,
+  policy: ToolCallContext['agent']['pathPolicy'],
 ): Promise<Hit[] | null> {
   const rgArgs = ['--json', '--color', 'never'];
   if (args.caseInsensitive) rgArgs.push('-i');
@@ -187,6 +190,7 @@ async function tryRipgrep(
     const text = isRecord(data['lines']) ? data['lines']['text'] : undefined;
     const lineNumber = data['line_number'];
     if (typeof file !== 'string' || typeof text !== 'string') continue;
+    if (isSensitivePath(file, policy)) continue;
     hits.push({
       file,
       line: typeof lineNumber === 'number' ? lineNumber : 0,
@@ -202,6 +206,7 @@ async function walkSearch(
   maxResults: number,
   maxFileBytes: number,
   maxLineChars: number,
+  policy: ToolCallContext['agent']['pathPolicy'],
 ): Promise<Hit[]> {
   const regex = compilePattern(args.pattern, args.caseInsensitive);
   const globRe = args.glob ? globToRegExp(args.glob) : null;
@@ -232,6 +237,7 @@ async function walkSearch(
       continue;
     }
     if (!stat.isFile() || stat.size > maxFileBytes) continue;
+    if (isSensitivePath(current, policy)) continue;
     if (globRe && !globRe.test(path.relative(root, current).split(path.sep).join('/'))) continue;
     scanned += 1;
     let buffer: Buffer;

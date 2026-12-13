@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AppContext } from '../app/context.js';
 import type { AgentTaskRow, SessionRow, WorkspaceRow } from '../db/db.js';
 import {
-  buildRoomProjection,
+  buildRoomProjectionDetailed,
   buildRoomSystem,
   ensureThread,
   findSummonMentions,
@@ -197,13 +197,15 @@ async function runTaskOnce(
 
   // What the rest of the room said before this task's snapshot. Own messages
   // are excluded, so nothing here duplicates this agent's own thread.
-  const roomContext = buildRoomProjection(ctx.db, {
+  const projection = buildRoomProjectionDetailed(ctx.db, {
     sessionId: session.id,
     sessionTitle: session.title,
     agentId: agent.id,
     snapshotSeq: task.snapshot_seq ?? 0,
     sinceSeq: thread.lastSeenSeq,
   });
+  const roomContext = projection?.text ?? null;
+  const untrustedInput = projection?.hasPeerContent === true;
   // The stable half (who is here) goes with the other cacheable context.
   const roomSystem = buildRoomSystem(ctx.db, {
     sessionId: session.id,
@@ -248,6 +250,7 @@ async function runTaskOnce(
         ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
         roomContext: roomContext ?? undefined,
         roomSystem: roomSystem ?? undefined,
+        ...(untrustedInput ? { untrustedInput: true } : {}),
         sink,
         agent,
         thread,

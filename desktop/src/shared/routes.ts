@@ -26,8 +26,6 @@ export const ROUTES = {
   peers: '/api/peer/peers',
   peer: (id: string) => `/api/peer/peers/${encodeURIComponent(id)}`,
   peerProbe: (id: string) => `/api/peer/peers/${encodeURIComponent(id)}/probe`,
-  peerRunPermission: (runId: string) =>
-    `/api/peer/runs/${encodeURIComponent(runId)}/permission`,
   peerSessions: (workspaceId?: string) =>
     `/api/peer/sessions${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`,
   sessionAgents: (id: string) => `/api/sessions/${encodeURIComponent(id)}/agents`,

@@ -42,4 +42,5 @@ describe('sessionBus', () => {
     expect(listener).toHaveBeenCalledWith('s2');
     off();
   });
+
 });

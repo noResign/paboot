@@ -27,7 +27,6 @@ import {
   PeerValidationError,
   probeConnection,
   redeemInvite,
-  relayPermissionDecision,
   removePeerConnection,
   revokeAgentAccess,
   startPeerRun,
@@ -91,6 +90,7 @@ export function registerPeerInfoRoute(app: Express, ctx: AppContext): void {
           agentId: row.agent_id,
           publicName: contract.publicName,
           summary: contract.summary,
+          access: contract.access,
           contractVersion: contract.version,
         });
       } catch {
@@ -284,52 +284,6 @@ export function registerPeerRoutes(app: Express, ctx: AppContext): void {
     });
   });
 
-  app.post('/api/peer/runs/:id/permission', (req, res) => {
-    void (async () => {
-      try {
-        const body = isRecord(req.body) ? req.body : {};
-        const permissionId = typeof body['permissionId'] === 'string' ? body['permissionId'] : '';
-        const decision = body['decision'];
-        if (!permissionId || (decision !== 'allow' && decision !== 'deny')) {
-          res.status(400).json({ error: 'permissionId and decision are required', code: 'bad_request' });
-          return;
-        }
-        const guest = authGuest(res);
-        if (!guest) {
-          // B side: an operator relays the decision back to the machine running
-          // the agent. The permission id belongs to A, not to our PermissionManager.
-          const run = ctx.db.runs.getRun(String(req.params['id']));
-          const peer = run?.peer_id ? ctx.db.peers.getPeer(run.peer_id) : undefined;
-          if (!run || !run.remote_run_id || !peer || !peer.token_cipher) {
-            res.status(404).json({ error: 'run not found', code: 'run_not_found' });
-            return;
-          }
-          await relayPermissionDecision(
-            peer.base_url,
-            peer.token_cipher,
-            run.remote_run_id,
-            permissionId,
-            decision,
-          );
-          res.json({ ok: true });
-          return;
-        }
-        // A side: the guest decides a permission its own run raised.
-        const run = requireGuestRun(ctx, res, String(req.params['id']), guest);
-        if (!run) return;
-        const pending = ctx.permissions.get(permissionId);
-        if (!pending || pending.runId !== run.id) {
-          res.status(404).json({ error: 'permission not found', code: 'permission_not_found' });
-          return;
-        }
-        const decided = ctx.permissions.decide(permissionId, decision, 'peer relay');
-        res.json({ ok: true, status: decided?.status ?? 'pending' });
-      } catch (error) {
-        sendPeerError(res, error);
-      }
-    })();
-  });
-
   app.get('/api/agent-profiles/:id/exposed', (req, res) => {
     wrap(res, () => {
       const exposure = getExposure(ctx.db, req.params['id'] as string);
@@ -366,8 +320,8 @@ export function registerPeerRoutes(app: Express, ctx: AppContext): void {
           summary: agent.summary,
           kind: agent.kind,
           runtime: agent.runtime,
+          readOnly: agent.readOnly,
         },
-        workspacePath: workspace.path,
         patch: body,
         enabled,
       });
@@ -698,6 +652,7 @@ function buildRoomContext(raw: unknown): string | undefined {
   }
   return `<peer-room>\n${text}\n</peer-room>`;
 }
+
 
 function readField(body: Record<string, unknown>, key: string, max: number): string {
   const value = body[key];

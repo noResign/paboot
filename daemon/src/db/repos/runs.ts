@@ -25,6 +25,17 @@ export class RunRepo extends DbRepo {
     this.db.prepare(`UPDATE runs SET remote_run_id = ? WHERE id = ?`).run(remoteRunId, id);
   }
 
+  markRunUntrusted(id: string): void {
+    this.db.prepare(`UPDATE runs SET untrusted_input = 1 WHERE id = ?`).run(id);
+  }
+
+  isRunUntrusted(id: string): boolean {
+    const row = this.db
+      .prepare(`SELECT untrusted_input FROM runs WHERE id = ?`)
+      .get(id) as unknown as { untrusted_input?: number } | undefined;
+    return row?.untrusted_input === 1;
+  }
+
   /**
    * Next room-wide frame position for this session.
    *

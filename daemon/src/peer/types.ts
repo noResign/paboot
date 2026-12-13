@@ -1,19 +1,13 @@
 /**
  * Wire + storage shapes for cross-machine agent sharing (P3).
  *
- * v1 only implements `access='full'`: the peer's run sees whatever the exposed
- * agent sees locally. The `custom` fields are kept on the type so tightening
- * the contract later is a validation/UI change, not a protocol migration.
+ * v2 exposes one of two access levels. Read access is an enforced ceiling;
+ * write access deliberately matches the local agent's execution capability.
  */
 
-export const PEER_PROTOCOL_VERSION = 1;
+export const PEER_PROTOCOL_VERSION = 2;
 
-export type PeerAccess = 'full' | 'custom';
-
-/** Who answers a write-class tool call. `relay` is the v1 default. */
-export type PeerApprovalPolicy = 'relay' | 'local_prompt' | 'auto_deny';
-
-export type PeerRoomHistory = 'none' | 'turn' | 'summary';
+export type PeerAccess = 'read' | 'write';
 
 export interface ExposedAgentContract {
   agentId: string;
@@ -24,12 +18,6 @@ export interface ExposedAgentContract {
 
   access: PeerAccess;
 
-  /**
-   * Recommended working directories. In `full` this is a hint for prompts and
-   * audits, **not** a read boundary; the `~/.paboot` deny is separate.
-   */
-  dirs: string[];
-  approvalPolicy: PeerApprovalPolicy;
   maxConcurrentRuns: number;
   quota: {
     runsPerHour: number;
@@ -43,19 +31,6 @@ export interface ExposedAgentContract {
   /** Bumped on every edit; B uses it to notice a changed contract. */
   version: number;
 
-  // ── custom mode only; retained but never honoured in v1 ──────────────
-  tools?: string[];
-  readOnly?: boolean;
-  allowShell?: boolean;
-  context?: {
-    ends?: boolean;
-    memory?: boolean;
-    knowledge?: boolean;
-    projectDocs?: boolean;
-    environment?: 'minimal' | 'full';
-    roomHistory?: PeerRoomHistory;
-  };
-  peers?: 'invite-only' | string[];
 }
 
 /** The subset of an agent a contract needs. Keeps peer/ free of the agents module. */
@@ -65,15 +40,15 @@ export interface ContractAgent {
   summary: string;
   /** `peer` agents cannot be re-exposed (no chaining). */
   kind?: string;
-  /** `kind='runtime'` only; v1 shares builtin and Claude. */
+  /** `kind='runtime'` only; builtin and Claude are shareable in v2. */
   runtime?: string | null;
+  /** The local agent's own ceiling crosses the machine contract. */
+  readOnly?: boolean;
 }
 
 export interface ContractDefaults {
   quota?: Partial<ExposedAgentContract['quota']>;
-  approvalPolicy?: PeerApprovalPolicy;
   maxConcurrentRuns?: number;
-  dirs?: string[];
   capture?: boolean;
   publicName?: string;
   summary?: string;

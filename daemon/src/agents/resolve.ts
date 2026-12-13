@@ -126,6 +126,7 @@ function synthesize(
     runtime: builtin ? null : session.runtime,
     peerId: null,
     remoteAgentId: null,
+    peerAccess: null,
     panelId: null,
     model: null,
     modelParameters: null,

@@ -6,6 +6,7 @@ import type { ProductPermissionMode } from '../../permissions/permission-mode.js
 import { ALLOW_ALL_REASON, type PermissionManager } from '../../permissions/permissions.js';
 import type { RunNotifier } from '../../runs/run-notifier.js';
 import { grantKeyCandidates } from '../../permissions/tool-grants.js';
+import { blocksAfterUntrustedInput } from '../../permissions/taint.js';
 import type { NormalizedEvent, QuestionDto } from '../../types/api.js';
 import type { RuntimeImageInput } from '../types.js';
 import { VERSION } from '../../version.js';
@@ -62,6 +63,8 @@ export interface CodexRunRequest {
   permissionMode: ProductPermissionMode;
   /** Room read-only member: force the sandbox to `read-only` for every turn. */
   readOnly?: boolean;
+  /** Live peer-content taint latch for this run. */
+  isUntrustedInput?: () => boolean;
   env?: NodeJS.ProcessEnv;
   /** Extra `codex app-server` args (e.g. `-c mcp_servers.*` overrides). */
   extraArgs?: string[];
@@ -274,6 +277,9 @@ export function startCodexRun(req: CodexRunRequest): CodexActiveRun {
     const approval = readCodexApproval(method, params, fileChanges);
     if (!approval) throw new Error(`unsupported codex server request: ${method}`);
 
+    if (req.isUntrustedInput?.() && blocksAfterUntrustedInput(approval.toolName)) {
+      return codexApprovalResult('deny', approval);
+    }
     if (autoAllowed(approval.toolName, approval.toolInput)) {
       return codexApprovalResult('allow', approval);
     }

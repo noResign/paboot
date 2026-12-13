@@ -81,4 +81,14 @@ describe('invite host selection', () => {
       pickAdvertisedHost({ hostHeader: '127.0.0.1', configuredHost: '0.0.0.0', interfaces: { lo } }),
     ).toBeNull();
   });
+
+  it('does not silently advertise a public address in plaintext mode', () => {
+    expect(
+      pickAdvertisedHost({
+        hostHeader: '127.0.0.1',
+        configuredHost: '0.0.0.0',
+        interfaces: { eth0: [{ address: '8.8.8.8', family: 4, internal: false }] },
+      }),
+    ).toBeNull();
+  });
 });

@@ -39,7 +39,6 @@ export function exposeAgent(
   db: Db,
   input: {
     agent: ContractAgent;
-    workspacePath: string;
     patch?: Record<string, unknown>;
     enabled?: boolean;
     now?: number;
@@ -50,7 +49,7 @@ export function exposeAgent(
   }
   if (!isShareableBackend(input.agent.kind, input.agent.runtime)) {
     throw new PeerValidationError(
-      'only builtin and Claude agents can be shared in v1',
+      'only builtin and Claude agents can be shared in v2',
       'backend_not_supported',
       400,
     );
@@ -59,7 +58,6 @@ export function exposeAgent(
   const previous = existing ? parseStoredContract(existing.contract_json) : undefined;
   const contract = buildContract({
     agent: input.agent,
-    workspacePath: input.workspacePath,
     previous,
     patch: input.patch,
   });
@@ -194,7 +192,7 @@ export function redeemInvite(
       scopes: JSON.stringify(agentIds),
       created_at: now,
       // The invite is short-lived; the connection it establishes is not.
-      // v1 has no renewal flow, so the token lives until it is revoked.
+      // Network hardening and token renewal are a later milestone.
       expires_at: null,
       revoked_at: null,
       last_used_at: now,

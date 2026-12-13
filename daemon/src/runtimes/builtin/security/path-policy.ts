@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { isSensitivePath as isSensitiveCredentialPath } from '../../../permissions/sensitive-paths.js';
 import type { PathCapability, ResolvedPathPolicy } from '../types.js';
 
 export class PathPolicyError extends Error {
@@ -48,6 +49,9 @@ export function resolvePathAccess(request: PathAccessRequest): PathAccessResult 
   }
 
   const canonical = canonicalizeForAccess(absolute);
+  if (isSensitivePath(canonical, request.policy)) {
+    throw new PathPolicyError('path is denied by policy', 'denied_root');
+  }
   const readLike = request.capability === 'read' || request.capability === 'list';
   // Workspace knowledge lives under a denied root; reads there stay allowed.
   const allowRead = readLike && matchesAny(request.policy.allowRoots ?? [], absolute, canonical);
@@ -79,7 +83,7 @@ export function resolvePathAccess(request: PathAccessRequest): PathAccessResult 
 
   // Local product semantics (`builtin.json` securityProfile=local): reads are not
   // gated, matching Claude/Codex; mutations stay inside the granted roots.
-  if (request.policy.mode === 'local' && readLike) {
+  if (request.policy.mode === 'local' && readLike && request.policy.readRootsOnly !== true) {
     return { path: canonical };
   }
 
@@ -135,6 +139,10 @@ function canonicalizeRoot(root: string): string {
   }
 }
 
+export function isSensitivePath(candidate: string, policy: ResolvedPathPolicy): boolean {
+  return policy.protectSensitiveFiles === true && isSensitiveCredentialPath(candidate);
+}
+
 function matchesAny(roots: readonly string[], absolute: string, canonical: string): boolean {
   return roots.some((root) => {
     const lexicalRoot = path.resolve(root);
@@ -145,5 +153,8 @@ function matchesAny(roots: readonly string[], absolute: string, canonical: strin
 
 function isInside(root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  return (
+    relative === '' ||
+    (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+  );
 }

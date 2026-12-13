@@ -294,10 +294,11 @@ export class MessageRepo extends DbRepo {
     content: string;
     agent_id: string | null;
     committed_seq: number;
+    source: string | null;
   }[] {
     return this.db
       .prepare(
-        `SELECT id, role, content, agent_id, committed_seq FROM messages
+        `SELECT id, role, content, agent_id, committed_seq, source FROM messages
          WHERE session_id = ? AND committed_seq IS NOT NULL
            AND committed_seq > ? AND committed_seq <= ?
            AND (agent_id IS NULL OR agent_id <> ?)
@@ -309,6 +310,7 @@ export class MessageRepo extends DbRepo {
       content: string;
       agent_id: string | null;
       committed_seq: number;
+      source: string | null;
     }[];
   }
 

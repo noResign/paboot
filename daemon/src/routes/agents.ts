@@ -98,6 +98,7 @@ function agentSummaryDto(agent: Agent, availability: AgentAvailability): AgentPr
     online: availability.online,
     available: availability.available,
     readOnly: agent.readOnly,
+    ...(agent.kind === 'peer' ? { peerAccess: agent.peerAccess } : {}),
     isImplicit: agent.isImplicit,
   };
 }

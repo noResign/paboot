@@ -118,20 +118,6 @@ export async function cancelPeerRun(
   }).catch(() => undefined);
 }
 
-export async function relayPermissionDecision(
-  baseUrl: string,
-  token: string,
-  remoteRunId: string,
-  permissionId: string,
-  decision: 'allow' | 'deny',
-): Promise<void> {
-  await fetch(`${baseUrl}/api/peer/runs/${remoteRunId}/permission`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ permissionId, decision }),
-  });
-}
-
 /** Parse a peer SSE body into `{seq,event}` records. */
 export async function* readPeerFrames(
   response: Response,

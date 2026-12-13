@@ -41,8 +41,6 @@ export function contractDto(contract: ExposedAgentContract): PeerContractDto {
     publicName: contract.publicName,
     summary: contract.summary,
     access: contract.access,
-    dirs: contract.dirs,
-    approvalPolicy: contract.approvalPolicy,
     maxConcurrentRuns: contract.maxConcurrentRuns,
     quota: contract.quota,
     capture: contract.capture,

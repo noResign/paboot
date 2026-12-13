@@ -251,8 +251,8 @@ describe('peer schema migration (P3)', () => {
   it('opens a P3.1 database whose peers table predates server_id', () => {
     const file = path.join(tmpRoot(), 'paboot.sqlite');
     // P3.1 shipped `peers` without server_id / remote_agent_id and with a
-    // machine-wide row per peer. Indexing server_id before the ALTER would
-    // fail the whole constructor with "no such column: server_id".
+    // machine-wide row per peer. The v2 access model cannot safely reinterpret
+    // that credential, so the migration must clear it after adding columns.
     const legacy = new DatabaseSync(file);
     legacy.exec(`
       CREATE TABLE peers (
@@ -273,16 +273,14 @@ describe('peer schema migration (P3)', () => {
 
     const db = new Db(file);
     dbs.push(db);
-    const row = db.peers.getPeer('peer-1');
-    expect(row?.server_id).toBe('peer-1');
-    expect(row?.remote_agent_id).toBeNull();
+    expect(db.peers.getPeer('peer-1')).toBeUndefined();
     db.close();
     dbs.splice(dbs.indexOf(db), 1);
 
     // A second boot on the migrated file must stay a no-op.
     const reopened = new Db(file);
     dbs.push(reopened);
-    expect(reopened.peers.listPeers().map((peer) => peer.id)).toEqual(['peer-1']);
+    expect(reopened.peers.listPeers()).toEqual([]);
   });
 });
 

@@ -69,10 +69,20 @@ export interface StartSessionRunInput {
   runId?: string;
   driver: RuntimeDriver;
   permissionMode: ProductPermissionMode;
+  /** Effective run ceiling; peer contracts may tighten the local agent. */
+  readOnly?: boolean;
+  /** This run's prompt carries remote-peer text; latch the taint boundary. */
+  untrustedInput?: boolean;
+  /** Do not mount shell tools for this run. */
+  disableShell?: boolean;
+  /** Peer read boundary: reads may only target the run roots. */
+  readRootsOnly?: boolean;
+  /** Peer read boundary: hide common credential files. */
+  protectSensitiveFiles?: boolean;
   /** Paths this run must never touch (peer runs: the daemon data dir). */
   denyRoots?: string[];
-  /** Peer runs only: pre-decide a tool call before it reaches the client. */
-  peerToolPolicy?: (toolName: string, toolInput: unknown) => 'allow' | 'deny' | 'ask';
+  /** Peer runs only: enforce access before the ordinary approval matrix. */
+  peerToolPolicy?: (toolName: string, toolInput: unknown) => 'allow' | 'deny';
   model: string | null;
   /** Explicit request-level parameters; omitted = agent/session fallback. */
   modelParameters?: Record<string, string> | null;
@@ -144,6 +154,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
   // thread when there is one.
   const thread = input.thread;
   const agent = input.agent;
+  const effectiveReadOnly = input.readOnly ?? agent?.readOnly ?? false;
   const runtime = thread?.backend ?? session.runtime;
   const runCwd = thread?.cwd ?? session.cwd;
   const resumeNativeSessionId = thread ? thread.nativeSessionId : session.native_session_id;
@@ -176,7 +187,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
   // user can refuse. builtin and Codex enforce it themselves (01 §3.3).
   const readOnlyEnforced = runtime === 'builtin' || runtime === 'codex' || agent?.kind === 'peer';
   const permissionMode =
-    agent?.readOnly && !readOnlyEnforced
+    effectiveReadOnly && !readOnlyEnforced
       ? 'ask'
       : agent && ceilingApplies
         ? stricterPermissionMode(resolvedMode, agent.permissionCeiling)
@@ -231,6 +242,9 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     peerId: input.peerId ?? null,
     clientRunId: input.clientRunId ?? null,
   });
+  // Latch before the first tool call can happen: the boundary reads this flag
+  // live, so it must be set before the driver starts.
+  if (input.untrustedInput) ctx.db.runs.markRunUntrusted(runId);
   // Tell anyone watching this session (another device, another window) that
   // its transcript is about to grow. The run's own event stream stays the
   // source of truth; this is only the "something started" hint.
@@ -343,7 +357,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
       ends,
       memory,
       plan,
-      runtime === 'builtin' ? null : agentPrelude(agent, runtime, readOnlyEnforced),
+      runtime === 'builtin' ? null : agentPrelude(agent, runtime, readOnlyEnforced || input.readOnly === true),
       roomPrelude(input.roomSystem),
     );
     // Per-turn context (room projection, memory recall, referenced plan) rides
@@ -482,7 +496,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
         ...(agent
           ? {
               agentId: agent.id,
-              readOnly: agent.readOnly,
+              readOnly: effectiveReadOnly,
               ...(agent.skills ? { agentSkills: agent.skills } : {}),
               ...(agent.instructions.trim() ? { agentInstructions: agent.instructions.trim() } : {}),
             }
@@ -492,6 +506,10 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
         model: effectiveModel ?? undefined,
         modelParameters: effectiveModelParameters ?? undefined,
         permissionMode,
+        isUntrustedInput: () => ctx.db.runs.isRunUntrusted(runId),
+        ...(input.disableShell ? { disableShell: true } : {}),
+        ...(input.readRootsOnly ? { readRootsOnly: true } : {}),
+        ...(input.protectSensitiveFiles ? { protectSensitiveFiles: true } : {}),
         planId: input.planId ?? undefined,
         resumeNativeSessionId: resumeNativeSessionId ?? undefined,
         // The driver reports the native id once known: a host-picking runtime

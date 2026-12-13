@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS agents (
   runtime TEXT,
   peer_id TEXT,
   remote_agent_id TEXT,
+  peer_access TEXT,
   panel_id TEXT,
   model TEXT,
   model_parameters TEXT,

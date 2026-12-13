@@ -1,11 +1,8 @@
-import path from 'node:path';
-import { expandHome } from '../platform/paths.js';
-import { workspaceContains } from '../workspaces/workspace-service.js';
 import {
   PEER_PROTOCOL_VERSION,
   type ContractAgent,
   type ExposedAgentContract,
-  type PeerApprovalPolicy,
+  type PeerAccess,
 } from './types.js';
 
 export class PeerValidationError extends Error {
@@ -32,50 +29,58 @@ const MAX_INPUT_TOKENS = 2_000_000;
 const MAX_WALL_CLOCK_MS = 24 * 60 * 60 * 1000;
 const MAX_CONCURRENT_RUNS = 8;
 
-const APPROVAL_POLICIES: readonly PeerApprovalPolicy[] = ['relay', 'local_prompt', 'auto_deny'];
-
 /**
- * v1 only shares backends whose read path the daemon can hard-restrict.
+ * Backends whose peer paths can be enforced sufficiently for each access mode.
  *
- * builtin has a path policy; Claude's peer runs add Read/Grep/Glob to the hook
- * so `~/.paboot` is denied. Codex / DeepSeek reads are outside our tool layer,
- * so exposing them would make the data-dir promise untrue.
+ * builtin can enforce read-only by removing write tools and restricting reads.
+ * Claude has no read-only process sandbox in v2, so it may only be shared with
+ * explicit write access.
  */
+export function shareableAccess(
+  kind: string | undefined,
+  runtime: string | null | undefined,
+): readonly PeerAccess[] {
+  if (kind === 'builtin') return ['read', 'write'];
+  if (kind === 'runtime' && runtime === 'claude') return ['write'];
+  return [];
+}
+
 export function isShareableBackend(kind: string | undefined, runtime: string | null | undefined): boolean {
-  if (kind === 'builtin') return true;
-  if (kind === 'runtime') return runtime === 'claude';
-  return false;
+  return shareableAccess(kind, runtime).length > 0;
 }
 
 /**
  * Build or update the exposed-agent contract.
  *
- * v1 only supports `access='full'`; `custom` is rejected with a 400 instead of
- * being silently treated as full (a caller must know tightening is not here yet).
+ * Defaults to read. The selected backend must support the requested access.
  */
 export function buildContract(input: {
   agent: ContractAgent;
-  workspacePath: string;
   previous?: ExposedAgentContract;
   patch?: Record<string, unknown>;
 }): ExposedAgentContract {
   const patch = input.patch ?? {};
   const prev = input.previous;
 
-  const requestedAccess = patch['access'] ?? prev?.access ?? 'full';
-  if (requestedAccess === 'custom') {
+  const requestedAccess = patch['access'] ?? prev?.access ?? 'read';
+  if (requestedAccess !== 'read' && requestedAccess !== 'write') {
+    throw new PeerValidationError('access must be "read" or "write"', 'invalid_access');
+  }
+  if (requestedAccess === 'write' && input.agent.readOnly) {
     throw new PeerValidationError(
-      'custom contracts are not supported in v1; only access=full is available',
-      'custom_not_supported',
+      'a locally read-only agent cannot be shared with write access',
+      'agent_read_only',
     );
   }
-  if (requestedAccess !== 'full') {
-    throw new PeerValidationError('access must be "full"', 'invalid_access');
+  if (!shareableAccess(input.agent.kind, input.agent.runtime).includes(requestedAccess)) {
+    throw new PeerValidationError(
+      `${input.agent.runtime ?? input.agent.kind ?? 'unknown'} does not support peer access=${requestedAccess}`,
+      'access_not_supported',
+    );
   }
 
   const publicName = readString(patch['publicName'], prev?.publicName ?? input.agent.name, MAX_PUBLIC_NAME, 'publicName');
   const summary = readString(patch['summary'], prev?.summary ?? input.agent.summary, MAX_SUMMARY, 'summary');
-  const approvalPolicy = readApprovalPolicy(patch['approvalPolicy'], prev?.approvalPolicy ?? 'relay');
   const maxConcurrentRuns = readInt(
     patch['maxConcurrentRuns'],
     prev?.maxConcurrentRuns ?? 1,
@@ -107,8 +112,7 @@ export function buildContract(input: {
     ),
   };
 
-  const dirs = readDirs(patch['dirs'], prev?.dirs ?? [], input.workspacePath);
-  const capture = readBoolean(patch['capture'], prev?.capture ?? false);
+  const capture = readBoolean(patch['capture'], prev?.capture ?? false, 'capture');
   if (capture) {
     // Keep the field for a future contract mode, but do not accept a switch
     // that the run path silently ignores.
@@ -119,9 +123,7 @@ export function buildContract(input: {
     agentId: input.agent.id,
     publicName,
     summary,
-    access: 'full',
-    dirs,
-    approvalPolicy,
+    access: requestedAccess,
     maxConcurrentRuns,
     quota,
     capture,
@@ -131,7 +133,7 @@ export function buildContract(input: {
   };
 }
 
-/** Parse a stored contract. Tolerates missing optional fields from older rows. */
+/** Parse a stored v2 contract. Older access models fail closed. */
 export function parseStoredContract(raw: string): ExposedAgentContract {
   let parsed: unknown;
   try {
@@ -142,20 +144,15 @@ export function parseStoredContract(raw: string): ExposedAgentContract {
   if (!isRecord(parsed) || typeof parsed['agentId'] !== 'string') {
     throw new PeerValidationError('stored contract is missing agentId', 'contract_invalid', 500);
   }
-  if (parsed['access'] !== 'full' && parsed['access'] !== 'custom') {
+  if (parsed['access'] !== 'read' && parsed['access'] !== 'write') {
     throw new PeerValidationError('stored contract has an invalid access mode', 'contract_invalid', 500);
   }
   const quota = isRecord(parsed['quota']) ? parsed['quota'] : {};
-  const approval = parsed['approvalPolicy'];
   return {
     agentId: parsed['agentId'],
     publicName: typeof parsed['publicName'] === 'string' ? parsed['publicName'] : parsed['agentId'],
     summary: typeof parsed['summary'] === 'string' ? parsed['summary'] : '',
     access: parsed['access'],
-    dirs: Array.isArray(parsed['dirs']) ? parsed['dirs'].filter((v): v is string => typeof v === 'string') : [],
-    approvalPolicy: APPROVAL_POLICIES.includes(approval as PeerApprovalPolicy)
-      ? (approval as PeerApprovalPolicy)
-      : 'relay',
     maxConcurrentRuns: positiveInt(parsed['maxConcurrentRuns'], 1),
     quota: {
       runsPerHour: positiveInt(quota['runsPerHour'], DEFAULT_QUOTA.runsPerHour),
@@ -165,15 +162,6 @@ export function parseStoredContract(raw: string): ExposedAgentContract {
     capture: parsed['capture'] === true,
     protocolVersion: positiveInt(parsed['protocolVersion'], PEER_PROTOCOL_VERSION),
     version: positiveInt(parsed['version'], 1),
-    ...(Array.isArray(parsed['tools'])
-      ? { tools: parsed['tools'].filter((v): v is string => typeof v === 'string') }
-      : {}),
-    ...(typeof parsed['readOnly'] === 'boolean' ? { readOnly: parsed['readOnly'] } : {}),
-    ...(typeof parsed['allowShell'] === 'boolean' ? { allowShell: parsed['allowShell'] } : {}),
-    ...(isRecord(parsed['context']) ? { context: parsed['context'] as ExposedAgentContract['context'] } : {}),
-    ...(parsed['peers'] === 'invite-only' || Array.isArray(parsed['peers'])
-      ? { peers: parsed['peers'] as ExposedAgentContract['peers'] }
-      : {}),
   };
 }
 
@@ -187,29 +175,12 @@ function readString(value: unknown, fallback: string, max: number, field: string
   return trimmed;
 }
 
-function readBoolean(value: unknown, fallback: boolean): boolean {
+function readBoolean(value: unknown, fallback: boolean, field: string): boolean {
   if (value === undefined) return fallback;
-  if (typeof value !== 'boolean') throw new PeerValidationError('capture must be a boolean', 'invalid_contract');
+  if (typeof value !== 'boolean') {
+    throw new PeerValidationError(`${field} must be a boolean`, 'invalid_contract');
+  }
   return value;
-}
-
-function readApprovalPolicy(value: unknown, fallback: PeerApprovalPolicy): PeerApprovalPolicy {
-  if (value === undefined) return fallback;
-  if (!APPROVAL_POLICIES.includes(value as PeerApprovalPolicy)) {
-    throw new PeerValidationError(
-      'approvalPolicy must be relay | local_prompt | auto_deny',
-      'invalid_contract',
-    );
-  }
-  // v1 has no "ask the exposing user" path: writing local_prompt would behave
-  // exactly like relay (the visitor answers), which is the wrong promise.
-  if (value === 'local_prompt') {
-    throw new PeerValidationError(
-      'local_prompt is not available in v1; use relay or auto_deny',
-      'approval_policy_not_supported',
-    );
-  }
-  return value as PeerApprovalPolicy;
 }
 
 function readInt(value: unknown, fallback: number, min: number, max: number, field: string): number {
@@ -223,24 +194,6 @@ function readInt(value: unknown, fallback: number, min: number, max: number, fie
 function quotaPatch(patch: Record<string, unknown>, key: string): unknown {
   const quota = patch['quota'];
   return isRecord(quota) ? quota[key] : undefined;
-}
-
-function readDirs(value: unknown, fallback: string[], workspacePath: string): string[] {
-  const raw = value === undefined ? fallback : value;
-  if (!Array.isArray(raw)) throw new PeerValidationError('dirs must be an array', 'invalid_contract');
-  const resolved: string[] = [];
-  for (const entry of raw) {
-    if (typeof entry !== 'string' || entry.trim() === '') {
-      throw new PeerValidationError('each dir must be a non-empty string', 'invalid_contract');
-    }
-    const expanded = expandHome(entry.trim());
-    const absolute = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(workspacePath, expanded);
-    if (!workspaceContains(workspacePath, absolute)) {
-      throw new PeerValidationError(`dir is outside the workspace: ${entry}`, 'invalid_dir');
-    }
-    if (!resolved.includes(absolute)) resolved.push(absolute);
-  }
-  return resolved;
 }
 
 function positiveInt(value: unknown, fallback: number): number {

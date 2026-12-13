@@ -17,8 +17,8 @@ export interface NetworkAddress {
  * The daemon is normally reached at `127.0.0.1` by its own desktop, so the
  * request's Host header says nothing about how *another* machine can reach it.
  * When that header (and the configured bind host) is loopback/wildcard, fall
- * back to a real interface address. The picker prefers a private LAN address,
- * then Tailscale's CGNAT range, then any other IPv4.
+ * back to a real interface address. The plaintext peer milestone only
+ * advertises private LAN and Tailscale CGNAT addresses automatically.
  */
 export function pickAdvertisedHost(input: {
   hostHeader: string;
@@ -44,9 +44,9 @@ export function pickAdvertisedHost(input: {
   if (privateV4) return privateV4;
   const tailscale = addresses.find((address) => familyOf(address) === 4 && isCgnat(address));
   if (tailscale) return tailscale;
-  const otherV4 = addresses.find((address) => familyOf(address) === 4);
-  if (otherV4) return otherV4;
-  return addresses.find((address) => address.includes(':')) ?? null;
+  // Do not silently advertise an arbitrary public address in this plaintext
+  // milestone. A public-IP server can bind/configure that address explicitly.
+  return null;
 }
 
 export function loopbackInviteHost(): string {

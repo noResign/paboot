@@ -4,8 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
-import { adoptLeader, createAgent, ensureThread, getLeader, listAgents } from '../src/agents';
-import { joinPeer as joinRemotePeer, removePeerConnection, startPeerTaskRun } from '../src/peer';
+import { adoptLeader, createAgent, ensureThread, getAgent, getLeader, listAgents } from '../src/agents';
+import {
+  joinPeer as joinRemotePeer,
+  probeConnection,
+  removePeerConnection,
+  startPeerTaskRun,
+} from '../src/peer';
 import type { SseFrame } from '../src/types/api';
 import type { AppContext } from '../src/app/context';
 import { Db } from '../src/db/db';
@@ -162,8 +167,7 @@ describe('peer A-side routes', () => {
     expect(exposure.status).toBe(200);
     const dto = (await exposure.json()) as PeerExposedAgentDto;
     expect(dto.enabled).toBe(true);
-    expect(dto.contract.access).toBe('full');
-    expect(dto.contract.approvalPolicy).toBe('relay');
+    expect(dto.contract.access).toBe('read');
 
     // Anonymous callers learn identity only — no agent enumeration.
     const anon = (await (await api.call('GET', '/api/peer/info')).json()) as PeerInfoDto;
@@ -182,6 +186,7 @@ describe('peer A-side routes', () => {
         agentId: api.agentId,
         publicName: '审阅',
         summary: '审查代码，不改代码',
+        access: 'read',
         contractVersion: 1,
       },
     ]);
@@ -208,16 +213,16 @@ describe('peer A-side routes', () => {
     expect(await res.json()).toMatchObject({ code: 'single_agent_only' });
   });
 
-  it('rejects custom mode with a 400 code', async () => {
+  it('rejects unsupported access modes with a 400 code', async () => {
     const api = await startApi();
     const res = await api.call('POST', `/api/agent-profiles/${api.agentId}/exposed`, OPERATOR, {
       access: 'custom',
     });
     expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ code: 'custom_not_supported' });
+    expect(await res.json()).toMatchObject({ code: 'invalid_access' });
   });
 
-  it('rejects sharing a Codex agent in v1', async () => {
+  it('rejects sharing a Codex agent in v2', async () => {
     const api = await startApi();
     const codex = createAgent(api.db, api.workspace, {
       workspaceId: api.workspace.id,
@@ -414,10 +419,21 @@ describe('peer end-to-end (A exposes, B runs)', () => {
 
     const connection = await joinRemotePeer(ctx, { url: invite.url, workspaceId: workspace.id });
     expect(connection.agents).toHaveLength(1);
+    expect(connection.agents[0]).toMatchObject({ peerAccess: 'read' });
     expect(db.peers.listPeers('out')).toHaveLength(1);
 
     const remote = listAgents(db, workspace.id).find((agent) => agent.kind === 'peer');
     expect(remote).toBeTruthy();
+    expect(remote).toMatchObject({ peerAccess: 'read', readOnly: true });
+    const accessChange = await a.call(
+      'POST',
+      `/api/agent-profiles/${a.agentId}/exposed`,
+      OPERATOR,
+      { access: 'write' },
+    );
+    expect(accessChange.status).toBe(200);
+    expect(await probeConnection(ctx, connection.id)).toEqual({ online: true });
+    expect(getAgent(db, remote!.id)).toMatchObject({ peerAccess: 'write', readOnly: false });
     const session = db.sessions.createSession({
       id: 's-b',
       runtime: 'peer',
@@ -461,6 +477,7 @@ describe('peer end-to-end (A exposes, B runs)', () => {
     expect(thread.remoteThreadKey).toBeNull();
   });
 });
+
 
 describe('per-agent connections', () => {
   it('creates one outbound connection per exposed agent', async () => {

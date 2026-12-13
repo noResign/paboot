@@ -64,11 +64,11 @@ export class AgentRepo extends DbRepo {
     this.db
       .prepare(
         `INSERT INTO agents
-           (id, workspace_id, name, summary, avatar, kind, runtime, peer_id, remote_agent_id,
+           (id, workspace_id, name, summary, avatar, kind, runtime, peer_id, remote_agent_id, peer_access,
             panel_id, model, model_parameters, instructions, cwd, extra_dirs, read_only,
             permission_ceiling, skills, budget_json, heavy,
             is_implicit, enabled, version, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -80,6 +80,7 @@ export class AgentRepo extends DbRepo {
         row.runtime,
         row.peer_id,
         row.remote_agent_id,
+        row.peer_access ?? null,
         row.panel_id ?? null,
         row.model,
         row.model_parameters,
@@ -113,6 +114,7 @@ export class AgentRepo extends DbRepo {
       | 'runtime'
       | 'model'
       | 'model_parameters'
+      | 'peer_access'
       | 'instructions'
       | 'cwd'
       | 'extra_dirs'
@@ -129,7 +131,7 @@ export class AgentRepo extends DbRepo {
     this.db
       .prepare(
         `UPDATE agents SET
-           name = ?, summary = ?, avatar = ?, runtime = ?, model = ?, model_parameters = ?,
+           name = ?, summary = ?, avatar = ?, runtime = ?, model = ?, model_parameters = ?, peer_access = ?,
            instructions = ?, cwd = ?, extra_dirs = ?, read_only = ?, permission_ceiling = ?,
            skills = ?, budget_json = ?, heavy = ?,
            enabled = ?, version = ?, updated_at = ?
@@ -142,6 +144,7 @@ export class AgentRepo extends DbRepo {
         row.runtime,
         row.model,
         row.model_parameters,
+        row.peer_access ?? null,
         row.instructions,
         row.cwd,
         row.extra_dirs,

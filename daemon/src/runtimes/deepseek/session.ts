@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import { registerActiveRun } from '../active-runs.js';
 import { grantKeyCandidates } from '../../permissions/tool-grants.js';
+import { blocksAfterUntrustedInput } from '../../permissions/taint.js';
 import { log } from '../../platform/log.js';
 import type { ProductPermissionMode } from '../../permissions/permission-mode.js';
 import type { PermissionManager } from '../../permissions/permissions.js';
@@ -46,6 +47,8 @@ export interface DeepSeekRunRequest {
   /** Called with the server-assigned ACP session id so it can be persisted. */
   onNativeSessionId?: (sessionId: string) => void;
   permissionMode: ProductPermissionMode;
+  /** Live peer-content taint latch for this run. */
+  isUntrustedInput?: () => boolean;
   env?: NodeJS.ProcessEnv;
   /** `dsh` executable (defaults to the caller's resolved bin). */
   bin: string;
@@ -228,6 +231,11 @@ export function startDeepSeekRun(req: DeepSeekRunRequest): DeepSeekActiveRun {
     const allowOption = offeredOptionId(options, 'allow');
     const rejectOption = offeredOptionId(options, 'reject');
 
+    if (req.isUntrustedInput?.() && blocksAfterUntrustedInput(toolName)) {
+      return rejectOption
+        ? { outcome: { outcome: 'selected', optionId: rejectOption } }
+        : { outcome: { outcome: 'cancelled' } };
+    }
     if (autoAllowed(toolName)) {
       return allowOption
         ? { outcome: { outcome: 'selected', optionId: allowOption } }

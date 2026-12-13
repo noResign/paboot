@@ -11,6 +11,7 @@ export interface AgentRow {
   runtime: string | null;
   peer_id: string | null;
   remote_agent_id: string | null;
+  peer_access?: 'read' | 'write' | null;
   /** Set for ephemeral cabinet members; hidden from the normal assistant catalogue. */
   panel_id: string | null;
   model: string | null;

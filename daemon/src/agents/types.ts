@@ -26,6 +26,8 @@ export interface Agent {
   /** `kind='peer'` only. */
   peerId: string | null;
   remoteAgentId: string | null;
+  /** Cached access level advertised by the remote daemon. */
+  peerAccess: 'read' | 'write' | null;
   /** Ephemeral cabinet member: belongs to one panel, hidden from normal lists. */
   panelId: string | null;
 
@@ -72,6 +74,7 @@ export interface CreateAgentInput {
   runtime?: string | null;
   peerId?: string | null;
   remoteAgentId?: string | null;
+  peerAccess?: 'read' | 'write' | null;
   /** Set when the panel service creates an ephemeral cabinet member. */
   panelId?: string | null;
   model?: string | null;

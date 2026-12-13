@@ -80,19 +80,17 @@ function seedAgent(
 const agent = { id: 'a1', name: '审阅', summary: '审查代码，不改代码', kind: 'builtin' };
 
 describe('peer contract', () => {
-  it('defaults to full + relay + capture off', () => {
-    const contract = buildContract({ agent, workspacePath: tempWorkspace() });
+  it('defaults to read + capture off', () => {
+    const contract = buildContract({ agent });
     expect(contract).toMatchObject({
       agentId: 'a1',
       publicName: '审阅',
       summary: '审查代码，不改代码',
-      access: 'full',
-      approvalPolicy: 'relay',
+      access: 'read',
       capture: false,
       maxConcurrentRuns: 1,
-      protocolVersion: 1,
+      protocolVersion: 2,
       version: 1,
-      dirs: [],
     });
     expect(contract.quota).toEqual({
       runsPerHour: 20,
@@ -108,10 +106,10 @@ describe('peer contract', () => {
       agent,
       workspacePath,
       previous: first,
-      patch: { approvalPolicy: 'auto_deny', quota: { runsPerHour: 5 } },
+      patch: { access: 'write', quota: { runsPerHour: 5 } },
     });
     expect(second.version).toBe(2);
-    expect(second.approvalPolicy).toBe('auto_deny');
+    expect(second.access).toBe('write');
     expect(second.quota.runsPerHour).toBe(5);
     // Unspecified fields are inherited.
     expect(second.quota.maxWallClockMs).toBe(first.quota.maxWallClockMs);
@@ -127,73 +125,59 @@ describe('peer contract', () => {
         }),
       ).toThrowError(/builtin and Claude/);
     }
-    // Claude is the other supported backend.
+    // Claude is write-only because v2 has no read-only process sandbox for it.
     const db = new Db(':memory:');
     expect(
       exposeAgent(db, {
         agent: { id: 'a3', name: '代码', summary: '', kind: 'runtime', runtime: 'claude' },
         workspacePath,
+        patch: { access: 'write' },
       }).enabled,
     ).toBe(true);
   });
 
-  it('rejects custom mode until it is implemented', () => {
-    expect(() =>
-      buildContract({ agent, workspacePath: tempWorkspace(), patch: { access: 'custom' } }),
-    ).toThrowError(PeerValidationError);
-    try {
-      buildContract({ agent, workspacePath: tempWorkspace(), patch: { access: 'custom' } });
-    } catch (error) {
-      expect((error as PeerValidationError).code).toBe('custom_not_supported');
-    }
+  it('rejects unsupported access values', () => {
+    expect(() => buildContract({ agent, patch: { access: 'full' } })).toThrowError(
+      PeerValidationError,
+    );
   });
 
-  it('rejects invalid quota and approval policy', () => {
+  it('rejects invalid quota', () => {
     const workspacePath = tempWorkspace();
     expect(() =>
       buildContract({ agent, workspacePath, patch: { quota: { runsPerHour: 0 } } }),
     ).toThrowError(/runsPerHour/);
-    expect(() =>
-      buildContract({ agent, workspacePath, patch: { approvalPolicy: 'whatever' } }),
-    ).toThrowError(/approvalPolicy/);
   });
 
-  it('rejects local_prompt until v1 implements it', () => {
+  it('refuses read access for Claude until it can be hard-restricted', () => {
     try {
-      buildContract({ agent, workspacePath: tempWorkspace(), patch: { approvalPolicy: 'local_prompt' } });
-      throw new Error('expected local_prompt to be rejected');
+      buildContract({
+        agent: { ...agent, kind: 'runtime', runtime: 'claude' },
+        patch: { access: 'read' },
+      });
+      throw new Error('expected Claude read access to be rejected');
     } catch (error) {
-      expect((error as PeerValidationError).code).toBe('approval_policy_not_supported');
+      expect((error as PeerValidationError).code).toBe('access_not_supported');
     }
+  });
+
+  it('never upgrades a locally read-only agent to write sharing', () => {
+    expect(() =>
+      buildContract({
+        agent: { ...agent, readOnly: true },
+        patch: { access: 'write' },
+      }),
+    ).toThrowError(/read-only agent cannot be shared with write/i);
   });
 
   it('rejects a capture switch that the run path does not honour', () => {
     expect(() =>
-      buildContract({ agent, workspacePath: tempWorkspace(), patch: { capture: true } }),
+      buildContract({ agent, patch: { capture: true } }),
     ).toThrowError(/capture is not available/);
   });
 
-  it('keeps dirs inside the workspace', () => {
-    const workspacePath = tempWorkspace();
-    fs.mkdirSync(path.join(workspacePath, 'sub'));
-    const contract = buildContract({
-      agent,
-      workspacePath,
-      patch: { dirs: [path.join(workspacePath, 'sub')] },
-    });
-    expect(contract.dirs).toEqual([path.join(workspacePath, 'sub')]);
-
-    // Relative dirs are relative to the workspace, not the daemon's cwd.
-    const relative = buildContract({ agent, workspacePath, patch: { dirs: ['sub'] } });
-    expect(relative.dirs).toEqual([path.join(workspacePath, 'sub')]);
-
-    expect(() =>
-      buildContract({ agent, workspacePath, patch: { dirs: ['/etc'] } }),
-    ).toThrowError(/outside the workspace/);
-  });
-
   it('round-trips through storage', () => {
-    const contract = buildContract({ agent, workspacePath: tempWorkspace() });
+    const contract = buildContract({ agent });
     expect(parseStoredContract(JSON.stringify(contract))).toEqual(contract);
   });
 });

@@ -2278,6 +2278,9 @@ kbd {
 .agent-share .hint {
   margin-top: 0;
 }
+.agent-share .hint.danger {
+  color: var(--danger, #e06c75);
+}
 .agent-invite-row {
   display: flex;
   gap: 6px;
