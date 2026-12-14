@@ -57,7 +57,7 @@ export function memoryRecall(
   prompt: string,
 ): RunMemoryRecall | null {
   if (!ctx.memory) return null;
-  if (session.runtime === 'command' || session.runtime === 'builtin') return null;
+  if (session.runtime === 'command') return null;
   if (session.purpose === 'task_config') return null;
   if (session.memory_mode !== 'normal') return null;
   const cue = shouldRecall(prompt);

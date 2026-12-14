@@ -1,0 +1,111 @@
+// Transport contract types: sessions.
+// Re-exported through `types/api.ts`; keep existing imports on that path.
+
+import type { CreateTurnResponse } from './agents.js';
+import type { ProductPermissionMode } from './common.js';
+
+export interface SessionDto {
+  id: string;
+  runtime: string;
+  workspaceId: string | null;
+  permissionMode: ProductPermissionMode;
+  /** Explicit model chosen at creation; `null` means the runtime default. */
+  model: string | null;
+  /** Generic per-model knobs (e.g. `{reasoningEffort: "high"}`); `null` = defaults. */
+  modelParameters: Record<string, string> | null;
+  cwd: string;
+  title: string | null;
+  createdAt: number;
+  lastActiveAt: number;
+  /** Whether this session has a run in flight right now. */
+  running: boolean;
+  /** First active run, retained for older clients and single-run attach paths. */
+  runningRunId: string | null;
+  /** Every active run. A room may have several; absent on older daemons. */
+  runningRunIds?: string[];
+  /** Scheduled tasks bound to this session (0 for older daemons). */
+  scheduledTaskCount?: number;
+  /** `task_config` for the reusable AI authoring chat; null otherwise. */
+  purpose?: string | null;
+  /** Implementation session bound to a `kind='plan'` document. */
+  planId?: string | null;
+  /** Memory capture/injection mode (M0); older daemons omit it. */
+  memoryMode?: 'normal' | 'no_injection' | 'off';
+}
+
+/** `POST /api/sessions` — create a chat session without starting a run. */
+export interface CreateSessionRequest {
+  workspaceId?: string;
+  runtime?: string;
+  /** Chat directly with this workspace assistant; it becomes the room leader. */
+  agentId?: string;
+  /**
+   * Extra room members (max 7 including the leader). Requires an explicit
+   * `agentId`: a group without a chosen leader is rejected.
+   */
+  memberAgentIds?: string[];
+  permissionMode?: ProductPermissionMode;
+  model?: string | null;
+  modelParameters?: Record<string, string> | null;
+  /** Usually the first prompt; the server derives the normal session title. */
+  title?: string;
+  /**
+   * Optional first turn, sent in the same request as creation. Lets a client
+   * go from "new chat" to a running answer in one round trip instead of
+   * create-session → open-stream → send-turn.
+   */
+  prompt?: string;
+  mentions?: string[];
+  /** Idempotency key for the first turn; same semantics as `POST /turns`. */
+  commandId?: string;
+  attachmentIds?: string[];
+  /** Workspace plan the first turn references; injected into this turn's runs. */
+  planId?: string | null;
+}
+
+export interface CreateSessionResponse {
+  session: SessionDto;
+  /** Present only when the request carried `prompt` and the daemon supports it. */
+  turn?: CreateTurnResponse;
+}
+
+export interface WorkspaceDto {
+  id: string;
+  name: string;
+  /** Primary dir; also the spawn cwd of a new session. */
+  path: string;
+  /**
+   * Extra dirs granted to this workspace (agent may read/write there, and every
+   * session in the workspace inherits them). Grown by Read/Grep approvals or
+   * edited from the workspace management page.
+   */
+  dirs: string[];
+  /**
+   * Browse-only bookmarks for the file tab. Unlike `dirs` these grant the agent
+   * nothing — they only add a switchable tab, and are stored separately so the
+   * two can never be confused.
+   */
+  shortcutDirs: string[];
+  isDefault: boolean;
+  /**
+   * Compatibility mirror for old clients. New clients read `builtinKey`; this
+   * stays until every supported client version has switched.
+   */
+  isBuiltin: boolean;
+  /** Stable identity of the built-in definition; `null` = user workspace. */
+  builtinKey?: string | null;
+  /** `dev` | `life`; absent on older daemons (treated as `dev`). */
+  family?: 'dev' | 'life';
+  /** `off` | `portable` | `full`; life only (D35 default `portable`). */
+  profileMode?: 'off' | 'portable' | 'full';
+  /** dev only: whether life may read this workspace; the column default is off. */
+  lifeReadable?: boolean;
+  /** New-session default runtime; `null` inherits the daemon's default (claude). */
+  defaultRuntime?: string | null;
+  /** New-session default permission mode; `null` inherits the global default. */
+  defaultPermissionMode?: ProductPermissionMode | null;
+  enabled: boolean;
+  sessionCount: number;
+  createdAt: number;
+  lastUsedAt: number;
+}

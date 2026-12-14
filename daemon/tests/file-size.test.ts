@@ -6,7 +6,6 @@ import { describe, expect, it } from 'vitest';
 const daemonRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sourceRoot = path.join(daemonRoot, 'src');
 const LIMIT = 800;
-const ALLOWED = new Set([path.join(sourceRoot, 'types', 'api.ts')]);
 
 function sourceFiles(dir: string): string[] {
   const out: string[] = [];
@@ -21,7 +20,6 @@ function sourceFiles(dir: string): string[] {
 describe('source file size', () => {
   it(`keeps every source file at or below ${LIMIT} lines`, () => {
     const oversized = sourceFiles(sourceRoot)
-      .filter((file) => !ALLOWED.has(file))
       .map((file) => ({
         file: path.relative(sourceRoot, file),
         lines: fs.readFileSync(file, 'utf8').split('\n').length,

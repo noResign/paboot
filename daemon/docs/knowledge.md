@@ -137,8 +137,10 @@ WORKSPACE.md                    # 工作区说明
 - **`baseCommit`**：`save_plan` 创建/修订时记录工作区当前 `git rev-parse HEAD`；列表读取时与
   当前 HEAD 比较，不一致即 `stale`（非 git 工作区不判陈旧）。
 - plan-bound 会话只注入**方案指针**（id / 状态 / 标题 / 绝对路径），正文不随 prompt 下发；
-  Agent 动手前用 Read 打开该文件。外部 runtime 走 `runs/plan-context.ts`，builtin 走
-  `PlanContextSource`；引用方案时知识根会作为附加目录传给 run，保证文件可读。
+  Agent 动手前用 Read 打开该文件。方案块统一由语义上下文层 `context/semantic.ts`
+  （`buildPlanContextBlock`）产出：外部 runtime 走 `runs/plan-context.ts` 渲染到前导 / system
+  prompt，builtin 走 `SemanticContextSource` 渲染到 runtime context；引用方案时知识根会作为
+  附加目录传给 run，保证文件可读。
 - 普通会话也可以在单个 turn 上带 `planId` 临时引用方案：只影响该轮的 run，不改
   `sessions.plan_id`、不改 `planStatus`、不新建会话（桌面端 `/implement` 用这个入口）。
 
@@ -148,8 +150,10 @@ WORKSPACE.md                    # 工作区说明
 
 ## 5. 注入（首条消息前导块）
 
-- 只对 `dev` 工作区注入；`command` / `builtin` 不走这条外部通道（builtin 用自己的
-  `WorkspaceKnowledgeContextSource`，每个模型 step 走 runtime context）。
+- 对 `dev` 工作区与内置空间（含 `life` 个人空间）都注入；`command` 除外。
+  语义内容统一由 `context/semantic.ts` 收集：外部 runtime（Claude / Codex / DeepSeek）走
+  前导 / system prompt，`builtin` 走 runtime context 段（`SemanticContextSource`，每个模型 step），
+  两条通道只是渲染方式不同，内容与过滤规则同源。
 - 有原生 system prompt 的 runtime（Claude / Codex）**每轮**注入；没有原生注入通道的
   （DeepSeek）只在**新建会话**的首条用户消息前导，resume 不重复注入。
   `purpose=task_config` 的 AI 配置会话也注入（用户决定）。

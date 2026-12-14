@@ -218,6 +218,7 @@ async function start(h: Harness, options: {
   onFrame?: (frame: SseFrame) => void;
   agent?: Agent;
   roomSystem?: string;
+  roomContext?: string;
 }) {
   const session = h.db.sessions.getSession(h.sessionId)!;
   const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
@@ -234,6 +235,7 @@ async function start(h: Harness, options: {
     trigger: 'user',
     ...(options.agent ? { agent: options.agent } : {}),
     ...(options.roomSystem ? { roomSystem: options.roomSystem } : {}),
+    ...(options.roomContext ? { roomContext: options.roomContext } : {}),
     sink: sinkFrames(options.frames, options.onFrame),
   });
 }
@@ -342,6 +344,38 @@ describe('builtin driver E2E with fake provider', () => {
       max_completion_tokens: 48,
       temperature: 0,
     });
+  });
+
+  it('derives the title from the raw prompt even when per-turn context is prepended', async () => {
+    const provider = await fakeProvider((body, _index, res) => {
+      if (!Array.isArray(body['tools'])) finishText(res, 'Better login fix');
+      else finishText(res, 'Fixed.');
+    });
+    setEnv('PABOOT_LLM_PROVIDERS', JSON.stringify({
+      providers: [{
+        id: 'fake',
+        kind: 'openai',
+        baseUrl: provider.url,
+        apiKey: 'fake-key',
+        models: [{ id: 'fake-model', supportsTools: true, supportsImages: true }],
+      }],
+    }));
+    setEnv('PABOOT_LLM_PROVIDERS_FILE', path.join(tempDir('paboot-builtin-empty-'), 'missing.json'));
+
+    const h = harness(undefined, 'Fix the login 500 error');
+    const frames: SseFrame[] = [];
+    const handle = await start(h, {
+      prompt: 'Fix the login 500 error',
+      frames,
+      roomContext: '## Room timeline\n- other agent: hello',
+    });
+    await handle.done;
+
+    expect(h.db.sessions.getSession(h.sessionId)?.title).toBe('Better login fix');
+    const titleRequest = provider.requests.find((request) => !Array.isArray(request['tools']));
+    const serialized = JSON.stringify(titleRequest);
+    expect(serialized).toContain('Fix the login 500 error');
+    expect(serialized).not.toContain('Room timeline');
   });
 
   it('reconstructs earlier turns from the durable transcript on the next run', async () => {

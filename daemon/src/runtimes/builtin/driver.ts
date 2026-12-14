@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import type { AppContext } from '../../app/context.js';
-import { resolveSessionEnd, resolveSessionEndsScope } from '../../ends/scope.js';
+import { resolveSessionEnd } from '../../ends/scope.js';
+import { collectSharedRunContextBlocks } from '../../context/semantic.js';
 import type { SessionRow, WorkspaceRow } from '../../db/db.js';
 import { log } from '../../platform/log.js';
 import type { NormalizedEvent, PermissionStatus, QuestionDto } from '../../types/api.js';
@@ -21,13 +22,10 @@ import { createTokenCalibrator } from './tokens.js';
 import {
   assembleAgentContext,
   builtinGlobalPromptSections,
-  EndsContextSource,
   EnvironmentContextSource,
-  MemoryIndexContextSource,
-  PlanContextSource,
   ProjectDocsContextSource,
   RoomContextSource,
-  WorkspaceKnowledgeContextSource,
+  SemanticContextSource,
 } from './context/index.js';
 import { SkillsCatalogContextSource } from './skills/catalog.js';
 import { resolveReplyStyleInstruction } from '../../context/reply-style.js';
@@ -66,8 +64,6 @@ import { generateSessionTitle, titleFromPrompt } from '../../runs/session-title.
 import { isBypassAllowed } from '../../permissions/security-profile.js';
 import { hardDenyRoots } from './security/deny-roots.js';
 import { parseStructuredAnswers, readAnswerText } from '../../permissions/question-answers.js';
-import { resolveReadPolicy } from '../../memory/read-policy.js';
-import { isMemoryInjectionEnabled } from '../../memory/settings.js';
 import { blocksAfterUntrustedInput } from '../../permissions/taint.js';
 
 export function createBuiltinDriver(ctx: AppContext): RuntimeDriver {
@@ -194,6 +190,11 @@ async function runBuiltin(
           template: `## 你的角色\n${req.agentInstructions}`,
         }
       : null;
+    // Stable semantic context (ends / knowledge / plan / memory index) is
+    // collected by the shared layer, the same one external runtimes use, and
+    // only projected onto builtin's runtime-context channel here. It stays
+    // per-step (like the other builtin sources) so mid-run edits to knowledge,
+    // memory policy or ends show up on the next model step.
     const contextProfile: AgentContextProfile = {
       agentId,
       promptPreset: preset,
@@ -201,38 +202,19 @@ async function runBuiltin(
       contextSources: [
         new EnvironmentContextSource(),
         ...(req.roomSystem?.trim() ? [new RoomContextSource(req.roomSystem)] : []),
-        // End identity + description/notes: external runtimes get this as a
-        // first-message prelude, builtin has no such channel.
-        new EndsContextSource(() => resolveSessionEndsScope(ctx.db, session)),
+        new SemanticContextSource((context) =>
+          collectSharedRunContextBlocks(ctx, {
+            session,
+            workspace,
+            planId: req.planId ?? session.plan_id ?? null,
+            ...(context.now === undefined ? {} : { now: context.now }),
+          }),
+        ),
         new ProjectDocsContextSource({
           maxFileBytes: builtinConfig.projectDocs.maxFileBytes,
           maxTokens: budget.projectDocsTokens,
           measure,
         }),
-        new WorkspaceKnowledgeContextSource(ctx.knowledge),
-        new PlanContextSource(ctx.knowledge),
-        ...(ctx.memory
-          ? [
-              new MemoryIndexContextSource({
-                store: ctx.memory,
-                resolvePolicy: (snapshot) => {
-                  const workspace = ctx.db.workspaces.getWorkspace(snapshot.id);
-                  if (!workspace) {
-                    return { scopes: [], profileMode: 'off', includesUser: false };
-                  }
-                  const settings = ctx.db.workspaces.getMemorySettings(workspace.id);
-                  if (!isMemoryInjectionEnabled(workspace, settings)) {
-                    return { scopes: [], profileMode: 'off', includesUser: false };
-                  }
-                  return resolveReadPolicy({
-                    workspace,
-                    workspaces: ctx.db.workspaces.listWorkspaces(),
-                    getSettings: (workspaceId) => ctx.db.workspaces.getMemorySettings(workspaceId),
-                  });
-                },
-              }),
-            ]
-          : []),
         new SkillsCatalogContextSource(skills, {
           descriptionMaxChars: builtinConfig.skills.catalogDescriptionChars,
         }),
@@ -559,7 +541,10 @@ async function runBuiltin(
     });
     // Upgrade the prompt-derived session title once, on the first turn. A title
     // the user (or a previous upgrade) already changed is never overwritten.
-    const defaultTitle = req.prompt ? titleFromPrompt(req.prompt) : null;
+    // Title derivation always reads the raw user message: `req.prompt` may
+    // carry injected per-turn context (recall / room timeline).
+    const titlePrompt = req.rawPrompt ?? req.prompt;
+    const defaultTitle = titlePrompt ? titleFromPrompt(titlePrompt) : null;
     const generateTitle =
       isFirstTurn &&
       defaultTitle !== null &&
@@ -568,7 +553,7 @@ async function runBuiltin(
       ? generateSessionTitle({
           provider: resolved.provider,
           model: resolved.model,
-          prompt: req.prompt,
+          prompt: titlePrompt,
           signal,
         })
           .then((title) => {

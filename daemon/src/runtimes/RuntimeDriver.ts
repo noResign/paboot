@@ -51,6 +51,12 @@ export interface RuntimeDriverRequest {
    */
   agentInstructions?: string;
   prompt: string;
+  /**
+   * The user's message without any per-turn context injected by the service.
+   * Runtimes that derive a session title from the prompt use this so injected
+   * blocks (recall, room timeline) never leak into the title.
+   */
+  rawPrompt?: string;
   cwd: string;
   model?: string;
   /** Generic model knobs (e.g. reasoningEffort) passed through to the runtime. */

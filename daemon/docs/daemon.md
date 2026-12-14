@@ -81,7 +81,7 @@ provider 的 HTTP 接口，自带工具 / MCP / Skill）。
 | `runs/` | run / session 领域：`run-service`（chat/scheduler/command 共用生命周期）、`run-notifier`（SSE fan-out）、`session-runs`（在跑 run 按 session 索引）、`session-title` |
 | `rooms/` | 房间流与 turn 派发：`session-events`（订阅者 fan-out、帧落库、回放游标）、`dispatch-turn`（`/turns` 与「建会话带首条 prompt」共用的校验 + `createTurn` + 启动 run） |
 | `permissions/` | 权限领域：`permissions`（`PermissionManager`）、`permission-mode`（产品模式 ↔ CLI 模式）、`tool-grants`（grant key 映射）、`command-safety`（Bash 只读白名单） |
-| `context/` | 上下文装配契约：`types`（section / 排序 / 预算）、`assembler`（合并 / 去重 / 整段裁剪）、`prelude`（`<paboot-memory-context>` 包装） |
+| `context/` | 上下文装配：`types`（section / 排序 / 预算）、`assembler`（合并 / 去重 / 整段裁剪）、`prelude`（`<paboot-memory-context>` 包装）、`semantic`（runtime 无关的语义上下文收集层：knowledge / end / plan / memory index） |
 | `memory/` | Memory M0 – M2：`memory.db` schema / store、`settings`（workspace 开关）、`read-policy`（dev / life 跨读）、scope 解析、捕获过滤与 ingest、LLM 抽取 worker、observation / summary、去重与冲突 / 实体、brief / 按轮召回 / 检索阶梯；见 [memory.md](memory.md) |
 | `ends/` | 端领域：`scope`（`session_ends` 收窄、主端选择、cwd 归属） |
 | `domains/` | 领域模板：端激活时种入的约定（`kind → conventions`） |
@@ -91,7 +91,7 @@ provider 的 HTTP 接口，自带工具 / MCP / Skill）。
 | `mcp/` | MCP 模块：`injection.ts`（每 run 的 `ToolServerSpec` 组装 + 各 runtime 注入参数）、`stdio-server.ts`（通用 stdio server loop）、`gate.ts`（memory 自 gate）、`context.ts` / `types.ts`、`servers/paboot_tasks/`、`servers/paboot_memory/`；后续 MCP server 按真实名称建同名目录 |
 | `routes/*.ts` | HTTP/SSE 边界，按域拆分（完整清单见 [protocol.md](protocol.md) 的端点表） |
 | `runtimes/` | runtime 插件层：`engine`（argv 通用生命周期）、`registry`、`drivers`（driver 装配点）、`active-runs`、`stdio-rpc`、`claude/`、`codex/`、`deepseek/`、`command` |
-| `types/api.ts` | 传输契约：`NormalizedEvent` 事件 union + DTO |
+| `types/api.ts` + `types/api/*.ts` | 传输契约：按域拆分的 DTO / 事件 union，`api.ts` 以 `export type *` 统一导出（原有导入路径不变） |
 
 ## 目录结构
 
@@ -114,7 +114,7 @@ daemon/
 │  ├─ domains/            端领域模板（kind → 激活时种入的约定）
 │  ├─ runs/               run-service / run-notifier / session-runs / session-title
 │  ├─ permissions/        permissions / permission-mode / tool-grants / command-safety
-│  ├─ context/            ContextAssembler 契约 + 纯函数（顺序 / 去重 / 预算）
+│  ├─ context/            ContextAssembler 契约 + 纯函数（顺序 / 去重 / 预算）+ semantic 语义上下文收集层
 │  ├─ llm/                共享 LLM 层：types / catalog / credentials / registry（adapter 在 P3.1）
 │  ├─ memory/             Memory scope 解析 helper（P4 路由的前置）
 │  ├─ knowledge/          K0 curated 知识：paths / manifest / store / index / zip
@@ -129,7 +129,7 @@ daemon/
 │  ├─ rooms/              房间流 fan-out + turn 派发（/turns 与建会话首条共用）
 │  ├─ routes/             HTTP/SSE 边界（按域拆）
 │  ├─ runtimes/           engine / registry / drivers / active-runs / stdio-rpc + claude/ · codex/ · deepseek/ · command
-│  └─ types/api.ts        传输契约
+│  └─ types/api/          传输契约：按域拆分的 DTO（api.ts 统一 export type *）
 ├─ tests/                Vitest 单测（含 architecture.test.ts 分层守卫）
 ├─ docs/                 daemon.md（索引）+ protocol / context / llm / knowledge / permissions / runtimes / scheduled-tasks / configuration
 ├─ .env.example          配置模板

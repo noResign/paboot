@@ -166,7 +166,7 @@ episode（M3）；connector、user scope 导出 / 重置（M4）；实体参与�
   summary / observation 仍排除，且不兜底旧 claim——「最近」不等于「相关」。
   **位置**：召回是每轮变化的临时内容，因此不再进 system prompt，而是拼在**当前用户消息**前面；
   它只改变对话尾部，不会让前缀缓存失效。只有首条前导的 runtime（DeepSeek resume）仍只在首轮生效。
-  builtin 不走自动召回，靠工具按需查询。
+  所有对话 runtime（含 builtin）都走同一条召回逻辑。
 - **检索（D31）**：`mem_search` FTS5 trigram。查询 ≥3 个码点时先走 FTS（子串 + bm25），
   无命中退 LIKE；1–2 个码点直接 LIKE；多词再退「任一词 OR」并按命中次数排序。
   `secret` 不建索引；`private` 只在允许它的 scope 返回；`excluded` source 不返回。
@@ -187,8 +187,9 @@ episode（M3）；connector、user scope 导出 / 重置（M4）；实体参与�
 - 注入块：`<paboot-memory-context>…</paboot-memory-context>`。
 - 外部 runtime：静态记忆索引与 K0 知识合并后走 native system prompt / 首条消息前导；
   按轮召回拼在当前用户消息前面；resume 默认不重注入。
-- builtin：`MemoryIndexContextSource` 只贡献一段固定索引，随 runtime-context 一起并入
-  **system prompt**（不再写 user-role snapshot）；claim 通过 memory 工具查询。
+- builtin：同一个语义块（`collectMemoryIndexBlock`）通过 `SemanticContextSource` 随
+  runtime-context 一起并入 **system prompt**（不再写 user-role snapshot）；按轮召回同样拼在
+  当前用户消息前面；claim 通过 memory 工具查询。
 - `sessions.memory_mode = off | no_injection` 不注入；workspace 关闭或
   `injection_enabled=0` 也不注入（仍按开关决定是否捕获）。
 
@@ -268,7 +269,7 @@ episode（M3）；connector、user scope 导出 / 重置（M4）；实体参与�
   裁决同理（桌面端 `disputes` 面板，移动端只读）。
 - memory MCP 读 / 写工具已接；`remember` 只写当前 workspace note，跨 workspace `target=life`
   仍未提供；loop 也可由模型显式调用 `complete_loop` 直接置 done。
-- 按轮召回用 n-gram 词面相关性；实体命中 / 需求相似度待接入；builtin 暂未接按轮召回。
+- 按轮召回用 n-gram 词面相关性；实体命中 / 需求相似度待接入。
 - **loop 完成候选已接三端**：桌面端「跟进」tab（确认完成 / 仍在进行）、Android 跟进卡片
   （TextButton）、iOS 跟进 section（左滑操作）。三端都只展示 `open` 与 `candidate_done`，
   完成态不再返回；仍**没有提醒 / outbox**（属 M3）。

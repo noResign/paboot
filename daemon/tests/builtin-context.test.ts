@@ -5,14 +5,17 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { KnowledgeStore } from '../src/knowledge/store';
 import {
+  buildEndsContextBlocks,
+  buildKnowledgeContextBlocks,
+} from '../src/context/semantic';
+import {
   assembleAgentContext,
   builtinGlobalPromptSections,
   collectRuntimeContext,
   compilePromptSections,
-  EndsContextSource,
   EnvironmentContextSource,
   ProjectDocsContextSource,
-  WorkspaceKnowledgeContextSource,
+  SemanticContextSource,
   type AgentContextProfile,
   type AgentPromptPreset,
   type AgentRunContext,
@@ -109,17 +112,20 @@ describe('P3.3 context sources', () => {
   // saw no end context at all while Claude / Codex / DeepSeek did.
   it('contributes the primary end and an index of the others', () => {
     const { runtime } = makeContext({ workspaceRoot: tempDir() });
-    const source = new EndsContextSource(() => ({
-      workspace: null,
-      session: { id: 'session-1' } as never,
-      ends: [
-        { id: 'e1', name: 'Android', summary: '主 App', notes: '构建前先 clean' },
-        { id: 'e2', name: 'iOS', summary: '客户端', notes: '不要动版本号' },
-      ] as never,
-      primary: { id: 'e1', name: 'Android', summary: '主 App', notes: '构建前先 clean' } as never,
-    }));
+    const blocks = buildEndsContextBlocks({
+      workspaceFamily: 'dev',
+      scope: {
+        workspace: null,
+        session: { id: 'session-1' } as never,
+        ends: [
+          { id: 'e1', name: 'Android', summary: '主 App', notes: '构建前先 clean' },
+          { id: 'e2', name: 'iOS', summary: '客户端', notes: '不要动版本号' },
+        ] as never,
+        primary: { id: 'e1', name: 'Android', summary: '主 App', notes: '构建前先 clean' } as never,
+      },
+    });
 
-    const contributions = source.collect(runtime);
+    const contributions = new SemanticContextSource(blocks).collect(runtime);
     expect(contributions.map((item) => item.source)).toEqual(['end:primary', 'end:index']);
     const body = contributions.map((item) => item.content).join('\n');
     expect(body).toContain('## End: Android');
@@ -129,15 +135,16 @@ describe('P3.3 context sources', () => {
   });
 
   it('contributes nothing outside a dev workspace', () => {
-    const { runtime } = makeContext({ workspaceRoot: tempDir() });
-    const source = new EndsContextSource(() => ({
-      workspace: null,
-      session: { id: 'session-1' } as never,
-      ends: [{ id: 'e1', name: 'A', summary: 's', notes: 'n' }] as never,
-      primary: { id: 'e1', name: 'A', summary: 's', notes: 'n' } as never,
-    }));
-    const life = { ...runtime, agent: { ...runtime.agent, workspace: { ...runtime.agent.workspace, family: 'life' as const } } };
-    expect(source.collect(life)).toEqual([]);
+    const blocks = buildEndsContextBlocks({
+      workspaceFamily: 'life',
+      scope: {
+        workspace: null,
+        session: { id: 'session-1' } as never,
+        ends: [{ id: 'e1', name: 'A', summary: 's', notes: 'n' }] as never,
+        primary: { id: 'e1', name: 'A', summary: 's', notes: 'n' } as never,
+      },
+    });
+    expect(blocks).toEqual([]);
   });
 
   it('renders deterministic environment facts', () => {
@@ -223,7 +230,13 @@ describe('P3.3 context sources', () => {
       kind: 'convention',
     });
     const { runtime } = makeContext({ workspaceRoot: tempDir('paboot-context-repo-') });
-    const contributions = new WorkspaceKnowledgeContextSource(knowledge).collect(runtime);
+    const result = buildKnowledgeContextBlocks({
+      knowledge,
+      workspaceId: 'ws-1',
+      endId: null,
+    });
+    expect(result?.documents).toBe(1);
+    const contributions = new SemanticContextSource(result!.blocks).collect(runtime);
 
     expect(contributions).toHaveLength(1);
     expect(contributions[0]).toMatchObject({

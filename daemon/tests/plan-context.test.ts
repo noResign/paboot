@@ -6,9 +6,8 @@ import type { AppContext } from '../src/app/context';
 import type { SessionRow, WorkspaceRow } from '../src/db/db';
 import { renderPlanContext } from '../src/knowledge/plan-context';
 import { KnowledgeStore } from '../src/knowledge/store';
+import { buildPlanContextBlock } from '../src/context/semantic';
 import { planContext } from '../src/runs/plan-context';
-import { PlanContextSource } from '../src/runtimes/builtin/context/plan';
-import type { RuntimeContextCollectContext } from '../src/runtimes/builtin/runtime-context';
 
 const tempDirs: string[] = [];
 
@@ -81,25 +80,20 @@ describe('plan context', () => {
     expect(rendered.length).toBeLessThan(1_000);
   });
 
-  it('feeds builtin sessions through the context source', () => {
+  it('feeds builtin sessions through the shared semantic layer', () => {
     const store = new KnowledgeStore(tempDir());
     const plan = makePlan(store);
-    const source = new PlanContextSource(store);
 
-    const contributions = source.collect({
-      session: { planId: plan.id },
-      agent: { workspace: { id: 'ws-1', family: 'dev' } },
-    } as unknown as RuntimeContextCollectContext);
-
-    expect(contributions).toHaveLength(1);
-    expect(contributions[0]?.source).toBe('plan');
-    expect(contributions[0]?.content).toContain('Ship It');
+    const result = buildPlanContextBlock({
+      knowledge: store,
+      workspaceId: 'ws-1',
+      planId: plan.id,
+    });
+    expect(result?.block.source).toBe('plan');
+    expect(result?.block.content).toContain('Ship It');
 
     expect(
-      source.collect({
-        session: {},
-        agent: { workspace: { id: 'ws-1', family: 'dev' } },
-      } as unknown as RuntimeContextCollectContext),
-    ).toEqual([]);
+      buildPlanContextBlock({ knowledge: store, workspaceId: 'ws-1', planId: 'kn_missing' }),
+    ).toBeNull();
   });
 });

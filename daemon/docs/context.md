@@ -29,6 +29,12 @@ end / session），不参与排序；记忆隔离是 Memory 的 read-policy，�
   提供（P3 实现）；assembler 只负责排序与裁剪。
 - 其它段（workspace / end / requirements / memory / task）来自各自 provider；
   **provider 只提供 section，不自行合并、去重或裁剪**。
+- **语义收集与通道渲染分离**：knowledge / end / plan / memory index 的业务规则与筛选统一在
+  `src/context/semantic.ts` 产出 `SemanticContextBlock`；外部 runtime 由 `src/runs/*-context.ts`
+  投影到 `ContextSection` 并按通道能力渲染（原生 system prompt / 首轮前导），builtin 由
+  `SemanticContextSource`（`runtimes/builtin/context/semantic.ts`）投影到 `RuntimeContextContribution`。
+  新增上下文能力只加在语义层，不再针对某个 runtime 平行实现。按轮记忆召回（`runs/memory-recall.ts`）
+  对所有对话 runtime 统一拼在用户消息前（含 builtin）。
 
 ## 3. 归属
 
@@ -58,7 +64,7 @@ source（每个模型 step）。
 |---|---|---|
 | Claude / Codex | 首条消息前导块（system prompt） | 每轮 |
 | DeepSeek | 首条用户消息前导 | 仅首条，resume 不重复 |
-| **builtin** | 自己的 `runtime` 段：`EndsContextSource`（`runtimes/builtin/context/ends.ts`） | 每个模型 step |
+| **builtin** | 自己的 `runtime` 段：`SemanticContextSource`（`runtimes/builtin/context/semantic.ts`） | 每个模型 step |
 | `command` 会话 | 不注入 | — |
 
 内容规则（`renderEndContext`）：

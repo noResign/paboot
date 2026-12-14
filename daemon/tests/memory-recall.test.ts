@@ -260,14 +260,33 @@ describe('memory recall', () => {
     expect(result).toBeNull();
   });
 
-  it('never recalls for command or builtin sessions', () => {
-    const { workspace, ctx } = setup();
-    const command = { ...ctx, db: ctx.db };
+  it('recalls for builtin sessions but never for command sessions', () => {
+    const { store, workspace, ctx, db } = setup();
+    store.claims.insertClaim({
+      scope: `workspace:${workspace.id}`,
+      endId: null,
+      predicate: 'lives_in',
+      objectText: '上海',
+      kind: 'fact',
+      summary: '住在上海',
+      confidence: 0.8,
+      importance: 0.8,
+    });
+    const builtinSession = db.sessions.createSession({
+      id: 's-builtin-recall',
+      runtime: 'builtin',
+      workspaceId: workspace.id,
+      permissionMode: 'ask',
+      cwd: workspace.path,
+    });
+    const recalled = memoryRecall(ctx, builtinSession, workspace, '上次我说过上海那件事');
+    expect(recalled?.prefix).toContain('住在上海');
+
     const commandSession = {
       runtime: 'command',
       memory_mode: 'normal',
       purpose: null,
     } as never;
-    expect(memoryRecall(command as AppContext, commandSession, workspace, '上次')).toBeNull();
+    expect(memoryRecall(ctx as AppContext, commandSession, workspace, '上次')).toBeNull();
   });
 });

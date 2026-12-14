@@ -7,9 +7,8 @@ import { Db, type SessionRow, type WorkspaceRow } from '../src/db/db';
 import { buildLifeBrief } from '../src/memory/brief';
 import { MemoryStore } from '../src/memory/store/index';
 import type { CreateClaimInput } from '../src/memory/types';
+import { buildMemoryIndexBlock, collectMemoryIndexBlock } from '../src/context/semantic';
 import { memoryContext } from '../src/runs/memory-context';
-import { MemoryIndexContextSource } from '../src/runtimes/builtin/context/memory';
-import type { RuntimeContextCollectContext } from '../src/runtimes/builtin/runtime-context';
 
 const dbs: Db[] = [];
 const stores: MemoryStore[] = [];
@@ -532,29 +531,34 @@ describe('memory injection context', () => {
   });
 
   it('builtin context obeys the session memory mode and authoring exclusion', () => {
-    const { store, workspace, endId } = setup();
+    const { db, store, workspace, endId } = setup();
     store.claims.insertClaim(claim({ scope: `workspace:${workspace.id}`, endId }));
-    const source = new MemoryIndexContextSource();
-    const context = (overrides: {
+    const policy = {
+      scopes: [{ scope: `workspace:${workspace.id}` as const, includePrivate: true }],
+      profileMode: 'portable' as const,
+      includesUser: true,
+    };
+    const block = (overrides: {
       memoryMode?: 'normal' | 'no_injection' | 'off' | null;
       purpose?: 'task_config' | null;
-    } = {}) => ({
-      agent: {
-        workspace: { id: workspace.id, name: workspace.name, family: 'life', root: workspace.path },
-      },
-      session: {
-        id: 's-builtin',
-        workspaceId: workspace.id,
-        agentId: 'builtin',
+    } = {}) =>
+      buildMemoryIndexBlock({
         memoryMode: overrides.memoryMode === undefined ? 'normal' : overrides.memoryMode,
         purpose: overrides.purpose ?? null,
-      },
-    }) as unknown as RuntimeContextCollectContext;
+        policy,
+      });
 
-    expect(source.collect(context())).toHaveLength(1);
-    expect(source.collect(context({ memoryMode: 'off' }))).toEqual([]);
-    expect(source.collect(context({ memoryMode: 'no_injection' }))).toEqual([]);
-    expect(source.collect(context({ memoryMode: null }))).toEqual([]);
-    expect(source.collect(context({ purpose: 'task_config' }))).toEqual([]);
+    expect(block()).not.toBeNull();
+    expect(block({ memoryMode: 'off' })).toBeNull();
+    expect(block({ memoryMode: 'no_injection' })).toBeNull();
+    expect(block({ memoryMode: null })).toBeNull();
+    expect(block({ purpose: 'task_config' })).toBeNull();
+
+    // The full shared collector also works for builtin sessions.
+    const builtinSession = session(db, workspace, { runtime: 'builtin' });
+    expect(collectMemoryIndexBlock(ctx(store, db), builtinSession, workspace)?.content).toContain(
+      '长期记忆',
+    );
+    expect(collectMemoryIndexBlock(ctx(store, db), session(db, workspace, { purpose: 'task_config' }), workspace)).toBeNull();
   });
 });

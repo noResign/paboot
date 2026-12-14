@@ -336,7 +336,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     // A session-bound plan is stable context; a turn-level reference is not
     // (the user may point at a different plan next message), so external
     // runtimes get it next to the user prompt. Builtin consumes the same id
-    // through its `PlanContextSource`.
+    // through the shared semantic layer (`context/semantic.ts`).
     const turnPlanId = input.planId ?? null;
     const plan = turnPlanId ? null : planContext(ctx, session, workspace, runtime);
     const turnPlan =
@@ -502,6 +502,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
             }
           : {}),
         prompt: promptSent,
+        rawPrompt: prompt,
         cwd: runCwd,
         model: effectiveModel ?? undefined,
         modelParameters: effectiveModelParameters ?? undefined,

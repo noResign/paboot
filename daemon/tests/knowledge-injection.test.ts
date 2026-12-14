@@ -6,6 +6,7 @@ import type { AppContext } from '../src/app/context';
 import { renderContextPrelude } from '../src/context/prelude';
 import type { ContextSection } from '../src/context/types';
 import { Db } from '../src/db/db';
+import { collectSharedRunContextBlocks } from '../src/context/semantic';
 import { knowledgePrelude } from '../src/runs/knowledge-context';
 import { startSessionRun } from '../src/runs/run-service';
 import { RunNotifier } from '../src/runs/run-notifier';
@@ -142,7 +143,7 @@ describe('knowledgePrelude', () => {
     expect(prelude?.prefix).not.toContain('Roadmap');
   });
 
-  it('does not inject on resume, for command sessions, or for life', () => {
+  it('does not inject on resume or for command sessions, but does inject for life', () => {
     const h = harness();
     h.knowledge.create(h.workspaceId, { title: 'Build', body: '# Build', kind: 'convention' });
     const session = createSession(h);
@@ -158,7 +159,19 @@ describe('knowledgePrelude', () => {
     life.knowledge.create(life.workspaceId, { title: 'Life', body: '# Life', kind: 'note' });
     const lifeSession = createSession(life);
     const lifeWorkspace = life.db.workspaces.getWorkspace(life.workspaceId)!;
-    expect(knowledgePrelude(life.ctx, lifeSession, lifeWorkspace)).toBeNull();
+    const lifePrelude = knowledgePrelude(life.ctx, lifeSession, lifeWorkspace);
+    expect(lifePrelude?.documents).toBe(1);
+    expect(lifePrelude?.prefix).toContain('- [note] Life');
+
+    // Builtin consumes the same shared semantic blocks (no dev-only gate).
+    const builtinSession = createSession(life, 'builtin');
+    const blocks = collectSharedRunContextBlocks(life.ctx, {
+      session: builtinSession,
+      workspace: lifeWorkspace,
+    });
+    expect(blocks.find((block) => block.source === 'knowledge:workspace')?.content).toContain(
+      '- [note] Life',
+    );
   });
 
   it('drops end-scoped knowledge once the end is archived', () => {
@@ -311,6 +324,7 @@ describe('run-service knowledge injection', () => {
     expect(starts[0]?.prompt).toContain('<paboot-memory-context>');
     expect(starts[0]?.prompt).toContain('- [convention] Build —');
     expect(starts[0]?.prompt?.endsWith('\n\nhello')).toBe(true);
+    expect(starts[0]?.rawPrompt).toBe('hello');
     expect(h.db.messages.listMessages(session.id).find((message) => message.role === 'user')?.content).toBe('hello');
     expect(h.db.runs.listRuns(session.id)[0]?.prompt).toBe('hello');
   });
