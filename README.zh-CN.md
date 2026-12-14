@@ -1,336 +1,267 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/mascot-hero-dark.png">
+    <img src="docs/media/mascot-hero.png" alt="paboot mascot" width="140">
+  </picture>
+</p>
+
 <h1 align="center">paboot</h1>
 
-<h4 align="center">打造你的个人助理，用于编码、社交与生活</h4>
+<h3 align="center">养在你自己电脑上的 Personal Agent 与私人内阁</h3>
 
-<p align="center"><em>Build your personal agent for coding, socializing, and daily life.</em></p>
+<p align="center">
+  模型年年换，记忆留本机 —— 遇事能拉起对立谋士开「内阁会议」辩论，<br/>
+  也能发条链接，把朋友电脑上的 Agent 请进同一个房间协作。
+</p>
 
 <p align="center">
   <a href="https://github.com/noResign/paboot/releases/latest"><img src="https://img.shields.io/github/v/release/noResign/paboot?color=0E9F86&cacheSeconds=3600" alt="Latest release"></a>
   <a href="https://www.npmjs.com/package/@noresign/paboot"><img src="https://img.shields.io/npm/v/@noresign/paboot?color=0E9F86" alt="npm"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20iOS%20%C2%B7%20Android-0E9F86" alt="Platforms">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0E9F86" alt="License"></a>
 </p>
 
 <p align="center">
-  <a href="#快速开始">🚀 快速开始</a> &nbsp;·&nbsp;
-  <a href="daemon/docs/daemon.md">📖 文档</a> &nbsp;·&nbsp;
-  <a href="https://github.com/noResign/paboot/releases">💻 下载</a> &nbsp;·&nbsp;
+  <a href="#quick-start">🚀 快速开始</a> &nbsp;·&nbsp;
+  <a href="https://github.com/noResign/paboot/releases">💻 下载客户端</a> &nbsp;·&nbsp;
+  <a href="daemon/docs/daemon.md">📖 技术文档</a> &nbsp;·&nbsp;
+  <a href="desktop/README.md">🖥️ 桌面端</a> &nbsp;·&nbsp;
   <a href="android/README.md">📱 Android</a> &nbsp;·&nbsp;
-  <a href="ios/README.md">🍎 iOS</a> &nbsp;·&nbsp;
-  <a href="desktop/README.md">🖥️ 桌面端</a>
+  <a href="ios/README.md">🍎 iOS</a>
 </p>
-
-<br/>
-
-**paboot 是跑在你自己电脑上的 personal agent**：可驱动多种 agent、多种模型，
-手机、平板和桌面随时接入同一个它。它记得你（记忆）、懂你的资料（知识）、能把多个助手拉进
-同一个会话协作（群聊），也自带工具与 Skill。**数据始终在你自己的机器上**：开源，不注册账号，
-不收集任何数据；会话跑在你的电脑上。
 
 <p align="center">
-  <img src="docs/media/desktop.png" alt="paboot 桌面端" width="900">
+  <a href="README.md">English</a> | <strong>中文</strong> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a>
 </p>
-
-<p align="center"><em>桌面端：活动栏 · 会话列表 · 主区对话 · 右侧文件栏</em></p>
 
 <br/>
 
+<!-- TODO: 建议替换为桌面端「内阁会议 / 多助手群聊」的真实高分屏截图或 10~15s GIF 动图（切勿使用 AI 生图套壳，确保界面文字清晰锐利） -->
 <p align="center">
-  <a href="README.md">English</a> | 中文 | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a>
+  <img src="docs/media/desktop.png" alt="paboot 桌面端与移动端" width="900">
 </p>
 
-## 🌟 Highlights
-
-| 能力 | 说明 |
-| :--- | :--- |
-| 多 Agent | Claude Code、Codex、DeepSeek Harness 与内置 agent 统一接入；工作区里可定义多个助手 |
-| 群聊协作 | 一个会话就是一个房间：`@` 谁谁来答，助手之间可召唤、回报，支持跨机共享（桌面端已支持） |
-| 内阁会议 | **你的专属 AI 智囊团**：多位立场互斥的谋士围绕一个想法开有主持人的评审会——勘察 → 独立提案 → 互评交锋 → 首辅收敛为一份存入工作区的分阶段实施方案（桌面端） |
-| 记忆 | 从对话中自动沉淀事实 / 偏好 / 关系 / 待办，经去重与冲突裁决后注入上下文 |
-| 知识 | 可核验的 Markdown 知识库，带审阅状态、索引检索与上下文注入 |
-| 工具与 Skill | 文件、Bash、网络、提问、Todo 等内置工具，支持 MCP server 与 Skill |
-| 多模型 | Anthropic / OpenAI / DeepSeek 内置模板，任意 OpenAI 兼容 provider，按会话切换 |
-| 多客户端 | Android / iOS / 桌面原生实现，共用一份协议与一套设计规范 |
-| 内置 agent | 不用装任何外部 CLI，一个模型 API Key 就能跑 |
-| 断线续传 | run 与连接解耦，锁屏、切后台、断网都不影响电脑上的任务 |
-| 权限审批 | 每个会话独立 `ask` / `acceptEdits` / `bypass`，默认拒绝、超时自动拒绝 |
-| 定时任务 | daemon 内调度，AI 配置会话起草任务，按 cron 触发并续接会话 |
-| 文件改动 | Git 改动 / diff / 目录树 / 文本与媒体预览；不碰你的 index / HEAD |
-| 任意部署 | 桌面端内置 daemon；也可 npm / Docker 部署到任意电脑或服务器 |
+<p align="center"><em>同一个本机 Personal Agent：桌面端深度编排 · 手机端随时续聊与远程审批 · 数据 100% 留在 <code>~/.paboot</code></em></p>
 
 <br/>
 
-## 👥 多 Agent 与群聊
+## ✨ 为什么是 paboot？
 
-paboot 把「用哪个 agent」做成可组合的：同一个会话里可以只有一个主答 agent，也可以把多个
-助手拉进来协作。
+今天我们在 ChatGPT 里聊生活、在 Claude Code 里写代码、在各种工具里查资料——**关于“你是谁”的记忆被切碎锁死在不同云端和终端里**，每次换工具都要重新自我介绍；遇到复杂决策时，单个大模型又总在顺着你的话无脑附和。
 
-### Agent 运行时
+**paboot** 在你自己的电脑上运行一个常驻守护进程（Daemon），把三件事真正打通：
 
-| Runtime | 接入方式 | 说明 |
-| :--- | :--- | :--- |
-| Claude Code | 外部 CLI | 本机安装并 `claude auth login` |
-| Codex | 外部 CLI（`codex app-server`） | 本机安装并 `codex login` |
-| DeepSeek Harness | 外部 CLI（`dsh acp`） | 本机安装并配置模型凭据 |
-| 内置 agent | daemon 进程内 | 不需要 CLI，只依赖模型 API Key |
+1. **🧠 立根（真正属于你的记忆底座）**：事实、偏好、人际关系、未完待办与本地知识库全部沉淀在你的机器上，换任何大模型或 CLI 都不会失忆。
+2. **🏛️ 成团（私人「AI 内阁」与房间群聊）**：不止单挑一个对话框——日常拉多个专职助手进房间 `@` 分工；遇事先开「内阁会议」，让立场对立的谋士辩清楚再动手。
+3. **🤝 互联（跨机 Agent 串门协作）**：发一条邀请链接，就能把朋友电脑（或你另一台服务器）上的 Agent 请进同一个房间并肩干活。
 
-**内置 agent 开箱即用**：它跑在 daemon 进程里，自带工具、MCP、Skill、图片输入与上下文压缩。
-
-### 助手与群聊
-
-- **工作区级助手**：每个工作区可以定义多个助手，各自指定 runtime、模型、系统定义与只读约束；
-  只读助手不挂写工具，一个房间最多一个可写 agent。
-- **支持群聊**：`@名字` 指定谁来答，`@all` 广播给所有可用成员，不 `@` 则由主答
-  agent 回答；同一 turn 的多个任务并发跑，同一 agent 的任务串行排队。
-- **跨机共享**：把助手通过邀请链接共享给另一台 paboot，对方可以在自己的会话里直接 `@` 它
-  （基于可信网络，默认拒绝）。
-- **内阁会议 · 你的专属 AI 智囊团**：给一个想法，daemon 先拟 2–5 位立场互斥的阁员；
-  会议按「勘察 → 独立提案 → 互评修订 → 首辅收敛」推进，全员只读，最终把一份分阶段
-  实施方案存入工作区知识库，可直接交给实施会话开工（桌面端，详见
-  [panels 文档](daemon/docs/panels.md)）。
-
-<br/>
-
-## 🧠 记忆与知识
-
-### 记忆
-
-paboot 会从 life 会话（以及开启记忆的 dev 工作区）里自动捕获对话，后台用共享 LLM 抽取事实、
-偏好、关系、画像与待办，经过去重、冲突裁决与实体归一后，按预算注入上下文，也可以通过 memory
-工具按需检索。
-
-- 每个工作区独立开关记忆与注入；个人空间默认开启，项目工作区默认关闭。
-- 支持跨工作区读取策略、检索阶梯、时间线与搜索、跟进项审核与单条反馈。
-- 客户端可查看、改正、忘记；写入工具走审批。
-
-详见 [daemon/docs/memory.md](daemon/docs/memory.md)。
-
-### 知识
-
-工作区里的 Markdown 文档构成一份可核验的知识库：每条知识有标题、正文与 `.meta.json` 元数据，
-带来源、审阅状态与哈希。confirmed 的知识会以指针注入上下文，正文按需读取，也支持导出 zip。
-
-- 按工作区组织，可附加外部目录；扫描与索引都在 daemon 内完成。
-- 桌面端可新建、编辑、核验、删除；移动端可查看与标记核验。知识变更会同步到记忆索引。
-- 文件是真源，索引可重建。
-
-详见 [daemon/docs/knowledge.md](daemon/docs/knowledge.md)。
-
-<br/>
-
-## 🏛️ 内阁会议 — 你的专属 AI 智囊团
-
-把一个想法交给内阁，它会替你辩清楚。daemon 先拟 2–5 位立场互斥的阁员，再由首辅主持一场
-结构化会议，全员只读：
-
-1. **勘察** — 首辅只读检查工作区，整理事实、约束与影响面。
-2. **提案** — 每位阁员独立提出方案，不参考他人。
-3. **互评** — 阅读彼此观点后修订（默认 2 轮，最多 3 轮）。
-4. **收敛** — 首辅不抹平分歧，给出推荐路线与备选取舍。
-
-方案最终存入工作区知识库，可以查看、对比备选路线，也可以直接交给一个实施会话开工。
-会议进行中还能排队补充要求；满意的阁员可以存为工作区班子，下次组会直接复用。
-
-目前仅桌面端，详见 [panels 文档](daemon/docs/panels.md)。
-
-<br/>
-
-## 🔧 工具与 Skill
-
-内置 agent 自带一组工具，外部 agent 继续使用它们自己的工具链。
-
-| 类别 | 内容 |
-| :--- | :--- |
-| 文件 | `Read` / `Write` / `Edit` / `Grep` / `Glob` |
-| 终端 | `Bash`（只读白名单自动放行，写操作走审批） |
-| 网络 | `WebSearch`（服务商侧）/ `WebFetch`（服务商侧或本机直连双后端） |
-| 交互 | `AskUserQuestion`（阻塞式提问） / `TodoWrite` |
-| 扩展 | MCP server（stdio）、Skill（`SKILL.md` 目录）、图片输入 |
-
-<br/>
-
-## 快速开始
-
-paboot 有几种用法，按你的场景选：
-
-| 方式 | 适合 | 入口 |
-| :--- | :--- | :--- |
-| **桌面端（推荐）** | 开箱即用，不想装 Node / CLI | [下载安装包](https://github.com/noResign/paboot/releases) |
-| **daemon + 手机** | 电脑长期在线，手机 / 平板随时接入 | `npm install -g @noresign/paboot` |
-| **Docker** | 部署在服务器 / NAS | [daemon/docker-compose.yml](daemon/docker-compose.yml) |
-| **从源码构建** | 参与开发 | 见下文「从源码构建客户端」 |
-
-### 0. 前置
-
-paboot 支持 Claude Code / Codex / DeepSeek Harness，以及**内置 agent**。外部 agent 需要在
-**运行 daemon 的那台机器**上先安装并配置；内置 agent 不需要装任何 CLI，只要给它一个模型
-provider 的 API Key 即可（见下文「多 Agent 与群聊」）。
-
-> [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`
->
-> [Claude Code](https://code.claude.com/docs) and run `claude auth login`
->
-> [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)：`npm install -g @deepseek-ai/dsh`；模型凭据用
-> `DEEPSEEK_API_KEY` 环境变量，或在 `dsh web` 的「设置 → 模型」里填写。
-
-### 1. 桌面端（推荐：桌面端可以直接运行 daemon）
-
-从 [releases](https://github.com/noResign/paboot/releases) 下载安装包并打开。桌面端内置 daemon：
-本机没有正在运行的 daemon 时会自动启动一个（设置里可关闭自动启动），**不需要先装 Node / npm**。
-
-- 连上后默认进入内置「个人空间」工作区；在「设置 → 工作区」添加或切换项目目录；
-- 同一个局域网里的 Android / iOS 也能连这个 daemon：地址用桌面端显示的局域网地址，token 在
-  `~/.paboot/token`。
-
-### 2. 独立部署 daemon（任意电脑 / 服务器）
-
-daemon 是无界面的后端，通过 HTTP/SSE 对外，因此可以装在任意一台机器上，供任意客户端连接。
-
-**npm**
-
-```bash
-npm install -g @noresign/paboot      # 全局命令名是 paboot
-
-paboot --workspace /path/to/your/project
-# 不传 --workspace 时，默认进入内置「个人空间」工作区
-# （~/.paboot/spaces/life/workspace）
+```mermaid
+flowchart LR
+  Clients["📱 iOS / Android<br/>🖥️ macOS / Win / Linux"] <-->|"HTTP + SSE<br/>断线不中断 · 远程审批"| Daemon["🏠 你的电脑 (~/.paboot)<br/>长期记忆 · 可核验知识库 · 房间与内阁"]
+  Daemon --> Runtimes["⚡ 内置 Agent (填 Key 即用)<br/>Claude Code · Codex · DeepSeek"]
+  Daemon <-->|"邀请链接直连"| Peer["🤝 朋友或另一台机器的<br/>paboot Agent"]
 ```
 
-- token 持久化在 `~/.paboot/token`，删掉即轮换；也可以用 `--token` 自己指定
-- 完整参数、配置项与 HTTP/SSE 接口见 [daemon/README.md](daemon/README.md)
+- **100% 本地数据主权**：开源、零账号、不收集任何数据，SQLite / 记忆 / 知识库始终留在你自己的硬盘上。
+- **开箱即用，不挑引擎**：自带进程内 **Built-in Agent**（只需一个模型 API Key），也可无缝收编本机已安装的 **Claude Code**、**Codex**、**DeepSeek Harness**。
 
-**Docker**
+<br/>
+
+## 🧠 第一幕 · 铁打的本地记忆，流水的模型
+
+没有记忆，Agent 就只是个随用随弃的公共工具。paboot 在本机维护一套**独立于任何单一模型供应商**的记忆与知识体系：
+
+- **自动沉淀与冲突裁决（Memory）**：后台从个人空间（及开启记忆的项目工作区）对话中自动提炼**事实、偏好、人物关系、画像与未完待办（Open Loops）**，经过精确/近似去重、冲突裁决与实体归一后，按上下文预算精准注入，也可通过工具按需检索。
+- **可控、可纠错、可彻底遗忘**：个人空间默认开启记忆，项目代码空间默认关闭防串味；客户端随时查看时间线、手动改正，删除即写入“墓碑”防止历史原话被二次回填。详见 [memory 文档](daemon/docs/memory.md)。
+- **文件即真源的知识库（Knowledge）**：工作区内的 Markdown 文档配合 `.meta.json`（来源、审阅状态、哈希）构成可核验知识库。已确认（Confirmed）的条目以轻量指针注入上下文，正文按需读取，支持一键导出 Zip。详见 [knowledge 文档](daemon/docs/knowledge.md)。
+
+<br/>
+
+## 🏛️ 第二幕 · 拒绝单个 AI 顺着你胡说：私人「内阁会议」与群聊房间
+
+### 私人 AI 内阁（Cabinet Meeting）
+
+无论是推演系统架构、权衡产品方案还是做生活重大规划，把想法交给内阁，它会替你把利弊辩透。系统先按议题自动拟定 **2～5 位立场互斥的阁员**，再由**首辅**主持一场全员只读的结构化评审会：
+
+```mermaid
+flowchart LR
+  S1["1. 勘察 Survey<br/>首辅只读检查工作区<br/>梳理事实与约束"] --> S2["2. 盲提 Diverge<br/>阁员互不可见<br/>独立提案防从众"]
+  S2 --> S3["3. 互评 Critique<br/>阅读彼此观点<br/>2~3 轮交锋修订"]
+  S3 --> S4["4. 收敛 Synthesize<br/>保留关键分歧<br/>生成分阶段实施方案"]
+```
+
+- **从拍脑袋到可落地方案**：最终方案自动存入工作区知识库，保留推荐路线与备选取舍，可**一键交给实施会话直接开工**。
+- **会中控场与长期班子**：会议途中可随时排队补充要求、延长轮次或提前收敛；表现出色的阁员可保存为工作区**固定班子**，下次开会直接点将复用（桌面端已支持，详见 [panels 文档](daemon/docs/panels.md)）。
+
+### 多助手群聊房间（Rooms）
+
+- **一个会话就是一个房间**：每个工作区可配置多个助手，各自绑定不同的 Runtime、模型、人设与读写权限上限（只读助手不挂载写工具，一个房间最多一个可写 Agent，杜绝并发写冲突）。
+- **点名与并发调度**：`@名字` 指定谁来回答，`@all` 广播给全员，不 `@` 则由主答 Agent 接管；同一轮里的多个助手并发思考执行，同一助手的任务自动串行排队。
+
+<br/>
+
+## 🤝 第三幕 · 走出单机孤岛：跨机 Agent 串门组队
+
+大多数多 Agent 工具只能在单机里“左手打右手”，而 paboot 让不同机器、不同人的 Agent 真正连接起来：
+
+- **一条链接请进房间**：把你某个专职助手生成邀请链接发给朋友（或连上你自己的另一台开发机 / 服务器），对方就能在他的会话房间里直接 `@你的助手` 协同工作。
+- **算力与边界各自独立**：被召唤的远程助手依然运行在它主人的电脑上，使用它自己的算力与资料；默认拒绝未授权访问，内置只读共享模式严格限制工作区与敏感文件边界、不挂载 Shell。
+
+<br/>
+
+## ⚡ 硬核执行底座：全引擎驱动 × 原生三端
+
+### 1. 内置引擎 + 最强外部 CLI 通吃
+
+| 运行时（Runtime） | 运行位置 | 门槛与特点 |
+| :--- | :--- | :--- |
+| **内置 Agent（默认）** | Daemon 进程内 | **零外部 CLI 依赖**，配一个 Anthropic / OpenAI / DeepSeek 或任意兼容 API Key 即跑；自带文件读写（`Read`/`Write`/`Edit`/`Grep`/`Glob`）、终端 `Bash`、联网搜索/抓取、阻塞提问、Todo、MCP Server、Skill（`SKILL.md`）与图片输入 |
+| **Claude Code** | 本机外部 CLI | 复用本机 `claude` 登录态与完整工具链 |
+| **Codex** | 本机外部 CLI | 基于 `codex app-server` JSON-RPC 驱动 |
+| **DeepSeek Harness** | 本机外部 CLI | 基于 `dsh acp` 协议驱动 |
+
+### 2. 原生三端（Desktop / iOS / Android）随时接管
+
+三端均为原生开发（非网页套壳），共用同一套传输契约（`daemon/src/types/api.ts`）与设计规范：
+
+- **断线绝对安全**：电脑上的任务执行与客户端连接彻底解耦——手机锁屏、切后台、进电梯断网都不会中断任务，重连即刻续接流式进度。
+- **手机端实时权限审批**：每个会话独立设置 `ask` / `acceptEdits` / `bypass`；在 `ask` 模式下，写文件、执行非只读 Bash 或调用 MCP 均实时推送到手机/桌面弹窗审批，超时自动拒绝。
+- **无损 Git 预览与定时任务**：随时在手机或桌面查看工作区目录树、Git 改动与 Diff（绝不触碰你的 Git Index 与 `HEAD`）；支持用自然语言让 AI 起草 Cron 定时任务并在 Daemon 内常驻调度。
+
+| 会话列表 | 聊天与工具流 | 新建会话 | Diff / 文件预览 | 工作区管理 | 设置与连接 |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/media/session_dir.jpg" width="135" alt="会话列表"> | <img src="docs/media/session.jpg" width="135" alt="聊天"> | <img src="docs/media/create_session.jpg" width="135" alt="新建会话"> | <img src="docs/media/file_full.jpg" width="135" alt="全部文件"> | <img src="docs/media/workspace_manage.jpg" width="135" alt="工作区管理"> | <img src="docs/media/setting.jpg" width="135" alt="设置"> |
+
+<br/>
+
+<a id="quick-start"></a>
+
+## 🚀 30 秒快速开始
+
+### 方式一：下载桌面端（最推荐 · 零环境依赖）
+
+直接从 **[GitHub Releases](https://github.com/noResign/paboot/releases)** 下载对应系统（macOS / Windows / Linux）的安装包并打开：
+
+1. **无需安装 Node.js 或任何 CLI**：桌面端内置了 Daemon 运行时，启动时会自动在后台拉起（可在设置中关闭）。
+2. **填 Key 即用**：在设置中填入任意大模型 API Key 即可直接使用内置 Agent；如果本机已安装登录了 Claude Code / Codex / DeepSeek，也会被自动识别。
+3. **手机扫码/填地址同连**：同一局域网下的 iOS / Android 客户端，填入桌面端显示的局域网地址与 `~/.paboot/token` 即可接入同一个大脑。
+
+### 方式二：独立部署 Daemon（常驻电脑 / 服务器 + 手机随时连）
+
+需要 **Node.js `>= 24.9`**（使用内置 `node:sqlite`，零原生编译依赖）：
+
+```bash
+npm install -g @noresign/paboot
+
+# 直接启动（默认进入 ~/.paboot/spaces/life/workspace「个人空间」）
+paboot
+
+# 或指定某个代码项目目录作为工作区启动
+paboot --workspace /path/to/your/project
+```
+
+- 访问凭证持久化在 `~/.paboot/token`（删除文件即可轮换，或通过 `--token` 自定义）。
+- 完整 CLI 参数、环境变量与 HTTP/SSE 协议说明见 [daemon/README.md](daemon/README.md)。
+
+---
+
+<details>
+<summary><strong>🔌 可选：接入本机 Claude Code / Codex / DeepSeek Harness</strong></summary>
+
+<br/>
+
+外部 Agent CLI 需安装在**运行 Daemon 的那台机器**上并完成认证，Daemon 启动时会自动探测已安装的运行时：
+
+- **Claude Code**：参考 [官方文档](https://code.claude.com/docs) 安装并执行 `claude auth login`
+- **Codex CLI**：参考 [官方文档](https://developers.openai.com/codex/cli) 安装并执行 `codex login`
+- **DeepSeek Harness**：执行 `npm install -g @deepseek-ai/dsh`，通过 `DEEPSEEK_API_KEY` 环境变量或在 `dsh web` 的「设置 → 模型」中配置凭据
+
+</details>
+
+<details>
+<summary><strong>🐳 使用 Docker 部署到服务器 / NAS</strong></summary>
+
+<br/>
 
 ```bash
 cd daemon
 PABOOT_UID=$(id -u) PABOOT_GID=$(id -g) docker compose up -d --build
 
-# 镜像不含 agent CLI，用哪个装哪个
+# 查看连接 Token
+docker exec paboot cat /home/paboot/.paboot/token
+
+# 镜像默认使用内置 Agent；如需外部 CLI 可按需安装，例如：
 docker exec -it paboot npm i -g @anthropic-ai/claude-code
 docker compose restart daemon
 ```
 
-- token：`docker exec paboot cat /home/paboot/.paboot/token`
-- 挂载宿主机项目、认证、发布镜像等完整说明见 [daemon/docs/docker.md](daemon/docs/docker.md)
+挂载宿主机目录、权限映射与镜像构建细节见 [daemon/docs/docker.md](daemon/docs/docker.md) 与 [docker-compose.yml](daemon/docker-compose.yml)。
 
-### 3. 从源码构建客户端
+</details>
 
-**(1) desktop**
-
-```bash
-cd daemon && pnpm install && cd ..
-cd desktop && pnpm install
-```
-
-命令与构建细节见 [desktop/README.md](desktop/README.md)。
-
-**(2) android**
-
-```bash
-cd android
-./gradlew :app:assembleAlphaDebug
-```
-
-两个通道：`alphaDebug`（测试）与 `prodDebug`（正式）；正式签名需要
-`android/keystore.properties`。模块划分与签名说明见
-[android/README.md](android/README.md)。
-
-**(3) ios**
-
-```bash
-cd ios
-xcodebuild -project paboot.xcodeproj -scheme paboot \
-  -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO
-```
-
-模块划分与纯逻辑测试（`ios/PabootCore`）见 [ios/README.md](ios/README.md)。
+<details>
+<summary><strong>🌐 不在同一局域网？异地远程接入方案（推荐 Tailscale / WireGuard）</strong></summary>
 
 <br/>
 
-## 📱 客户端
+Daemon 默认仅监听局域网。出门在外用手机连接家里/公司电脑时，强烈推荐**虚拟组网方案**：
 
-三端都是原生实现，共用 `daemon/src/types/api.ts` 的传输契约与 `docs/ui/` 的设计规范。
+1. **Mesh VPN 组网（推荐，全程端到端加密，免配证书与公网端口）**
+   - 在电脑和手机上同时登录 **Tailscale** 或 **ZeroTier**（或自建 **WireGuard**）；
+   - 手机端直接填写电脑的虚拟内网 IP 与端口即可连接，Daemon 无需修改任何配置。
+2. **SSH 反向隧道（仅限临时应急）**
+   - 若通过公网服务器 `ssh -N -R` 转发，请注意「手机 → 公网服务器」一跳若无 HTTPS 反代仍为明文 HTTP，Token 存在暴露风险，切勿长期裸跑。
 
-| 客户端 | 已实现 |
-| :--- | :--- |
-| Android | 连接 / 会话 / 聊天 / 审批 / 文件 / 工作区 / 定时任务 / 知识（查看 / 核验）/ 记忆 |
-| iOS | 连接 / 会话 / 聊天 / 审批 / 文件 / 工作区 / 定时任务 / 知识（查看 / 核验）/ 记忆 |
-| 桌面端 | 上述能力 + 多 agent 群聊 / 内阁会议与方案 / 助手管理 / 全局任务 / 跨机共享 / 皮肤系统 |
+</details>
 
-### 移动端界面
-
-| 会话列表 | 聊天（支持 Markdown） | 新建会话 |
-|---|---|---|
-| <img src="docs/media/session_dir.jpg" width="170" alt="会话列表"> | <img src="docs/media/session.jpg" width="170" alt="聊天"> | <img src="docs/media/create_session.jpg" width="170" alt="新建会话"> |
-
-| Diff / 全部文件 | 工作区管理 | 设置 |
-|---|---|---|
-| <img src="docs/media/file_full.jpg" width="170" alt="全部文件"> | <img src="docs/media/workspace_manage.jpg" width="170" alt="工作区管理"> | <img src="docs/media/setting.jpg" width="170" alt="设置"> |
+<details>
+<summary><strong>🛠️ 从源码构建三端客户端与参与开发</strong></summary>
 
 <br/>
 
-## 🔐 安全与权限
+仓库架构与分层约束详见 [CLAUDE.md](CLAUDE.md)。
 
-从客户端驱动一个带 shell 权限的 agent，本质等于远程代码执行。paboot 的默认值是「拒绝」：
+- **Daemon 开发**：
+  ```bash
+  cd daemon && pnpm install && pnpm dev
+  # 提交前执行类型检查与单测
+  pnpm typecheck && pnpm test
+  ```
+- **Desktop（Electron + React）**：
+  ```bash
+  cd desktop && pnpm install && pnpm dev
+  ```
+  打包与跨平台说明见 [desktop/README.md](desktop/README.md)。
+- **Android（Kotlin + Jetpack Compose）**：
+  ```bash
+  cd android && ./gradlew :app:assembleAlphaDebug
+  ```
+  模块划分与签名说明见 [android/README.md](android/README.md)。
+- **iOS（Swift + 原生 UIKit）**：
+  ```bash
+  cd ios
+  xcodebuild -project paboot.xcodeproj -scheme paboot \
+    -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO
+  ```
+  模块划分与 `PabootCore` 测试见 [ios/README.md](ios/README.md)。
 
-- **认证**：除 `/health` 与 peer 的公开握手端点外，所有路由都要 Bearer token；token 持久化在
-  `~/.paboot/token`，删掉即轮换；同一来源连续失败会冷却。
-- **权限模式**：每个会话独立 `ask` / `acceptEdits` / `bypass`；`ask` 下 Bash / Write / Edit
-  与 MCP 调用需要审批，超时自动拒绝，只读命令自动放行。
-- **作用域**：审批与「允许全部」是 Session 级；工作区边界约束写入，不是 OS 沙箱。读工作区外
-  不审批，也不自动加目录。
-- **数据**：SQLite / token / 记忆 / 知识 / providers 都在 `~/.paboot`；paboot 不要账号，不收集数据。
-- **跨机**：peer 是「可信对端」模式，`~/.paboot` 做尽力拒绝而非沙箱；只共享 builtin / Claude agent。
-
-> ⚠️ 任何把 daemon 暴露到公网的做法，都等于把一台带 shell 的机器交给能连上它的人。
-> 优先用 Tailscale / ZeroTier / WireGuard 组网；SSH 隧道只适合临时自用。不要泄露 IP 与 token。
-
-<br/>
-
-## 🌐 远程访问（可选）
-
-daemon 默认监听局域网。手机电脑不在同一个局域网时，有两种常见做法：
-
-**(1) SSH 中转** —— 适合自用，需要一台公网服务器，在**跑 daemon 的电脑**上执行：
-
-```bash
-ssh -N -R 0.0.0.0:4788:localhost:4780 user@your-server
-```
-
-然后手机连 `http://your-server:4788`。注意：**SSH 只加密了「电脑 → 服务器」这一段，手机到
-服务器那一跳仍是明文 HTTP**，token 在这段上等于裸奔——只适合临时用。
-
-- `-R` 默认只在服务器的 **loopback** 上监听；需要在服务器 `/etc/ssh/sshd_config` 里设
-  `GatewayPorts clientspecified`
-- 隧道断了不会自愈，做成 systemd 服务常驻或用 `autossh -M 0 -N -R ...`
-
-**(2) 组网工具** —— 把电脑和手机加进同一个虚拟内网，之后就像在同一个 LAN 里一样，直接用
-daemon 打印的地址（或虚拟网 IP）连接，daemon 侧不用改任何配置。
-
-- **Tailscale / ZeroTier** —— 装好登录即用，打不通 NAT 时自动走中继
-- **WireGuard** —— 自己搭，最干净，但要维护密钥与路由
-
-好处是**整条链路本来就是加密的**，不用再操心证书和端口暴露。
+</details>
 
 <br/>
 
-## 🛠️ 开发与贡献
+## 🔐 安全与权限边界
 
-- 仓库结构与开发约定见 [CLAUDE.md](CLAUDE.md)；各子项目细节见各自的 README。
-- daemon：`cd daemon && pnpm install && pnpm dev`，提交前跑 `pnpm typecheck && pnpm test`。
-- 桌面端：`cd desktop && pnpm dev`；Android 用 Android Studio；iOS 用 Xcode 打开
-  `ios/paboot.xcodeproj`。
-- 改动涉及协议时，同步 `daemon/src/types/api.ts` 与三端 DTO。欢迎 Issue / PR。
+从客户端远程驱动具备文件与终端权限的 Agent，本质等同于远程代码执行。paboot 的安全设计遵循**默认拒绝（Deny by Default）**：
 
-<br/>
+- **强制鉴权与防爆破**：除 `/health` 与对端公开握手端点外，所有接口均校验 Bearer Token（位于 `~/.paboot/token`）；同一来源连续失败自动触发冷却限制。
+- **会话级分级审批**：支持按会话切换 `ask` / `acceptEdits` / `bypass`。默认 `ask` 模式下，只读白名单命令自动放行，任何写入、Shell 变更与 MCP 调用均需显式批准，超时自动拒绝。
+- **工作区写入隔离**：写入权限受工作区目录边界约束（非 OS 级沙箱）；所有个人状态均保存在 `~/.paboot` 本地目录。
 
-## ⚠️ 免责声明
-
-1. 本项目以 [Apache-2.0](LICENSE) 发布，按现状提供，不附带任何担保。
-2. Agent 可以访问本机文件系统与 shell，请只在可信环境中部署，并自行承担使用风险。
-3. 请遵守你所在地区的法律法规；因使用本项目产生的后果由使用者自行承担。
+> ⚠️ **安全警告**：请勿将 Daemon 端口直接暴露在公网（等同于把带 Shell 的机器交给任何拿到地址与 Token 的人）。异地访问请优先使用 Tailscale / ZeroTier / WireGuard 等加密虚拟内网。
 
 <br/>
 
-## License
+## ⚠️ 免责声明与许可证
 
-Apache-2.0，见 [LICENSE](LICENSE)。
+1. 本项目基于 **[Apache-2.0](LICENSE)** 开源许可证发布，按“现状”提供，不附带任何明示或暗示担保。
+2. Agent 可访问本机文件系统与终端，请仅在可信环境中部署并自行承担使用风险；请遵守所在地区法律法规。

@@ -1,379 +1,267 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/mascot-hero-dark.png">
+    <img src="docs/media/mascot-hero.png" alt="paboot mascot" width="140">
+  </picture>
+</p>
+
 <h1 align="center">paboot</h1>
 
-<h4 align="center">コーディング、交流、日常生活のためのパーソナルエージェント</h4>
+<h3 align="center">自分のマシンで育てるパーソナルエージェントと AI 閣僚団</h3>
 
-<p align="center"><em>Build your personal agent for coding, socializing, and daily life.</em></p>
+<p align="center">
+  モデルが変わっても、記憶はローカルに残る —— 立場の異なる参謀と「閣僚会議」で議論を深め、<br/>
+  あらゆるローカルランタイムを駆動し、招待リンク 1 つで友人のエージェントも同じルームに招いて協働できます。
+</p>
 
 <p align="center">
   <a href="https://github.com/noResign/paboot/releases/latest"><img src="https://img.shields.io/github/v/release/noResign/paboot?color=0E9F86&cacheSeconds=3600" alt="Latest release"></a>
   <a href="https://www.npmjs.com/package/@noresign/paboot"><img src="https://img.shields.io/npm/v/@noresign/paboot?color=0E9F86" alt="npm"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20iOS%20%C2%B7%20Android-0E9F86" alt="Platforms">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0E9F86" alt="License"></a>
 </p>
 
 <p align="center">
-  <a href="#クイックスタート">🚀 クイックスタート</a> &nbsp;·&nbsp;
-  <a href="daemon/docs/daemon.md">📖 ドキュメント</a> &nbsp;·&nbsp;
+  <a href="#quick-start">🚀 クイックスタート</a> &nbsp;·&nbsp;
   <a href="https://github.com/noResign/paboot/releases">💻 ダウンロード</a> &nbsp;·&nbsp;
+  <a href="daemon/docs/daemon.md">📖 ドキュメント</a> &nbsp;·&nbsp;
+  <a href="desktop/README.md">🖥️ デスクトップ</a> &nbsp;·&nbsp;
   <a href="android/README.md">📱 Android</a> &nbsp;·&nbsp;
-  <a href="ios/README.md">🍎 iOS</a> &nbsp;·&nbsp;
-  <a href="desktop/README.md">🖥️ デスクトップ</a>
+  <a href="ios/README.md">🍎 iOS</a>
 </p>
-
-<br/>
-
-**paboot は、あなたのコンピュータ上で動くパーソナルエージェントです**：複数のエージェントと
-複数のモデルを駆動でき、スマートフォン、タブレット、デスクトップから同じ 1 つに接続できます。
-あなたを記憶し（メモリ）、あなたの資料を理解し（ナレッジ）、複数のアシスタントを同じ会話に
-招いて協働させ（グループチャット）、ツールとスキルも備えています。**データは常にあなたの
-マシン上に**：オープンソースで、アカウント登録は不要、データも収集しません。セッションは
-あなたのコンピュータ上で実行されます。
 
 <p align="center">
-  <img src="docs/media/desktop.png" alt="paboot デスクトップ" width="900">
+  <a href="README.md">English</a> | <a href="README.zh-CN.md">中文</a> | <strong>日本語</strong> | <a href="README.ko.md">한국어</a>
 </p>
-
-<p align="center"><em>デスクトップ：アクティビティバー · セッション一覧 · 会話 · ファイルパネル</em></p>
 
 <br/>
 
+<!-- TODO: desktop.png を「閣僚会議 / マルチアシスタント・ルーム」の鮮明な実機高解像度スクリーンショットまたは 10〜15 秒の GIF に差し替えてください（AI モックアップによる文字潰れを回避） -->
 <p align="center">
-  <a href="README.md">English</a> | <a href="README.zh-CN.md">中文</a> | 日本語 | <a href="README.ko.md">한국어</a>
+  <img src="docs/media/desktop.png" alt="paboot デスクトップとモバイル" width="900">
 </p>
 
-## 🌟 ハイライト
-
-| 機能 | 説明 |
-| :--- | :--- |
-| マルチエージェント | Claude Code、Codex、DeepSeek Harness、組み込みエージェントを 1 つのクライアントに。ワークスペースごとに複数のアシスタントを定義可能 |
-| グループチャット | 1 つのセッションが 1 つのルーム。`@` で回答者を指定し、アシスタント同士が呼び出し・報告。マシン間共有にも対応（現在はデスクトップ） |
-| 閣僚会議 | **あなた専用の AI シンクタンク**：立場の異なる複数のアドバイザーが 1 つのアイデアを司会付きで討議——調査 → 独立提案 → 相互評価 → 進行役がワークスペースに保存する段階的な実装計画へ収束（デスクトップ） |
-| メモリ | 会話から事実・好み・関係・未完了タスクを抽出し、重複排除と競合解決を経てコンテキストに注入 |
-| ナレッジ | 検証可能な Markdown ナレッジベース。レビュー状態、インデックス検索、コンテキスト注入に対応 |
-| ツールとスキル | ファイル、Bash、Web、質問、Todo などの組み込みツール。MCP サーバーとスキルに対応 |
-| マルチモデル | Anthropic / OpenAI / DeepSeek のテンプレートと、任意の OpenAI 互換プロバイダー。セッションごとに切り替え |
-| マルチクライアント | Android / iOS / デスクトップのネイティブ実装。1 つのプロトコルと 1 つのデザインシステムを共有 |
-| 組み込みエージェント | 外部 CLI 不要。モデルの API キー 1 つで動作 |
-| 切断後も継続 | run と接続を分離。画面ロック、アプリ切り替え、ネットワーク切断でもコンピュータ上のタスクは止まらない |
-| 承認 | セッションごとに `ask` / `acceptEdits` / `bypass`。デフォルト拒否、タイムアウトで自動拒否 |
-| スケジュールタスク | daemon 内でスケジュール。AI 設定セッションがタスクを作成し、cron で起動してセッションを再開 |
-| ファイル変更 | Git の変更 / diff / ディレクトリツリー / テキスト・メディアのプレビュー。index / HEAD には触れない |
-| どこでもデプロイ | デスクトップは daemon を内蔵。npm / Docker で任意のコンピュータやサーバーにデプロイ可能 |
+<p align="center"><em>1 つのローカル・パーソナルエージェント：デスクトップで高度な編成 · スマホでストリーミング継続とツール承認 · データは 100% <code>~/.paboot</code> に保存</em></p>
 
 <br/>
 
-## 👥 マルチエージェントとグループチャット
+## ✨ なぜ paboot なのか？
 
-paboot は「どのエージェントが答えるか」を組み合わせ可能にします。1 つのセッションに
-リードエージェントを 1 つだけ置くことも、複数のアシスタントを同じルームに招いて協働させる
-こともできます。
+日常の相談は ChatGPT、コーディングは Claude Code、調べ物は別のツール……と使い分けるうちに、**「あなたが誰か」という記憶は複数のクラウドや揮発するターミナルに分断**され、ツールを変えるたびに自己紹介をやり直すことになります。さらに重要な意思決定では、単一の LLM はユーザーに迎合しがちです。
 
-### エージェントランタイム
+**paboot** はあなたのコンピュータ上で常駐デーモン（Daemon）を動かし、3 つの層を 1 つのパーソナルハブに統合します：
 
-| ランタイム | 接続方法 | 説明 |
-| :--- | :--- | :--- |
-| Claude Code | 外部 CLI | ローカルにインストールし `claude auth login` |
-| Codex | 外部 CLI（`codex app-server`） | ローカルにインストールし `codex login` |
-| DeepSeek Harness | 外部 CLI（`dsh acp`） | ローカルにインストールしモデル認証情報を設定 |
-| 組み込みエージェント | daemon プロセス内 | CLI 不要。モデルの API キーだけ |
+1. **🧠 ローカル記憶を基盤に（Memory &amp; Knowledge）**：事実・好み・人間関係・未完了タスク・検証可能な Markdown ナレッジを自分のマシンに蓄積。モデルや CLI を乗り換えても文脈を失いません。
+2. **🏛️ 私設「AI 閣僚団」とルーム協働（Cabinet &amp; Rooms）**：1 対 1 のチャットを超え、`@メンション` で複数の専任アシスタントを動かすルームや、立場の異なる参謀が徹底討論してから計画に落とし込む**「閣僚会議」**を開催できます。
+3. **🤝 マシンを越えたエージェント協働（Peer Sharing）**：招待リンクを送るだけで、友人や別サーバー上の paboot アシスタントを自分のルームに招き、それぞれの計算資源と権限境界を保ったまま協働できます。
 
-**組み込みエージェントはすぐ使えます**：daemon プロセス内で動作し、ツール、MCP、スキル、
-画像入力、コンテキスト圧縮を備えます。
-
-### アシスタントとルーム
-
-- **ワークスペース単位のアシスタント**：各ワークスペースに複数のアシスタントを定義でき、
-  それぞれ runtime、モデル、システム定義、読み取り専用の制約を指定できます。読み取り専用
-  アシスタントには書き込みツールが付かず、1 つのルームに書き込み可能なエージェントは最大
-  1 つです。
-- **グループチャットに対応**：`@名前` で回答者を指定し、`@all` で利用可能な全メンバーに
-  ブロードキャストします。`@` がなければリードエージェントが回答します。同じ turn の複数
-  タスクは並行実行され、同じエージェントのタスクは直列にキューされます。
-- **マシン間共有**：招待リンクでアシスタントを別の paboot に共有し、相手のセッションから
-  直接 `@` できます（信頼できるネットワーク前提、デフォルト拒否）。
-- **閣僚会議 — あなた専用の AI シンクタンク**：アイデアを渡すと daemon が立場の異なる
-  2〜5 名の閣僚を草案します。会議は全員読み取り専用のまま「調査 → 独立提案 → 相互評価 →
-  収束」と進み、進行役が段階的な実装計画をワークスペースに保存します。そのまま実行
-  セッションに渡せます（デスクトップ、詳細は [panels ドキュメント](daemon/docs/panels.md)）。
-
-<br/>
-
-## 🧠 メモリとナレッジ
-
-### メモリ
-
-paboot は life セッション（およびメモリを有効にした dev ワークスペース）から会話を自動的に
-取り込み、バックグラウンドで共有 LLM を使って事実、好み、関係、プロフィール、未完了タスク
-を抽出します。重複排除、競合解決、エンティティ統合を経て、予算に応じてコンテキストに注入
-され、memory ツールからオンデマンドで検索することもできます。
-
-- メモリと注入はワークスペースごとにオン / オフ。パーソナルワークスペースはデフォルトで
-  オン、プロジェクトワークスペースはデフォルトでオフです。
-- ワークスペース間の読み取りポリシー、検索ラダー、タイムラインと検索、フォローアップの
-  レビュー、項目ごとのフィードバックに対応します。
-- クライアントから閲覧・修正・忘却が可能。書き込みツールは承認を通ります。
-
-詳細は [daemon/docs/memory.md](daemon/docs/memory.md) を参照。
-
-### ナレッジ
-
-ワークスペース内の Markdown ドキュメントが、検証可能なナレッジベースを構成します。各
-エントリにはタイトル、本文、`.meta.json` メタデータ（出典、レビュー状態、ハッシュ）が
-あります。confirmed のエントリはポインターとしてコンテキストに注入され、本文は必要に
-応じて読み込まれます。zip エクスポートにも対応します。
-
-- ワークスペース単位で整理され、外部ディレクトリも追加可能。スキャンとインデックスは
-  daemon 内で実行されます。
-- デスクトップでは作成・編集・検証・削除が可能。モバイルでは閲覧と検証マークのみ。
-  ナレッジの変更はメモリインデックスに同期されます。
-- ファイルが真のソースで、インデックスは再構築可能です。
-
-詳細は [daemon/docs/knowledge.md](daemon/docs/knowledge.md) を参照。
-
-<br/>
-
-## 🏛️ 閣僚会議 — あなた専用の AI シンクタンク
-
-アイデアを閣僚会議に渡すと、代わりに議論してくれます。daemon が立場の異なる 2〜5 名の
-閣僚を草案し、進行役が全員読み取り専用の構造化された会議を進行します：
-
-1. **調査** — 進行役がワークスペースを読み取り専用で確認し、事実・制約・影響範囲を整理。
-2. **提案** — 各閣僚が他者の案を見ずに独立して提案。
-3. **相互評価** — 互いの意見を読んで修正（既定 2 ラウンド、最大 3 ラウンド）。
-4. **収束** — 進行役は意見の相違を残したまま、推奨ルートと代替案のトレードオフを示す。
-
-結果はワークスペースのナレッジベースに保存され、内容を確認・比較したうえで、そのまま
-実行セッションに渡せます。会議中は追加要件をキューに積め、良い閣僚は再利用可能な
-ベンチとして保存できます。
-
-現在はデスクトップのみ。詳細は [panels ドキュメント](daemon/docs/panels.md)。
-
-<br/>
-
-## 🔧 ツールとスキル
-
-組み込みエージェントは独自のツール群を備え、外部エージェントはそれぞれのツールチェーンを
-使い続けます。
-
-| カテゴリ | 内容 |
-| :--- | :--- |
-| ファイル | `Read` / `Write` / `Edit` / `Grep` / `Glob` |
-| ターミナル | `Bash`（読み取り専用の許可リストは自動許可、書き込みは承認） |
-| Web | `WebSearch`（プロバイダー側）/ `WebFetch`（プロバイダー側またはローカル直結の 2 バックエンド） |
-| インタラクション | `AskUserQuestion`（ブロッキング質問）/ `TodoWrite` |
-| 拡張 | MCP サーバー（stdio）、スキル（`SKILL.md` ディレクトリ）、画像入力 |
-
-<br/>
-
-## クイックスタート
-
-paboot にはいくつかの使い方があります。環境に合わせて選んでください：
-
-| 方法 | 向いている用途 | 入口 |
-| :--- | :--- | :--- |
-| **デスクトップ（推奨）** | Node / CLI を入れたくない、すぐ使いたい | [インストーラー](https://github.com/noResign/paboot/releases) |
-| **daemon + スマートフォン** | 常時起動のコンピュータにスマホ / タブレットから接続 | `npm install -g @noresign/paboot` |
-| **Docker** | サーバー / NAS にデプロイ | [daemon/docker-compose.yml](daemon/docker-compose.yml) |
-| **ソースからビルド** | 開発に参加 | 下記「クライアントをソースからビルド」 |
-
-### 0. 前提
-
-paboot は Claude Code / Codex / DeepSeek Harness と**組み込みエージェント**に対応しています。
-外部エージェントは**daemon を実行するマシン**に事前にインストールして設定する必要があります。
-組み込みエージェントは CLI 不要で、モデルプロバイダーの API キーだけあれば動きます（下記
-「マルチエージェントとグループチャット」参照）。
-
-> [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`
->
-> [Claude Code](https://code.claude.com/docs) and run `claude auth login`
->
-> [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)：`npm install -g @deepseek-ai/dsh`；モデル認証情報は
-> `DEEPSEEK_API_KEY` 環境変数、または `dsh web` の「設定 → モデル」で入力します。
-
-### 1. デスクトップ（推奨：デスクトップ自体が daemon を起動できます）
-
-[releases](https://github.com/noResign/paboot/releases) からインストーラーをダウンロードして
-開きます。デスクトップには daemon が内蔵されており、ローカルで daemon が動いていなければ
-自動的に起動します（設定で自動起動をオフにできます）。**Node / npm を先に入れる必要は
-ありません。**
-
-- 接続後は組み込みの「パーソナル」ワークスペースに入ります。「設定 → ワークスペース」で
-  プロジェクトディレクトリを追加・切り替えできます；
-- 同じ LAN 上の Android / iOS もこの daemon に接続できます。アドレスはデスクトップに表示
-  される LAN アドレス、token は `~/.paboot/token` です。
-
-### 2. daemon を単体でデプロイ（任意のコンピュータ / サーバー）
-
-daemon は HTTP/SSE で公開されるヘッドレスなバックエンドなので、任意のマシンに置いて
-任意のクライアントに提供できます。
-
-**npm**
-
-```bash
-npm install -g @noresign/paboot      # グローバルコマンド名は paboot
-
-paboot --workspace /path/to/your/project
-# --workspace を省略すると、組み込みの「パーソナル」ワークスペース
-# （~/.paboot/spaces/life/workspace）に入ります
+```mermaid
+flowchart LR
+  Clients["📱 iOS / Android<br/>🖥️ macOS / Win / Linux"] <-->|"HTTP + SSE<br/>切断後も継続 · リモート承認"| Daemon["🏠 あなたのマシン (~/.paboot)<br/>長期メモリ · 検証可能ナレッジ · ルームと閣僚会議"]
+  Daemon --> Runtimes["⚡ 組み込みエージェント (API キーのみ)<br/>Claude Code · Codex · DeepSeek"]
+  Daemon <-->|"招待リンクで直結"| Peer["🤝 友人や別マシンの<br/>paboot エージェント"]
 ```
 
-- token は `~/.paboot/token` に保存されます（ファイルを削除するとローテーション）。`--token`
-  で自分で指定することもできます
-- 全オプション、設定、HTTP/SSE API は [daemon/README.md](daemon/README.md) を参照
+- **100% ローカルデータ主権**：オープンソース、アカウント登録不要、データ収集ゼロ。SQLite・メモリ・ナレッジ・トークンはすべて自分のディスク上に留まります。
+- **すぐ使えてエンジン非依存**：プロセス内の**組み込みエージェント**（任意のモデル API キーだけで動作）を標準搭載しつつ、ローカルの **Claude Code**、**Codex**、**DeepSeek Harness** もそのまま駆動できます。
 
-**Docker**
+<br/>
+
+## 🧠 第 1 幕 · モデルは変わっても、記憶はローカルに残る
+
+永続的な記憶がなければ、エージェントは使い捨ての道具にすぎません。paboot は特定のモデルプロバイダーに縛られないメモリ・ナレッジ層を `~/.paboot` に構築します：
+
+- **長期メモリの自動抽出と競合解決**：パーソナルスペース（および有効化した開発ワークスペース）の会話から**事実・好み・人間関係・プロファイル・未完了タスク（Open Loops）**を自動抽出。重複排除・矛盾の裁定・エンティティ統合を経てトークン予算内でコンテキストに注入し、オンデマンド検索も可能です。
+- **確認・修正・完全な忘却が可能**：文脈の混線を防ぐため、パーソナルスペースではデフォルト ON、コード用ワークスペースではデフォルト OFF。タイムライン閲覧や手動修正に加え、削除時はトゥームストーン（墓標）を記録し過去の会話から再抽出されるのを防ぎます。詳細は [memory ドキュメント](daemon/docs/memory.md) を参照してください。
+- **ファイルが唯一の真実であるナレッジベース**：Markdown ファイルと `.meta.json`（出典・レビュー状態・ハッシュ）で検証可能なナレッジを構成。確認済み（Confirmed）項目は軽量ポインタとして注入され、本文は必要時に読み込まれます。Zip エクスポートにも対応。詳細は [knowledge ドキュメント](daemon/docs/knowledge.md) を参照してください。
+
+<br/>
+
+## 🏛️ 第 2 幕 · イエスマン AI を卒業する：「閣僚会議」とルーム
+
+### 閣僚会議 — あなた専用の AI シンクタンク
+
+アーキテクチャ刷新、プロダクト方針の比較、人生の大きな計画など、アイデアを閣僚会議に投げてください。デーモンが**意図的に対立する立場を持つ 2〜5 名の読み取り専用アドバイザー（閣僚）**を起案し、**進行役（議長）**が 4 段階の構造化討議を進めます：
+
+```mermaid
+flowchart LR
+  S1["1. 調査 Survey<br/>進行役がワークスペースを調査<br/>事実と制約を整理"] --> S2["2. 独立提案 Diverge<br/>他者の案を見ずに<br/>独立してルートを提案"]
+  S2 --> S3["3. 相互評価 Critique<br/>互いの案を読み<br/>2〜3 ラウンド議論・改訂"]
+  S3 --> S4["4. 収束 Synthesize<br/>重要な対立点を残したまま<br/>段階的な実装計画を保存"]
+```
+
+- **議論からそのまま実装へ**：収束した実装計画（推奨ルートと代替案のトレードオフを含む）はワークスペースのナレッジベースに保存され、ワンクリックで実装セッションに引き継げます。
+- **会議中の介入と再利用可能な参謀団**：会議の途中で追加要件をキューに入れたり、ラウンド延長・早期収束を指示したりできます。優秀なアドバイザーはワークスペースのテンプレートとして保存し、次回の会議で再利用できます（デスクトップ対応、詳細は [panels ドキュメント](daemon/docs/panels.md)）。
+
+### マルチアシスタント・グループチャット（Rooms）
+
+- **1 セッション＝1 ルーム**：ワークスペースごとにランタイム・モデル・ペルソナ・読み取り専用制約が異なる複数のアシスタントを定義可能（競合防止のため、1 ルーム内の書き込み可能エージェントは最大 1 つ）。
+- **`@` による柔軟な並行ディスパッチ**：`@名前` で指名、`@all` で全員へブロードキャスト、メンションなしならリードエージェントが応答。同一ターンの複数エージェントは並行実行され、同一エージェント宛てのタスクは直列にキューされます。
+
+<br/>
+
+## 🤝 第 3 幕 · 単一マシンの孤島を越える：マシン間エージェント協働
+
+多くのマルチエージェントツールは 1 台の PC 内で自問自答するだけですが、paboot は異なるマシンや異なるユーザーのエージェント同士をつなぎます：
+
+- **招待リンク 1 つでルームに合流**：自分の専任アシスタントを招待リンクで共有すれば、友人（または自分のリモート開発機・サーバー）のセッションルームから直接 `@アシスタント名` で呼び出して協働できます。
+- **計算資源と権限境界の独立**：招かれたリモートエージェントは持ち主のマシン上で、その持ち主の認証情報とコンテキストを使って動作します。未承認アクセスはデフォルト拒否され、組み込みの読み取り専用共有ではワークスペース・機密ファイル境界を強制しシェルをマウントしません。
+
+<br/>
+
+## ⚡ 実行基盤：全ランタイム対応 × ネイティブ 3 クライアント
+
+### 1. CLI 不要の組み込みエージェント + 主要外部コーディング CLI
+
+| ランタイム | 実行場所 | 要件と特徴 |
+| :--- | :--- | :--- |
+| **組み込みエージェント（標準）** | Daemon プロセス内 | **外部 CLI 不要** — Anthropic / OpenAI / DeepSeek または任意の OpenAI 互換 API キーだけで動作。`Read`/`Write`/`Edit`/`Grep`/`Glob`、`Bash`、`WebSearch`/`WebFetch`、`AskUserQuestion`、`TodoWrite`、stdio MCP サーバー、`SKILL.md` スキル、画像入力を内蔵 |
+| **Claude Code** | ローカル外部 CLI | ローカルの `claude` ログイン状態とネイティブツールチェーンを活用 |
+| **Codex** | ローカル外部 CLI | `codex app-server` JSON-RPC 経由で駆動 |
+| **DeepSeek Harness** | ローカル外部 CLI | `dsh acp` JSON-RPC 経由で駆動 |
+
+### 2. ネイティブ Desktop・iOS・Android クライアント
+
+3 クライアントすべてがネイティブ実装（Web ラッパーではありません）で、`daemon/src/types/api.ts` の通信契約と `docs/ui/` のデザインシステムを共有しています：
+
+- **切断に強い実行モデル**：エージェントの実行とクライアント接続を分離。スマホの画面ロック、アプリ切り替え、エレベーターでの通信断でもマシン上の作業は止まらず、再接続で即座にストリームに復帰します。
+- **スマホからのリアルタイム権限承認**：セッションごとに `ask` / `acceptEdits` / `bypass` を設定可能。`ask` モードではファイル書き込み、許可リスト外の Bash、MCP 呼び出しをスマホやデスクトップへ即座に通知し、タイムアウト時は自動拒否します。
+- **非破壊 Git Diff と定期タスク**：Git の index や `HEAD` に一切触れずにスマホからディレクトリツリーや変更 diff を確認可能。自然言語で AI に cron タスクを作成させ、デーモン内で定期実行できます。
+
+| セッション一覧 | ストリーミング会話 | 新規セッション | ファイル &amp; Diff | ワークスペース | 設定 |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/media/session_dir.jpg" width="135" alt="セッション一覧"> | <img src="docs/media/session.jpg" width="135" alt="会話"> | <img src="docs/media/create_session.jpg" width="135" alt="新規セッション"> | <img src="docs/media/file_full.jpg" width="135" alt="ファイルと diff"> | <img src="docs/media/workspace_manage.jpg" width="135" alt="ワークスペース"> | <img src="docs/media/setting.jpg" width="135" alt="設定"> |
+
+<br/>
+
+<a id="quick-start"></a>
+
+## 🚀 30 秒クイックスタート
+
+### 方法 1：デスクトップアプリ（推奨 · Node / CLI の事前構築不要）
+
+**[GitHub Releases](https://github.com/noResign/paboot/releases)** からお使いの OS（macOS / Windows / Linux）向けインストーラーをダウンロードして起動します：
+
+1. **Node.js や外部 CLI は不要**：デスクトップアプリはデーモンランタイムを内蔵しており、起動中のデーモンがなければバックグラウンドで自動起動します。
+2. **API キーを入れてすぐ開始**：設定画面で任意のモデル API キーを入力すれば組み込みエージェントがすぐ使えます。ローカルにインストール済みの Claude Code / Codex / DeepSeek も自動検出されます。
+3. **スマホからも同時接続**：同じ LAN 内の iOS / Android アプリから、デスクトップ画面に表示される LAN アドレスと `~/.paboot/token` を使って同じデーモンに接続できます。
+
+### 方法 2：スタンドアロン Daemon（常時稼働マシン / サーバー + スマホ接続）
+
+**Node.js `>= 24.9`** が必要です（標準 `node:sqlite` を使用するためネイティブアドオンのビルドは不要）：
+
+```bash
+npm install -g @noresign/paboot
+
+# 組み込みのパーソナルスペース（~/.paboot/spaces/life/workspace）で起動
+paboot
+
+# またはプロジェクトディレクトリを指定して起動
+paboot --workspace /path/to/your/project
+```
+
+- 認証トークンは `~/.paboot/token` に永続化されます（ファイルを削除するとローテーション、`--token` で独自指定も可能）。
+- 全フラグ、環境変数、HTTP/SSE API の詳細は [daemon/README.md](daemon/README.md) を参照してください。
+
+---
+
+<details>
+<summary><strong>🔌 オプション：ローカルの Claude Code / Codex / DeepSeek Harness を接続する</strong></summary>
+
+<br/>
+
+外部エージェント CLI は**デーモンを実行するマシン上**にインストール・認証してください。起動時に自動検出されます：
+
+- **Claude Code**：[公式ドキュメント](https://code.claude.com/docs) に従いインストール後、`claude auth login` を実行
+- **Codex CLI**：[公式ドキュメント](https://developers.openai.com/codex/cli) に従いインストール後、`codex login` を実行
+- **DeepSeek Harness**：`npm install -g @deepseek-ai/dsh` を実行し、環境変数 `DEEPSEEK_API_KEY` または `dsh web` の **Settings → Models** で認証情報を設定
+
+</details>
+
+<details>
+<summary><strong>🐳 Docker でサーバーや NAS にデプロイする</strong></summary>
+
+<br/>
 
 ```bash
 cd daemon
 PABOOT_UID=$(id -u) PABOOT_GID=$(id -g) docker compose up -d --build
 
-# イメージには agent CLI が含まれていません。使うものをインストールしてください
+# 生成された認証トークンを確認
+docker exec paboot cat /home/paboot/.paboot/token
+
+# 組み込みエージェントはすぐ利用可能。外部 CLI が必要な場合はコンテナ内に追加インストール：
 docker exec -it paboot npm i -g @anthropic-ai/claude-code
 docker compose restart daemon
 ```
 
-- token：`docker exec paboot cat /home/paboot/.paboot/token`
-- ホストプロジェクトのマウント、認証、イメージ公開などの詳細は
-  [daemon/docs/docker.md](daemon/docs/docker.md) を参照
+ホストディレクトリのマウントや公開手順の詳細は [daemon/docs/docker.md](daemon/docs/docker.md) および [docker-compose.yml](daemon/docker-compose.yml) を参照してください。
 
-### 3. クライアントをソースからビルド
+</details>
 
-**(1) desktop**
-
-```bash
-cd daemon && pnpm install && cd ..
-cd desktop && pnpm install
-```
-
-コマンドとビルドの詳細は [desktop/README.md](desktop/README.md) を参照。
-
-**(2) android**
-
-```bash
-cd android
-./gradlew :app:assembleAlphaDebug
-```
-
-チャンネルは 2 つ：`alphaDebug`（テスト）と `prodDebug`（正式）。正式署名には
-`android/keystore.properties` が必要です。モジュール構成と署名の説明は
-[android/README.md](android/README.md) を参照。
-
-**(3) ios**
-
-```bash
-cd ios
-xcodebuild -project paboot.xcodeproj -scheme paboot \
-  -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO
-```
-
-モジュール構成と純粋ロジックのテスト（`ios/PabootCore`）は [ios/README.md](ios/README.md)
-を参照。
+<details>
+<summary><strong>🌐 外出先からのリモート接続（Tailscale / WireGuard 推奨）</strong></summary>
 
 <br/>
 
-## 📱 クライアント
+デフォルトではデーモンは LAN 内のみをリッスンします。外出先のスマホから自宅や職場のマシンへ接続する場合：
 
-3 つのクライアントはすべてネイティブ実装で、`daemon/src/types/api.ts` の通信契約と
-`docs/ui/` のデザインシステムを共有します。
+1. **メッシュ VPN（推奨 —— エンドツーエンド暗号化、ポート開放・証明書管理不要）**
+   - コンピュータとスマホを同じ **Tailscale**、**ZeroTier**、または **WireGuard** ネットワークに参加させます。
+   - デーモン側の設定変更なしで、仮想 IP とポートを指定するだけでそのまま接続できます。
+2. **SSH リバーストンネル（一時的な個人利用のみ）**
+   - `ssh -N -R` で中継する場合、TLS リバースプロキシを置かない限り「スマホ → 中継サーバー」間が平文 HTTP となりトークン漏洩リスクがあるため、日常利用にはメッシュ VPN を推奨します。
 
-| クライアント | 実装済み |
-| :--- | :--- |
-| Android | 接続 / セッション / チャット / 承認 / ファイル / ワークスペース / スケジュールタスク / ナレッジ（閲覧 / 検証）/ メモリ |
-| iOS | 接続 / セッション / チャット / 承認 / ファイル / ワークスペース / スケジュールタスク / ナレッジ（閲覧 / 検証）/ メモリ |
-| デスクトップ | 上記 + マルチエージェントグループチャット / 閣僚会議と計画 / アシスタント管理 / グローバルタスク / マシン間共有 / スキン |
+</details>
 
-### モバイル UI
-
-| セッション一覧 | チャット（Markdown） | 新規セッション |
-|---|---|---|
-| <img src="docs/media/session_dir.jpg" width="170" alt="セッション一覧"> | <img src="docs/media/session.jpg" width="170" alt="チャット"> | <img src="docs/media/create_session.jpg" width="170" alt="新規セッション"> |
-
-| Diff / すべてのファイル | ワークスペース管理 | 設定 |
-|---|---|---|
-| <img src="docs/media/file_full.jpg" width="170" alt="すべてのファイル"> | <img src="docs/media/workspace_manage.jpg" width="170" alt="ワークスペース管理"> | <img src="docs/media/setting.jpg" width="170" alt="設定"> |
+<details>
+<summary><strong>🛠️ ソースからクライアントをビルド &amp; 開発に参加する</strong></summary>
 
 <br/>
 
-## 🔐 セキュリティと権限
+リポジトリ構成とアーキテクチャ境界は [CLAUDE.md](CLAUDE.md) に記載されています。
 
-クライアントから shell 権限を持つエージェントを操作することは、実質的にリモートコード
-実行です。paboot のデフォルトは「拒否」です：
+- **Daemon**：
+  ```bash
+  cd daemon && pnpm install && pnpm dev
+  # コミット前に型チェックと単体テストを実行
+  pnpm typecheck && pnpm test
+  ```
+- **Desktop（Electron + React）**：
+  ```bash
+  cd desktop && pnpm install && pnpm dev
+  ```
+  詳細は [desktop/README.md](desktop/README.md) を参照してください。
+- **Android（Kotlin + Jetpack Compose）**：
+  ```bash
+  cd android && ./gradlew :app:assembleAlphaDebug
+  ```
+  詳細は [android/README.md](android/README.md) を参照してください。
+- **iOS（Swift + ネイティブ UIKit）**：
+  ```bash
+  cd ios
+  xcodebuild -project paboot.xcodeproj -scheme paboot \
+    -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO
+  ```
+  詳細は [ios/README.md](ios/README.md) を参照してください。
 
-- **認証**：`/health` と peer の公開ハンドシェイク端点を除き、すべてのルートに Bearer
-  token が必要です。token は `~/.paboot/token` に保存され、削除するとローテーション。
-  同一ソースからの連続失敗はクールダウンします。
-- **権限モード**：セッションごとに `ask` / `acceptEdits` / `bypass`。`ask` では Bash /
-  Write / Edit と MCP 呼び出しに承認が必要で、タイムアウトで自動拒否、読み取り専用
-  コマンドは自動許可されます。
-- **スコープ**：承認と「すべて許可」はセッション単位。ワークスペース境界は書き込みを
-  制約するもので、OS サンドボックスではありません。ワークスペース外の読み取りは承認も
-  不要で、ディレクトリも自動追加されません。
-- **データ**：SQLite / token / メモリ / ナレッジ / providers は `~/.paboot` 配下。paboot は
-  アカウント不要でデータを収集しません。
-- **マシン間**：peer は「信頼できる相手」モード。`~/.paboot` はサンドボックスではなく
-  ベストエフォートで拒否します。共有できるのは builtin / Claude エージェントのみです。
-
-> ⚠️ daemon をインターネットに公開することは、shell を持つマシンを接続できる人に
-> 渡すことと同じです。Tailscale / ZeroTier / WireGuard でのメッシュ接続を優先し、
-> SSH トンネルは一時的な個人利用に限定してください。IP と token を漏らさないでください。
-
-<br/>
-
-## 🌐 リモートアクセス（任意）
-
-daemon はデフォルトで LAN のみをリッスンします。スマートフォンとコンピュータが同じ
-ネットワークにない場合、主に 2 つの方法があります：
-
-**(1) SSH リレー** —— 自用向け。パブリック IP を持つサーバーが 1 台必要です。**daemon を
-実行しているコンピュータ**で次を実行します：
-
-```bash
-ssh -N -R 0.0.0.0:4788:localhost:4780 user@your-server
-```
-
-スマートフォンから `http://your-server:4788` に接続します。注意：**SSH が暗号化するのは
-「コンピュータ → サーバー」の区間だけで、スマートフォンからサーバーへの区間は平文 HTTP
-のまま**です。その区間では token が平文で流れるため、一時的な利用に限定してください。
-
-- `-R` はデフォルトでサーバーの **loopback** にしかバインドしません。サーバーの
-  `/etc/ssh/sshd_config` で `GatewayPorts clientspecified` を設定してください
-- トンネルは自動復旧しません。systemd サービスとして常駐させるか、`autossh -M 0 -N -R ...`
-  を使ってください
-
-**(2) メッシュ / VPN ツール** —— コンピュータとスマートフォンを同じ仮想ネットワークに
-入れれば、同じ LAN にいるのと同じように、daemon が表示したアドレス（または仮想 IP）に
-そのまま接続できます。daemon 側の設定変更は不要です：
-
-- **Tailscale / ZeroTier** —— インストールしてログインするだけ。NAT 越えに失敗したときは
-  自動でリレーします
-- **WireGuard** —— 自分で構築。最もクリーンですが、鍵とルートの管理が必要です
-
-経路全体が暗号化されるため、証明書やポート公開を気にする必要はありません。
+</details>
 
 <br/>
 
-## 🛠️ 開発と貢献
+## 🔐 セキュリティと権限モデル
 
-- リポジトリ構成と開発規約は [CLAUDE.md](CLAUDE.md)。各サブプロジェクトの詳細は各 README。
-- daemon：`cd daemon && pnpm install && pnpm dev`。コミット前に
-  `pnpm typecheck && pnpm test` を実行してください。
-- デスクトップ：`cd desktop && pnpm dev`。Android は Android Studio、iOS は Xcode で
-  `ios/paboot.xcodeproj` を開きます。
-- プロトコルに関わる変更では `daemon/src/types/api.ts` と 3 クライアントの DTO を同期して
-  ください。Issue / PR を歓迎します。
+シェル権限を持つエージェントをリモート駆動することは実質的にリモートコード実行に相当するため、paboot は**デフォルト拒否（Deny by Default）**を徹底しています：
 
-<br/>
+- **Bearer 認証とクールダウン**：`/health` と公開ピアハンドシェイク以外の全ルートで `~/.paboot/token` の Bearer トークンを要求し、同一送信元からの連続失敗にはレート制限クールダウンを適用します。
+- **セッション単位の承認モード**：セッションごとに `ask` / `acceptEdits` / `bypass` を選択可能。`ask` では読み取り専用許可リストのコマンドのみ自動許可し、ファイル書き込み・シェル変更・MCP 呼び出しは明示承認を必須としタイムアウトで自動拒否します。
+- **ワークスペース書き込み境界**：変更操作はワークスペース境界に制約され（OS サンドボックスではありません）、すべてのデータはローカルの `~/.paboot` に保存されます。
 
-## ⚠️ 免責事項
-
-1. 本プロジェクトは [Apache-2.0](LICENSE) で公開され、現状のまま提供され、いかなる保証も
-   ありません。
-2. エージェントはローカルのファイルシステムと shell にアクセスできます。信頼できる環境
-   でのみデプロイし、自己責任で使用してください。
-3. お住まいの地域の法令を遵守してください。本プロジェクトの使用に起因する結果について、
-   メンテナーは責任を負いません。
+> ⚠️ **警告**：デーモンのポートを直接インターネットに公開しないでください（シェル付きマシンを第三者に渡すのと同じです）。リモートアクセスには必ず Tailscale / ZeroTier / WireGuard などの暗号化メッシュネットワークを使用してください。
 
 <br/>
 
-## License
+## ⚠️ 免責事項とライセンス
 
-Apache-2.0 — [LICENSE](LICENSE) を参照。
+1. 本プロジェクトは **[Apache-2.0](LICENSE)** ライセンスの下、無保証の「現状有姿」で提供されます。
+2. エージェントはローカルファイルシステムとシェルにアクセス可能です。信頼できる環境でのみ自己責任で運用し、お住まいの地域の法令を遵守してください。
