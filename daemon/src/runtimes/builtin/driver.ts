@@ -26,6 +26,7 @@ import {
   MemoryIndexContextSource,
   PlanContextSource,
   ProjectDocsContextSource,
+  RoomContextSource,
   WorkspaceKnowledgeContextSource,
 } from './context/index.js';
 import { SkillsCatalogContextSource } from './skills/catalog.js';
@@ -199,6 +200,7 @@ async function runBuiltin(
       ...(agentRole ? { systemSections: [agentRole] } : {}),
       contextSources: [
         new EnvironmentContextSource(),
+        ...(req.roomSystem?.trim() ? [new RoomContextSource(req.roomSystem)] : []),
         // End identity + description/notes: external runtimes get this as a
         // first-message prelude, builtin has no such channel.
         new EndsContextSource(() => resolveSessionEndsScope(ctx.db, session)),

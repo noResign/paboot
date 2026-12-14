@@ -89,6 +89,14 @@ export interface RuntimeDriverRequest {
    * ignore it and rely on the caller's prompt prelude instead.
    */
   systemContext?: string;
+  /**
+   * Stable room instructions for this run (roster, routing/reply rules, peer
+   * boundary). External runtimes already receive the same text through
+   * `systemContext` / the first-message prelude; builtin has no
+   * `systemContext` channel, so it gets the raw block here to render as room
+   * context in its own system prompt.
+   */
+  roomSystem?: string;
   /** MCP servers this run may use. The service assembles them once per run. */
   toolServers?: ToolServerSpec[];
   /**

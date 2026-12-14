@@ -25,7 +25,7 @@
 | `session_permission_grants` | Session 级「允许全部」授权：`session_id`、`tool_name`（普通工具名，或 MCP 的 `mcp__<server>__*`）、`created_at` |
 | `settings` | 运行期可变配置：`key`、`value`、`updated_at` |
 | `messages` | 对话转录：user prompt + assistant 聚合后的可见文本；`agent_id` / `turn_id` / `task_id` 记录发言人归属，`source='peer'` 表示这段文本来自另一台 daemon（**永不进记忆**），`committed_seq` 是时间线位置（NULL = 尚未定稿） |
-| `runs` | 一次 spawn：`status`（running/succeeded/failed/cancelled）、`exit_code`、`error`、实际使用的 `model` / `model_parameters`、`task_id`、`trigger`（`user\|scheduled\|run_now\|peer`）、`permission_mode`、`agent_id` / `thread_id` / `turn_id`（产生这一轮的 agent 与对话）、`peer_id` / `client_run_id`（B 侧幂等键，按 peer 唯一）/ `remote_run_id`（对端 run，用于取消与对账）、`untrusted_input`（已消费远端内容，危险工具从此 fail closed） |
+| `runs` | 一次 spawn：`status`（running/succeeded/failed/cancelled）、`exit_code`、`error`、实际使用的 `model` / `model_parameters`、`task_id`、`trigger`（`user\|scheduled\|run_now\|peer`）、`permission_mode`、`agent_id` / `thread_id` / `turn_id`（产生这一轮的 agent 与对话）、`peer_id` / `client_run_id`（B 侧幂等键，按 peer 唯一）/ `remote_run_id`（对端 run，用于取消与对账）、`untrusted_input`（本 run 消费了晚于最新用户消息的远端内容，危险工具 fail closed；新的用户 turn 会解除） |
 | `scheduled_tasks` | 定时任务：任务类型/目标会话/工作区/runtime、prompt 或 command、`cron_expr` + `timezone` + `schedule_preset`、`next_run_at`、执行状态、`enabled` / `disabled_reason`、`created_by`（见 [scheduled-tasks.md](scheduled-tasks.md)） |
 | `events` | 归一化事件流，键 `(run_id, seq)`，用于断线重连回放；`session_id` / `room_seq` 是房间流的游标（同一行，不重复写） |
 | `audit_log` | 审计：chat / cancel / permission_decision / 权限模式与 grant 变更 / session 重命名与删除 / config 更新 / workspace 增删改与目录、书签变更 / browse_root |

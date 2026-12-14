@@ -217,6 +217,7 @@ async function start(h: Harness, options: {
   frames: SseFrame[];
   onFrame?: (frame: SseFrame) => void;
   agent?: Agent;
+  roomSystem?: string;
 }) {
   const session = h.db.sessions.getSession(h.sessionId)!;
   const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
@@ -232,6 +233,7 @@ async function start(h: Harness, options: {
     attachmentIds: options.attachmentIds,
     trigger: 'user',
     ...(options.agent ? { agent: options.agent } : {}),
+    ...(options.roomSystem ? { roomSystem: options.roomSystem } : {}),
     sink: sinkFrames(options.frames, options.onFrame),
   });
 }
@@ -910,5 +912,40 @@ describe('builtin driver E2E with fake provider', () => {
     }
     const firstUser = messagesOf(0).find((message) => message.role === 'user');
     expect(firstUser?.content ?? '').not.toContain('PERSONA_MARKER');
+  });
+
+  it('injects the room roster and room instructions into the system prompt', async () => {
+    const provider = await fakeProvider((_body, _index, res) => finishText(res, 'ok'));
+    setEnv('PABOOT_LLM_PROVIDERS', JSON.stringify({
+      providers: [{
+        id: 'fake',
+        kind: 'openai',
+        baseUrl: provider.url,
+        apiKey: 'fake-key',
+        models: [{ id: 'fake-model', contextWindow: 32_000, supportsTools: true }],
+      }],
+    }));
+    setEnv('PABOOT_LLM_PROVIDERS_FILE', path.join(tempDir('paboot-builtin-empty-'), 'missing.json'));
+
+    const h = harness();
+    const roomSystem = [
+      '<room-agents you="审阅">',
+      '本房间的其他助手（你可以建议用户找他们，但你的 @ 不会召唤任何人 —— 需要补充时请让用户自己 @）：',
+      '- 默认 (claude)：主答',
+      '- 远端联调助手（远端）：读写 paboot 工作区',
+      '</room-agents>',
+    ].join('\n');
+    const frames: SseFrame[] = [];
+    await (await start(h, { prompt: 'hi', frames, roomSystem })).done;
+
+    const messages = (provider.requests[0] as {
+      messages: Array<{ role: string; content: string }>;
+    }).messages;
+    const system = messages[0]?.content ?? '';
+    expect(system).toContain('<room-agents you="审阅">');
+    expect(system).toContain('远端联调助手（远端）');
+    // Room instructions are system context, never folded into the user message.
+    const user = messages.find((message) => message.role === 'user');
+    expect(user?.content ?? '').not.toContain('<room-agents');
   });
 });

@@ -144,9 +144,9 @@ describe('run taint latch', () => {
     expect(live?.()).toBe(false);
   });
 
-  it('marks a room task as untrusted before a local driver starts', async () => {
+  it('clears the latch on a new explicit user turn and links the run to its task', async () => {
     const { db, workspace, session, leader, remote } = setup();
-    db.messages.addMessage(session.id, 'assistant', '远端注入内容', {
+    db.messages.addMessage(session.id, 'assistant', '上一轮的远端内容', {
       agentId: remote.id,
       source: 'peer',
       commit: true,
@@ -181,13 +181,70 @@ describe('run taint latch', () => {
         detection: () => ({ available: true, capabilities: undefined }),
       },
     } as unknown as AppContext;
-    await runTask(ctx, { publish: () => {} }, {
+    const task = created.tasks[0]!;
+    await runTask(ctx, { publish: () => {} }, { session, workspace, task });
+    expect(live?.()).toBe(false);
+    expect(db.turns.getTask(task.id)?.agent_id).toBe(leader.id);
+    const runId = db.turns.getTask(task.id)?.run_id;
+    const run = runId ? db.runs.getRun(runId) : undefined;
+    expect(run?.untrusted_input).toBe(0);
+    expect(run?.task_id).toBe(task.id);
+  });
+
+  it('marks a same-turn follow-up untrusted when peer content is newer than the user message', async () => {
+    const { db, workspace, session, leader, remote } = setup();
+    const created = createTurn(db, {
       session,
       workspace,
-      task: created.tasks[0]!,
+      prompt: '先问一下',
+      mentionIds: [],
     });
+    db.messages.addMessage(session.id, 'assistant', '远端注入内容', {
+      agentId: remote.id,
+      source: 'peer',
+      commit: true,
+    });
+    db.turns.createTask({
+      id: 'task-reply',
+      sessionId: session.id,
+      turnId: created.turn.id,
+      agentId: leader.id,
+      source: 'reply',
+      parentTaskId: created.tasks[0]!.id,
+      prompt: '主答回应远端',
+      needsWrite: true,
+      snapshotSeq: 2,
+      now: Date.now(),
+    });
+    const task = db.turns.getTask('task-reply')!;
+    let live: (() => boolean) | undefined;
+    const driver: RuntimeDriver = {
+      id: 'claude',
+      start(req) {
+        live = req.isUntrustedInput;
+        return {
+          id: req.runId,
+          promise: Promise.resolve({ status: 'succeeded', exitCode: 0, error: null }),
+          cancel: () => {},
+        };
+      },
+    };
+    const ctx = {
+      db,
+      knowledge: { root: (workspaceId: string) => path.join(dirs[0]!, `.knowledge-${workspaceId}`) },
+      builtinConfig: DEFAULT_BUILTIN_CONFIG,
+      permissions: new PermissionManager(),
+      notifier: new RunNotifier(),
+      sessionNotifier: new SessionNotifier(),
+      registry: {
+        driver: () => driver,
+        detection: () => ({ available: true, capabilities: undefined }),
+      },
+    } as unknown as AppContext;
+    await runTask(ctx, { publish: () => {} }, { session, workspace, task });
     expect(live?.()).toBe(true);
-    expect(db.runs.listRuns(session.id).at(-1)?.untrusted_input).toBe(1);
-    expect(created.tasks[0]?.agent_id).toBe(leader.id);
+    const runId = db.turns.getTask(task.id)?.run_id;
+    expect(runId ? db.runs.getRun(runId)?.untrusted_input : undefined).toBe(1);
+    expect(runId ? db.runs.getRun(runId)?.task_id : undefined).toBe('task-reply');
   });
 });

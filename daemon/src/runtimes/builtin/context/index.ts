@@ -6,3 +6,4 @@ export * from './memory.js';
 export * from './plan.js';
 export * from './project-docs.js';
 export * from './runtime-policy.js';
+export * from './room.js';

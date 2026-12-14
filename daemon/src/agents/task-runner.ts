@@ -205,7 +205,15 @@ async function runTaskOnce(
     sinceSeq: thread.lastSeenSeq,
   });
   const roomContext = projection?.text ?? null;
-  const untrustedInput = projection?.hasPeerContent === true;
+  // Peer content is untrusted only when it arrived *after* the newest user
+  // message: a new explicit user turn clears text from earlier turns, while a
+  // remote answer landing inside the current turn (e.g. a summoned peer's
+  // reply) still taints a local follow-up task.
+  const latestUserSeq = ctx.db.messages.latestUserCommittedSeq(session.id);
+  const untrustedInput =
+    projection !== null &&
+    projection.hasPeerContent &&
+    projection.lastPeerSeq > latestUserSeq;
   // The stable half (who is here) goes with the other cacheable context.
   const roomSystem = buildRoomSystem(ctx.db, {
     sessionId: session.id,
@@ -245,6 +253,7 @@ async function runTaskOnce(
         // The turn already committed the user's message before any task started.
         skipUserMessage: true,
         turnId: task.turn_id,
+        taskId: task.id,
         agentTaskId: task.id,
         planId: input.planId ?? null,
         ...(attachmentIds.length > 0 ? { attachmentIds } : {}),

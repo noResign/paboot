@@ -48,6 +48,8 @@ export interface RoomProjectionResult {
    * until the user sends a new explicit turn.
    */
   hasPeerContent: boolean;
+  /** Newest timeline position of peer-sourced content in the window (0 if none). */
+  lastPeerSeq: number;
 }
 
 export function buildRoomProjection(db: Db, input: RoomProjectionInput): string | null {
@@ -79,7 +81,7 @@ export function buildRoomProjectionDetailed(
 
   const render = (): string =>
     [
-      `<room-context session="${escapeAttr(sessionLabel(input.sessionTitle))}" since="${input.snapshotSeq}" omitted="${omitted}">`,
+      `<room-context session="${escapeAttr(sessionLabel(input.sessionTitle))}" since="${input.sinceSeq}" omitted="${omitted}">`,
       ...chosen,
       ...(omitted > 0 ? [`（更早的 ${omitted} 条已省略，未逐条列出）`] : []),
       CLOSE,
@@ -100,8 +102,14 @@ export function buildRoomProjectionDetailed(
 
   // Conservative: omitted or clipped entries still count, the agent may have
   // been told about them.
-  const hasPeerContent = rows.some((row) => row.source === 'peer');
-  return { text: render(), hasPeerContent };
+  let lastPeerSeq = 0;
+  for (const row of rows) {
+    if (row.source === 'peer' && row.committed_seq > lastPeerSeq) {
+      lastPeerSeq = row.committed_seq;
+    }
+  }
+  const hasPeerContent = lastPeerSeq > 0;
+  return { text: render(), hasPeerContent, lastPeerSeq };
 }
 
 function speakerLabels(

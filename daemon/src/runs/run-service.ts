@@ -527,6 +527,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
         images,
         env: runEnv,
         systemContext: nativeSystemPrompt && injected ? injected.prefix : undefined,
+        ...(input.roomSystem?.trim() ? { roomSystem: input.roomSystem } : {}),
         toolServers,
         // The service owns the terminal frame: provider errors may arrive before
         // exit, while the run metadata is not ready yet.

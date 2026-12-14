@@ -86,7 +86,7 @@ describe('room projection', () => {
 
     const text = project(room, 3)!;
     expect(text).toContain('session="群聊：重构登录"');
-    expect(text).toContain('since="3"');
+    expect(text).toContain('since="0"');
     expect(text).toContain('omitted="0"');
     expect(text).toContain('[用户] 帮我看看这段代码');
     expect(text).toContain('[审阅] 有三个问题');
@@ -104,6 +104,8 @@ describe('room projection', () => {
     expect(project(room, 1)).not.toContain('[审阅] 第二条');
     // A cursor that already covers the timeline yields nothing.
     expect(project(room, 2, 2)).toBeNull();
+    // A partial window reports the cursor it actually started after.
+    expect(project(room, 2, 1)).toContain('since="1"');
     // The agent's own words are excluded, so only the sibling remains.
     const own = project(room, 2, 0, room.other)!;
     expect(own).toContain('[用户] 第一条');

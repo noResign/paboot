@@ -57,6 +57,7 @@ export function startPeerTaskRun(ctx: AppContext, input: PeerTaskRunInput): Peer
     model: null,
     prompt: input.task.prompt,
     status: 'running',
+    taskId: input.task.id,
     trigger: 'peer',
     permissionMode: input.session.permission_mode,
     agentId: input.agent.id,

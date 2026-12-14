@@ -243,6 +243,17 @@ export class MessageRepo extends DbRepo {
     return row?.seq ?? 0;
   }
 
+  /** Timeline position of the newest committed user message, or 0 when none. */
+  latestUserCommittedSeq(sessionId: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT MAX(committed_seq) AS seq FROM messages
+         WHERE session_id = ? AND role = 'user' AND committed_seq IS NOT NULL`,
+      )
+      .get(sessionId) as unknown as { seq: number | null } | undefined;
+    return row?.seq ?? 0;
+  }
+
   /**
    * Append a message that is already final and give it a timeline position.
    *

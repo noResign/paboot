@@ -473,6 +473,7 @@ describe('peer end-to-end (A exposes, B runs)', () => {
     expect(messages.at(-1)).toMatchObject({ role: 'assistant', content: '远端回答', source: 'peer' });
     const run = db.runs.getRun(handle.runId)!;
     expect(run.status).toBe('succeeded');
+    expect(run.task_id).toBe('task-1');
     expect(run.remote_run_id).toBeTruthy();
     expect(thread.remoteThreadKey).toBeNull();
   });
