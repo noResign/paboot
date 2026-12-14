@@ -2430,6 +2430,747 @@ kbd {
   font-size: 12px;
 }
 
+/* ---------- 助手（settings · AgentSection v2） ---------- */
+
+.agent-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+}
+
+.agent-hero {
+  order: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.agent-hero-copy {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.agent-kicker {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.agent-hero-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-hero-title h3 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.agent-total {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-section .agent-lead {
+  margin: 0;
+  max-width: 54ch;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.agent-lead kbd {
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font: inherit;
+  font-weight: 600;
+}
+
+.agent-hero-actions {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+}
+
+.agent-hero .agent-workspace-picker {
+  grid-column: 1 / -1;
+  margin-left: 0;
+  justify-content: flex-end;
+}
+
+.agent-workspace-picker > span {
+  white-space: nowrap;
+}
+
+.agent-hero-actions .btn {
+  height: 32px;
+  padding: 0 11px;
+}
+
+.agent-feedback {
+  order: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--hairline));
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.agent-feedback > svg {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.agent-feedback.error {
+  border-color: color-mix(in srgb, var(--error) 35%, var(--hairline));
+  background: color-mix(in srgb, var(--error) 8%, var(--surface));
+  color: var(--error);
+}
+
+.agent-feedback.error > svg {
+  color: var(--error);
+}
+
+.agent-feedback > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-feedback-close {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: inherit;
+}
+
+.agent-filterbar {
+  order: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.agent-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--hairline);
+  border-radius: 11px;
+  background: var(--surface-2);
+}
+
+.agent-filter {
+  height: 27px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.agent-filter > span {
+  min-width: 16px;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.agent-filter:hover {
+  color: var(--text-secondary);
+}
+
+.agent-filter.active {
+  background: var(--surface);
+  color: var(--text-primary);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--text-primary) 8%, transparent);
+  font-weight: 600;
+}
+
+.agent-filter.active > span {
+  color: var(--accent);
+}
+
+.agent-filter-summary {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.agent-panel {
+  order: 3;
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 4%, transparent), transparent 44%),
+    var(--surface-2);
+}
+
+.agent-panel-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.agent-panel-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.agent-panel-copy b {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.agent-panel-copy span {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.agent-panel-head > .icon-btn {
+  flex: 0 0 auto;
+  margin: -3px -3px 0 0;
+}
+
+.agent-remote-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(140px, 0.8fr);
+  gap: 9px;
+}
+
+.agent-input-field {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.agent-input-field > span,
+.agent-share-field > span {
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.agent-input-field input {
+  width: 100%;
+  min-width: 0;
+}
+
+.agent-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, var(--hairline));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warning) 7%, var(--surface));
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.agent-warning > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--warning);
+}
+
+.agent-warning.danger {
+  border-color: color-mix(in srgb, var(--error) 30%, var(--hairline));
+  background: color-mix(in srgb, var(--error) 7%, var(--surface));
+  color: var(--error);
+}
+
+.agent-warning.danger > svg {
+  color: var(--error);
+}
+
+.agent-panel-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 7px;
+}
+
+.agent-list {
+  order: 5;
+  display: grid;
+  gap: 10px;
+}
+
+.agent-loading {
+  display: grid;
+  gap: 9px;
+}
+
+.agent-loading span {
+  height: 88px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-card);
+  background: linear-gradient(
+    100deg,
+    var(--surface) 25%,
+    var(--surface-2) 45%,
+    var(--surface) 65%
+  );
+  background-size: 220% 100%;
+  animation: agent-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes agent-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.agent-card {
+  display: grid;
+  gap: 11px;
+  padding: 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--text-primary) 3%, transparent);
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    background-color 120ms ease;
+}
+
+.agent-card:hover {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--text-primary) 5%, transparent);
+}
+
+.agent-card.is-sharing {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--hairline));
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.agent-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.agent-identity {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.agent-avatar {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.agent-avatar.is-remote {
+  border-color: color-mix(in srgb, var(--warning) 22%, transparent);
+  background: color-mix(in srgb, var(--warning) 9%, var(--surface));
+  color: var(--warning);
+}
+
+.agent-card-title {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.agent-card-title b {
+  color: var(--text-primary);
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.45;
+}
+
+.agent-card-title .agent-badges {
+  margin-top: 0;
+}
+
+.badge.share {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--hairline));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.agent-card-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.agent-card-actions .btn {
+  height: 28px;
+  padding: 0 9px;
+}
+
+.agent-card-actions .btn svg,
+.agent-card-foot .btn svg {
+  margin-right: 4px;
+}
+
+.agent-summary {
+  margin: 0;
+  padding-left: 44px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.agent-card-facts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-left: 44px;
+}
+
+.agent-card-facts > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.agent-card-facts > span + span::before {
+  width: 3px;
+  height: 3px;
+  content: '';
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+
+.agent-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 1px;
+  padding: 10px 0 0 44px;
+  border-top: 1px solid var(--hairline);
+}
+
+.agent-card-foot .btn {
+  height: 27px;
+  margin-left: auto;
+  padding: 0 8px;
+}
+
+.agent-edit-form {
+  padding: 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.agent-share {
+  margin: -1px -2px -2px;
+  padding: 14px;
+  display: grid;
+  gap: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--hairline));
+  border-radius: 12px;
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 5%, transparent), transparent 48%),
+    var(--surface-2);
+}
+
+.agent-share-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.agent-share-title {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+}
+
+.agent-share-title b {
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.agent-share-title span {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.agent-share-grid {
+  display: grid;
+  grid-template-columns: minmax(170px, 220px) minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+
+.agent-share-field {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.agent-share-field select {
+  width: 100%;
+}
+
+.agent-share-note {
+  min-width: 0;
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-control);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+}
+
+.agent-share-note span {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.agent-share-note b {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.agent-share-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.agent-share-actions .btn {
+  height: 30px;
+}
+
+.agent-share-danger {
+  margin-left: auto;
+}
+
+.agent-invite-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.agent-invite-row input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  outline: none;
+}
+
+.agent-invite-row .btn {
+  flex: 0 0 auto;
+  height: 26px;
+}
+
+.agent-share-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.agent-share-hint > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.agent-share-loading {
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.agent-empty {
+  gap: 7px;
+  padding: 28px 18px;
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--surface-2) 45%, transparent);
+}
+
+.agent-empty .btn {
+  margin-top: 4px;
+}
+
+.agent-create {
+  order: 4;
+  margin-top: 0;
+}
+
+.agent-create-workspace {
+  flex: 0 0 auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.agent-create-workspace .agent-workspace {
+  height: 27px;
+  min-width: 110px;
+  max-width: 170px;
+  font-size: 11px;
+}
+
+.agent-idea {
+  border-style: solid;
+  border-color: var(--hairline);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+}
+
+.agent-manual-toggle {
+  min-height: 28px;
+}
+
+.agent-create-grid {
+  padding-top: 2px;
+}
+
+.agent-section textarea {
+  background: var(--surface);
+}
+
+.agent-create-workspace + .icon-btn {
+  margin-left: 0;
+}
+
+@media (max-width: 760px) {
+  .agent-section {
+    padding: 16px;
+  }
+
+  .agent-hero {
+    flex-direction: column;
+  }
+
+  .agent-hero-actions {
+    display: flex;
+    width: 100%;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .agent-hero .agent-workspace-picker {
+    justify-content: flex-start;
+  }
+
+  .agent-remote-grid,
+  .agent-share-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .agent-card-head {
+    flex-direction: column;
+  }
+
+  .agent-card-actions {
+    width: 100%;
+    justify-content: flex-start;
+    padding-left: 44px;
+  }
+
+  .agent-share-danger {
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-loading span {
+    animation: none;
+  }
+}
+
 /* ---------- workspaces section (settings.md §6.9 ⑧⑨) ---------- */
 
 /* Painted by `.settings-section`; this only adds the hover-reveal hook. */

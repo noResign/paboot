@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../ipc/client';
 import { useConnection } from '../../store/connection';
 import { useScope } from '../../store/sessions';
+import { Icon } from '../../ui/Icon';
 import { apiErrorOf, friendlyMessage } from '../../../../shared/errors';
 import { sortRuntimes } from '../../../../shared/runtime-identity';
+import { sharingButtonLabel, sharingStatusLabel } from './agentSharing';
 import type {
   AgentProfileDetailDto,
   AgentProfileDto,
@@ -36,6 +38,7 @@ const EMPTY_DRAFT: Draft = {
 };
 
 type ShareAccess = 'read' | 'write';
+type AgentFilter = 'all' | 'local' | 'remote' | 'shared';
 
 /** v1 shares only the two backends whose read path the daemon can hard-restrict. */
 function canShare(agent: AgentProfileDto): boolean {
@@ -51,6 +54,23 @@ function canShareRead(agent: AgentProfileDto): boolean {
 
 function defaultShareAccess(agent: AgentProfileDto): ShareAccess {
   return canShareRead(agent) ? 'read' : 'write';
+}
+
+function backendLabel(backend: string): string {
+  switch (backend) {
+    case 'builtin':
+      return 'Builtin';
+    case 'claude':
+      return 'Claude';
+    case 'codex':
+      return 'Codex';
+    case 'deepseek':
+      return 'DeepSeek';
+    case 'peer':
+      return '远端';
+    default:
+      return backend;
+  }
 }
 
 /**
@@ -91,7 +111,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
     summary: '',
     instructions: '',
   });
-  /** Cross-machine sharing: loaded lazily when the row is expanded. */
+  /** Cross-machine sharing: loaded with the list and refreshed after mutations. */
   const [sharing, setSharing] = useState<string | null>(null);
   const [exposures, setExposures] = useState<Record<string, PeerExposedAgentDto | null>>({});
   const [shareAccess, setShareAccess] = useState<Record<string, ShareAccess>>({});
@@ -101,9 +121,38 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
   const [remoteUrl, setRemoteUrl] = useState('');
   const [remoteLabel, setRemoteLabel] = useState('');
   const [remoteBusy, setRemoteBusy] = useState(false);
+  const [agentFilter, setAgentFilter] = useState<AgentFilter>('all');
+  const [createOpen, setCreateOpen] = useState(false);
+  const loadGeneration = useRef(0);
 
   const selected: WorkspaceDto | undefined =
     workspaces.find((workspace) => workspace.id === workspaceId) ?? workspaces[0];
+
+  const localCount = useMemo(
+    () => agents?.filter((agent) => agent.kind !== 'peer').length ?? 0,
+    [agents],
+  );
+  const remoteCount = useMemo(
+    () => agents?.filter((agent) => agent.kind === 'peer').length ?? 0,
+    [agents],
+  );
+  const sharedCount = useMemo(
+    () => agents?.filter((agent) => exposures[agent.id]?.enabled).length ?? 0,
+    [agents, exposures],
+  );
+  const visibleAgents = useMemo(() => {
+    if (!agents) return [];
+    switch (agentFilter) {
+      case 'local':
+        return agents.filter((agent) => agent.kind !== 'peer');
+      case 'remote':
+        return agents.filter((agent) => agent.kind === 'peer');
+      case 'shared':
+        return agents.filter((agent) => exposures[agent.id]?.enabled);
+      default:
+        return agents;
+    }
+  }, [agents, agentFilter, exposures]);
 
 
   useEffect(() => {
@@ -115,6 +164,18 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
         : workspaces[0]!.id;
     setWorkspaceId(initial);
   }, [workspaceId, workspaces, currentWorkspaceId]);
+
+  useEffect(() => {
+    setSharing(null);
+    setEditing(null);
+    setExposures({});
+    setInviteUrl(null);
+    setRemoteOpen(false);
+    setCreateOpen(false);
+    setAgentFilter('all');
+    setNotice(null);
+    setError(null);
+  }, [selected?.id]);
 
   useEffect(() => {
     if (!connectionId) return;
@@ -149,28 +210,46 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
   }, [runtimes, selected?.defaultRuntime]);
 
   async function load(): Promise<void> {
+    const generation = ++loadGeneration.current;
     if (!selected) {
       setAgents([]);
+      setExposures({});
       return;
     }
     const res = await api.workspaceAgents(selected.id, true);
+    if (generation !== loadGeneration.current) return;
     if (!res.ok) {
       setError(`无法读取助手列表（HTTP ${res.status}）`);
       setAgents([]);
+      setExposures({});
       return;
     }
     setAgents(res.data.agents);
     setError(null);
 
     // Mechanism fields (readOnly) only exist on the detail endpoint. Small N,
-    // and only while this settings section is on screen.
-    const loaded = await Promise.all(
-      res.data.agents.map(async (agent) => {
-        const detail = await api.agentProfile(agent.id);
-        return detail.ok ? ([agent.id, detail.data.agent] as const) : null;
-      }),
-    );
-    setDetails(Object.fromEntries(loaded.filter((entry) => entry !== null)));
+    // and only while this settings section is on screen. Sharing state is
+    // loaded with the same pass so a daemon restart cannot hide an exposure
+    // behind the collapsed sharing panel.
+    const [loadedDetails, loadedExposures] = await Promise.all([
+      Promise.all(
+        res.data.agents.map(async (agent) => {
+          const detail = await api.agentProfile(agent.id);
+          return detail.ok ? ([agent.id, detail.data.agent] as const) : null;
+        }),
+      ),
+      Promise.all(
+        res.data.agents
+          .filter((agent) => canShare(agent) && !agent.isImplicit)
+          .map(async (agent) => {
+            const exposure = await api.peerExposure(agent.id);
+            return [agent.id, exposure.ok ? exposure.data : null] as const;
+          }),
+      ),
+    ]);
+    if (generation !== loadGeneration.current) return;
+    setDetails(Object.fromEntries(loadedDetails.filter((entry) => entry !== null)));
+    setExposures(Object.fromEntries(loadedExposures));
   }
 
   useEffect(() => {
@@ -280,6 +359,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
     setDraft((current) => ({ ...current, name: '', summary: '', instructions: '' }));
     setIdea('');
     setNotice(`已创建「${res.data.agent.name}」。在会话里输入 @ 即可把它拉进房间。`);
+    setCreateOpen(false);
     await load();
     setBusy(false);
   }
@@ -290,6 +370,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
     setIdea('');
     setUseWorkspaceContext(false);
     setManualOpen(false);
+    setCreateOpen(false);
     setError(null);
     setNotice(null);
   }
@@ -482,14 +563,25 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
 
   return (
     <section className="settings-section agent-section">
-      <div className="section-head">
-        <h3>助手</h3>
-        {workspaces.length > 1 && (
+      <header className="agent-hero">
+        <div className="agent-hero-copy">
+          <span className="agent-kicker">工作区助手</span>
+          <div className="agent-hero-title">
+            <h3>助手</h3>
+            {agents !== null && <span className="agent-total">{agents.length}</span>}
+          </div>
+          <p className="agent-lead">
+            管理工作区里的本机与远端助手。创建后不会自动进入会话，在会话中用{' '}
+            <kbd>@</kbd> 点名即可加入房间。
+          </p>
+        </div>
+        <div className="agent-hero-actions">
           <label className="agent-workspace-picker">
             <span>工作区</span>
             <select
               className="agent-workspace"
               value={selected?.id ?? ''}
+              disabled={workspaces.length <= 1}
               onChange={(event) => setWorkspaceId(event.target.value)}
             >
               {workspaces.map((workspace) => (
@@ -499,76 +591,229 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
               ))}
             </select>
           </label>
-        )}
-      </div>
-      <p className="agent-lead">
-        工作区级的助手定义。创建后不会自动进入任何会话——在会话里用 <b>@</b> 点名，它才会加入那个房间并回答。
-      </p>
+          <button
+            className="btn ghost"
+            onClick={() => {
+              if (remoteOpen) {
+                setRemoteOpen(false);
+                return;
+              }
+              if (createOpen) cancelCreate();
+              setRemoteOpen(true);
+            }}
+          >
+            <Icon name="plus" size={13} />
+            添加远端
+          </button>
+          <button
+            className="btn primary"
+            onClick={() => {
+              if (createOpen) {
+                cancelCreate();
+                return;
+              }
+              setRemoteOpen(false);
+              setCreateOpen(true);
+            }}
+          >
+            <Icon name={createOpen ? 'x' : 'plus'} size={13} />
+            {createOpen ? '收起新建' : '新建助手'}
+          </button>
+        </div>
+      </header>
 
-      <div className="agent-toolbar">
-        <button className="btn" onClick={() => setRemoteOpen((open) => !open)}>
-          {remoteOpen ? '取消添加远端助手' : '添加远端助手'}
-        </button>
-        <span className="hint">远端助手也是助手；一个邀请对应一个助手。</span>
+      {notice && (
+        <div className="agent-feedback">
+          <Icon name="check" size={14} />
+          <span>{notice}</span>
+          <button
+            className="icon-btn agent-feedback-close"
+            title="关闭"
+            aria-label="关闭"
+            onClick={() => setNotice(null)}
+          >
+            <Icon name="x" size={13} />
+          </button>
+        </div>
+      )}
+      {error && (
+        <div className="agent-feedback error">
+          <Icon name="alert" size={14} />
+          <span>{error}</span>
+          <button
+            className="icon-btn agent-feedback-close"
+            title="关闭"
+            aria-label="关闭"
+            onClick={() => setError(null)}
+          >
+            <Icon name="x" size={13} />
+          </button>
+        </div>
+      )}
+
+      <div className="agent-filterbar">
+        <div className="agent-filters" role="group" aria-label="筛选助手">
+          {(
+            [
+              ['all', '全部', agents?.length ?? 0],
+              ['local', '本机', localCount],
+              ['remote', '远端', remoteCount],
+              ['shared', '共享中', sharedCount],
+            ] as const
+          ).map(([filter, label, count]) => (
+            <button
+              key={filter}
+              className={`agent-filter${agentFilter === filter ? ' active' : ''}`}
+              aria-pressed={agentFilter === filter}
+              onClick={() => setAgentFilter(filter)}
+            >
+              {label}
+              <span>{count}</span>
+            </button>
+          ))}
+        </div>
+        <span className="agent-filter-summary">
+          {sharedCount > 0 ? `${sharedCount} 个助手正在被远端调用` : '当前没有远端共享'}
+        </span>
       </div>
+
       {remoteOpen && (
-        <div className="agent-remote">
-          <p className="hint">
-            让对方在它的助手行点「共享」并生成邀请链接。只支持同一局域网、Tailscale 或 SSH
-            隧道；加入后对方的助手会出现在这个工作区。
-          </p>
-          <input
-            value={remoteUrl}
-            placeholder="paboot://join?host=…&port=…&fp=…&t=…&exp=…"
-            onChange={(event) => setRemoteUrl(event.target.value)}
-          />
-          <input
-            value={remoteLabel}
-            placeholder="给它起个名字（可选），例如：公司那台"
-            maxLength={40}
-            onChange={(event) => setRemoteLabel(event.target.value)}
-          />
-          <p className="hint">
-            ⚠ 它的回答由那台机器生成，消耗对方的额度；对方能使用它自己的全部工具与上下文。
-          </p>
-          <div className="agent-remote-actions">
+        <div className="agent-panel agent-remote">
+          <div className="agent-panel-head">
+            <div className="agent-panel-copy">
+              <b>添加远端助手</b>
+              <span>粘贴另一台机器生成的邀请链接。一个邀请只能加入一个助手。</span>
+            </div>
+            <button
+              className="icon-btn"
+              title="关闭"
+              aria-label="关闭添加远端助手"
+              onClick={() => setRemoteOpen(false)}
+            >
+              <Icon name="x" size={15} />
+            </button>
+          </div>
+          <div className="agent-remote-grid">
+            <label className="agent-input-field agent-remote-url">
+              <span>邀请链接</span>
+              <input
+                value={remoteUrl}
+                placeholder="paboot://join?host=…&port=…&fp=…&t=…&exp=…"
+                onChange={(event) => setRemoteUrl(event.target.value)}
+              />
+            </label>
+            <label className="agent-input-field">
+              <span>本机名称（可选）</span>
+              <input
+                value={remoteLabel}
+                placeholder="例如：公司那台"
+                maxLength={40}
+                onChange={(event) => setRemoteLabel(event.target.value)}
+              />
+            </label>
+          </div>
+          <div className="agent-warning">
+            <Icon name="alert" size={14} />
+            <span>
+              回答由对方机器生成并消耗对方额度；对方可以使用它自己的全部工具与上下文。
+            </span>
+          </div>
+          <div className="agent-panel-actions">
+            <button className="btn ghost" onClick={() => setRemoteOpen(false)}>
+              取消
+            </button>
             <button
               className="btn primary"
               disabled={remoteBusy || !remoteUrl.trim()}
               onClick={() => void joinRemote()}
             >
-              {remoteBusy ? '正在连接…' : '添加'}
+              {remoteBusy ? '正在连接…' : '添加远端助手'}
             </button>
           </div>
         </div>
       )}
 
-      <div className="agent-list">
+      <div className="agent-list" role="list">
         {agents === null ? (
-          <div className="hint">正在读取助手…</div>
-        ) : agents.length === 0 ? (
+          <div className="agent-loading" aria-label="正在读取助手">
+            <span />
+            <span />
+            <span />
+          </div>
+        ) : visibleAgents.length === 0 ? (
           <div className="agent-empty">
-            <b>还没有助手</b>
-            <span className="hint">在下面创建一个，或添加远端助手。</span>
+            <b>{agents.length === 0 ? '还没有助手' : '没有符合条件的助手'}</b>
+            <span className="hint">
+              {agents.length === 0
+                ? '创建一个本机助手，或添加另一台机器共享的助手。'
+                : '换一个筛选条件查看全部助手。'}
+            </span>
+            {agents.length === 0 ? (
+              <button
+                className="btn primary"
+                onClick={() => {
+                  setRemoteOpen(false);
+                  setCreateOpen(true);
+                }}
+              >
+                <Icon name="plus" size={13} />
+                新建第一个助手
+              </button>
+            ) : (
+              <button className="btn ghost" onClick={() => setAgentFilter('all')}>
+                查看全部
+              </button>
+            )}
           </div>
         ) : (
-          agents.map((agent) => (
-            <article className="agent-card" key={agent.id}>
+          visibleAgents.map((agent) => {
+            const detail = details[agent.id];
+            const exposure = exposures[agent.id];
+            const shareSelection = shareAccess[agent.id] ?? defaultShareAccess(agent);
+            return (
+              <article
+                className={`agent-card${sharing === agent.id ? ' is-sharing' : ''}`}
+                key={agent.id}
+                role="listitem"
+              >
               <header className="agent-card-head">
-                <div className="agent-card-title">
-                  <b>{agent.name}</b>
-                  <span className="agent-badges">
-                    {details[agent.id]?.isImplicit && <span className="badge">默认</span>}
-                    {agent.kind === 'peer' && <span className="badge">远程助手</span>}
-                    {agent.kind === 'peer' && agent.peerAccess && (
-                      <span className={`badge${agent.peerAccess === 'write' ? ' warn' : ''}`}>
-                        {agent.peerAccess === 'read' ? '只读' : '可读写'}
-                      </span>
-                    )}
-                    {agent.heavy && <span className="badge">外部 CLI</span>}
-                    {!agent.enabled && <span className="badge">已停用</span>}
-                    {agent.enabled && !agent.online && <span className="badge warn">当前离线</span>}
+                <div className="agent-identity">
+                  <span
+                    className={`agent-avatar${agent.kind === 'peer' ? ' is-remote' : ''}`}
+                    aria-hidden="true"
+                  >
+                    {(agent.name.trim()[0] ?? '?').toUpperCase()}
                   </span>
+                  <div className="agent-card-title">
+                    <b>{agent.name}</b>
+                    <span className="agent-badges">
+                      {detail?.isImplicit && <span className="badge">默认</span>}
+                      {agent.kind === 'peer' && <span className="badge">远程助手</span>}
+                      {agent.kind === 'peer' && agent.peerAccess && (
+                        <span className={`badge${agent.peerAccess === 'write' ? ' warn' : ''}`}>
+                          {agent.peerAccess === 'read' ? '只读' : '可读写'}
+                        </span>
+                      )}
+                      {exposure && (
+                        <span
+                          className={`badge${
+                            !exposure.enabled
+                              ? ' subtle'
+                              : exposure.contract.access === 'write'
+                                ? ' warn'
+                                : ' share'
+                          }`}
+                        >
+                          {sharingStatusLabel(exposure)}
+                        </span>
+                      )}
+                      {agent.heavy && <span className="badge">外部 CLI</span>}
+                      {!agent.enabled && <span className="badge">已停用</span>}
+                      {agent.enabled && !agent.online && (
+                        <span className="badge warn">当前离线</span>
+                      )}
+                    </span>
+                  </div>
                 </div>
                 <div className="agent-card-actions">
                   {agent.kind === 'peer' ? (
@@ -582,9 +827,9 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                     </>
                   ) : (
                     <>
-                      {canShare(agent) && !details[agent.id]?.isImplicit && (
+                      {canShare(agent) && !detail?.isImplicit && (
                         <button className="btn ghost" disabled={busy} onClick={() => toggleShare(agent)}>
-                          {sharing === agent.id ? '收起共享' : '共享'}
+                          {sharingButtonLabel(sharing === agent.id, exposure)}
                         </button>
                       )}
                       <button
@@ -594,6 +839,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                           editing === agent.id ? setEditing(null) : void startEdit(agent)
                         }
                       >
+                        <Icon name="pencil" size={12} />
                         {editing === agent.id ? '取消' : '编辑'}
                       </button>
                     </>
@@ -664,17 +910,24 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                   </div>
                 </div>
               ) : (
-                <p className="agent-summary">
-                  {agent.summary || agent.backend}
-                  {details[agent.id] && ` · ${details[agent.id]!.readOnly ? '只读' : '可写'}`}
-                </p>
+                <>
+                  <p className="agent-summary">{agent.summary || '还没有填写简介'}</p>
+                  <div className="agent-card-facts">
+                    <span>{backendLabel(agent.backend)}</span>
+                    {detail && <span>{detail.readOnly ? '只读模式' : '可写模式'}</span>}
+                    {agent.kind === 'peer' && <span>由远端机器执行</span>}
+                  </div>
+                </>
               )}
-              {editing !== agent.id && details[agent.id] && !details[agent.id]!.isImplicit && (
+              {editing !== agent.id &&
+                detail &&
+                !detail.isImplicit &&
+                agent.kind !== 'peer' && (
                 <footer className="agent-card-foot">
                   <label className="agent-toggle">
                     <input
                       type="checkbox"
-                      checked={details[agent.id]!.readOnly}
+                      checked={detail.readOnly}
                       disabled={busy}
                       onChange={(event) => void setReadOnly(agent, event.target.checked)}
                     />
@@ -685,142 +938,192 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                     disabled={busy}
                     onClick={() => void remove(agent)}
                   >
+                    <Icon name="trash" size={12} />
                     删除
                   </button>
                 </footer>
-              )}
+                )}
 
               {sharing === agent.id && canShare(agent) && (
                 <div className="agent-share">
-                  {!(agent.id in exposures) ? (
-                    <div className="hint">正在读取共享状态…</div>
-                  ) : exposures[agent.id] === null ? (
-                    (() => {
-                      const access = shareAccess[agent.id] ?? defaultShareAccess(agent);
-                      return (
-                        <>
-                          <div className="hint">
-                            首版是可信网络直连。只读模式不能改文件、调用 MCP 或执行 shell；
-                            可读写模式等同本机执行权限，包括执行命令和读取密钥文件。
-                          </div>
-                          <label className="hint" style={{ display: 'flex', gap: 6 }}>
-                            共享权限
-                            <select
-                              className="model-select"
-                              value={access}
-                              disabled={busy}
-                              onChange={(event) =>
-                                setShareAccess((current) => ({
-                                  ...current,
-                                  [agent.id]: event.target.value as ShareAccess,
-                                }))
-                              }
-                            >
-                              {canShareRead(agent) && <option value="read">只读（推荐）</option>}
-                              <option value="write" disabled={agent.readOnly}>
-                                可读写
-                              </option>
-                            </select>
-                          </label>
-                          {access === 'write' && (
-                            <div className="hint danger">
-                              ⚠ 可读写会开放本机 shell、文件操作和密钥读取能力，仅用于完全可信的机器。
-                            </div>
-                          )}
-                          <div>
-                            <button
-                              className="btn primary"
-                              disabled={busy}
-                              onClick={() => void enableShare(agent, { access })}
-                            >
-                              开启共享
-                            </button>
-                          </div>
-                        </>
-                      );
-                    })()
+                  {exposure === undefined ? (
+                    <div className="agent-share-loading">正在读取共享状态…</div>
+                  ) : exposure === null ? (
+                    <>
+                      <div className="agent-share-head">
+                        <div className="agent-share-title">
+                          <b>启用远端共享</b>
+                          <span>允许另一台 paboot 在会话中用 @ 点名这个助手。</span>
+                        </div>
+                      </div>
+                      <div className="agent-share-grid">
+                        <label className="agent-share-field">
+                          <span>访问权限</span>
+                          <select
+                            className="model-select"
+                            value={shareSelection}
+                            disabled={busy}
+                            onChange={(event) =>
+                              setShareAccess((current) => ({
+                                ...current,
+                                [agent.id]: event.target.value as ShareAccess,
+                              }))
+                            }
+                          >
+                            {canShareRead(agent) && <option value="read">只读（推荐）</option>}
+                            <option value="write" disabled={agent.readOnly}>
+                              可读写
+                            </option>
+                          </select>
+                        </label>
+                        <div className="agent-share-note">
+                          <span>当前选择</span>
+                          <b>
+                            {shareSelection === 'read'
+                              ? '只能读取工作区内的允许文件，不提供 Bash 和写入。'
+                              : '可执行命令、修改文件并调用 MCP，仅用于完全可信的机器。'}
+                          </b>
+                        </div>
+                      </div>
+                      {shareSelection === 'write' && (
+                        <div className="agent-warning danger">
+                          <Icon name="alert" size={14} />
+                          <span>
+                            可读写等同于本机执行权限，包括读取本机密钥文件。
+                          </span>
+                        </div>
+                      )}
+                      <div className="agent-share-actions">
+                        <button
+                          className="btn primary"
+                          disabled={busy}
+                          onClick={() => void enableShare(agent, { access: shareSelection })}
+                        >
+                          开启共享
+                        </button>
+                      </div>
+                    </>
                   ) : (
-                    (() => {
-                      const exposure = exposures[agent.id]!;
-                      return (
-                        <>
-                          <div className="hint">
-                            {exposure.enabled ? '已启用' : '已暂停'} ·{' '}
-                            {exposure.contract.access === 'read' ? '只读' : '可读写'} · 合同版本{' '}
-                            {exposure.contract.version}
-                          </div>
-                          <label className="hint" style={{ display: 'flex', gap: 6 }}>
-                            共享权限
-                            <select
-                              className="model-select"
-                              value={exposure.contract.access}
-                              disabled={busy}
-                              onChange={(event) =>
-                                void enableShare(agent, {
-                                  access: event.target.value as ShareAccess,
-                                })
-                              }
-                            >
-                              {canShareRead(agent) && <option value="read">只读（推荐）</option>}
-                              <option value="write" disabled={agent.readOnly}>
-                                可读写
-                              </option>
-                            </select>
-                          </label>
-                          {exposure.contract.access === 'write' && (
-                            <div className="hint danger">
-                              ⚠ 对方可以执行命令、改文件、调用 MCP，并可能读取本机密钥；仅用于完全可信的机器。
-                            </div>
-                          )}
-                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                            <button
-                              className="btn"
-                              disabled={busy}
-                              onClick={() => void enableShare(agent, { enabled: !exposure.enabled })}
-                            >
-                              {exposure.enabled ? '暂停共享' : '恢复共享'}
-                            </button>
-                            <button className="btn" disabled={busy} onClick={() => void makeInvite(agent)}>
-                              生成邀请链接
-                            </button>
-                            <button className="btn" disabled={busy} onClick={() => void revokeAll(agent)}>
-                              吊销全部连接
-                            </button>
-                          </div>
-                          {inviteUrl && (
-                            <div className="agent-invite-row">
-                              <input readOnly value={inviteUrl} />
-                              <button
-                                className="btn"
-                                onClick={() => void navigator.clipboard.writeText(inviteUrl)}
-                              >
-                                复制
-                              </button>
-                            </div>
-                          )}
-                          <div className="hint">
-                            ⚠ 撤销只影响之后的调用；对方已经读到的内容和记忆收不回。
-                          </div>
-                        </>
-                      );
-                    })()
+                    <>
+                      <div className="agent-share-head">
+                        <div className="agent-share-title">
+                          <b>共享设置</b>
+                          <span>
+                            合同版本 {exposure.contract.version} ·{' '}
+                            {exposure.hasTokens ? '已有可用连接凭证' : '还没有连接凭证'}
+                          </span>
+                        </div>
+                        <span
+                          className={`badge${
+                            !exposure.enabled
+                              ? ' subtle'
+                              : exposure.contract.access === 'write'
+                                ? ' warn'
+                                : ' share'
+                          }`}
+                        >
+                          {sharingStatusLabel(exposure)}
+                        </span>
+                      </div>
+                      <div className="agent-share-grid">
+                        <label className="agent-share-field">
+                          <span>访问权限</span>
+                          <select
+                            className="model-select"
+                            value={exposure.contract.access}
+                            disabled={busy}
+                            onChange={(event) =>
+                              void enableShare(agent, {
+                                access: event.target.value as ShareAccess,
+                              })
+                            }
+                          >
+                            {canShareRead(agent) && <option value="read">只读（推荐）</option>}
+                            <option value="write" disabled={agent.readOnly}>
+                              可读写
+                            </option>
+                          </select>
+                        </label>
+                        <div className="agent-share-note">
+                          <span>当前状态</span>
+                          <b>
+                            {exposure.enabled
+                              ? '远端可以发起新的调用'
+                              : '已有调用仍可收尾，新调用会被拒绝'}
+                          </b>
+                        </div>
+                      </div>
+                      {exposure.contract.access === 'write' && (
+                        <div className="agent-warning danger">
+                          <Icon name="alert" size={14} />
+                          <span>
+                            对方可以执行命令、改文件、调用 MCP，并可能读取本机密钥；仅用于完全可信的机器。
+                          </span>
+                        </div>
+                      )}
+                      <div className="agent-share-actions">
+                        <button
+                          className="btn primary"
+                          disabled={busy || !exposure.enabled}
+                          onClick={() => void makeInvite(agent)}
+                        >
+                          生成邀请链接
+                        </button>
+                        <button
+                          className="btn"
+                          disabled={busy}
+                          onClick={() => void enableShare(agent, { enabled: !exposure.enabled })}
+                        >
+                          {exposure.enabled ? '暂停共享' : '恢复共享'}
+                        </button>
+                        <button
+                          className="btn ghost danger agent-share-danger"
+                          disabled={busy || !exposure.hasTokens}
+                          onClick={() => void revokeAll(agent)}
+                        >
+                          吊销全部连接
+                        </button>
+                      </div>
+                      {inviteUrl && (
+                        <div className="agent-invite-row">
+                          <input
+                            readOnly
+                            aria-label="邀请链接"
+                            value={inviteUrl}
+                          />
+                          <button
+                            className="btn ghost"
+                            onClick={() => void navigator.clipboard.writeText(inviteUrl)}
+                          >
+                            <Icon name="copy" size={13} />
+                            复制
+                          </button>
+                        </div>
+                      )}
+                      <div className="agent-share-hint">
+                        <Icon name="alert" size={13} />
+                        吊销只影响之后的调用；对方已经读到的内容和记忆无法收回。
+                      </div>
+                    </>
                   )}
                 </div>
               )}
-            </article>
-          ))
+              </article>
+            );
+          })
         )}
       </div>
 
-      <div className="agent-create">
-        <div className="agent-create-head">
-          <b>新建助手</b>
-          <span className="hint">
-            简介会展示给用户，也会进入其他 agent 的房间名册——写「能做什么」而不是「很强大」。
-          </span>
+      {createOpen && (
+        <div className="agent-panel agent-create">
+        <div className="agent-panel-head">
+          <div className="agent-panel-copy">
+            <b>新建助手</b>
+            <span>简介会展示给用户，也会进入其他 agent 的房间名册——写它能做什么。</span>
+          </div>
           {selected && (
             <span className="agent-create-workspace">
-              创建到：
+              创建到
               {workspaces.length > 1 ? (
                 <select
                   className="agent-workspace"
@@ -839,6 +1142,14 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
               )}
             </span>
           )}
+          <button
+            className="icon-btn"
+            title="关闭"
+            aria-label="关闭新建助手"
+            onClick={cancelCreate}
+          >
+            <Icon name="x" size={15} />
+          </button>
         </div>
         <div className="agent-idea">
           <textarea
@@ -878,90 +1189,94 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
         </div>
         {manualOpen && (
           <>
-        <div className="agent-create-grid">
-          <div className="agent-create-row">
-            <input
-              value={draft.name}
-              placeholder="名字，例如：审阅"
-              maxLength={40}
-              onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
-            />
-            <select
-              className="model-select"
-              value={draft.runtime}
-              onChange={(event) => setDraft((current) => ({ ...current, runtime: event.target.value }))}
-            >
-              {sortRuntimes(
-                runtimes
-                  // Only installed runtimes, but never hide the current value.
-                  .filter((runtime) => runtime.available || runtime.id === draft.runtime),
-              ).map((runtime) => (
-                <option key={runtime.id} value={runtime.id} disabled={!runtime.available}>
-                  {runtime.name}
-                  {runtime.available ? '' : '（不可用）'}
-                </option>
-              ))}
-            </select>
-          </div>
-          <input
-            value={draft.summary}
-            placeholder="一句话简介，例如：审查改动，指出问题，不改代码"
-            maxLength={40}
-            onChange={(event) => setDraft((current) => ({ ...current, summary: event.target.value }))}
-          />
-          <div className="agent-instructions-field">
-            <div className="agent-field-head">
-              <span>定义（可选）</span>
-              <div className="agent-field-head-actions">
-                <button
-                  className="btn ghost"
-                  disabled={generating || !draft.name.trim()}
-                  onClick={() => void generateDefinition('create')}
+            <div className="agent-create-grid">
+              <div className="agent-create-row">
+                <input
+                  value={draft.name}
+                  placeholder="名字，例如：审阅"
+                  maxLength={40}
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, name: event.target.value }))
+                  }
+                />
+                <select
+                  className="model-select"
+                  value={draft.runtime}
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, runtime: event.target.value }))
+                  }
                 >
-                  {generating ? '生成中…' : '重写定义'}
-                </button>
+                  {sortRuntimes(
+                    runtimes
+                      // Only installed runtimes, but never hide the current value.
+                      .filter((runtime) => runtime.available || runtime.id === draft.runtime),
+                  ).map((runtime) => (
+                    <option key={runtime.id} value={runtime.id} disabled={!runtime.available}>
+                      {runtime.name}
+                      {runtime.available ? '' : '（不可用）'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <input
+                value={draft.summary}
+                placeholder="一句话简介，例如：审查改动，指出问题，不改代码"
+                maxLength={40}
+                onChange={(event) =>
+                  setDraft((current) => ({ ...current, summary: event.target.value }))
+                }
+              />
+              <div className="agent-instructions-field">
+                <div className="agent-field-head">
+                  <span>定义（可选）</span>
+                  <div className="agent-field-head-actions">
+                    <button
+                      className="btn ghost"
+                      disabled={generating || !draft.name.trim()}
+                      onClick={() => void generateDefinition('create')}
+                    >
+                      {generating ? '生成中…' : '重写定义'}
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  className="agent-instructions"
+                  value={draft.instructions}
+                  placeholder="告诉它它是谁、该怎么工作。会作为这个助手的系统提示，不进入房间名册。"
+                  maxLength={20000}
+                  rows={6}
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, instructions: event.target.value }))
+                  }
+                />
               </div>
             </div>
-            <textarea
-              className="agent-instructions"
-              value={draft.instructions}
-              placeholder="告诉它它是谁、该怎么工作。会作为这个助手的系统提示，不进入房间名册。"
-              maxLength={20000}
-              rows={6}
-              onChange={(event) =>
-                setDraft((current) => ({ ...current, instructions: event.target.value }))
-              }
-            />
-          </div>
-        </div>
-        <label className="agent-toggle">
-          <input
-            type="checkbox"
-            checked={draft.readOnly}
-            onChange={(event) =>
-              setDraft((current) => ({ ...current, readOnly: event.target.checked }))
-            }
-          />
-          只读（可以读代码、给建议，但不修改文件）
-        </label>
-        <div className="agent-create-actions">
-          <button className="btn" disabled={busy} onClick={cancelCreate}>
-            取消
-          </button>
-          <button
-            className="btn primary"
-            disabled={busy || !draft.name.trim() || !draft.runtime}
-            onClick={() => void create()}
-          >
-            {busy ? '正在处理…' : '创建'}
-          </button>
-        </div>
+            <label className="agent-toggle">
+              <input
+                type="checkbox"
+                checked={draft.readOnly}
+                onChange={(event) =>
+                  setDraft((current) => ({ ...current, readOnly: event.target.checked }))
+                }
+              />
+              只读（可以读代码、给建议，但不修改文件）
+            </label>
+            <div className="agent-create-actions">
+              <button className="btn" disabled={busy} onClick={cancelCreate}>
+                取消
+              </button>
+              <button
+                className="btn primary"
+                disabled={busy || !draft.name.trim() || !draft.runtime}
+                onClick={() => void create()}
+              >
+                {busy ? '正在处理…' : '创建'}
+              </button>
+            </div>
           </>
         )}
-      </div>
-
-      {notice && <div className="agent-notice">{notice}</div>}
-      {error && <div className="error-text">{error}</div>}
+        </div>
+      )}
     </section>
   );
 }
