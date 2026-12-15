@@ -2,15 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../../ipc/client';
 import { Icon } from '../../ui/Icon';
 import type {
-  MemoryClaimDto,
-  MemoryDisputeDto,
-  MemoryDuplicateDto,
-  MemoryEntityDto,
-  MemoryEntityLinkDto,
-  MemoryLoopDto,
+  MemoryBriefDto,
+  MemoryCategoryDto,
+  MemoryEpisodeDto,
+  MemoryItemDto,
   MemorySearchHitDto,
+  MemorySensitivityDto,
+  MemoryShareClassDto,
   MemoryStatusDto,
-  MemoryTimelineItemDto,
   WorkspaceMemoryDto,
 } from '../../../../shared/contract';
 
@@ -21,36 +20,56 @@ interface Props {
   onClose(): void;
 }
 
-type Tab = 'claims' | 'timeline' | 'search' | 'loops' | 'duplicates' | 'entities' | 'disputes';
+type Tab = 'items' | 'episodes' | 'search';
 
-const GROUPS: Array<{ kind: MemoryClaimDto['kind']; label: string }> = [
-  { kind: 'fact', label: '关于你' },
-  { kind: 'preference', label: '偏好' },
-  { kind: 'relation', label: '关系' },
-  { kind: 'profile', label: '画像' },
+const CATEGORY_SPECS: Array<{
+  category: MemoryCategoryDto;
+  label: string;
+  family: 'life' | 'dev';
+}> = [
+  { category: 'identity', label: '身份与背景', family: 'life' },
+  { category: 'preference', label: '偏好与习惯', family: 'life' },
+  { category: 'relationship', label: '重要关系', family: 'life' },
+  { category: 'context', label: '近期状态', family: 'life' },
+  { category: 'convention', label: '编码约定', family: 'dev' },
+  { category: 'architecture', label: '架构决策', family: 'dev' },
+  { category: 'gotcha', label: '踩坑备忘', family: 'dev' },
+  { category: 'workflow', label: '开发流程', family: 'dev' },
 ];
 
-const ENTITY_GROUPS: Array<{ kind: MemoryEntityDto['kind']; label: string }> = [
-  { kind: 'person', label: '人物' },
-  { kind: 'place', label: '地点' },
-  { kind: 'org', label: '组织' },
-  { kind: 'pet', label: '宠物' },
-  { kind: 'project', label: '项目' },
-  { kind: 'thing', label: '事物' },
-];
-
-const AUTHORITY_LABEL: Record<MemoryClaimDto['authority'], string> = {
-  user_confirmed: '你已确认',
-  derived: '自动整理',
+const CATEGORY_LABEL: Record<MemoryCategoryDto, string> = {
+  identity: '身份与背景',
+  preference: '偏好与习惯',
+  relationship: '重要关系',
+  context: '近期状态',
+  convention: '编码约定',
+  architecture: '架构决策',
+  gotcha: '踩坑备忘',
+  workflow: '开发流程',
 };
 
-interface Draft {
-  id: string;
-  summary: string;
-  objectText: string;
+const AUTHORITY_LABEL: Record<MemoryItemDto['authority'], string> = {
+  user_confirmed: '已确认',
+  derived: '自动提炼',
+};
+
+const SEARCH_KIND_LABEL: Record<MemorySearchHitDto['kind'], string> = {
+  item: '记忆',
+  episode: '会话足迹',
+  document: '知识文档',
+  source: '对话原话',
+};
+
+interface ItemDraft {
+  id: string | null; // null = creating new item
+  category: MemoryCategoryDto;
+  topicKey: string;
+  content: string;
+  keywordsText: string;
+  sensitivity: MemorySensitivityDto;
 }
 
-function shortClaimId(id: string): string {
+function shortId(id: string): string {
   return id.replace(/-/g, '').slice(0, 4);
 }
 
@@ -64,7 +83,7 @@ function errorMessage(data: unknown, status: number): string {
 }
 
 function relativeTime(timestamp: number | null): string {
-  if (!timestamp) return '还没整理过';
+  if (!timestamp) return '—';
   const diff = Date.now() - timestamp;
   if (diff < 60_000) return '刚刚';
   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
@@ -77,400 +96,130 @@ function dateLabel(timestamp: number | null): string {
   return new Date(timestamp).toLocaleDateString();
 }
 
-/** `validFrom` is when the fact started; null `validTo` means still valid. */
-function validityLabel(claim: MemoryClaimDto): string {
-  if (claim.validFrom === null && claim.validTo === null) return '未知';
-  if (claim.validFrom !== null && claim.validTo !== null) {
-    return `${dateLabel(claim.validFrom)} – ${dateLabel(claim.validTo)}`;
-  }
-  if (claim.validFrom !== null) return `${dateLabel(claim.validFrom)} 起`;
-  return `至 ${dateLabel(claim.validTo)}`;
+function parseKeywordsInput(raw: string): string[] {
+  return raw
+    .split(/[,\n，、]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
 }
 
-function compareClaims(a: MemoryClaimDto, b: MemoryClaimDto): number {
-  const authority = (claim: MemoryClaimDto) => (claim.authority === 'user_confirmed' ? 1 : 0);
-  // Newest edit first; authority / importance only break ties within the same
-  // update time.
+function compareItems(a: MemoryItemDto, b: MemoryItemDto): number {
+  const auth = (item: MemoryItemDto) => (item.authority === 'user_confirmed' ? 1 : 0);
+  return auth(b) - auth(a) || b.updatedAt - a.updatedAt || b.importance - a.importance;
+}
+
+function MemToggle({
+  checked,
+  disabled,
+  label,
+  title,
+  onChange,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  label: string;
+  title?: string;
+  onChange(next: boolean): void;
+}) {
   return (
-    b.updatedAt - a.updatedAt ||
-    authority(b) - authority(a) ||
-    b.importance - a.importance
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      title={title}
+      className={`mem-toggle${checked ? ' is-on' : ''}`}
+      onClick={() => onChange(!checked)}
+    >
+      <span className="mem-toggle-track">
+        <span className="mem-toggle-thumb" />
+      </span>
+      <span>{label}</span>
+    </button>
   );
 }
 
-/**
- * 「关于你」(M0): grouped, compact list + detail pane. The old card-per-claim
- * list expanded every source quote inline, which made scanning dozens of
- * claims slow; source and actions now live in the selected item's detail.
- */
 export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Props) {
   const scope = `workspace:${workspaceId}`;
-  const [tab, setTab] = useState<Tab>('claims');
-  const [claims, setClaims] = useState<MemoryClaimDto[]>([]);
+  const isLife = family === 'life';
+  const defaultCategory: MemoryCategoryDto = isLife ? 'preference' : 'convention';
+
+  const [tab, setTab] = useState<Tab>('items');
+  const [items, setItems] = useState<MemoryItemDto[]>([]);
+  const [episodes, setEpisodes] = useState<MemoryEpisodeDto[]>([]);
+  const [brief, setBrief] = useState<MemoryBriefDto | null>(null);
   const [status, setStatus] = useState<MemoryStatusDto | null>(null);
+  const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [settings, setSettings] = useState<WorkspaceMemoryDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [forgetId, setForgetId] = useState<string | null>(null);
+
+  const [showBriefPreview, setShowBriefPreview] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<ItemDraft | null>(null);
+  const [forgetId, setForgetId] = useState<string | null>(null);
+  const [promoteClass, setPromoteClass] = useState<MemoryShareClassDto>('portable');
+
   const [query, setQuery] = useState('');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [timeline, setTimeline] = useState<MemoryTimelineItemDto[]>([]);
-  const [selectedTimelineId, setSelectedTimelineId] = useState<string | null>(null);
+
+  const [selectedEpisodeId, setSelectedEpisodeId] = useState<string | null>(null);
+
   const [serverQuery, setServerQuery] = useState('');
   const [searchHits, setSearchHits] = useState<MemorySearchHitDto[]>([]);
   const [selectedHitId, setSelectedHitId] = useState<string | null>(null);
-  const [promoteClass, setPromoteClass] = useState<'portable' | 'personal' | 'life_only'>('portable');
-  const [duplicates, setDuplicates] = useState<MemoryDuplicateDto[]>([]);
-  const [selectedDuplicateId, setSelectedDuplicateId] = useState<string | null>(null);
-  const [entities, setEntities] = useState<MemoryEntityDto[]>([]);
-  const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
-  const [mergeTargetId, setMergeTargetId] = useState<string | null>(null);
-  const [entityStatus, setEntityStatus] = useState<'active' | 'merged'>('active');
-  const [entityLinks, setEntityLinks] = useState<MemoryEntityLinkDto[]>([]);
-  const [globalEntities, setGlobalEntities] = useState<MemoryEntityDto[]>([]);
-  const [linkPeerId, setLinkPeerId] = useState<string | null>(null);
-  const [disputes, setDisputes] = useState<MemoryDisputeDto[]>([]);
-  const [selectedDisputeId, setSelectedDisputeId] = useState<string | null>(null);
-  const [loops, setLoops] = useState<MemoryLoopDto[]>([]);
+  const [hasSearched, setHasSearched] = useState(false);
 
   const load = useCallback(async () => {
-    const [claimsRes, statusRes, settingsRes] = await Promise.all([
-      api.memoryClaims(scope),
+    const [itemsRes, episodesRes, briefRes, statusRes, settingsRes] = await Promise.all([
+      api.memoryItems(scope),
+      api.memoryEpisodes(scope),
+      api.memoryBrief(scope),
       api.memoryStatus(scope),
       api.workspaceMemory(workspaceId),
     ]);
     setLoading(false);
-    // Settings load independently: an opt-in workspace must still render the
-    // enable switch while claims/status legitimately return 400.
-    if (settingsRes.ok) setSettings(settingsRes.data as WorkspaceMemoryDto);
-    if (!claimsRes.ok) {
-      const code = (claimsRes.data as { code?: string } | null)?.code;
+    if (settingsRes.ok) setSettings(settingsRes.data);
+    if (briefRes.ok) setBrief(briefRes.data);
+    if (episodesRes.ok) {
+      setEpisodes(episodesRes.data.episodes);
+      setSelectedEpisodeId((cur) =>
+        cur && episodesRes.data.episodes.some((ep) => ep.id === cur)
+          ? cur
+          : (episodesRes.data.episodes[0]?.id ?? null),
+      );
+    }
+    if (statusRes.ok) {
+      setStatus(statusRes.data);
+      setStatusUnavailable(false);
+    } else {
+      setStatusUnavailable(true);
+    }
+
+    if (!itemsRes.ok) {
+      const code = (itemsRes.data as { code?: string } | null)?.code;
       if (code === 'memory_not_enabled') {
-        // Current daemons answer reads even when the switch is off, so this only
-        // fires against an older one — show the switch, not an error.
-        setClaims([]);
-        setStatus(null);
+        setItems([]);
         setError(null);
         return;
       }
-      setError(errorMessage(claimsRes.data, claimsRes.status));
+      setError(errorMessage(itemsRes.data, itemsRes.status));
       return;
     }
     setError(null);
-    if (statusRes.ok) setStatus(statusRes.data as MemoryStatusDto);
-    setClaims((claimsRes.data as { claims: MemoryClaimDto[] }).claims);
+    setItems(itemsRes.data.items);
   }, [scope, workspaceId]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const refreshLoops = useCallback(async () => {
-    const res = await api.memoryLoops(scope, 'all');
-    if (res.ok) setLoops(res.data.loops);
-  }, [scope]);
-
-  useEffect(() => {
-    if (tab !== 'timeline') return;
-    void api.memoryTimeline(scope).then((res) => {
-      if (res.ok) {
-        const items = [...(res.data as { items: MemoryTimelineItemDto[] }).items].sort(
-          (a, b) => b.at - a.at,
-        );
-        setTimeline(items);
-        setSelectedTimelineId((current) =>
-          current && items.some((item) => item.id === current) ? current : items[0]?.id ?? null,
-        );
-      }
-    });
-  }, [tab, scope]);
-
-  useEffect(() => {
-    if (tab !== 'duplicates') return;
-    void api.memoryDuplicates(scope).then((res) => {
-      if (res.ok) {
-        const items = (res.data as { duplicates: MemoryDuplicateDto[] }).duplicates;
-        setDuplicates(items);
-        setSelectedDuplicateId((current) =>
-          current && items.some((item) => item.id === current) ? current : items[0]?.id ?? null,
-        );
-      }
-    });
-  }, [tab, scope]);
-
-  useEffect(() => {
-    if (tab !== 'loops') return;
-    void refreshLoops();
-  }, [tab, refreshLoops]);
-
-  useEffect(() => {
-    if (tab !== 'disputes') return;
-    void api.memoryDisputes(scope).then((res) => {
-      if (res.ok) {
-        const items = [...res.data.disputes].sort(
-          (a, b) =>
-            Math.max(b.newClaim.updatedAt, b.oldClaim.updatedAt) -
-            Math.max(a.newClaim.updatedAt, a.oldClaim.updatedAt),
-        );
-        setDisputes(items);
-        setSelectedDisputeId((current) =>
-          current && items.some((item) => item.id === current) ? current : items[0]?.id ?? null,
-        );
-      }
-    });
-  }, [tab, scope]);
-
-  const loadEntities = useCallback(
-    async (status: 'active' | 'merged' = 'active') => {
-      const res = await api.memoryEntities(scope, status);
-      if (!res.ok) return;
-      const items = [...res.data.entities].sort((a, b) => b.updatedAt - a.updatedAt);
-      setEntities(items);
-      setSelectedEntityId((current) =>
-        current && items.some((item) => item.id === current) ? current : items[0]?.id ?? null,
-      );
-    },
-    [scope],
-  );
-
-  const loadEntityLinks = useCallback(async () => {
-    const res = await api.memoryEntityLinks(scope);
-    if (res.ok) setEntityLinks(res.data.links);
-  }, [scope]);
-
-  useEffect(() => {
-    if (tab !== 'entities') return;
-    void loadEntities(entityStatus);
-    void loadEntityLinks();
-  }, [tab, entityStatus, loadEntities, loadEntityLinks]);
-
-  useEffect(() => {
-    if (tab !== 'entities' || family !== 'life') return;
-    void api.memoryEntities('user').then((res) => {
-      if (res.ok) setGlobalEntities(res.data.entities);
-    });
-  }, [tab, family]);
-
-  /**
-   * D38: feedback is the only way `wrong` / `stale` reach the selector, and it
-   * also feeds the duplicate / dispute review decisions. `wrong` is destructive
-   * enough to confirm first; `stale` / `helpful` are one click.
-   */
-  async function sendFeedback(
-    claim: MemoryClaimDto,
-    action: 'helpful' | 'stale' | 'wrong',
-  ): Promise<void> {
-    if (action === 'wrong') {
-      const confirmed = window.confirm(
-        `把「${claim.summary}」标记为不准确？它之后不会再被注入或召回，但不会被删除。`,
-      );
-      if (!confirmed) return;
-    }
-    setBusy(true);
-    setError(null);
-    const res = await api.memoryFeedback(scope, { targetId: claim.id, action });
-    setBusy(false);
-    if (!res.ok) {
-      setError(errorMessage(res.data, res.status));
-      return;
-    }
-    setNotice(
-      action === 'wrong'
-        ? '已标记不准确，之后不再注入'
-        : action === 'stale'
-          ? '已标记过时，排序会靠后'
-          : '已标记为有用',
-    );
-    void load();
-  }
-
-  async function resolveLoop(loop: MemoryLoopDto, action: 'confirm' | 'reopen'): Promise<void> {
-    setBusy(true);
-    setError(null);
-    const res = await api.resolveMemoryLoop(scope, loop.id, action);
-    setBusy(false);
-    if (!res.ok) {
-      setError(errorMessage(res.data, res.status));
-      return;
-    }
-    setNotice(action === 'confirm' ? '已确认完成' : '已放回未完成');
-    await refreshLoops();
-  }
-
-  async function resolveDuplicate(
-    duplicate: MemoryDuplicateDto,
-    action: 'merge' | 'distinct' | 'dismiss',
-  ): Promise<void> {
-    setBusy(true);
-    setError(null);
-    const res = await api.resolveMemoryDuplicate(scope, duplicate.id, action);
-    setBusy(false);
-    if (!res.ok) {
-      setError(errorMessage(res.data, res.status));
-      return;
-    }
-    setNotice(action === 'merge' ? '已合并重复记忆' : action === 'distinct' ? '已确认不是重复' : '已忽略');
-    setDuplicates((current) => current.filter((item) => item.id !== duplicate.id));
-    setSelectedDuplicateId((current) => (current === duplicate.id ? null : current));
-    if (action === 'merge') void load();
-  }
-
-  async function resolveDispute(dispute: MemoryDisputeDto, keep: 'new' | 'old'): Promise<void> {
-    const chosen = keep === 'new' ? dispute.newClaim : dispute.oldClaim;
-    const confirmed = window.confirm(
-      `以「${chosen.summary}」为准？另一条会被归档，此决定会标记为你已确认。`,
-    );
-    if (!confirmed) return;
-    setBusy(true);
-    setError(null);
-    const res = await api.resolveMemoryDispute(
-      scope,
-      dispute.newClaim.id,
-      dispute.oldClaim.id,
-      keep,
-    );
-    setBusy(false);
-    if (!res.ok) {
-      setError(errorMessage(res.data, res.status));
-      return;
-    }
-    setNotice(`已裁决，保留「${chosen.summary}」`);
-    setDisputes((current) => current.filter((item) => item.id !== dispute.id));
-    setSelectedDisputeId((current) => (current === dispute.id ? null : current));
-    void load();
-  }
-
-  async function mergeEntity(entity: MemoryEntityDto, targetId: string): Promise<void> {
-    const target = entities.find((item) => item.id === targetId);
-    if (!target) return;
-    const confirmed = window.confirm(
-      `将「${entity.canonicalName}」合并到「${target.canonicalName}」？\n\n` +
-        '来源实体会被归档，相关记忆改指向目标，此操作不可撤销。',
-    );
-    if (!confirmed) return;
-    setBusy(true);
-    setError(null);
-    const res = await api.mergeMemoryEntity(scope, entity.id, target.id);
-    setBusy(false);
-    if (!res.ok) {
-      setError(errorMessage(res.data, res.status));
-      return;
-    }
-    setNotice(`已合并实体；相关记忆已归到「${target.canonicalName}」`);
-    setMergeTargetId(null);
-    await loadEntities('active');
-    setSelectedEntityId(target.id);
-    void load();
-  }
-
-  async function linkEntity(entity: MemoryEntityDto, peerId: string): Promise<void> {
-    setBusy(true);
-    setError(null);
-    const res = await api.linkMemoryEntities(scope, entity.id, peerId);
-    setBusy(false);
-    if (!res.ok) {
-      setError(errorMessage(res.data, res.status));
-      return;
-    }
-    setNotice('已关联跨 scope 实体');
-    setLinkPeerId(null);
-    await loadEntityLinks();
-    await loadEntities(entityStatus);
-  }
-
-  async function unlinkEntity(peer: { id: string }): Promise<void> {
-    if (!selectedEntity) return;
-    setBusy(true);
-    setError(null);
-    const res = await api.unlinkMemoryEntities(scope, selectedEntity.id, peer.id);
-    setBusy(false);
-    if (!res.ok) {
-      setError(errorMessage(res.data, res.status));
-      return;
-    }
-    setNotice('已解除跨 scope 关联');
-    await loadEntityLinks();
-    await loadEntities(entityStatus);
-  }
-
-  async function unmergeEntity(entity: MemoryEntityDto): Promise<void> {
-    const targetName = entity.mergedIntoName ?? '目标实体';
-    const confirmed = window.confirm(
-      `撤销「${entity.canonicalName}」到「${targetName}」的合并？\n\n` +
-        '相关记忆会归回来源实体，目标实体保留自己的别名。',
-    );
-    if (!confirmed) return;
-    setBusy(true);
-    setError(null);
-    const res = await api.unmergeMemoryEntity(scope, entity.id);
-    setBusy(false);
-    if (!res.ok) {
-      setError(errorMessage(res.data, res.status));
-      return;
-    }
-    setNotice(`已撤销合并，恢复「${entity.canonicalName}」`);
-    setEntityStatus('active');
-    await loadEntities('active');
-    setSelectedEntityId(entity.id);
-    void load();
-  }
-
-  async function updateSettings(patch: Partial<WorkspaceMemoryDto>): Promise<void> {
-    setBusy(true);
-    setError(null);
-    const res = await api.updateWorkspaceMemory(workspaceId, {
-      enabled: patch.enabled,
-      injectionEnabled: patch.injectionEnabled,
-      profileMode: patch.profileMode,
-      lifeReadable: patch.lifeReadable,
-    });
-    setBusy(false);
-    if (!res.ok) {
-      setError(errorMessage(res.data, res.status));
-      return;
-    }
-    setSettings(res.data as WorkspaceMemoryDto);
-    setNotice('记忆设置已更新');
-    void load();
-  }
-
-  async function searchMemory(): Promise<void> {
-    const q = serverQuery.trim();
-    if (!q) return;
-    setBusy(true);
-    setError(null);
-    const res = await api.memorySearch(scope, q);
-    setBusy(false);
-    if (!res.ok) {
-      setError(errorMessage(res.data, res.status));
-      return;
-    }
-    const hits = (res.data as { hits: MemorySearchHitDto[] }).hits;
-    setSearchHits(hits);
-    setSelectedHitId(hits[0]?.id ?? null);
-  }
-
-  async function promote(claim: MemoryClaimDto): Promise<void> {
-    setBusy(true);
-    setError(null);
-    const res = await api.promoteMemoryClaim(scope, claim.id, promoteClass);
-    setBusy(false);
-    if (!res.ok) {
-      setError(errorMessage(res.data, res.status));
-      return;
-    }
-    setNotice('已提升为全局记忆');
-    void load();
-  }
-
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), 2600);
-    return () => clearTimeout(timer);
+    const timer = window.setTimeout(() => setNotice(null), 2800);
+    return () => window.clearTimeout(timer);
   }, [notice]);
 
   useEffect(() => {
@@ -481,180 +230,238 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  const filteredItems = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (item) =>
+        item.content.toLowerCase().includes(q) ||
+        item.topicKey.toLowerCase().includes(q) ||
+        item.keywords.some((kw) => kw.toLowerCase().includes(q)) ||
+        item.evidence.some((ev) => (ev.quote ?? '').toLowerCase().includes(q)),
+    );
+  }, [items, query]);
+
+  const groups = useMemo(() => {
+    const orderedSpecs = [
+      ...CATEGORY_SPECS.filter((spec) => spec.family === (isLife ? 'life' : 'dev')),
+      ...CATEGORY_SPECS.filter((spec) => spec.family !== (isLife ? 'life' : 'dev')),
+    ];
+    return orderedSpecs
+      .map((spec) => ({
+        category: spec.category,
+        label: spec.label,
+        items: filteredItems
+          .filter((item) => item.category === spec.category)
+          .sort(compareItems),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [filteredItems, isLife]);
+
   useEffect(() => {
-    if (claims.length === 0) {
-      if (selectedId !== null) setSelectedId(null);
+    if (showBriefPreview || draft?.id === null) return;
+    const flat = groups.flatMap((group) => group.items);
+    if (flat.length === 0) {
+      setSelectedId(null);
       return;
     }
-    if (!selectedId || !claims.some((claim) => claim.id === selectedId)) {
-      setSelectedId(claims[0]!.id);
+    if (!selectedId || !flat.some((item) => item.id === selectedId)) {
+      setSelectedId(flat[0]!.id);
     }
-  }, [claims, selectedId]);
+  }, [draft?.id, groups, selectedId, showBriefPreview]);
 
   const selected = useMemo(
-    () => claims.find((claim) => claim.id === selectedId) ?? null,
-    [claims, selectedId],
+    () => items.find((item) => item.id === selectedId) ?? null,
+    [items, selectedId],
   );
-  const selectedTimeline = useMemo(
-    () => timeline.find((item) => item.id === selectedTimelineId) ?? null,
-    [timeline, selectedTimelineId],
+
+  const selectedEpisode = useMemo(
+    () => episodes.find((ep) => ep.id === selectedEpisodeId) ?? null,
+    [episodes, selectedEpisodeId],
   );
+
   const selectedHit = useMemo(
-    () => searchHits.find((hit) => hit.id === selectedHitId) ?? null,
+    () => searchHits.find((hit) => `${hit.kind}-${hit.id}` === selectedHitId) ?? null,
     [searchHits, selectedHitId],
   );
-  const selectedDuplicate = useMemo(
-    () => duplicates.find((item) => item.id === selectedDuplicateId) ?? null,
-    [duplicates, selectedDuplicateId],
-  );
-  const selectedDispute = useMemo(
-    () => disputes.find((item) => item.id === selectedDisputeId) ?? null,
-    [disputes, selectedDisputeId],
-  );
-  const selectedEntity = useMemo(
-    () => entities.find((item) => item.id === selectedEntityId) ?? null,
-    [entities, selectedEntityId],
-  );
-  const mergeTargets = useMemo(
-    () =>
-      selectedEntity
-        ? entities.filter(
-            (item) => item.kind === selectedEntity.kind && item.id !== selectedEntity.id,
-          )
-        : [],
-    [entities, selectedEntity],
-  );
-  const selectedLinks = useMemo(
-    () =>
-      selectedEntity
-        ? entityLinks.filter(
-            (link) => link.a.id === selectedEntity.id || link.b.id === selectedEntity.id,
-          )
-        : [],
-    [entityLinks, selectedEntity],
-  );
-  const linkCandidates = useMemo(
-    () =>
-      selectedEntity && family === 'life'
-        ? globalEntities.filter(
-            (entity) =>
-              entity.kind === selectedEntity.kind &&
-              !selectedLinks.some(
-                (link) => link.a.id === entity.id || link.b.id === entity.id,
-              ),
-          )
-        : [],
-    [family, globalEntities, selectedEntity, selectedLinks],
-  );
-  const linkPeer = (link: MemoryEntityLinkDto, entityId: string) =>
-    link.a.id === entityId ? link.b : link.a;
-  const scopeLabel = (scopeValue: string) => (scopeValue === 'user' ? '全局' : '工作区');
-  const groupSpecs = useMemo(
-    () =>
-      family === 'life'
-        ? GROUPS
-        : GROUPS.map((group) => (group.kind === 'fact' ? { ...group, label: '事实' } : group)),
-    [family],
-  );
 
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return claims;
-    return claims.filter((claim) => {
-      const haystack = [
-        claim.summary,
-        claim.objectText ?? '',
-        claim.predicate,
-        ...claim.evidence.map((item) => item.quote ?? ''),
-      ]
-        .join('\n')
-        .toLowerCase();
-      return haystack.includes(needle);
-    });
-  }, [claims, query]);
-
-  const groups = useMemo(
-    () =>
-      groupSpecs
-        .map((group) => ({
-          ...group,
-          claims: filtered.filter((claim) => claim.kind === group.kind).sort(compareClaims),
-        }))
-        .filter((group) => group.claims.length > 0)
-        // Groups whose newest claim is more recent float to the top, so the most
-        // recently touched memory is at the top of the panel, not buried.
-        .sort(
-          (a, b) =>
-            Math.max(...b.claims.map((claim) => claim.updatedAt)) -
-            Math.max(...a.claims.map((claim) => claim.updatedAt)),
-        ),
-    [filtered, groupSpecs],
-  );
-
-  function select(claim: MemoryClaimDto): void {
-    setSelectedId(claim.id);
-    setDraft(null);
-    setForgetId(null);
-    setError(null);
-  }
-
-  function toggleGroup(kind: string): void {
-    setCollapsed((current) => {
-      const next = new Set(current);
-      if (next.has(kind)) next.delete(kind);
-      else next.add(kind);
+  function toggleGroup(category: string): void {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(category)) next.delete(category);
+      else next.add(category);
       return next;
     });
   }
 
-  function startEdit(claim: MemoryClaimDto): void {
-    setDraft({
-      id: claim.id,
-      summary: claim.summary,
-      objectText: claim.objectText ?? '',
-    });
+  function startCreate(): void {
+    setTab('items');
+    setShowBriefPreview(false);
     setForgetId(null);
+    setNotice(null);
     setError(null);
+    setDraft({
+      id: null,
+      category: defaultCategory,
+      topicKey: '',
+      content: '',
+      keywordsText: '',
+      sensitivity: 'normal',
+    });
   }
 
-  async function save(): Promise<void> {
+  function startEdit(item: MemoryItemDto): void {
+    setShowBriefPreview(false);
+    setForgetId(null);
+    setNotice(null);
+    setError(null);
+    setDraft({
+      id: item.id,
+      category: item.category,
+      topicKey: item.topicKey,
+      content: item.content,
+      keywordsText: item.keywords.join(', '),
+      sensitivity: item.sensitivity,
+    });
+  }
+
+  async function saveDraft(): Promise<void> {
     if (!draft) return;
+    const content = draft.content.trim();
+    if (!content) {
+      setError('记忆内容不能为空');
+      return;
+    }
     setBusy(true);
     setError(null);
-    const res = await api.correctMemoryClaim(scope, draft.id, {
-      summary: draft.summary.trim(),
-      objectText: draft.objectText.trim(),
-    });
+    setNotice(null);
+    const keywords = parseKeywordsInput(draft.keywordsText);
+    const topicKey = draft.topicKey.trim();
+
+    const res =
+      draft.id === null
+        ? await api.createMemoryItem(scope, {
+            category: draft.category,
+            content,
+            ...(topicKey ? { topicKey } : {}),
+            ...(keywords.length > 0 ? { keywords } : {}),
+            sensitivity: draft.sensitivity,
+          })
+        : await api.updateMemoryItem(scope, draft.id, {
+            category: draft.category,
+            content,
+            topicKey,
+            keywords,
+            sensitivity: draft.sensitivity,
+          });
     setBusy(false);
     if (!res.ok) {
       setError(errorMessage(res.data, res.status));
       return;
     }
+    const savedId = res.data.item.id;
     setDraft(null);
-    setNotice('已改正，之后以你确认的为准');
-    void load();
+    setSelectedId(savedId);
+    setNotice(draft.id === null ? '已添加新记忆' : '已保存修改');
+    await load();
   }
 
   async function forget(id: string): Promise<void> {
     setBusy(true);
     setError(null);
-    const res = await api.forgetMemoryClaim(scope, id);
+    setNotice(null);
+    const res = await api.forgetMemoryItem(scope, id);
     setBusy(false);
     if (!res.ok) {
       setError(errorMessage(res.data, res.status));
       return;
     }
     setForgetId(null);
-    setNotice('已忘记');
-    void load();
+    setNotice('已忘记该条记忆，后续不会再从原对话重复提取');
+    await load();
   }
 
-  const pending = status?.pendingSources ?? 0;
-  const statusUnavailable = status === null;
+  async function promote(item: MemoryItemDto): Promise<void> {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    const res = await api.promoteMemoryItem(scope, item.id, promoteClass);
+    setBusy(false);
+    if (!res.ok) {
+      setError(errorMessage(res.data, res.status));
+      return;
+    }
+    setNotice('已提升为全局记忆');
+    await load();
+  }
+
+  async function updateSettings(patch: {
+    enabled?: boolean;
+    injectionEnabled?: boolean;
+    profileMode?: 'off' | 'portable' | 'full';
+    lifeReadable?: boolean;
+  }): Promise<void> {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    const res = await api.updateWorkspaceMemory(workspaceId, patch);
+    setBusy(false);
+    if (!res.ok) {
+      setError(errorMessage(res.data, res.status));
+      return;
+    }
+    setSettings(res.data);
+    await load();
+  }
+
+  async function searchMemory(): Promise<void> {
+    const q = serverQuery.trim();
+    if (!q) return;
+    setBusy(true);
+    setError(null);
+    setHasSearched(true);
+    const res = await api.memorySearch(scope, q);
+    setBusy(false);
+    if (!res.ok) {
+      setError(errorMessage(res.data, res.status));
+      return;
+    }
+    setSearchHits(res.data.hits);
+    const first = res.data.hits[0];
+    setSelectedHitId(first ? `${first.kind}-${first.id}` : null);
+  }
+
   const memoryDisabled = settings !== null && !settings.enabled;
-  const model = status?.extractionModel;
-  const modelAvailable = status?.modelAvailable === true && Boolean(model);
-  const total = claims.length;
+  const model = status?.extractionModel ?? null;
+  const modelAvailable = status?.modelAvailable === true;
+  const pending = status?.pendingSources ?? 0;
+
+  const statusDotClass = memoryDisabled
+    ? ''
+    : modelAvailable
+      ? ' is-on'
+      : model
+        ? ' is-warn'
+        : '';
+  const statusText = memoryDisabled
+    ? '未开启'
+    : statusUnavailable
+      ? '状态暂不可用'
+      : modelAvailable
+        ? '自动提炼中'
+        : model
+          ? '模型配置不可用'
+          : '仅手动 / 对话指令记录';
+
+  const primaryCategoryOptions = isLife
+    ? CATEGORY_SPECS.filter((s) => s.family === 'life')
+    : CATEGORY_SPECS.filter((s) => s.family === 'dev');
+  const secondaryCategoryOptions = isLife
+    ? CATEGORY_SPECS.filter((s) => s.family !== 'life')
+    : CATEGORY_SPECS.filter((s) => s.family !== 'dev');
+
+  const draftPreviewKeywords = draft ? parseKeywordsInput(draft.keywordsText) : [];
+  const injectedCount = brief?.usedItemIds.length ?? 0;
 
   return (
     <div
@@ -672,266 +479,298 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
             <div className="kn-head-title">
               <h2>记忆</h2>
               <span className="kn-workspace-chip">{workspaceName}</span>
-              {total > 0 && <span className="badge subtle">{total} 条</span>}
+              <span
+                className="mem-state-pill"
+                title={
+                  !memoryDisabled && !model
+                    ? '可在「设置 → 模型」勾选「用于记忆」开启对话后自动提炼'
+                    : undefined
+                }
+              >
+                <span className={`mem-dot${statusDotClass}`} />
+                <span>{statusText}</span>
+                {!memoryDisabled && model && <span className="mem-model mono">· {model}</span>}
+                {!memoryDisabled && pending > 0 && <span>· {pending} 待整理</span>}
+              </span>
             </div>
             <p className="hint">
-              {family === 'life'
-                ? '自动整理的个人记忆；选中一条查看来源、改正或忘记。'
-                : '这个工作区的长期记忆默认关闭；在上方启用后开始捕获与注入。'}
+              {isLife
+                ? '记住你的背景、习惯偏好与重要关系，新开对话时自动带入核心内容。'
+                : '沉淀当前项目的编码约定、架构决策与踩坑记录；默认与个人隐私画像隔离。'}
             </p>
           </div>
           <div className="kn-head-actions">
+            <button
+              className="btn"
+              onClick={() => {
+                setTab('items');
+                setDraft(null);
+                setShowBriefPreview((prev) => !prev);
+              }}
+              title="查看每次新开对话时助手默认带入的核心记忆内容"
+            >
+              <Icon name="eye" size={14} />
+              {showBriefPreview ? '关闭注入预览' : '对话注入预览'}
+              {injectedCount > 0 && <span className="mem-seg-count">{injectedCount}</span>}
+            </button>
+            <button
+              className="btn primary"
+              disabled={busy || memoryDisabled}
+              title={memoryDisabled ? '请先开启此工作区的记忆' : '手动添加一条记忆'}
+              onClick={startCreate}
+            >
+              <Icon name="plus" size={14} />
+              新建记忆
+            </button>
             <button className="icon-btn kn-close" title="关闭" aria-label="关闭" onClick={onClose}>
               <Icon name="x" size={16} />
             </button>
           </div>
         </header>
 
-        <div className="mem-tabs">
-          <button className={`btn${tab === 'claims' ? ' primary' : ''}`} onClick={() => setTab('claims')}>
-            记忆
-          </button>
-          <button className={`btn${tab === 'timeline' ? ' primary' : ''}`} onClick={() => setTab('timeline')}>
-            时间线
-          </button>
-          <button className={`btn${tab === 'search' ? ' primary' : ''}`} onClick={() => setTab('search')}>
-            搜索
-          </button>
-          <button
-            className={`btn${tab === 'loops' ? ' primary' : ''}`}
-            onClick={() => setTab('loops')}
-          >
-            跟进
-            {loops.filter((loop) => loop.status === 'candidate_done').length > 0 && (
-              <span className="badge subtle">
-                {loops.filter((loop) => loop.status === 'candidate_done').length}
-              </span>
-            )}
-          </button>
-          <button
-            className={`btn${tab === 'disputes' ? ' primary' : ''}`}
-            onClick={() => setTab('disputes')}
-          >
-            待裁决
-            {disputes.length > 0 && <span className="badge subtle">{disputes.length}</span>}
-          </button>
-          <button
-            className={`btn${tab === 'duplicates' ? ' primary' : ''}`}
-            onClick={() => setTab('duplicates')}
-          >
-            重复
-            {duplicates.length > 0 && <span className="badge subtle">{duplicates.length}</span>}
-          </button>
-          <button
-            className={`btn${tab === 'entities' ? ' primary' : ''}`}
-            onClick={() => setTab('entities')}
-          >
-            实体
-            {entities.length > 0 && <span className="badge subtle">{entities.length}</span>}
-          </button>
-          <span className="mem-spacer" />
+        <div className="mem-toolbar">
+          <div className="mem-seg" role="tablist" aria-label="记忆视图">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'items'}
+              className={`mem-seg-btn${tab === 'items' ? ' is-active' : ''}`}
+              onClick={() => setTab('items')}
+            >
+              <span>记忆条目</span>
+              {items.length > 0 && <span className="mem-seg-count">{items.length}</span>}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'episodes'}
+              className={`mem-seg-btn${tab === 'episodes' ? ' is-active' : ''}`}
+              onClick={() => {
+                setShowBriefPreview(false);
+                setTab('episodes');
+              }}
+            >
+              <span>会话足迹</span>
+              {episodes.length > 0 && <span className="mem-seg-count">{episodes.length}</span>}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'search'}
+              className={`mem-seg-btn${tab === 'search' ? ' is-active' : ''}`}
+              onClick={() => {
+                setShowBriefPreview(false);
+                setTab('search');
+              }}
+            >
+              <span>全局搜索</span>
+            </button>
+          </div>
+
           {settings && (
-            <label className="mem-switch">
-              <input
-                type="checkbox"
+            <div className="mem-controls">
+              <MemToggle
                 checked={settings.enabled}
                 disabled={busy}
-                onChange={(event) => void updateSettings({ enabled: event.target.checked })}
+                label="启用记忆"
+                onChange={(checked) => void updateSettings({ enabled: checked })}
               />
-              启用记忆
-            </label>
-          )}
-          {settings?.enabled && (
-            <label className="mem-switch">
-              <input
-                type="checkbox"
-                checked={settings.injectionEnabled}
-                disabled={busy}
-                onChange={(event) =>
-                  void updateSettings({ injectionEnabled: event.target.checked })
-                }
-              />
-              注入
-            </label>
-          )}
-          {settings?.enabled && family === 'life' && (
-            <select
-              className="mem-select"
-              value={settings.profileMode ?? 'portable'}
-              disabled={busy}
-              onChange={(event) =>
-                void updateSettings({
-                  profileMode: event.target.value as 'off' | 'portable' | 'full',
-                })
-              }
-            >
-              <option value="off">画像关</option>
-              <option value="portable">画像 portable</option>
-              <option value="full">画像 full</option>
-            </select>
-          )}
-          {settings?.enabled && family !== 'life' && (
-            <label className="mem-switch">
-              <input
-                type="checkbox"
-                checked={settings.lifeReadable === true}
-                disabled={busy}
-                onChange={(event) =>
-                  void updateSettings({ lifeReadable: event.target.checked })
-                }
-              />
-              允许个人空间读取
-            </label>
+              {settings.enabled && (
+                <>
+                  <span className="mem-vsep" />
+                  <MemToggle
+                    checked={settings.injectionEnabled}
+                    disabled={busy}
+                    label="新对话自动带入"
+                    title="开启后，新会话首轮自动带入核心记忆，并在每轮对话按需检索相关历史"
+                    onChange={(checked) => void updateSettings({ injectionEnabled: checked })}
+                  />
+                  {isLife ? (
+                    <select
+                      className="mem-select"
+                      value={settings.profileMode ?? 'portable'}
+                      disabled={busy}
+                      onChange={(event) =>
+                        void updateSettings({
+                          profileMode: event.target.value as 'off' | 'portable' | 'full',
+                        })
+                      }
+                    >
+                      <option value="portable">全局画像：便携</option>
+                      <option value="full">全局画像：完整</option>
+                      <option value="off">全局画像：不带入</option>
+                    </select>
+                  ) : (
+                    <>
+                      <MemToggle
+                        checked={settings.profileMode === 'portable'}
+                        disabled={busy}
+                        label="带入通用偏好"
+                        title="开启后将全局便携偏好（如回复风格、通用编码习惯）带入当前项目，不含个人隐私"
+                        onChange={(checked) =>
+                          void updateSettings({ profileMode: checked ? 'portable' : 'off' })
+                        }
+                      />
+                      <MemToggle
+                        checked={settings.lifeReadable === true}
+                        disabled={busy}
+                        label="个人空间可查"
+                        title="允许在「个人空间」对话中只读检索此项目的公开工程记忆"
+                        onChange={(checked) => void updateSettings({ lifeReadable: checked })}
+                      />
+                    </>
+                  )}
+                </>
+              )}
+            </div>
           )}
         </div>
 
         <div className="mem-layout">
           <aside className="mem-sidebar">
-            <div className="mem-status-line">
-              <span className={`mem-dot${modelAvailable ? ' is-on' : ''}`} />
-              <span>
-                {memoryDisabled
-                  ? '记忆未启用'
-                  : statusUnavailable
-                    ? '状态不可用'
-                    : modelAvailable
-                      ? '自动整理'
-                      : model
-                        ? '配置不可用'
-                        : '仅记录'}
-              </span>
-              {!memoryDisabled && model && <span className="mem-model mono">{model}</span>}
-              <span className="mem-spacer" />
-              {!memoryDisabled && (
-                <span className={`badge${pending > 0 ? '' : ' subtle'}`}>{pending} 待整理</span>
-              )}
-            </div>
-            {memoryDisabled ? (
-              <p className="hint mem-status-hint">
-                记忆已关闭：不再捕获与注入。已有记忆仍可查看和忘记；要改正、合并或裁决，先勾选上方「启用记忆」。
-              </p>
-            ) : (
-              !modelAvailable && (
-                <p className="hint mem-status-hint">
-                  {statusUnavailable
-                    ? '记忆状态加载失败；列表仍可正常浏览。'
-                    : model
-                      ? '当前记忆模型不可用：请检查 Provider 的 Key、启用状态和模型目录。'
-                      : '到「模型」勾选「用于记忆」后自动整理。'}
-                </p>
-              )
+            {tab === 'items' && (
+              <>
+                <div className="mem-search-wrap">
+                  <Icon name="search" size={14} />
+                  <input
+                    className="mem-search"
+                    placeholder="筛选内容、关键词或原话…"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      className="mem-search-clear"
+                      aria-label="清空筛选"
+                      onClick={() => setQuery('')}
+                    >
+                      <Icon name="x" size={12} />
+                    </button>
+                  )}
+                </div>
+
+                <div className="mem-groups">
+                  {loading ? (
+                    <div className="mem-sidebar-empty">
+                      <span>加载中…</span>
+                    </div>
+                  ) : items.length === 0 ? (
+                    <div className="mem-sidebar-empty">
+                      <Icon name="folder" size={18} />
+                      <span>暂无记忆条目</span>
+                    </div>
+                  ) : groups.length === 0 ? (
+                    <div className="mem-sidebar-empty">
+                      <Icon name="search" size={18} />
+                      <span>没有匹配的记忆</span>
+                    </div>
+                  ) : (
+                    groups.map((group) => {
+                      const isCollapsed = collapsed.has(group.category);
+                      return (
+                        <section className="mem-group" key={group.category}>
+                          <button
+                            type="button"
+                            className="mem-group-head"
+                            onClick={() => toggleGroup(group.category)}
+                          >
+                            <Icon name={isCollapsed ? 'chevron-right' : 'chevron-down'} size={13} />
+                            <span>{group.label}</span>
+                            <span className="mem-group-count">{group.items.length}</span>
+                          </button>
+                          {!isCollapsed && (
+                            <div className="mem-rows">
+                              {group.items.map((item) => {
+                                const isActive =
+                                  !showBriefPreview && draft?.id !== null && selectedId === item.id;
+                                return (
+                                  <button
+                                    type="button"
+                                    key={item.id}
+                                    className={`mem-row${isActive ? ' is-active' : ''}`}
+                                    onClick={() => {
+                                      setShowBriefPreview(false);
+                                      if (draft !== null) setDraft(null);
+                                      setSelectedId(item.id);
+                                      setForgetId(null);
+                                    }}
+                                  >
+                                    <span className="mem-row-summary">{item.content}</span>
+                                    <span className="mem-row-meta">
+                                      <span
+                                        className={
+                                          item.authority === 'user_confirmed'
+                                            ? 'mem-tag is-confirmed'
+                                            : 'mem-tag'
+                                        }
+                                      >
+                                        {AUTHORITY_LABEL[item.authority]}
+                                      </span>
+                                      {item.scope !== scope && item.scopeLabel && (
+                                        <span className="mem-tag">{item.scopeLabel}</span>
+                                      )}
+                                      {item.sensitivity === 'private' && (
+                                        <span className="mem-tag is-warn">私密</span>
+                                      )}
+                                      <span className="mem-row-date">
+                                        {relativeTime(item.updatedAt)}
+                                      </span>
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </section>
+                      );
+                    })
+                  )}
+                </div>
+
+                {!memoryDisabled && !modelAvailable && !statusUnavailable && (
+                  <div className="mem-sidebar-foot">
+                    {model
+                      ? '当前记忆模型不可用，请前往「设置 → 模型」检查 Provider Key。'
+                      : '提示：到「设置 → 模型」勾选「用于记忆」可开启对话后自动提炼。'}
+                  </div>
+                )}
+              </>
             )}
 
-            <div className="mem-claims-pane" hidden={tab !== 'claims'}>
-            <div className="mem-search-wrap">
-              <Icon name="search" size={14} />
-              <input
-                className="mem-search"
-                placeholder="搜索摘要、内容或来源原话"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </div>
-
-            {error && <p className="mem-error">{error}</p>}
-
-            <div className="mem-groups">
-              {loading ? (
-                <p className="hint">加载中…</p>
-              ) : claims.length === 0 ? (
-                <div className="mem-empty">
-                  <Icon name="eye" size={20} />
-                  <b>还没有记忆</b>
-                  <span className="hint">
-                    {memoryDisabled
-                      ? '先在顶部勾选「启用记忆」，再正常聊天。'
-                      : family === 'life'
-                        ? '在「个人空间」里正常聊天即可，消息会在后台自动整理。'
-                        : '正常聊天即可，消息会在后台自动整理。'}
-                  </span>
-                </div>
-              ) : groups.length === 0 ? (
-                <p className="hint">没有匹配的记忆。</p>
-              ) : (
-                groups.map((group) => {
-                  const isCollapsed = collapsed.has(group.kind);
-                  return (
-                    <section className="mem-group" key={group.kind}>
-                      <button
-                        className="mem-group-head"
-                        onClick={() => toggleGroup(group.kind)}
-                      >
-                        <Icon name={isCollapsed ? 'chevron-right' : 'chevron-down'} size={13} />
-                        <span>{group.label}</span>
-                        <span className="mem-group-count">{group.claims.length}</span>
-                      </button>
-                      {!isCollapsed && (
-                        <div className="mem-rows">
-                          {group.claims.map((claim) => (
-                            <button
-                              key={claim.id}
-                              className={`mem-row${selectedId === claim.id ? ' is-active' : ''}`}
-                              onClick={() => select(claim)}
-                            >
-                              <span className="mem-row-summary">{claim.summary}</span>
-                              <span className="mem-row-meta">
-                                <span
-                                  className={
-                                    claim.authority === 'user_confirmed'
-                                      ? 'mem-tag is-confirmed'
-                                      : 'mem-tag'
-                                  }
-                                >
-                                  {AUTHORITY_LABEL[claim.authority]}
-                                </span>
-                                {claim.scope !== scope && claim.scopeLabel && (
-                                  <span className="mem-tag">{claim.scopeLabel}</span>
-                                )}
-                                {claim.sensitivity === 'private' && (
-                                  <span className="mem-tag">私密</span>
-                                )}
-                                <span className="mem-row-date">
-                                  {relativeTime(claim.updatedAt)}
-                                </span>
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </section>
-                  );
-                })
-              )}
-            </div>
-            </div>
-
-            {tab === 'timeline' && (
-              <div className="mem-groups">
-                {timeline.length === 0 ? (
-                  <p className="hint">还没有时间线记录；跑完一个会记忆的会话后出现。</p>
+            {tab === 'episodes' && (
+              <div className="mem-groups" style={{ paddingTop: 10 }}>
+                {episodes.length === 0 ? (
+                  <div className="mem-sidebar-empty">
+                    <Icon name="clock" size={18} />
+                    <span>暂无会话足迹</span>
+                  </div>
                 ) : (
-                  timeline.map((item) => (
-                    <button
-                      key={`${item.kind}-${item.id}`}
-                      className={`mem-row${selectedTimelineId === item.id ? ' is-active' : ''}`}
-                      onClick={() => setSelectedTimelineId(item.id)}
-                    >
-                      <span className="mem-row-summary">{item.title}</span>
-                      <span className="mem-row-meta">
-                        <span className="mem-tag">
-                          {item.kind === 'observation' ? '观察' : '摘要'}
-                        </span>
-                        {item.sessionId && (
-                          <span className="mem-tag">
-                            会话 {item.sessionId.replace(/-/g, '').slice(0, 4)}
+                  <div className="mem-rows">
+                    {episodes.map((ep) => {
+                      const fileCount = new Set([...ep.filesRead, ...ep.filesModified]).size;
+                      return (
+                        <button
+                          type="button"
+                          key={ep.id}
+                          className={`mem-row${selectedEpisodeId === ep.id ? ' is-active' : ''}`}
+                          onClick={() => setSelectedEpisodeId(ep.id)}
+                        >
+                          <span className="mem-row-summary">{ep.title || '会话小结'}</span>
+                          <span className="mem-row-meta">
+                            {ep.handoff.trim() !== '' && (
+                              <span className="mem-tag is-confirmed">有待续衔接</span>
+                            )}
+                            {ep.scope !== scope && ep.scopeLabel && (
+                              <span className="mem-tag">{ep.scopeLabel}</span>
+                            )}
+                            {fileCount > 0 && <span className="mem-tag">{fileCount} 文件</span>}
+                            <span className="mem-row-date">{relativeTime(ep.updatedAt)}</span>
                           </span>
-                        )}
-                        <span className="mem-row-date">
-                          {relativeTime(item.at)}
-                        </span>
-                      </span>
-                    </button>
-                  ))
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             )}
@@ -943,7 +782,7 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
                     <Icon name="search" size={14} />
                     <input
                       className="mem-search"
-                      placeholder="搜索全部记忆与知识"
+                      placeholder="搜索记忆、足迹与知识库…"
                       value={serverQuery}
                       onChange={(event) => setServerQuery(event.target.value)}
                       onKeyDown={(event) => {
@@ -952,265 +791,321 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
                     />
                   </div>
                   <button
-                    className="btn primary mem-search-go"
+                    type="button"
+                    className="btn"
                     onClick={() => void searchMemory()}
-                    disabled={busy || serverQuery.trim() === ''}
+                    disabled={busy || !serverQuery.trim()}
                   >
                     搜索
                   </button>
                 </div>
                 <div className="mem-groups">
                   {searchHits.length === 0 ? (
-                    <p className="hint">输入关键词后回车。</p>
+                    <div className="mem-sidebar-empty">
+                      <Icon name="search" size={18} />
+                      <span>{hasSearched ? '未找到匹配结果' : '输入关键词按回车搜索'}</span>
+                    </div>
                   ) : (
-                    searchHits.map((hit) => (
-                      <button
-                        key={`${hit.kind}-${hit.id}`}
-                        className={`mem-row${selectedHitId === hit.id ? ' is-active' : ''}`}
-                        onClick={() => setSelectedHitId(hit.id)}
-                      >
-                        <span className="mem-row-summary">{hit.title}</span>
-                        <span className="mem-row-meta">
-                          <span className="mem-tag">{hit.kind}</span>
-                          {hit.files && hit.files.length > 0 && (
-                            <span className="mem-tag">{hit.files.length} files</span>
-                          )}
-                        </span>
-                      </button>
-                    ))
+                    <div className="mem-rows">
+                      {searchHits.map((hit) => {
+                        const hid = `${hit.kind}-${hit.id}`;
+                        return (
+                          <button
+                            type="button"
+                            key={hid}
+                            className={`mem-row${selectedHitId === hid ? ' is-active' : ''}`}
+                            onClick={() => setSelectedHitId(hid)}
+                          >
+                            <span className="mem-row-summary">{hit.title}</span>
+                            <span className="mem-row-meta">
+                              <span className="mem-tag">{SEARCH_KIND_LABEL[hit.kind]}</span>
+                              {hit.category && (
+                                <span className="mem-tag">{CATEGORY_LABEL[hit.category]}</span>
+                              )}
+                              {hit.path && <span className="mem-tag mono">{hit.path}</span>}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
               </>
             )}
-
-            {tab === 'disputes' && (
-              <div className="mem-groups">
-                {disputes.length === 0 ? (
-                  <p className="hint">没有待裁决的冲突。</p>
-                ) : (
-                  disputes.map((item) => (
-                    <button
-                      key={item.id}
-                      className={`mem-row${selectedDisputeId === item.id ? ' is-active' : ''}`}
-                      onClick={() => setSelectedDisputeId(item.id)}
-                    >
-                      <span className="mem-row-summary">新：{item.newClaim.summary}</span>
-                      <span className="mem-row-meta">
-                        <span className="mem-tag">{item.predicate}</span>
-                        <span className="mem-row-date">旧：{item.oldClaim.summary}</span>
-                      </span>
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
-
-            {tab === 'loops' && (
-              <div className="mem-groups">
-                {loops.length === 0 ? (
-                  <p className="hint">没有未完成的跟进项。</p>
-                ) : (
-                  <>
-                    <p className="hint">
-                      「可能已完成」是自动比对摘要得出的候选，确认后才会关闭；未确认的仍算未完成。
-                    </p>
-                    {loops.map((loop) => (
-                      <div key={loop.id} className="mem-row mem-loop-row">
-                        <span className="mem-row-summary">{loop.title}</span>
-                        <span className="mem-row-meta">
-                          <span
-                            className={
-                              loop.status === 'candidate_done' ? 'mem-tag is-pending' : 'mem-tag'
-                            }
-                          >
-                            {loop.status === 'candidate_done' ? '可能已完成' : '未完成'}
-                          </span>
-                          {loop.detail && <span className="mem-row-date">{loop.detail}</span>}
-                        </span>
-                        <div className="mem-actions">
-                          {loop.status === 'candidate_done' ? (
-                            <>
-                              <button
-                                className="btn"
-                                disabled={busy}
-                                onClick={() => void resolveLoop(loop, 'confirm')}
-                              >
-                                确认完成
-                              </button>
-                              <button
-                                className="btn ghost"
-                                disabled={busy}
-                                onClick={() => void resolveLoop(loop, 'reopen')}
-                              >
-                                仍在进行
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              className="btn ghost"
-                              disabled={busy}
-                              onClick={() => void resolveLoop(loop, 'confirm')}
-                            >
-                              标记完成
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </>
-                )}
-              </div>
-            )}
-
-            {tab === 'duplicates' && (
-              <div className="mem-groups">
-                {duplicates.length === 0 ? (
-                  <p className="hint">没有待审核的重复候选。</p>
-                ) : (
-                  duplicates.map((item) => (
-                    <button
-                      key={item.id}
-                      className={`mem-row${selectedDuplicateId === item.id ? ' is-active' : ''}`}
-                      onClick={() => setSelectedDuplicateId(item.id)}
-                    >
-                      <span className="mem-row-summary">{item.claimSummary}</span>
-                      <span className="mem-row-meta">
-                        <span className="mem-tag">相似 {Math.round(item.score * 100)}%</span>
-                        <span className="mem-row-date">与「{item.duplicateSummary}」</span>
-                      </span>
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
-
-            {tab === 'entities' && (
-              <div className="mem-groups">
-                <div className="mem-actions">
-                  <button
-                    className={`btn${entityStatus === 'active' ? ' primary' : ''}`}
-                    onClick={() => setEntityStatus('active')}
-                  >
-                    活跃
-                  </button>
-                  <button
-                    className={`btn${entityStatus === 'merged' ? ' primary' : ''}`}
-                    onClick={() => setEntityStatus('merged')}
-                  >
-                    已合并
-                  </button>
-                </div>
-                {entities.length === 0 ? (
-                  <p className="hint">
-                    {entityStatus === 'active'
-                      ? '还没有实体；记忆整理后自动出现。'
-                      : '没有已合并的实体。'}
-                  </p>
-                ) : (
-                  ENTITY_GROUPS.map((group) => {
-                    const items = entities.filter((entity) => entity.kind === group.kind);
-                    if (items.length === 0) return null;
-                    return (
-                      <section className="mem-group" key={group.kind}>
-                        <div className="mem-group-head">
-                          <span>{group.label}</span>
-                          <span className="mem-group-count">{items.length}</span>
-                        </div>
-                        <div className="mem-rows">
-                          {items.map((entity) => (
-                            <button
-                              key={entity.id}
-                              className={`mem-row${selectedEntityId === entity.id ? ' is-active' : ''}`}
-                              onClick={() => {
-                                setSelectedEntityId(entity.id);
-                                setMergeTargetId(null);
-                                setLinkPeerId(null);
-                              }}
-                            >
-                              <span className="mem-row-summary">{entity.canonicalName}</span>
-                              <span className="mem-row-meta">
-                                {entity.aliases.length > 0 && (
-                                  <span className="mem-tag">{entity.aliases.length} 个别名</span>
-                                )}
-                                <span className="mem-row-date">
-                                  {entity.status === 'merged'
-                                    ? `已合并到「${entity.mergedIntoName ?? '实体'}」`
-                                    : `${entity.claimCount} 条记忆`}
-                                </span>
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      </section>
-                    );
-                  })
-                )}
-              </div>
-            )}
           </aside>
 
           <section className="mem-detail">
-            {notice && <div className="ws-notice mem-detail-notice">{notice}</div>}
-            <div hidden={tab !== 'claims'}>
-            {!selected ? (
-              <div className="mem-detail-empty">
-                <Icon name="eye" size={24} />
-                <b>选择一条记忆</b>
-                <span className="hint">右侧会显示来源原话、置信度和改正 / 忘记操作。</span>
+            {error && <p className="mem-error" style={{ marginBottom: 14 }}>{error}</p>}
+            {notice && (
+              <div className="mem-banner">
+                <Icon name="check" size={14} />
+                <span>{notice}</span>
               </div>
-            ) : (
-              <article className="mem-detail-body">
-                <div className="mem-detail-head">
-                  <div className="mem-badges">
-                    <span className="badge subtle">
-                      {groupSpecs.find((group) => group.kind === selected.kind)?.label ?? selected.kind}
-                    </span>
-                    <span
-                      className={`badge${selected.authority === 'user_confirmed' ? '' : ' subtle'}`}
-                    >
-                      {AUTHORITY_LABEL[selected.authority]}
-                    </span>
-                    {selected.scopeLabel && (
-                      <span className="badge subtle">{selected.scopeLabel}</span>
-                    )}
-                    {selected.sensitivity === 'private' && (
-                      <span className="badge subtle">私密</span>
-                    )}
-                  </div>
-                  <span className="mem-claim-id mono">#claim_{shortClaimId(selected.id)}</span>
-                </div>
+            )}
 
-                {draft?.id === selected.id ? (
-                  <div className="mem-edit">
-                    <label>
-                      摘要
-                      <textarea
-                        value={draft.summary}
-                        onChange={(event) => setDraft({ ...draft, summary: event.target.value })}
-                      />
-                    </label>
-                    <label>
-                      内容
-                      <textarea
-                        value={draft.objectText}
-                        onChange={(event) => setDraft({ ...draft, objectText: event.target.value })}
-                      />
-                    </label>
-                    <div className="mem-actions">
-                      <button className="btn primary" onClick={() => void save()} disabled={busy}>
-                        保存改正
-                      </button>
-                      <button className="btn" onClick={() => setDraft(null)} disabled={busy}>
-                        取消
+            {tab === 'items' && (
+              <>
+                {draft !== null ? (
+                  <article className="mem-detail-body">
+                    <div className="mem-detail-head">
+                      <div>
+                        <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>
+                          {draft.id === null ? '新建记忆' : '编辑记忆'}
+                        </h3>
+                        <p className="hint" style={{ margin: '4px 0 0', fontSize: 12 }}>
+                          保存后将标记为「已确认」，后台自动提炼不会覆盖你的表述。
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="mem-form-card">
+                      <div className="mem-form-grid">
+                        <label className="mem-field">
+                          <span>分类</span>
+                          <select
+                            className="mem-select"
+                            style={{ height: 34, background: 'var(--surface-solid)' }}
+                            value={draft.category}
+                            onChange={(e) =>
+                              setDraft({ ...draft, category: e.target.value as MemoryCategoryDto })
+                            }
+                          >
+                            <optgroup label={isLife ? '个人记忆分类' : '工程记忆分类'}>
+                              {primaryCategoryOptions.map((opt) => (
+                                <option key={opt.category} value={opt.category}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                            <optgroup label="其他分类">
+                              {secondaryCategoryOptions.map((opt) => (
+                                <option key={opt.category} value={opt.category}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                          </select>
+                        </label>
+
+                        <label className="mem-field">
+                          <span>可见范围</span>
+                          <select
+                            className="mem-select"
+                            style={{ height: 34, background: 'var(--surface-solid)' }}
+                            value={draft.sensitivity}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                sensitivity: e.target.value as MemorySensitivityDto,
+                              })
+                            }
+                          >
+                            <option value="normal">常规（按工作区策略可见）</option>
+                            <option value="private">私密（绝不跨工作区共享）</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      <label className="mem-field">
+                        <span>记忆内容</span>
+                        <textarea
+                          className="mem-textarea"
+                          placeholder={
+                            isLife
+                              ? '用一两句话清晰描述，例如：平时喜欢喝无糖冰美式；家里养了一只叫旺财的柯基。'
+                              : '用一两句话写清约定或经验，例如：数据库表变更必须在 migrations.ts 追加新版本，禁止修改已发布的 migration。'
+                          }
+                          value={draft.content}
+                          onChange={(e) => setDraft({ ...draft, content: e.target.value })}
+                        />
+                      </label>
+
+                      <label className="mem-field">
+                        <span>
+                          检索关键词 / 别名{' '}
+                          <span className="mem-field-hint">（可选，逗号分隔，提到相关词时更容易被召回）</span>
+                        </span>
+                        <input
+                          className="mem-input"
+                          placeholder={
+                            isLife ? '例如：咖啡, 宠物狗, 柯基, 旺财' : '例如：migration, schema, 数据库迁移'
+                          }
+                          value={draft.keywordsText}
+                          onChange={(e) => setDraft({ ...draft, keywordsText: e.target.value })}
+                        />
+                        {draftPreviewKeywords.length > 0 && (
+                          <div className="mem-badges" style={{ marginTop: 4 }}>
+                            {draftPreviewKeywords.map((kw) => (
+                              <span key={kw} className="mem-kw-chip">
+                                #{kw}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </label>
+
+                      <details className="mem-advanced" open={Boolean(draft.topicKey)}>
+                        <summary>高级选项：主题标识（同标识的记忆会自动合并更新）</summary>
+                        <div className="mem-advanced-body">
+                          <input
+                            className="mem-input mono"
+                            placeholder="留空自动生成，例如：coffee-pref 或 db-migration-rule"
+                            value={draft.topicKey}
+                            onChange={(e) => setDraft({ ...draft, topicKey: e.target.value })}
+                          />
+                        </div>
+                      </details>
+
+                      <div className="mem-actions" style={{ paddingTop: 4 }}>
+                        <button
+                          type="button"
+                          className="btn primary"
+                          onClick={() => void saveDraft()}
+                          disabled={busy || !draft.content.trim()}
+                        >
+                          {draft.id === null ? '保存记忆' : '保存修改'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => setDraft(null)}
+                          disabled={busy}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                ) : showBriefPreview ? (
+                  <article className="mem-detail-body">
+                    <div className="mem-detail-head">
+                      <div className="mem-badges">
+                        <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>
+                          新对话默认带入的记忆
+                        </h3>
+                        <span className="mem-tag is-confirmed">
+                          {injectedCount > 0
+                            ? `入选 ${injectedCount} 条 · ${brief?.charCount ?? 0} / 1400 字`
+                            : '当前无自动带入内容'}
+                        </span>
+                        {brief?.truncated && <span className="mem-tag">已按字数上限精简</span>}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => setShowBriefPreview(false)}
+                      >
+                        返回详情
                       </button>
                     </div>
-                  </div>
-                ) : (
-                  <>
-                    <h3 className="mem-detail-title">{selected.summary}</h3>
-                    {selected.objectText && selected.objectText !== selected.summary && (
-                      <p className="mem-detail-object">{selected.objectText}</p>
+
+                    <div className="mem-preview-callout">
+                      每次新开一场对话时，系统会按重要度自动挑选以下核心记忆放进助手的背景提示中（同一场对话中途保持固定以提升响应速度；未列入下方的其余记忆由助手在对话过程中按需检索）。
+                    </div>
+
+                    {brief && brief.markdown ? (
+                      <pre className="mem-preview-box mono">{brief.markdown}</pre>
+                    ) : (
+                      <div className="kn-empty" style={{ margin: '12px 0' }}>
+                        <div className="kn-empty-icon">
+                          <Icon name="eye-off" size={24} />
+                        </div>
+                        <h3>当前暂无默认带入的记忆</h3>
+                        <p className="hint">
+                          {memoryDisabled
+                            ? '此工作区尚未开启记忆，开启并添加记忆后即可在此预览助手默认看到的背景内容。'
+                            : settings?.injectionEnabled === false
+                              ? '「新对话自动带入」开关已关闭，助手不会自动带入记忆。'
+                              : '添加第一条记忆后，系统会自动生成新对话默认带入的背景摘要。'}
+                        </p>
+                      </div>
                     )}
+                  </article>
+                ) : selected ? (
+                  <article className="mem-detail-body">
+                    <div className="mem-detail-head">
+                      <div className="mem-badges">
+                        <span className="kn-status">{CATEGORY_LABEL[selected.category]}</span>
+                        <span
+                          className={`mem-tag${
+                            selected.authority === 'user_confirmed' ? ' is-confirmed' : ''
+                          }`}
+                        >
+                          {AUTHORITY_LABEL[selected.authority]}
+                        </span>
+                        <span className="mem-tag">{selected.scopeLabel}</span>
+                        {selected.sensitivity === 'private' && (
+                          <span className="mem-tag is-warn">私密</span>
+                        )}
+                        <span className="mem-claim-id mono">#mem_{shortId(selected.id)}</span>
+                      </div>
+
+                      {selected.scope === scope && (
+                        <div className="mem-head-btns">
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => startEdit(selected)}
+                            disabled={busy || memoryDisabled}
+                            title={memoryDisabled ? '请先开启记忆后再编辑' : undefined}
+                          >
+                            <Icon name="pencil" size={13} />
+                            编辑
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() =>
+                              setForgetId((cur) => (cur === selected.id ? null : selected.id))
+                            }
+                            disabled={busy}
+                          >
+                            <Icon name="trash" size={13} />
+                            忘记
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {forgetId === selected.id && (
+                      <div className="mem-danger-box">
+                        <span>忘记后会归档该条记忆并记录墓碑，防止后台从原对话再次提取。</span>
+                        <div className="mem-danger-actions">
+                          <button
+                            type="button"
+                            className="btn danger"
+                            onClick={() => void forget(selected.id)}
+                            disabled={busy}
+                          >
+                            确认忘记
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => setForgetId(null)}
+                            disabled={busy}
+                          >
+                            取消
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="mem-statement">
+                      <p>{selected.content}</p>
+                      {(selected.keywords.length > 0 || selected.topicKey) && (
+                        <div className="mem-kw-bar">
+                          {selected.keywords.map((kw) => (
+                            <span key={kw} className="mem-kw-chip">
+                              #{kw}
+                            </span>
+                          ))}
+                          {selected.topicKey && (
+                            <span className="mem-topic-chip mono">主题: {selected.topicKey}</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
 
                     <dl className="mem-meta-grid">
                       <div>
@@ -1222,432 +1117,310 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
                         <dd>{Math.round(selected.importance * 100)}%</dd>
                       </div>
                       <div>
-                        <dt>更新</dt>
-                        <dd>{dateLabel(selected.updatedAt)}</dd>
+                        <dt>对话命中</dt>
+                        <dd>{selected.hitCount} 次</dd>
                       </div>
                       <div>
-                        <dt>生效</dt>
-                        <dd>{validityLabel(selected)}</dd>
+                        <dt>最近更新</dt>
+                        <dd>{dateLabel(selected.updatedAt)}</dd>
                       </div>
                     </dl>
 
-                    <section className="mem-evidence">
-                      <h4>来源原话</h4>
+                    <section className="mem-section">
+                      <h4>对话原话出处</h4>
                       {selected.evidence.length === 0 ? (
-                        <p className="hint">这条记忆没有可展示的来源。</p>
+                        <p className="hint" style={{ margin: 0 }}>
+                          此记忆由你手动添加，无历史对话原文引用。
+                        </p>
                       ) : (
-                        selected.evidence.map((item) => (
-                          <blockquote key={`${item.sourceId}-${item.relation}`}>
-                            “{item.quote ?? '（无原话）'}”
+                        selected.evidence.map((ev) => (
+                          <blockquote key={ev.sourceId} className="mem-quote-card">
+                            “{ev.quote ?? '（无原话摘录）'}”
                           </blockquote>
                         ))
                       )}
                     </section>
 
-                    <div className="mem-actions mem-detail-actions">
-                      {forgetId === selected.id ? (
-                        <>
-                          <span className="hint">忘记后会删除这条记忆并阻止重新抽取。</span>
-                          <button
-                            className="btn danger"
-                            onClick={() => void forget(selected.id)}
-                            disabled={busy}
-                          >
-                            确认忘记
-                          </button>
-                          <button className="btn" onClick={() => setForgetId(null)} disabled={busy}>
-                            取消
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            className="btn"
-                            onClick={() => startEdit(selected)}
-                            disabled={busy || memoryDisabled}
-                            title={memoryDisabled ? '记忆已关闭，先启用后再改正' : undefined}
-                          >
-                            改正
-                          </button>
-                          <button className="btn ghost" onClick={() => setForgetId(selected.id)}>
-                            忘记
-                          </button>
-                        </>
-                      )}
-                    </div>
-                    {/* D38: only feedback can retire a wrong claim without
-                        deleting it; `wrong` hides it from injection + recall. */}
-                    {selected.scope === scope && (
-                      <div className="mem-actions mem-detail-actions">
-                        <span className="hint">这条记忆：</span>
-                        <button
-                          className="btn ghost"
-                          disabled={busy || memoryDisabled}
-                          onClick={() => void sendFeedback(selected, 'helpful')}
-                        >
-                          有用
-                        </button>
-                        <button
-                          className="btn ghost"
-                          disabled={busy || memoryDisabled}
-                          onClick={() => void sendFeedback(selected, 'stale')}
-                        >
-                          过时了
-                        </button>
-                        <button
-                          className="btn ghost"
-                          disabled={busy || memoryDisabled}
-                          onClick={() => void sendFeedback(selected, 'wrong')}
-                        >
-                          不准确
-                        </button>
-                      </div>
+                    {selected.scope === scope ? (
+                      isLife && (
+                        <div className="mem-promote-card">
+                          <div className="mem-promote-copy">
+                            <b>提升为全局记忆</b>
+                            <span>让其他开启了「带入通用偏好」的工作区也能共享这条记忆</span>
+                          </div>
+                          <div className="mem-promote-controls">
+                            <select
+                              className="mem-select"
+                              value={promoteClass}
+                              disabled={busy || memoryDisabled}
+                              onChange={(e) =>
+                                setPromoteClass(e.target.value as MemoryShareClassDto)
+                              }
+                            >
+                              <option value="portable">便携（开发项目可按需带入）</option>
+                              <option value="personal">个人（仅完整画像可见）</option>
+                              <option value="life_only">仅个人空间</option>
+                            </select>
+                            <button
+                              type="button"
+                              className="btn"
+                              disabled={busy || memoryDisabled}
+                              onClick={() => void promote(selected)}
+                            >
+                              提升
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    ) : (
+                      <p className="hint" style={{ margin: 0 }}>
+                        此条记忆来自「{selected.scopeLabel}」（只读），如需修改或忘记请切换到对应空间。
+                      </p>
                     )}
-                  </>
-                )}
-                {family === 'life' && selected.scope.startsWith('workspace:') && (
-                  <div className="mem-actions mem-detail-actions">
-                    <select
-                      className="mem-select"
-                      value={promoteClass}
-                      disabled={busy}
-                      onChange={(event) =>
-                        setPromoteClass(
-                          event.target.value as 'portable' | 'personal' | 'life_only',
-                        )
-                      }
-                    >
-                      <option value="portable">portable</option>
-                      <option value="personal">personal</option>
-                      <option value="life_only">life_only</option>
-                    </select>
-                    <button
-                      className="btn"
-                      disabled={busy || memoryDisabled}
-                      title={memoryDisabled ? '记忆已关闭，先启用后再提升' : undefined}
-                      onClick={() => void promote(selected)}
-                    >
-                      提升为全局记忆
-                    </button>
+                  </article>
+                ) : memoryDisabled ? (
+                  <div className="kn-empty">
+                    <div className="kn-empty-icon">
+                      <Icon name="sliders" size={24} />
+                    </div>
+                    <h3>此工作区尚未开启记忆</h3>
+                    <p className="hint">
+                      开启后，对话中明确的项目编码约定、架构取舍与踩坑经验会自动沉淀下来，下次新开会话时无需重复交代。
+                    </p>
+                    <div className="kn-empty-actions">
+                      <button
+                        type="button"
+                        className="btn primary"
+                        disabled={busy}
+                        onClick={() => void updateSettings({ enabled: true })}
+                      >
+                        开启工作区记忆
+                      </button>
+                    </div>
+                    <div className="kn-empty-steps">
+                      <span>默认隔离个人隐私</span>
+                      <span>新对话自动带入</span>
+                      <span>随时可改可忘</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="kn-empty">
+                    <div className="kn-empty-icon">
+                      <Icon name="message" size={24} />
+                    </div>
+                    <h3>{items.length === 0 ? '还没有记录下记忆' : '选择一条记忆查看详情'}</h3>
+                    <p className="hint">
+                      {items.length === 0
+                        ? isLife
+                          ? '正常聊天即可在后台自动提炼，也可以直接在对话里对助手说「记住…」，或手动新建一条。'
+                          : '协作开发时可对助手说「记住这个项目的约定…」，或点击下方按钮手动添加第一条工程记忆。'
+                        : '从左侧列表选择一条记忆进行查看、编辑或忘记。'}
+                    </p>
+                    {items.length === 0 && (
+                      <>
+                        <div className="kn-empty-actions">
+                          <button
+                            type="button"
+                            className="btn primary"
+                            disabled={busy}
+                            onClick={startCreate}
+                          >
+                            <Icon name="plus" size={14} />
+                            新建第一条记忆
+                          </button>
+                        </div>
+                        <div className="kn-empty-steps">
+                          <span>对话自动提炼</span>
+                          <span>说「记住…」即时保存</span>
+                          <span>忘记后不再复燃</span>
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
-                {family !== 'life' && selected.scope.startsWith('workspace:') && (
-                  <p className="hint mem-detail-actions">
-                    记忆只属于当前工作区，不能提升为全局画像。
-                  </p>
-                )}
-              </article>
+              </>
             )}
-            </div>
 
-            {tab === 'timeline' && (
-              <article className="mem-detail-body">
-                {selectedTimeline ? (
-                  <>
+            {tab === 'episodes' && (
+              <>
+                {selectedEpisode ? (
+                  <article className="mem-detail-body">
                     <div className="mem-detail-head">
                       <div className="mem-badges">
-                        <span className="badge subtle">
-                          {selectedTimeline.kind === 'observation' ? '观察' : '会话摘要'}
-                        </span>
+                        <span className="kn-status">会话足迹</span>
+                        <span className="mem-tag">{selectedEpisode.scopeLabel}</span>
+                        {selectedEpisode.sessionId && (
+                          <span className="mem-claim-id mono">
+                            会话 #{shortId(selectedEpisode.sessionId)}
+                          </span>
+                        )}
                       </div>
                       <span className="mem-claim-id mono">
-                        {relativeTime(selectedTimeline.at)}
+                        {relativeTime(selectedEpisode.updatedAt)}
                       </span>
                     </div>
-                    <h3 className="mem-detail-title">{selectedTimeline.title}</h3>
-                    {selectedTimeline.subtitle && (
-                      <p className="mem-detail-object">{selectedTimeline.subtitle}</p>
+
+                    <div className="mem-statement">
+                      <p>{selectedEpisode.title || '会话小结'}</p>
+                      {selectedEpisode.summary && selectedEpisode.summary !== selectedEpisode.title && (
+                        <p
+                          style={{
+                            marginTop: 8,
+                            fontSize: 13,
+                            fontWeight: 400,
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          {selectedEpisode.summary}
+                        </p>
+                      )}
+                    </div>
+
+                    {selectedEpisode.handoff.trim() !== '' && (
+                      <div className="mem-handoff-card">
+                        <h4>待续衔接点（下次说「接着上次弄」将自动带入）</h4>
+                        <p>{selectedEpisode.handoff}</p>
+                      </div>
                     )}
-                    <section className="mem-evidence">
-                      <h4>相关文件</h4>
-                      {selectedTimeline.files.length === 0 ? (
-                        <p className="hint">没有文件记录。</p>
+
+                    {selectedEpisode.outcomes.length > 0 && (
+                      <section className="mem-section">
+                        <h4>本场对话进展</h4>
+                        <div className="mem-statement" style={{ padding: '12px 16px' }}>
+                          {selectedEpisode.outcomes.map((outcome, idx) => (
+                            <p
+                              key={`${idx}-${outcome}`}
+                              style={{
+                                fontSize: 13,
+                                fontWeight: 400,
+                                marginTop: idx === 0 ? 0 : 6,
+                              }}
+                            >
+                              • {outcome}
+                            </p>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+
+                    <section className="mem-section">
+                      <h4>修改的文件（{selectedEpisode.filesModified.length}）</h4>
+                      {selectedEpisode.filesModified.length === 0 ? (
+                        <p className="hint" style={{ margin: 0 }}>
+                          无文件修改记录。
+                        </p>
                       ) : (
-                        selectedTimeline.files.map((file) => (
-                          <p key={file} className="mono">{file}</p>
-                        ))
+                        <div className="mem-file-list">
+                          {selectedEpisode.filesModified.map((file) => (
+                            <div key={file} className="mem-file-row mono">
+                              <Icon name="file" size={13} />
+                              <span>{file}</span>
+                            </div>
+                          ))}
+                        </div>
                       )}
                     </section>
-                  </>
+
+                    <section className="mem-section">
+                      <h4>读取的文件（{selectedEpisode.filesRead.length}）</h4>
+                      {selectedEpisode.filesRead.length === 0 ? (
+                        <p className="hint" style={{ margin: 0 }}>
+                          无文件读取记录。
+                        </p>
+                      ) : (
+                        <div className="mem-file-list">
+                          {selectedEpisode.filesRead.map((file) => (
+                            <div key={file} className="mem-file-row mono">
+                              <Icon name="file" size={13} />
+                              <span>{file}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  </article>
                 ) : (
-                  <div className="mem-detail-empty">
-                    <Icon name="eye" size={24} />
-                    <b>选择一条时间线</b>
+                  <div className="kn-empty">
+                    <div className="kn-empty-icon">
+                      <Icon name="clock" size={24} />
+                    </div>
+                    <h3>还没有会话足迹</h3>
+                    <p className="hint">
+                      在开启记忆的工作区完成对话后，系统会自动汇总每场对话的进展、涉及文件与未完衔接点。
+                    </p>
                   </div>
                 )}
-              </article>
+              </>
             )}
 
             {tab === 'search' && (
-              <article className="mem-detail-body">
+              <>
                 {selectedHit ? (
-                  <>
+                  <article className="mem-detail-body">
                     <div className="mem-detail-head">
                       <div className="mem-badges">
-                        <span className="badge subtle">{selectedHit.kind}</span>
+                        <span className="kn-status">{SEARCH_KIND_LABEL[selectedHit.kind]}</span>
+                        {selectedHit.category && (
+                          <span className="mem-tag">{CATEGORY_LABEL[selectedHit.category]}</span>
+                        )}
                       </div>
-                      <span className="mem-claim-id mono">{relativeTime(Date.now())}</span>
+                      <span className="mem-claim-id mono">
+                        相关度 {selectedHit.score.toFixed(2)}
+                      </span>
                     </div>
-                    <h3 className="mem-detail-title">{selectedHit.title}</h3>
-                    <p className="mem-detail-object">{selectedHit.snippet}</p>
+
+                    <div className="mem-statement">
+                      <p>{selectedHit.title}</p>
+                      {selectedHit.snippet && selectedHit.snippet !== selectedHit.title && (
+                        <p
+                          style={{
+                            marginTop: 8,
+                            fontSize: 13,
+                            fontWeight: 400,
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          {selectedHit.snippet}
+                        </p>
+                      )}
+                    </div>
+
                     {selectedHit.path && (
-                      <p className="mono hint">{selectedHit.path}</p>
-                    )}
-                    {selectedHit.files && selectedHit.files.length > 0 && (
-                      <section className="mem-evidence">
-                        <h4>相关文件</h4>
-                        {selectedHit.files.map((file) => (
-                          <p key={file} className="mono">{file}</p>
-                        ))}
+                      <section className="mem-section">
+                        <h4>文档路径</h4>
+                        <div className="mem-file-row mono">
+                          <Icon name="file" size={13} />
+                          <span>{selectedHit.path}</span>
+                        </div>
                       </section>
                     )}
-                  </>
-                ) : (
-                  <div className="mem-detail-empty">
-                    <Icon name="eye" size={24} />
-                    <b>选择一条搜索结果</b>
-                  </div>
-                )}
-              </article>
-            )}
 
-            {tab === 'duplicates' && (
-              <article className="mem-detail-body">
-                {selectedDuplicate ? (
-                  <>
-                    <div className="mem-detail-head">
-                      <div className="mem-badges">
-                        <span className="badge subtle">重复候选</span>
-                        <span className="badge subtle">
-                          相似 {Math.round(selectedDuplicate.score * 100)}%
-                        </span>
-                      </div>
-                      <span className="mem-claim-id mono">{selectedDuplicate.method}</span>
-                    </div>
-                    <h3 className="mem-detail-title">{selectedDuplicate.claimSummary}</h3>
-                    <p className="mem-detail-object">
-                      与已有记忆「{selectedDuplicate.duplicateSummary}」可能重复。
-                    </p>
-                    <div className="mem-actions mem-detail-actions">
-                      <button
-                        className="btn primary"
-                        disabled={busy}
-                        onClick={() => void resolveDuplicate(selectedDuplicate, 'merge')}
-                      >
-                        合并
-                      </button>
-                      <button
-                        className="btn"
-                        disabled={busy}
-                        onClick={() => void resolveDuplicate(selectedDuplicate, 'distinct')}
-                      >
-                        不是重复
-                      </button>
-                      <button
-                        className="btn ghost"
-                        disabled={busy}
-                        onClick={() => void resolveDuplicate(selectedDuplicate, 'dismiss')}
-                      >
-                        忽略
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <div className="mem-detail-empty">
-                    <Icon name="eye" size={24} />
-                    <b>选择一条候选</b>
-                  </div>
-                )}
-              </article>
-            )}
-
-            {tab === 'disputes' && (
-              <article className="mem-detail-body">
-                {selectedDispute ? (
-                  <>
-                    <div className="mem-detail-head">
-                      <div className="mem-badges">
-                        <span className="badge subtle">冲突待裁决</span>
-                        <span className="badge subtle">{selectedDispute.predicate}</span>
-                      </div>
-                    </div>
-                    <h3 className="mem-detail-title">{selectedDispute.newClaim.summary}</h3>
-                    <p className="mem-detail-object">
-                      新：{selectedDispute.newClaim.objectText ?? selectedDispute.newClaim.summary}
-                      （{AUTHORITY_LABEL[selectedDispute.newClaim.authority]}）
-                    </p>
-                    <p className="mem-detail-object">
-                      旧：{selectedDispute.oldClaim.objectText ?? selectedDispute.oldClaim.summary}
-                      （{AUTHORITY_LABEL[selectedDispute.oldClaim.authority]}）
-                    </p>
-                    <div className="mem-actions mem-detail-actions">
-                      <button
-                        className="btn primary"
-                        disabled={busy}
-                        onClick={() => void resolveDispute(selectedDispute, 'new')}
-                      >
-                        以新为准
-                      </button>
-                      <button
-                        className="btn"
-                        disabled={busy}
-                        onClick={() => void resolveDispute(selectedDispute, 'old')}
-                      >
-                        以旧为准
-                      </button>
-                    </div>
-                    <p className="hint">保留的一方会被标记为你已确认，另一方归档。</p>
-                  </>
-                ) : (
-                  <div className="mem-detail-empty">
-                    <Icon name="eye" size={24} />
-                    <b>选择一条冲突</b>
-                  </div>
-                )}
-              </article>
-            )}
-
-            {tab === 'entities' && (
-              <article className="mem-detail-body">
-                {selectedEntity ? (
-                  <>
-                    <div className="mem-detail-head">
-                      <div className="mem-badges">
-                        <span className="badge subtle">
-                          {ENTITY_GROUPS.find((group) => group.kind === selectedEntity.kind)?.label ??
-                            selectedEntity.kind}
-                        </span>
-                        {selectedEntity.status === 'merged' ? (
-                          <span className="badge subtle">已合并</span>
-                        ) : (
-                          <span className="badge subtle">{selectedEntity.claimCount} 条记忆</span>
-                        )}
-                        {selectedEntity.sensitivity !== 'normal' && (
-                          <span className="badge subtle">私密</span>
-                        )}
-                      </div>
-                      <span className="mem-claim-id mono">{shortClaimId(selectedEntity.id)}</span>
-                    </div>
-                    <h3 className="mem-detail-title">{selectedEntity.canonicalName}</h3>
-                    <p className="mem-detail-object">
-                      {selectedEntity.aliases.length > 0
-                        ? `别名：${selectedEntity.aliases.slice(0, 6).join('、')}${
-                            selectedEntity.aliases.length > 6
-                              ? ` 等 ${selectedEntity.aliases.length} 个`
-                              : ''
-                          }`
-                        : '无别名'}
-                    </p>
-                    {family === 'life' && (
-                      <div>
-                        <p className="hint">跨 scope 关联</p>
-                        {selectedLinks.length === 0 ? (
-                          <p className="hint">暂无关联。</p>
-                        ) : (
-                          selectedLinks.map((link) => {
-                            const peer = linkPeer(link, selectedEntity.id);
-                            return (
-                              <div key={link.id} className="mem-actions">
-                                <span>
-                                  {peer.canonicalName}（{scopeLabel(peer.scope)} · {link.relation}）
-                                </span>
-                                <button
-                                  className="btn ghost"
-                                  disabled={busy}
-                                  onClick={() => void unlinkEntity(peer)}
-                                >
-                                  解除
-                                </button>
-                              </div>
-                            );
-                          })
-                        )}
-                        {selectedEntity.status === 'active' && linkCandidates.length > 0 && (
-                          <div className="mem-actions mem-detail-actions">
-                            <select
-                              className="mem-select"
-                              value={linkPeerId ?? ''}
-                              disabled={busy}
-                              onChange={(event) => setLinkPeerId(event.target.value || null)}
-                            >
-                              <option value="">选择全局实体…</option>
-                              {linkCandidates.map((entity) => (
-                                <option key={entity.id} value={entity.id}>
-                                  {entity.canonicalName}
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              className="btn"
-                              disabled={busy || !linkPeerId}
-                              onClick={() =>
-                                linkPeerId && void linkEntity(selectedEntity, linkPeerId)
-                              }
-                            >
-                              关联
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    {selectedEntity.status === 'merged' ? (
-                      <>
-                        <p className="mem-detail-object">
-                          已合并到「
-                          {selectedEntity.mergedIntoName ?? selectedEntity.mergedInto ?? '目标实体'}
-                          」。撤销后相关记忆会归回这个实体。
-                        </p>
-                        <div className="mem-actions mem-detail-actions">
-                          <button
-                            className="btn primary"
-                            disabled={busy}
-                            onClick={() => void unmergeEntity(selectedEntity)}
-                          >
-                            撤销合并
-                          </button>
+                    {selectedHit.files && selectedHit.files.length > 0 && (
+                      <section className="mem-section">
+                        <h4>关联文件</h4>
+                        <div className="mem-file-list">
+                          {selectedHit.files.map((file) => (
+                            <div key={file} className="mem-file-row mono">
+                              <Icon name="file" size={13} />
+                              <span>{file}</span>
+                            </div>
+                          ))}
                         </div>
-                      </>
-                    ) : (
-                      <>
-                        {mergeTargets.length > 0 ? (
-                          <div className="mem-actions mem-detail-actions">
-                            <select
-                              className="mem-select"
-                              value={mergeTargetId ?? ''}
-                              disabled={busy}
-                              onChange={(event) => setMergeTargetId(event.target.value || null)}
-                            >
-                              <option value="">选择要合并到的实体…</option>
-                              {mergeTargets.map((target) => (
-                                <option key={target.id} value={target.id}>
-                                  {target.canonicalName}（{target.claimCount} 条记忆）
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              className="btn primary"
-                              disabled={busy || !mergeTargetId}
-                              onClick={() =>
-                                mergeTargetId && void mergeEntity(selectedEntity, mergeTargetId)
-                              }
-                            >
-                              合并到所选实体
-                            </button>
-                          </div>
-                        ) : (
-                          <p className="hint">没有其他同类型实体可合并。</p>
-                        )}
-                        <p className="hint">合并可在「已合并」里撤销。</p>
-                      </>
+                      </section>
                     )}
-                  </>
+                  </article>
                 ) : (
-                  <div className="mem-detail-empty">
-                    <Icon name="eye" size={24} />
-                    <b>选择一个实体</b>
+                  <div className="kn-empty">
+                    <div className="kn-empty-icon">
+                      <Icon name="search" size={24} />
+                    </div>
+                    <h3>全局检索记忆与足迹</h3>
+                    <p className="hint">
+                      在左侧输入关键词、实体别名或文件名并按回车，可跨记忆条目、会话足迹、知识文档与历史原话统一检索。
+                    </p>
                   </div>
                 )}
-              </article>
+              </>
             )}
           </section>
         </div>

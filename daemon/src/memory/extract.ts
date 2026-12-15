@@ -1,87 +1,44 @@
-import { createHash } from 'node:crypto';
 import type { LlmCompletion, LlmProvider, LlmRequest } from '../llm/types.js';
-import type {
-  ClaimKind,
-  EntityKind,
-  MemorySource,
-  ObservationType,
-  Sensitivity,
+import {
+  DEV_MEMORY_CATEGORIES,
+  LIFE_MEMORY_CATEGORIES,
+  MEMORY_CATEGORIES,
+  type MemoryCategory,
+  type MemoryItem,
+  type MemorySource,
+  type Sensitivity,
 } from './types.js';
 
-export const MEMORY_PREDICATES = [
-  'lives_in',
-  'works_at',
-  'likes',
-  'dislikes',
-  'has_pet',
-  'relation',
-  'name',
-  'birthday',
-  'prefers',
-  'health',
-  'schedule',
-  'plan',
-  'focus',
-  'habit',
-  'goal',
-] as const;
-
-export type MemoryPredicate = (typeof MEMORY_PREDICATES)[number];
-export type TimePrecision = 'exact' | 'day' | 'month' | 'year' | 'unknown';
+export type WorkspaceFamily = 'life' | 'dev';
 
 export interface ExtractedEvidence {
   sourceId: string;
   quote: string;
 }
 
-export interface ExtractedEntity {
-  tempId: string;
-  kind: EntityKind;
-  name: string;
-  aliases: string[];
-}
-
-export interface ExtractedClaim {
-  predicate: MemoryPredicate;
-  objectText: string;
-  kind: ClaimKind;
-  summary: string;
-  validFrom: number | null;
-  timePrecision: TimePrecision;
+export interface ExtractedItemOperation {
+  op: 'add' | 'update' | 'noop';
+  targetId: string | null;
+  category: MemoryCategory;
+  topicKey: string;
+  content: string;
+  keywords: string[];
   confidence: number;
   importance: number;
-  sensitivity: Sensitivity;
-  /** Scope-local entity refs resolved against `entities[].tempId`. */
-  subjectEntityTempId: string | null;
-  objectEntityTempId: string | null;
+  sensitivity: 'normal' | 'private';
   evidence: ExtractedEvidence[];
 }
 
-export interface ExtractedObservation {
-  kind: 'tool' | 'turn';
-  type: ObservationType;
+export interface ExtractedEpisode {
   title: string;
-  subtitle: string | null;
-  facts: string[];
-  narrative: string | null;
-  concepts: string[];
-  sensitivity: Sensitivity;
-}
-
-export interface ExtractedSummary {
-  request: string;
-  investigated: string;
-  learned: string;
-  completed: string;
-  nextSteps: string;
-  notes: string | null;
+  summary: string;
+  outcomes: string[];
+  handoff: string;
 }
 
 export interface ExtractionResult {
-  claims: ExtractedClaim[];
-  entities: ExtractedEntity[];
-  observations: ExtractedObservation[];
-  summary: ExtractedSummary | null;
+  operations: ExtractedItemOperation[];
+  episode: ExtractedEpisode | null;
 }
 
 export type ExtractionErrorCode = 'invalid_json' | 'invalid_schema' | 'provider_unavailable';
@@ -96,72 +53,75 @@ export class MemoryExtractionError extends Error {
   }
 }
 
-const CLAIM_KINDS = new Set<ClaimKind>(['fact', 'preference', 'relation', 'profile']);
-const ENTITY_KINDS = new Set<EntityKind>(['person', 'place', 'org', 'pet', 'project', 'thing']);
+const ALL_CATEGORIES = new Set<string>(MEMORY_CATEGORIES);
 const SENSITIVITIES = new Set<Sensitivity>(['normal', 'private', 'secret']);
-const OBSERVATION_TYPES = new Set<ObservationType>([
-  'bugfix',
-  'feature',
-  'refactor',
-  'change',
-  'discovery',
-  'decision',
-  'security_alert',
-  'security_note',
-  'sensitive',
-]);
-const TIME_PRECISIONS = new Set<TimePrecision>(['exact', 'day', 'month', 'year', 'unknown']);
-const PREDICATES = new Set<string>(MEMORY_PREDICATES);
 
-export function extractionSystemPrompt(): string {
+export function extractionSystemPrompt(family: WorkspaceFamily = 'life'): string {
+  const isDev = family === 'dev';
+  const categories = isDev ? DEV_MEMORY_CATEGORIES.join(' | ') : LIFE_MEMORY_CATEGORIES.join(' | ');
+  const domainGuide = isDev
+    ? [
+        '你正在归纳「开发/项目工作区」的长期工程记忆。只提取跨会话仍有价值的工程经验：',
+        '- convention：用户明确要求或纠正的代码风格、目录分层、命名与提交规范；',
+        '- architecture：关键架构决策、模块职责边界及取舍原因；',
+        '- gotcha：踩过的隐蔽坑、环境/构建/依赖限制、禁止触碰的边界；',
+        '- workflow：测试、构建、部署与协作习惯。',
+        '不要把一次性普通改 bug 过程、临时报错堆栈或常规常识当成长期记忆。',
+      ].join('\n')
+    : [
+        '你正在归纳「个人空间」的长期个人记忆。只提取跨会话仍有价值的个人信息：',
+        '- identity：职业、常住地、背景、长期身份事实；',
+        '- preference：沟通风格、饮食作息、工具与审美等稳定偏好；',
+        '- relationship：家人、朋友、同事、宠物等重要关系（把姓名/称呼/品种等别名放进 keywords）；',
+        '- context：当前阶段关注主线、近期重要计划或状态（新状态应 update 取代旧状态）。',
+        '不要提取寒暄闲聊、一次性问答、通用百科知识或助手单方面的猜测。',
+      ].join('\n');
+
   return [
-    '你是 paboot 的长期记忆抽取器。只输出一个 JSON 对象，不要 markdown、不要解释。',
-    '从用户的个人空间会话中抽取值得长期记住的事实、偏好、关系、计划和习惯。',
-    '规则：',
-    '1. 每条 claim 必须有 evidence；quote 必须逐字来自对应 source 的 content。',
-    '2. 不抽取闲聊、一次性信息、通用知识或 agent 自己的推测。',
-    '3. 密码、密钥、验证码等不要输出；健康 / 财务 / 证件内容 sensitivity 用 private。',
-    `4. predicate 只能取：${MEMORY_PREDICATES.join(', ')}。`,
-    '5. kind 只能取：fact | preference | relation | profile。',
-    '6. summary 是一句简洁中文，供 brief 和「关于你」展示。',
-    '7. 没有值得长期记录的内容时输出 {"claims":[]}。',
-    '8. 标记为 context 的消息只用于理解指代和背景；不要为 context 单独创建 claim，',
-    '   evidence 的 sourceId 只能引用当前要抽取的 source。',
-    '9. 可选输出 observations：把本批工作压缩成 0..N 条；kind 只能 tool|turn；',
-    '   type 只能 bugfix|feature|refactor|change|discovery|decision|security_alert|security_note|sensitive；',
-    '   每条含 title、subtitle、facts（字符串数组）、narrative、concepts（字符串数组）。',
-    '   没有可记的工作内容就省略或输出空数组。',
-    '10. 可选输出 summary：{request, investigated, learned, completed, nextSteps, notes}；',
-    '    nextSteps 写下一步计划（没有就空字符串）。',
-    '11. 可选输出 entities：{tempId, kind: person|place|org|pet|project|thing, name, aliases}；',
-    '    claim 可用 subjectEntity/objectEntity 填 tempId；用户本人不需要建实体。',
-    '12. focus 与 plan 的区别：focus 是「当前主线 / 下一步优先做什么」，同一时刻只有一条，',
-    '    新主线出现时旧主线作废（kind 用 profile）；plan 是「有依赖、有备选、可并行推进」的计划，',
-    '    可以有多条。同一件事不要同时输出 focus 和 plan。输出 focus 时必须给 validFrom',
-    '    （写作出该决定的时间），否则新主线无法取代旧主线。',
-    '输出格式：',
-    '{"entities":[{"tempId":"e1","kind":"person","name":"张女士","aliases":["我妈"]}],',
-    '"claims":[{"predicate":"lives_in","object":"上海","kind":"fact",',
-    '"summary":"住在上海","validFrom":"2026-09","timePrecision":"month",',
-    '"confidence":0.9,"importance":0.8,"sensitivity":"normal",',
-    '"evidence":[{"sourceId":"<source id>","quote":"我上个月搬到上海了"}]}],',
-    '"observations":[{"kind":"turn","type":"bugfix","title":"修复登录页报错",',
-    '"subtitle":"更新 src/login.ts","facts":["登录页报错","已修复"],"narrative":"……",',
-    '"concepts":["what-changed"]}],',
-    '"summary":{"request":"……","investigated":"","learned":"","completed":"……",',
-    '"nextSteps":"","notes":null}}',
+    '你是 paboot 的长期记忆归纳器（Memory v2）。只输出一个合法 JSON 对象，不要 markdown 代码块、不要解释。',
+    domainGuide,
+    '核心规则：',
+    `1. category 只能取：${categories}。`,
+    '2. 采用「读旧写新」增量归纳：参考 [existing_memories] 清单，输出 operations 数组：',
+    '   - 全新主题用 op="add"；',
+    '   - 已有主题发生状态变化、细节补充或纠正时，用 op="update" 并填写对应 targetId（或保持相同 topicKey），用最新准确结论直接替换旧表述；',
+    '   - 已有记忆已充分覆盖且无新信息时省略或用 op="noop"。',
+    '3. topicKey 是该主题在同分类下的稳定短标识（如 "residence"、"reply-style"、"pet-dog"、"db-migration-rule"）。',
+    '4. content 是一句独立、清晰、可直接放进系统提示词的中文陈述（不超过 140 字）。',
+    '5. keywords 提供 3~8 个高价值检索词（同义词、相关实体名、昵称/别名、模块名），提升后续无向量检索召回率。',
+    '6. 每条 add/update 必须附带 evidence 数组；quote 必须逐字取自本次待抽取 [source] 的原文（不可引用 [context]）。',
+    '7. 严禁输出密码、API Key、Token、私钥、验证码等机密（若涉及则直接忽略或标 sensitivity="secret" 以便服务端丢弃）；个人隐私/健康/财务标 sensitivity="private"，其余标 "normal"。',
+    '8. 同时输出本会话的阶段足迹 episode：{title, summary, outcomes, handoff}。',
+    '   - handoff 专门写「如果下次会话用户说『接着上次弄』，最需要知道当前停在哪一步或还剩什么未闭环」（若已完全闭环则填空字符串 ""）。',
+    '输出 JSON 示例：',
+    isDev
+      ? '{"operations":[{"op":"add","targetId":null,"category":"convention","topicKey":"db-migration-append-only",' +
+        '"content":"数据库表结构变更必须在 migrations.ts 追加新版本，禁止修改已发布的 migration",' +
+        '"keywords":["migration","数据库","schema","migrations.ts"],"confidence":0.95,"importance":0.9,"sensitivity":"normal",' +
+        '"evidence":[{"sourceId":"<source_id>","quote":"表结构变更必须在 migrations.ts 追加新版本"}]}],' +
+        '"episode":{"title":"重构记忆存储层","summary":"将旧版多表迁移为精简的 v2 结构","outcomes":["完成 schema v2 与单测"],"handoff":"还剩桌面端面板适配未验证"}}'
+      : '{"operations":[{"op":"add","targetId":null,"category":"identity","topicKey":"residence",' +
+        '"content":"现居上海","keywords":["上海","居住地","城市","搬家"],"confidence":0.95,"importance":0.85,"sensitivity":"normal",' +
+        '"evidence":[{"sourceId":"<source_id>","quote":"我上个月搬到上海了"}]}],' +
+        '"episode":{"title":"搬家与生活近况沟通","summary":"记录了搬到上海后的通勤与生活偏好","outcomes":["更新居住城市信息"],"handoff":""}}',
   ].join('\n');
 }
 
 export function buildExtractionPrompt(
   sources: readonly MemorySource[],
   contextSources: readonly MemorySource[] = [],
+  existingItems: readonly Pick<MemoryItem, 'id' | 'category' | 'topicKey' | 'content'>[] = [],
 ): string {
-  const blocks = sources.map(
-    (source) =>
-      `[source ${source.id} | ${new Date(source.occurredAt).toISOString()} | kind=${source.kind}]\n` +
-      `${source.content}\n[/source]`,
-  );
+  const existingBlock =
+    existingItems.length > 0
+      ? '[existing_memories]\n' +
+        existingItems
+          .slice(0, 60)
+          .map((item) => `- id=${item.id} | ${item.category}/${item.topicKey} | ${item.content}`)
+          .join('\n') +
+        '\n[/existing_memories]\n\n'
+      : '';
+
   const context = contextSources.map(
     (source) =>
       `[context ${source.id} | ${new Date(source.occurredAt).toISOString()}]\n` +
@@ -169,27 +129,22 @@ export function buildExtractionPrompt(
   );
   const contextBlock =
     context.length > 0
-      ? `以下上下文已经整理过，仅用于理解当前消息：\n\n${context.join('\n\n')}\n\n`
+      ? `以下前序上下文已处理过，仅用于理解指代，不可作为 evidence 引用：\n\n${context.join('\n\n')}\n\n`
       : '';
-  return `${contextBlock}请从下面的消息中抽取记忆：\n\n${blocks.join('\n\n')}`;
+
+  const blocks = sources.map(
+    (source) =>
+      `[source ${source.id} | ${new Date(source.occurredAt).toISOString()} | kind=${source.kind}]\n` +
+      `${source.content}\n[/source]`,
+  );
+
+  return `${existingBlock}${contextBlock}请从下面的最新消息中归纳长期记忆与会话足迹：\n\n${blocks.join('\n\n')}`;
 }
 
-/**
- * Strictly validate one model response. Unknown predicates, unverifiable
- * quotes and `secret` claims are dropped instead of being persisted; a parse
- * failure throws so the worker can retry once.
- */
-export function parseExtraction(
-  raw: string,
-  sources: readonly MemorySource[],
-): ExtractedClaim[] {
-  return parseExtractionResult(raw, sources).claims;
-}
-
-/** Parse claims + optional observations / session summary from one response. */
 export function parseExtractionResult(
   raw: string,
   sources: readonly MemorySource[],
+  family: WorkspaceFamily = 'life',
 ): ExtractionResult {
   const document = parseJsonDocument(raw);
   if (document === null || typeof document !== 'object' || Array.isArray(document)) {
@@ -197,75 +152,54 @@ export function parseExtractionResult(
   }
   const record = document as Record<string, unknown>;
   if (record['skip'] === true) {
-    return { claims: [], entities: [], observations: [], summary: null };
+    return { operations: [], episode: null };
   }
-  const rawClaims = record['claims'];
-  if (rawClaims !== undefined && !Array.isArray(rawClaims)) {
-    throw new MemoryExtractionError('claims must be an array', 'invalid_schema');
+  const rawOps = record['operations'] ?? record['items'];
+  if (rawOps !== undefined && !Array.isArray(rawOps)) {
+    throw new MemoryExtractionError('operations must be an array', 'invalid_schema');
   }
-
-  const entities: ExtractedEntity[] = [];
-  for (const item of arrayValue(record['entities'])) {
-    const entity = parseEntity(item);
-    if (entity) entities.push(entity);
-  }
-  const entityTempIds = new Set(entities.map((entity) => entity.tempId));
 
   const byId = new Map(sources.map((source) => [source.id, source]));
-  const claims: ExtractedClaim[] = [];
-  for (const item of arrayValue(rawClaims)) {
-    const claim = parseClaim(item, byId, entityTempIds);
-    if (claim) claims.push(claim);
+  const defaultCategory: MemoryCategory = family === 'dev' ? 'convention' : 'context';
+  const operations: ExtractedItemOperation[] = [];
+  for (const entry of Array.isArray(rawOps) ? rawOps : []) {
+    const parsed = parseOperation(entry, byId, defaultCategory);
+    if (parsed) operations.push(parsed);
   }
-  const observations: ExtractedObservation[] = [];
-  for (const item of arrayValue(record['observations'])) {
-    const observation = parseObservation(item);
-    if (observation) observations.push(observation);
-  }
+
   return {
-    claims,
-    entities,
-    observations,
-    summary: parseSummary(record['summary']),
+    operations,
+    episode: parseEpisode(record['episode']),
   };
 }
 
-export async function extractClaims(input: {
-  provider: LlmProvider;
-  providerId: string;
-  model: string;
-  sources: readonly MemorySource[];
-  /** Already-processed sources used only for pronoun/context resolution. */
-  contextSources?: readonly MemorySource[];
-  signal: AbortSignal;
-}): Promise<ExtractedClaim[]> {
-  return (await extractMemory(input)).claims;
-}
-
-/** [debug] Optional observer for the background extraction model call. */
 export interface ExtractionDebugSink {
   onRequest(request: LlmRequest): void;
   onResponse(completion: LlmCompletion, durationMs: number): void;
   onError(error: unknown, durationMs: number): void;
 }
 
-/** One call produces claims, observations and the run summary. */
 export async function extractMemory(input: {
   provider: LlmProvider;
   providerId: string;
   model: string;
+  family?: WorkspaceFamily;
   sources: readonly MemorySource[];
   contextSources?: readonly MemorySource[];
+  existingItems?: readonly Pick<MemoryItem, 'id' | 'category' | 'topicKey' | 'content'>[];
   signal: AbortSignal;
-  /** [debug] Optional observer; never affects extraction semantics. */
   debug?: ExtractionDebugSink;
 }): Promise<ExtractionResult> {
+  const family = input.family ?? 'life';
   const request: LlmRequest = {
     provider: input.providerId,
     model: input.model,
-    system: extractionSystemPrompt(),
+    system: extractionSystemPrompt(family),
     messages: [
-      { role: 'user', content: buildExtractionPrompt(input.sources, input.contextSources) },
+      {
+        role: 'user',
+        content: buildExtractionPrompt(input.sources, input.contextSources, input.existingItems),
+      },
     ],
     tools: [],
     maxTokens: 2000,
@@ -280,131 +214,74 @@ export async function extractMemory(input: {
     if (completion.finishReason === 'unavailable') {
       throw new MemoryExtractionError('memory provider is unavailable', 'provider_unavailable');
     }
-    return parseExtractionResult(completion.text, input.sources);
+    return parseExtractionResult(completion.text, input.sources, family);
   } catch (err) {
     input.debug?.onError(err, Date.now() - started);
     throw err;
   }
 }
 
-/** Stable Tier-0 key; subject is the user in M0 (no entity graph yet). */
-export function claimDedupKey(predicate: string, objectText: string): string {
-  return createHash('sha256')
-    .update(`${predicate}|${normalizeForMatch(objectText)}`, 'utf8')
-    .digest('hex')
-    .slice(0, 32);
-}
-
-function parseClaim(
+function parseOperation(
   item: unknown,
   sources: Map<string, MemorySource>,
-  entityTempIds: Set<string>,
-): ExtractedClaim | null {
+  defaultCategory: MemoryCategory,
+): ExtractedItemOperation | null {
   if (item === null || typeof item !== 'object' || Array.isArray(item)) return null;
   const record = item as Record<string, unknown>;
 
-  const predicate = stringValue(record['predicate']);
-  if (!predicate || !PREDICATES.has(predicate)) return null;
+  const opRaw = stringValue(record['op']) ?? 'add';
+  if (opRaw === 'noop') return null;
+  if (opRaw !== 'add' && opRaw !== 'update') return null;
 
-  const objectText = stringValue(record['object']);
-  if (!objectText) return null;
+  const content = stringValue(record['content']);
+  if (!content) return null;
 
-  const kind = stringValue(record['kind']) as ClaimKind | null;
-  if (!kind || !CLAIM_KINDS.has(kind)) return null;
+  const sensitivityRaw = (stringValue(record['sensitivity']) ?? 'normal') as Sensitivity;
+  if (!SENSITIVITIES.has(sensitivityRaw) || sensitivityRaw === 'secret') return null;
 
-  const summary = stringValue(record['summary']) ?? objectText;
-  const sensitivity = (stringValue(record['sensitivity']) ?? 'normal') as Sensitivity;
-  if (!SENSITIVITIES.has(sensitivity) || sensitivity === 'secret') return null;
+  const categoryRaw = stringValue(record['category']);
+  const category: MemoryCategory =
+    categoryRaw && ALL_CATEGORIES.has(categoryRaw)
+      ? (categoryRaw as MemoryCategory)
+      : defaultCategory;
 
   const evidence = parseEvidence(record['evidence'], sources);
   if (evidence.length === 0) return null;
 
-  const confidence = clamp(numberValue(record['confidence']) ?? 0.6, 0, 1);
-  const importance = clamp(numberValue(record['importance']) ?? 0.5, 0, 1);
-  const time = parseTime(record['validFrom'], record['timePrecision']);
+  const topicKey = stringValue(record['topicKey']) ?? '';
+  const targetId = stringValue(record['targetId']);
+  const keywords = stringArray(record['keywords']);
+  const confidence = clamp(numberValue(record['confidence']) ?? 0.8, 0, 1);
+  const importance = clamp(numberValue(record['importance']) ?? 0.6, 0, 1);
 
   return {
-    predicate: predicate as MemoryPredicate,
-    objectText,
-    kind,
-    summary,
-    validFrom: time.validFrom,
-    timePrecision: time.timePrecision,
+    op: opRaw,
+    targetId,
+    category,
+    topicKey,
+    content,
+    keywords,
     confidence,
     importance,
-    sensitivity,
-    subjectEntityTempId: parseEntityRef(record['subjectEntity'], entityTempIds),
-    objectEntityTempId: parseEntityRef(record['objectEntity'], entityTempIds),
+    sensitivity: sensitivityRaw,
     evidence,
   };
 }
 
-function parseEntityRef(raw: unknown, tempIds: Set<string>): string | null {
-  const tempId = stringValue(raw);
-  return tempId && tempIds.has(tempId) ? tempId : null;
-}
-
-function parseEntity(item: unknown): ExtractedEntity | null {
-  if (item === null || typeof item !== 'object' || Array.isArray(item)) return null;
-  const record = item as Record<string, unknown>;
-  const tempId = stringValue(record['tempId']);
-  const kind = stringValue(record['kind']) as EntityKind | null;
-  const name = stringValue(record['name']);
-  if (!tempId || !kind || !ENTITY_KINDS.has(kind) || !name) return null;
-  const aliases = Array.isArray(record['aliases'])
-    ? record['aliases']
-        .map((value) => (typeof value === 'string' ? value.trim() : ''))
-        .filter((value) => value !== '')
-    : [];
-  return { tempId, kind, name, aliases };
-}
-
-function parseObservation(item: unknown): ExtractedObservation | null {
-  if (item === null || typeof item !== 'object' || Array.isArray(item)) return null;
-  const record = item as Record<string, unknown>;
-  const kind = stringValue(record['kind']);
-  if (kind !== 'tool' && kind !== 'turn') return null;
-  const type = stringValue(record['type']) as ObservationType | null;
-  if (!type || !OBSERVATION_TYPES.has(type)) return null;
-  const title = stringValue(record['title']);
-  if (!title) return null;
-  const sensitivity = (stringValue(record['sensitivity']) ?? 'normal') as Sensitivity;
-  if (!SENSITIVITIES.has(sensitivity) || sensitivity === 'secret') return null;
-  return {
-    kind,
-    type,
-    title,
-    subtitle: stringValue(record['subtitle']),
-    facts: stringArray(record['facts']),
-    narrative: stringValue(record['narrative']),
-    concepts: stringArray(record['concepts']),
-    sensitivity,
-  };
-}
-
-function parseSummary(raw: unknown): ExtractedSummary | null {
+function parseEpisode(raw: unknown): ExtractedEpisode | null {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
-  const summary: ExtractedSummary = {
-    request: stringValue(record['request']) ?? '',
-    investigated: stringValue(record['investigated']) ?? '',
-    learned: stringValue(record['learned']) ?? '',
-    completed: stringValue(record['completed']) ?? '',
-    nextSteps: stringValue(record['nextSteps']) ?? '',
-    notes: stringValue(record['notes']),
+  const title = stringValue(record['title']) ?? '';
+  const summary = stringValue(record['summary']) ?? '';
+  const outcomes = stringArray(record['outcomes']);
+  const handoff = stringValue(record['handoff']) ?? '';
+  if (!title && !summary && outcomes.length === 0 && !handoff) return null;
+  return {
+    title: title || summary.slice(0, 80) || '会话足迹',
+    summary,
+    outcomes,
+    handoff,
   };
-  return Object.values(summary).some((value) => value !== null && value !== '') ? summary : null;
-}
-
-function stringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .map((item) => (typeof item === 'string' ? item.trim() : ''))
-    .filter((item) => item !== '');
-}
-
-function arrayValue(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
 }
 
 function parseEvidence(
@@ -441,33 +318,11 @@ function parseJsonDocument(raw: string): unknown {
   }
 }
 
-function parseTime(
-  raw: unknown,
-  precisionRaw: unknown,
-): { validFrom: number | null; timePrecision: TimePrecision } {
-  const value = stringValue(raw);
-  const requested = stringValue(precisionRaw) as TimePrecision | null;
-  const timePrecision =
-    requested && TIME_PRECISIONS.has(requested) ? requested : inferPrecision(value);
-  if (!value) return { validFrom: null, timePrecision: 'unknown' };
-
-  const normalized = /^\d{4}$/.test(value)
-    ? `${value}-01-01`
-    : /^\d{4}-\d{2}$/.test(value)
-      ? `${value}-01`
-      : value;
-  const parsed = Date.parse(normalized);
-  if (!Number.isFinite(parsed)) return { validFrom: null, timePrecision: 'unknown' };
-  return { validFrom: parsed, timePrecision };
-}
-
-function inferPrecision(value: string | null): TimePrecision {
-  if (!value) return 'unknown';
-  if (/^\d{4}-\d{2}-\d{2}T/.test(value)) return 'exact';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return 'day';
-  if (/^\d{4}-\d{2}$/.test(value)) return 'month';
-  if (/^\d{4}$/.test(value)) return 'year';
-  return 'unknown';
+function stringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter((item) => item !== '');
 }
 
 function stringValue(value: unknown): string | null {

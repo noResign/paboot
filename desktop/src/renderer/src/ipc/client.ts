@@ -73,24 +73,17 @@ import type {
   EndSuggestionsResponse,
   SessionEndsResponse,
   EndsResponse,
+  CreateMemoryItemRequest,
   MemoryBriefDto,
-  MemoryClaimDto,
-  MemoryClaimResponse,
-  MemoryClaimsResponse,
-  MemoryCorrectClaimRequest,
+  MemoryEpisodesResponse,
+  MemoryItemResponse,
+  MemoryItemsResponse,
   MemoryRememberRequest,
-  MemoryDisputesResponse,
-  MemoryDisputeResolveResponse,
-  MemoryDuplicatesResponse,
-  MemoryEntitiesResponse,
-  MemoryEntityLinkResponse,
-  MemoryEntityLinksResponse,
-  MemoryLoopsResponse,
-  MemoryEntityResponse,
   MemorySearchResponse,
   MemorySessionModeRequest,
+  MemoryShareClassDto,
   MemoryStatusDto,
-  MemoryTimelineResponse,
+  UpdateMemoryItemRequest,
   WorkspaceMemoryDto,
   PermissionDecision,
   PermissionDto,
@@ -751,36 +744,45 @@ export const api = {
     }),
   memoryBrief: (scope: string) =>
     request<MemoryBriefDto>({ method: 'GET', path: ROUTES.memoryBrief, query: { scope } }),
-  memoryClaims: (scope: string) =>
-    request<MemoryClaimsResponse>({ method: 'GET', path: ROUTES.memoryClaims, query: { scope } }),
-  memoryClaim: (scope: string, id: string) =>
-    request<MemoryClaimResponse>({
+  memoryItems: (scope: string) =>
+    request<MemoryItemsResponse>({ method: 'GET', path: ROUTES.memoryItems, query: { scope } }),
+  memoryItem: (scope: string, id: string) =>
+    request<MemoryItemResponse>({
       method: 'GET',
-      path: ROUTES.memoryClaim(id),
+      path: ROUTES.memoryItem(id),
       query: { scope },
     }),
-  correctMemoryClaim: (scope: string, id: string, body: MemoryCorrectClaimRequest) =>
-    request<MemoryClaimResponse>({
-      method: 'PATCH',
-      path: ROUTES.memoryClaim(id),
+  createMemoryItem: (scope: string, body: CreateMemoryItemRequest) =>
+    request<MemoryItemResponse>({
+      method: 'POST',
+      path: ROUTES.memoryItems,
       query: { scope },
       body,
     }),
-  forgetMemoryClaim: (scope: string, id: string) =>
+  updateMemoryItem: (scope: string, id: string, body: UpdateMemoryItemRequest) =>
+    request<MemoryItemResponse>({
+      method: 'PATCH',
+      path: ROUTES.memoryItem(id),
+      query: { scope },
+      body,
+    }),
+  forgetMemoryItem: (scope: string, id: string) =>
     request<{ ok: true; id: string }>({
       method: 'DELETE',
-      path: ROUTES.memoryClaim(id),
+      path: ROUTES.memoryItem(id),
       query: { scope },
     }),
+  promoteMemoryItem: (scope: string, id: string, shareClass: MemoryShareClassDto) =>
+    request<{ ok: true } & MemoryItemResponse>({
+      method: 'POST',
+      path: ROUTES.memoryItemPromote(id),
+      query: { scope },
+      body: { shareClass },
+    }),
+  memoryEpisodes: (scope: string) =>
+    request<MemoryEpisodesResponse>({ method: 'GET', path: ROUTES.memoryEpisodes, query: { scope } }),
   memoryStatus: (scope: string) =>
     request<MemoryStatusDto>({ method: 'GET', path: ROUTES.memoryStatus, query: { scope } }),
-  memoryFeedback: (scope: string, body: { targetId: string; action: string; note?: string }) =>
-    request<{ ok: true }>({
-      method: 'POST',
-      path: ROUTES.memoryFeedback,
-      query: { scope },
-      body: { targetType: 'claim', ...body },
-    }),
   rememberMessage: (body: MemoryRememberRequest) =>
     request<{ ok: true; sourceId: string }>({ method: 'POST', path: ROUTES.memoryRemember, body }),
   setSessionMemoryMode: (body: MemorySessionModeRequest) =>
@@ -794,101 +796,6 @@ export const api = {
       method: 'GET',
       path: ROUTES.memorySearch,
       query: files ? { scope, q, files } : { scope, q },
-    }),
-  memoryTimeline: (scope: string) =>
-    request<MemoryTimelineResponse>({ method: 'GET', path: ROUTES.memoryTimeline, query: { scope } }),
-  memoryDuplicates: (scope: string, status = 'pending') =>
-    request<MemoryDuplicatesResponse>({
-      method: 'GET',
-      path: ROUTES.memoryDuplicates,
-      query: { scope, status },
-    }),
-  resolveMemoryDuplicate: (
-    scope: string,
-    id: string,
-    action: 'merge' | 'distinct' | 'dismiss',
-  ) =>
-    request<{ ok: boolean; claim?: MemoryClaimDto }>({
-      method: 'POST',
-      path: ROUTES.memoryDuplicate(id),
-      query: { scope },
-      body: { action },
-    }),
-  memoryDisputes: (scope: string) =>
-    request<MemoryDisputesResponse>({
-      method: 'GET',
-      path: ROUTES.memoryDisputes,
-      query: { scope },
-    }),
-  resolveMemoryDispute: (
-    scope: string,
-    newId: string,
-    oldId: string,
-    keep: 'new' | 'old',
-  ) =>
-    request<MemoryDisputeResolveResponse>({
-      method: 'POST',
-      path: ROUTES.memoryDisputeResolve(newId),
-      query: { scope },
-      body: { oldId, keep },
-    }),
-  memoryEntities: (scope: string, status: 'active' | 'merged' = 'active') =>
-    request<MemoryEntitiesResponse>({
-      method: 'GET',
-      path: ROUTES.memoryEntities,
-      query: { scope, status },
-    }),
-  mergeMemoryEntity: (scope: string, id: string, mergeInto: string) =>
-    request<MemoryEntityResponse>({
-      method: 'PATCH',
-      path: ROUTES.memoryEntity(id),
-      query: { scope },
-      body: { mergeInto },
-    }),
-  unmergeMemoryEntity: (scope: string, id: string) =>
-    request<MemoryEntityResponse>({
-      method: 'POST',
-      path: ROUTES.memoryEntityUnmerge(id),
-      query: { scope },
-    }),
-  memoryEntityLinks: (scope: string) =>
-    request<MemoryEntityLinksResponse>({
-      method: 'GET',
-      path: ROUTES.memoryEntityLinks,
-      query: { scope },
-    }),
-  memoryLoops: (scope: string, status: 'open' | 'candidate_done' | 'all' = 'all') =>
-    request<MemoryLoopsResponse>({
-      method: 'GET',
-      path: ROUTES.memoryLoops,
-      query: { scope, status },
-    }),
-  resolveMemoryLoop: (scope: string, id: string, action: 'confirm' | 'reopen') =>
-    request<{ ok: true; id: string; action: string }>({
-      method: 'PATCH',
-      path: ROUTES.memoryLoop(id),
-      query: { scope },
-      body: { action },
-    }),
-  linkMemoryEntities: (scope: string, a: string, b: string) =>
-    request<MemoryEntityLinkResponse>({
-      method: 'POST',
-      path: ROUTES.memoryEntityLinks,
-      query: { scope },
-      body: { a, b },
-    }),
-  unlinkMemoryEntities: (scope: string, a: string, b: string) =>
-    request<{ ok: boolean }>({
-      method: 'DELETE',
-      path: ROUTES.memoryEntityLinks,
-      query: { scope, a, b },
-    }),
-  promoteMemoryClaim: (scope: string, id: string, shareClass: 'portable' | 'personal' | 'life_only') =>
-    request<MemoryClaimResponse>({
-      method: 'POST',
-      path: ROUTES.memoryClaimPromote(id),
-      query: { scope },
-      body: { shareClass },
     }),
   workspaceMemory: (id: string) =>
     request<WorkspaceMemoryDto>({ method: 'GET', path: ROUTES.workspaceMemory(id) }),

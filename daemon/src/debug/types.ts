@@ -39,11 +39,11 @@ export type RecallDropReason =
   | 'not_relevant'
   | 'max_items'
   | 'render_rejected'
-  | 'feedback_wrong'
+  | 'in_frozen_profile'
   | 'session_echo';
 
 export interface RecallDrop {
-  kind: 'loop' | 'claim' | 'observation' | 'summary' | 'document' | 'source';
+  kind: 'item' | 'episode' | 'document' | 'source';
   refId?: string;
   reason: RecallDropReason;
 }

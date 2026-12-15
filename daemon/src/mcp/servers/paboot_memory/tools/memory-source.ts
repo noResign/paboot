@@ -4,11 +4,11 @@ import { sessionQuery } from './session.js';
 export const memorySourceTool: McpTool = {
   definition: {
     name: 'memory_source',
-    description: 'Fetch the original L0 source text behind a claim or observation.',
+    description: 'Fetch the original L0 conversation message or manual note behind a memory item.',
     inputSchema: {
       type: 'object',
       properties: {
-        sourceId: { type: 'string', description: 'Source id from a memory/search hit.' },
+        sourceId: { type: 'string', description: 'Source id from item evidence or a search hit.' },
       },
       required: ['sourceId'],
     },

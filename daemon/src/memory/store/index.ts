@@ -1,47 +1,35 @@
 import { MEMORY_SCHEMA_VERSION } from '../schema.js';
 import { MemorySourceRepo } from './sources.js';
-import { MemoryEntityRepo } from './entities.js';
-import { MemoryClaimRepo } from './claims.js';
+import { MemoryItemRepo } from './items.js';
+import { MemoryEpisodeRepo } from './episodes.js';
 import { MemoryDocumentRepo } from './documents.js';
-import { MemoryObservationRepo } from './observations.js';
-import { MemoryLoopRepo } from './loops.js';
 import { MemorySearchRepo } from './search.js';
 import { openMemoryConnection, type MemoryConn } from './connection.js';
 
 export {
-  type EntityOperationErrorCode,
-  EntityOperationError,
-  type DisputeOperationErrorCode,
-  DisputeOperationError,
-  type LinkOperationErrorCode,
-  LinkOperationError,
-} from './errors.js';
-export {
-  type MemoryDisputePair,
-  type MemoryEntityLinkPair,
-  type EntityWithCounts,
   type MemorySearchKind,
   type MemorySearchHit,
   type SearchMemoryInput,
-  type ClaimDuplicateRow,
 } from './shared.js';
-export { observationHash, chunkDocument, hashContent } from './mappers.js';
+export {
+  chunkDocument,
+  hashContent,
+  normalizeKeywords,
+  normalizeTopicKey,
+} from './mappers.js';
 
 export class MemoryStore {
   readonly sources = new MemorySourceRepo(this);
-  readonly entities = new MemoryEntityRepo(this);
-  readonly claims = new MemoryClaimRepo(this);
+  readonly items = new MemoryItemRepo(this);
+  readonly episodes = new MemoryEpisodeRepo(this);
   readonly documents = new MemoryDocumentRepo(this);
-  readonly observations = new MemoryObservationRepo(this);
-  readonly loops = new MemoryLoopRepo(this);
   readonly search = new MemorySearchRepo(this);
 
   private readonly connection: MemoryConn;
 
   constructor(dataDir: string) {
     this.connection = openMemoryConnection(dataDir);
-    this.setState('schema_version', String(MEMORY_SCHEMA_VERSION), false);
-    this.search.backfillSearchIndex();
+    this.setState('schema_version', String(MEMORY_SCHEMA_VERSION));
   }
 
   /** Raw connection. Repositories read it; callers outside `store/` should not. */

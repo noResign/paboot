@@ -5,17 +5,17 @@ export const memoryTimelineTool: McpTool = {
   definition: {
     name: 'memory_timeline',
     description:
-      'Workspace-level timeline of recent observations and session summaries, newest first.',
+      'List recent session episodes (summary, outcomes, unfinished handoff, and touched files) for the current workspace, newest first.',
     inputSchema: {
       type: 'object',
       properties: {
-        limit: { type: 'number', description: 'Maximum items (default 50).' },
+        limit: { type: 'number', description: 'Maximum session episodes (default 25).' },
       },
     },
   },
   async run(args, ctx) {
     const params = new URLSearchParams(sessionQuery(ctx));
     if (typeof args.limit === 'number') params.set('limit', String(args.limit));
-    return ctx.callDaemon('GET', `/api/internal/memory/timeline?${params.toString()}`);
+    return ctx.callDaemon('GET', `/api/internal/memory/episodes?${params.toString()}`);
   },
 };

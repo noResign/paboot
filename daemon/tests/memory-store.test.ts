@@ -3,226 +3,179 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
+import { MEMORY_SCHEMA_VERSION } from '../src/memory/schema';
 import { MemoryStore } from '../src/memory/store/index';
-import { claimDedupKey } from '../src/memory/extract';
 
 const stores: MemoryStore[] = [];
-const tmpDirs: string[] = [];
+const dirs: string[] = [];
 
 afterEach(() => {
   for (const store of stores.splice(0)) store.close();
-  for (const dir of tmpDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function openStore(): { store: MemoryStore; dataDir: string } {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paboot-memory-'));
-  tmpDirs.push(dataDir);
-  const store = new MemoryStore(dataDir);
-  stores.push(store);
-  return { store, dataDir };
+function tmpDir(name: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `paboot-${name}-`));
+  dirs.push(dir);
+  return dir;
 }
 
-function source(overrides: Partial<Parameters<MemoryStore['insertSource']>[0]> = {}) {
-  return {
-    scope: 'workspace:life-1' as const,
-    workspaceId: 'life-1',
-    endId: 'life-end',
-    kind: 'message' as const,
-    sourceTable: 'messages' as const,
-    sessionId: 's-1',
-    runId: 'r-1',
-    messageId: 1,
-    occurredAt: 1_700_000_000_000,
-    content: '我上个月搬到上海了',
-    ...overrides,
-  };
-}
+describe('MemoryStore v2', () => {
+  it('initializes schema v2 and drops legacy v1 tables cleanly on upgrade', () => {
+    const dir = tmpDir('mem-upgrade');
+    const memDir = path.join(dir, 'memory');
+    fs.mkdirSync(memDir, { recursive: true });
+    const legacy = new DatabaseSync(path.join(memDir, 'memory.db'));
+    legacy.exec(`
+      CREATE TABLE mem_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT INTO mem_state (key, value) VALUES ('schema_version', '1');
+      CREATE TABLE mem_claims (id TEXT PRIMARY KEY, summary TEXT);
+      INSERT INTO mem_claims (id, summary) VALUES ('c1', 'legacy claim');
+    `);
+    legacy.close();
 
-describe('memory store (M0)', () => {
-  it('creates the database under <dataDir>/memory and stamps the schema version', () => {
-    const { store, dataDir } = openStore();
-    expect(store.file).toBe(path.join(dataDir, 'memory', 'memory.db'));
-    expect(fs.existsSync(store.file)).toBe(true);
-    expect(store.schemaVersion()).toBe(1);
+    const store = new MemoryStore(dir);
+    stores.push(store);
+    expect(store.schemaVersion()).toBe(MEMORY_SCHEMA_VERSION);
+
+    const hasLegacyClaims = store.sql
+      .prepare(`SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'mem_claims'`)
+      .get();
+    expect(hasLegacyClaims).toBeUndefined();
+    expect(store.items.listItems('workspace:life-1')).toEqual([]);
   });
 
-  it('creates the M0 tables and the search index', () => {
-    const { store } = openStore();
-    store.close();
-    stores.splice(0);
-
-    const db = new DatabaseSync(path.join(tmpDirs[0], 'memory', 'memory.db'));
-    const tables = db
-      .prepare(`SELECT name FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name`)
-      .all() as unknown as { name: string }[];
-    const names = tables.map((row) => row.name);
-    for (const table of [
-      'mem_sources',
-      'mem_claims',
-      'mem_claim_evidence',
-      'mem_tombstones',
-      'mem_ops',
-      'mem_state',
-      'mem_search',
-    ]) {
-      expect(names).toContain(table);
-    }
-    db.close();
-  });
-
-  it('dedupes sources by scope/end/session/source_table/message_id', () => {
-    const { store } = openStore();
-    const first = store.sources.insertSource(source());
-    const second = store.sources.insertSource(source({ content: '内容重放，但 message id 相同' }));
-
-    expect(first.created).toBe(true);
-    expect(second.created).toBe(false);
-    expect(second.source.id).toBe(first.source.id);
-    expect(store.sources.countSources('pending')).toBe(1);
-  });
-
-  it('keeps the same message id in different workspaces as separate sources', () => {
-    const { store } = openStore();
-    store.sources.insertSource(source());
-    store.sources.insertSource(
-      source({ scope: 'workspace:life-2', workspaceId: 'life-2' }),
-    );
-    expect(store.sources.countSources('pending')).toBe(2);
-  });
-
-  it('falls back to the content hash when no stable message id exists', () => {
-    const { store } = openStore();
-    const first = store.sources.insertSource(source({ messageId: null, content: '随手记的笔记' }));
-    const second = store.sources.insertSource(source({ messageId: null, content: '随手记的笔记' }));
-    const third = store.sources.insertSource(source({ messageId: null, content: '另一条笔记' }));
-
-    expect(second.source.id).toBe(first.source.id);
-    expect(third.created).toBe(true);
-    expect(store.sources.countSources('pending')).toBe(2);
-  });
-
-  it('moves a source through the status machine', () => {
-    const { store } = openStore();
-    const { source: row } = store.sources.insertSource(source());
-    store.sources.setSourceStatus(row.id, 'extracted');
-    expect(store.sources.getSource(row.id)?.status).toBe('extracted');
-    expect(store.sources.listPendingSources()).toHaveLength(0);
-  });
-
-  it('records tombstones so deleted content is not re-captured', () => {
-    const { store } = openStore();
-    store.sources.addTombstone({
+  it('upserts items by (scope, category, topicKey) and protects user_confirmed items', () => {
+    const store = new MemoryStore(tmpDir('mem-items'));
+    stores.push(store);
+    const s1 = store.sources.insertSource({
       scope: 'workspace:life-1',
-      endId: 'life-end',
-      contentHash: 'sha256:deadbeef',
-      reason: 'forget',
+      kind: 'message',
+      occurredAt: 1000,
+      content: '我住在上海',
+    }).source;
+    const s2 = store.sources.insertSource({
+      scope: 'workspace:life-1',
+      kind: 'message',
+      occurredAt: 2000,
+      content: '我现在搬到杭州了',
+    }).source;
+
+    const first = store.items.upsertItem(
+      {
+        scope: 'workspace:life-1',
+        category: 'identity',
+        topicKey: 'residence',
+        content: '现居上海',
+        keywords: ['上海'],
+      },
+      [{ sourceId: s1.id, quote: '我住在上海' }],
+    )!;
+    expect(first.authority).toBe('derived');
+
+    const updated = store.items.upsertItem(
+      {
+        scope: 'workspace:life-1',
+        category: 'identity',
+        topicKey: 'residence',
+        content: '现居杭州',
+        keywords: ['杭州'],
+      },
+      [{ sourceId: s2.id, quote: '我现在搬到杭州了' }],
+    )!;
+    expect(updated.id).toBe(first.id);
+    expect(updated.content).toBe('现居杭州');
+    expect(updated.keywords).toEqual(['上海', '杭州']);
+    expect(store.items.listItems('workspace:life-1')).toHaveLength(1);
+    expect(store.items.itemEvidence(updated.id)).toHaveLength(2);
+
+    // Operator confirmation locks the wording against later derived extraction.
+    store.items.updateItem(updated.id, { content: '常住杭州滨江' }, { confirm: true });
+    const afterDerived = store.items.upsertItem({
+      scope: 'workspace:life-1',
+      category: 'identity',
+      topicKey: 'residence',
+      content: '现居北京',
+      keywords: ['北京'],
+      authority: 'derived',
+    })!;
+    expect(afterDerived.content).toBe('常住杭州滨江');
+    expect(afterDerived.authority).toBe('user_confirmed');
+    expect(afterDerived.keywords).toContain('北京');
+  });
+
+  it('archives forgotten items and tombstones both topicKey and message evidence', () => {
+    const store = new MemoryStore(tmpDir('mem-forget'));
+    stores.push(store);
+    const source = store.sources.insertSource({
+      scope: 'workspace:life-1',
+      kind: 'message',
+      occurredAt: 1000,
+      content: '我不吃香菜',
+    }).source;
+    const item = store.items.upsertItem(
+      {
+        scope: 'workspace:life-1',
+        category: 'preference',
+        topicKey: 'diet-coriander',
+        content: '不吃香菜',
+      },
+      [{ sourceId: source.id, quote: '我不吃香菜' }],
+    )!;
+
+    expect(store.items.forgetItem(item.id)).toBe(true);
+    expect(store.items.listItems('workspace:life-1')).toEqual([]);
+    expect(store.sources.hasTombstone('workspace:life-1', null, source.contentHash)).toBe(true);
+    expect(store.sources.hasTopicTombstone('workspace:life-1', 'diet-coriander')).toBe(true);
+
+    // Background derived extraction cannot resurrect a tombstoned topic.
+    const resurrected = store.items.upsertItem({
+      scope: 'workspace:life-1',
+      category: 'preference',
+      topicKey: 'diet-coriander',
+      content: '不吃香菜',
+      authority: 'derived',
     });
-    expect(store.sources.hasTombstone('workspace:life-1', 'life-end', 'sha256:deadbeef')).toBe(true);
-    expect(store.sources.hasTombstone('workspace:life-1', 'other', 'sha256:deadbeef')).toBe(false);
-  });
+    expect(resurrected).toBeNull();
 
-  it('enforces the user-only share_class constraint', () => {
-    const { store } = openStore();
-    expect(() =>
-      store.claims.insertClaim({
-        scope: 'workspace:life-1',
-        predicate: 'likes',
-        kind: 'preference',
-        summary: '喜欢清淡',
-        shareClass: 'portable',
-        confidence: 0.8,
-        importance: 0.5,
-      }),
-    ).toThrow();
-
-    const userClaim = store.claims.insertClaim({
-      scope: 'user',
-      predicate: 'lives_in',
-      kind: 'fact',
-      summary: '住在上海',
-      shareClass: 'portable',
-      confidence: 0.9,
-      importance: 0.8,
+    // Explicit user_confirmed creation clears the topic tombstone.
+    const confirmed = store.items.upsertItem({
+      scope: 'workspace:life-1',
+      category: 'preference',
+      topicKey: 'diet-coriander',
+      content: '少放香菜即可',
+      authority: 'user_confirmed',
     });
-    expect(userClaim.shareClass).toBe('portable');
+    expect(confirmed?.content).toBe('少放香菜即可');
   });
 
-  it('merges Tier-0 duplicates by dedup key and keeps their evidence', () => {
-    const { store } = openStore();
-    const firstSource = store.sources.insertSource(source());
-    const secondSource = store.sources.insertSource(source({ messageId: 2, content: '我住在上海' }));
+  it('aggregates one episode per session and unions touched files across turns', () => {
+    const store = new MemoryStore(tmpDir('mem-episodes'));
+    stores.push(store);
+    const ep1 = store.episodes.upsertEpisode({
+      scope: 'workspace:dev-1',
+      sessionId: 's-1',
+      lastRunId: 'r-1',
+      title: '重构记忆模块',
+      summary: '完成 schema v2',
+      filesRead: ['src/a.ts'],
+      filesModified: ['src/b.ts'],
+    });
+    const ep2 = store.episodes.upsertEpisode({
+      scope: 'workspace:dev-1',
+      sessionId: 's-1',
+      lastRunId: 'r-2',
+      title: '重构记忆模块',
+      summary: '完成路由适配',
+      handoff: '待补桌面端测试',
+      filesRead: ['src/c.ts'],
+      filesModified: ['src/b.ts', 'src/d.ts'],
+    });
 
-    const first = store.claims.insertClaim(
-      {
-        scope: 'workspace:life-1',
-        endId: 'life-end',
-        predicate: 'lives_in',
-        kind: 'fact',
-        summary: '住在上海',
-        dedupKey: 'lives_in|上海',
-        confidence: 0.8,
-        importance: 0.8,
-      },
-      [{ sourceId: firstSource.source.id, quote: '搬到上海了' }],
-    );
-    const second = store.claims.insertClaim(
-      {
-        scope: 'workspace:life-1',
-        endId: 'life-end',
-        predicate: 'lives_in',
-        kind: 'fact',
-        summary: '住在上海',
-        dedupKey: 'lives_in|上海',
-        confidence: 0.9,
-        importance: 0.8,
-      },
-      [{ sourceId: secondSource.source.id, quote: '住在上海' }],
-    );
-
-    expect(second.id).toBe(first.id);
-    expect(store.claims.listClaims('workspace:life-1')).toHaveLength(1);
-    expect(store.claims.claimEvidence(first.id)).toHaveLength(2);
-  });
-
-  it('recomputes the dedup key after a user correction', () => {
-    const { store } = openStore();
-    const firstSource = store.sources.insertSource(source());
-    const first = store.claims.insertClaim(
-      {
-        scope: 'workspace:life-1',
-        endId: 'life-end',
-        predicate: 'lives_in',
-        objectText: '上海',
-        kind: 'fact',
-        summary: '住在上海',
-        dedupKey: claimDedupKey('lives_in', '上海'),
-        confidence: 0.8,
-        importance: 0.8,
-      },
-      [{ sourceId: firstSource.source.id, quote: '我上个月搬到上海了' }],
-    );
-
-    const corrected = store.claims.correctClaim(first.id, { objectText: '杭州', summary: '住在杭州' });
-    expect(corrected).toMatchObject({ authority: 'user_confirmed', objectText: '杭州' });
-
-    const secondSource = store.sources.insertSource(source({ messageId: 2, content: '我住在杭州' }));
-    const merged = store.claims.insertClaim(
-      {
-        scope: 'workspace:life-1',
-        endId: 'life-end',
-        predicate: 'lives_in',
-        objectText: '杭州',
-        kind: 'fact',
-        summary: '住在杭州',
-        dedupKey: claimDedupKey('lives_in', '杭州'),
-        confidence: 0.9,
-        importance: 0.8,
-      },
-      [{ sourceId: secondSource.source.id, quote: '我住在杭州' }],
-    );
-
-    expect(merged.id).toBe(first.id);
-    expect(store.claims.listClaims('workspace:life-1')).toHaveLength(1);
-    expect(store.claims.claimEvidence(first.id)).toHaveLength(2);
+    expect(ep2.id).toBe(ep1.id);
+    expect(store.episodes.listEpisodes('workspace:dev-1')).toHaveLength(1);
+    expect(ep2.filesRead).toEqual(['src/a.ts', 'src/c.ts']);
+    expect(ep2.filesModified).toEqual(['src/b.ts', 'src/d.ts']);
+    expect(ep2.handoff).toBe('待补桌面端测试');
   });
 });

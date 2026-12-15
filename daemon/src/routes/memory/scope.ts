@@ -1,12 +1,26 @@
 import type { Request, Response } from 'express';
 import type { AppContext } from '../../app/context.js';
-import type { Db, WorkspaceRow } from '../../db/db.js';
-import { claimAllowed, resolveReadPolicy, userReadPolicy, type MemoryReadPolicy } from '../../memory/read-policy.js';
+import type { Db, RunRow, WorkspaceRow } from '../../db/db.js';
+import {
+  itemAllowed,
+  resolveReadPolicy,
+  scopeAllowsSensitivity,
+  userReadPolicy,
+  type MemoryReadPolicy,
+} from '../../memory/read-policy.js';
 import { MemoryScopeError, resolveMemoryScope, type ResolvedMemoryScope } from '../../memory/scope.js';
 import { isMemoryEnabled } from '../../memory/settings.js';
-import type { MemoryClaim, MemoryScope } from '../../memory/types.js';
-import type { MemoryClaimStatusDto, MemorySessionModeDto } from '../../types/api.js';
+import {
+  MEMORY_CATEGORIES,
+  type MemoryCategory,
+  type MemoryItem,
+  type MemoryItemStatus,
+  type MemoryScope,
+} from '../../memory/types.js';
+import type { MemorySessionModeDto } from '../../types/api.js';
 import { scopeDto } from './dto.js';
+
+const CATEGORY_SET = new Set<string>(MEMORY_CATEGORIES);
 
 export function lookupSession(db: Db) {
   return (sessionId: string): { workspaceId: string } | null => {
@@ -19,15 +33,12 @@ export function isMemorySessionMode(value: unknown): value is MemorySessionModeD
   return value === 'normal' || value === 'no_injection' || value === 'off';
 }
 
-export function isClaimStatus(value: unknown): value is MemoryClaimStatusDto {
-  return value === 'active' || value === 'superseded' || value === 'disputed' || value === 'archived';
+export function isItemStatus(value: unknown): value is MemoryItemStatus {
+  return value === 'active' || value === 'archived';
 }
 
-export function personalScopeSet(ctx: AppContext): Set<MemoryScope> {
-  const scopes = new Set<MemoryScope>(['user']);
-  const life = ctx.db.workspaces.listWorkspaces().find((workspace) => workspace.family === 'life');
-  if (life) scopes.add(`workspace:${life.id}`);
-  return scopes;
+export function isMemoryCategory(value: unknown): value is MemoryCategory {
+  return typeof value === 'string' && CATEGORY_SET.has(value);
 }
 
 export interface MemoryTarget {
@@ -35,18 +46,13 @@ export interface MemoryTarget {
   scope: MemoryScope;
   workspace: WorkspaceRow | null;
   policy: MemoryReadPolicy;
+  run?: RunRow;
 }
 
 /**
  * Resolve `sessionId` / `scope` and apply the workspace switch + read policy.
- * Dev workspaces are readable once enabled; life composes `user` + life +
- * readable dev workspaces. Explicit `scope=user` is operator-level read-only.
- *
- * `allowDisabled` is for the endpoints that must keep working after the switch
- * is turned off — the reads (`GET /api/memory/*`) and `forget`, so an operator
- * can still audit and purge what was already learned. Everything that *writes*
- * knowledge (remember / correct / promote / merge / feedback) keeps the gate:
- * "off" means this workspace stops learning, not that it hides its history.
+ * `allowDisabled` lets reads and `forget` keep working after the workspace
+ * memory switch is turned off so operators can still inspect and purge data.
  */
 export function resolveScope(
   ctx: AppContext,
@@ -90,50 +96,71 @@ export function resolveScope(
   }
 }
 
-export function memoryClaimsFor(
+export function memoryItemsFor(
   ctx: AppContext,
   target: MemoryTarget,
-  status: MemoryClaimStatusDto,
-): MemoryClaim[] {
-  const byId = new Map<string, MemoryClaim>();
+  status: MemoryItemStatus = 'active',
+): MemoryItem[] {
+  const byId = new Map<string, MemoryItem>();
   for (const readScope of target.policy.scopes) {
-    for (const claim of ctx.memory!.claims.listClaims(readScope.scope, status)) {
-      if (claimAllowed(claim, target.policy)) byId.set(claim.id, claim);
+    for (const item of ctx.memory!.items.listItems(readScope.scope, status)) {
+      if (status === 'active') {
+        if (itemAllowed(item, target.policy)) byId.set(item.id, item);
+      } else if (scopeAllowsSensitivity(target.policy, item.scope, item.sensitivity)) {
+        byId.set(item.id, item);
+      }
     }
   }
-  return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+  return [...byId.values()].sort(
+    (a, b) =>
+      Number(b.authority === 'user_confirmed') - Number(a.authority === 'user_confirmed') ||
+      b.updatedAt - a.updatedAt,
+  );
 }
 
-/** Mutations stay within the caller's own scope; cross-read dev claims are read-only. */
-export function requireWritableClaim(
+/** Mutations stay within the caller's own scope; cross-read items are read-only. */
+export function requireWritableItem(
   ctx: AppContext,
   req: Request,
   res: Response,
   target: MemoryTarget,
-): MemoryClaim | null {
-  const claim = ctx.memory!.claims.getClaim(req.params['id']!);
-  if (!claim || claim.scope !== target.scope || claim.sensitivity === 'secret') {
-    res.status(404).json({ error: 'claim not found', code: 'claim_not_found' });
+): MemoryItem | null {
+  const item = ctx.memory!.items.getItem(req.params['id']!);
+  if (!item || item.scope !== target.scope) {
+    res.status(404).json({ error: 'memory item not found', code: 'item_not_found' });
     return null;
   }
-  return claim;
+  return item;
 }
 
-export function requireReadableClaim(
+export function requireReadableItem(
   ctx: AppContext,
   req: Request,
   res: Response,
   target: MemoryTarget,
-): MemoryClaim | null {
-  const claim = ctx.memory!.claims.getClaim(req.params['id']!);
-  if (!claim || !claimAllowed(claim, target.policy)) {
-    res.status(404).json({ error: 'claim not found', code: 'claim_not_found' });
+): MemoryItem | null {
+  const item = ctx.memory!.items.getItem(req.params['id']!);
+  if (!item || !itemAllowed(item, target.policy)) {
+    res.status(404).json({ error: 'memory item not found', code: 'item_not_found' });
     return null;
   }
-  return claim;
+  return item;
 }
 
-export function resolveInternalTarget(ctx: AppContext, req: Request, res: Response): MemoryTarget | null {
+/**
+ * Resolve the run driving an internal `paboot_memory` MCP tool call.
+ *
+ * Security boundaries (defense-in-depth):
+ *  - Remote `peer` runs never touch this machine's personal memory.
+ *  - Runs tainted by untrusted external peer input cannot read/write memory.
+ *  - Read-only room/cabinet agents cannot mutate memory (`mutation: true`).
+ */
+export function resolveInternalTarget(
+  ctx: AppContext,
+  req: Request,
+  res: Response,
+  options: { mutation?: boolean } = {},
+): MemoryTarget | null {
   const raw = req.query['runId'] ?? req.body?.['runId'];
   const runId = typeof raw === 'string' ? raw : '';
   const run = runId ? ctx.db.runs.getRun(runId) : undefined;
@@ -141,10 +168,34 @@ export function resolveInternalTarget(ctx: AppContext, req: Request, res: Respon
     res.status(404).json({ error: 'run not found', code: 'run_not_found' });
     return null;
   }
+  if (run.trigger === 'peer' || ctx.db.runs.isRunUntrusted(runId)) {
+    res.status(403).json({
+      error: 'memory access is blocked for peer or untrusted runs',
+      code: 'memory_access_denied',
+    });
+    return null;
+  }
+  if (options.mutation && run.agent_id) {
+    const agent = ctx.db.agents.getAgent(run.agent_id);
+    if (agent?.read_only === 1) {
+      res.status(403).json({
+        error: 'read-only agents cannot modify memory',
+        code: 'memory_read_only',
+      });
+      return null;
+    }
+  }
   const session = ctx.db.sessions.getSession(run.session_id);
   const workspace = session?.workspace_id ? ctx.db.workspaces.getWorkspace(session.workspace_id) : undefined;
   if (!session || !workspace) {
     res.status(404).json({ error: 'session not found', code: 'session_not_found' });
+    return null;
+  }
+  if (options.mutation && session.purpose === 'cabinet') {
+    res.status(403).json({
+      error: 'cabinet deliberations are read-only',
+      code: 'memory_read_only',
+    });
     return null;
   }
   const settings = ctx.db.workspaces.getMemorySettings(workspace.id);
@@ -165,6 +216,7 @@ export function resolveInternalTarget(ctx: AppContext, req: Request, res: Respon
       workspaces: ctx.db.workspaces.listWorkspaces(),
       getSettings: (workspaceId) => ctx.db.workspaces.getMemorySettings(workspaceId),
     }),
+    run,
   };
 }
 

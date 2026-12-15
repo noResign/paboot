@@ -1,18 +1,16 @@
 import { DatabaseSync } from 'node:sqlite';
-import type { MemoryClaim, MemoryScope, MemorySource } from '../types.js';
-import { SOURCE_COLUMNS, CLAIM_COLUMNS, type MemorySearchHit, type SearchMemoryInput } from './shared.js';
+import type { MemoryEpisode, MemoryItem, MemoryScope } from '../types.js';
+import { type MemorySearchHit, type SearchMemoryInput } from './shared.js';
 import {
   type RawSearchRow,
   dedupeHits,
   codepointLength,
   escapeLike,
   countOccurrences,
-  type RawClaim,
-  mapClaim,
 } from './mappers.js';
 import type { MemoryStore } from '../store/index.js';
 
-/** Search index maintenance and FTS / LIKE search (D31). */
+/** Unified FTS5 trigram + term/keyword search for Memory v2. */
 export class MemorySearchRepo {
   constructor(private readonly root: MemoryStore) {}
 
@@ -21,9 +19,11 @@ export class MemorySearchRepo {
   }
 
   /**
-   * D31 ladder: FTS (>= 3 codepoints) -> LIKE substring -> OR over terms.
-   * The trigram tokeniser gives substring semantics for CJK; 1-2 character
-   * queries must bypass it because FTS5 rejects short phrases.
+   * Retrieval ladder:
+   *  1. Exact phrase FTS (>= 3 codepoints)
+   *  2. Multi-term FTS OR / LIKE term scoring (essential for keyword/alias expansion
+   *     and multi-word queries where the full query is not a literal substring)
+   *  3. Short 1-2 char LIKE fallback
    */
   searchMemory(input: SearchMemoryInput): MemorySearchHit[] {
     const query = input.query.trim();
@@ -31,25 +31,41 @@ export class MemorySearchRepo {
     if (query === '' || scopes.length === 0) return [];
     const limit = Math.min(Math.max(input.limit ?? 20, 1), 100);
     const placeholders = scopes.map(() => '?').join(',');
-
-    if (codepointLength(query) >= 3) {
-      const hits = this.searchFts(query, scopes, placeholders, limit);
-      if (hits.length > 0) return hits;
-    }
-    const substring = this.searchLike(query, scopes, placeholders, limit);
-    if (substring.length > 0) return substring;
-
     const terms = query.split(/\s+/).filter(Boolean);
-    if (terms.length <= 1) return [];
-    return this.searchTerms(terms, scopes, placeholders, limit);
+
+    const merged: RawSearchRow[] = [];
+
+    if (terms.length === 1 && codepointLength(query) >= 3) {
+      merged.push(...this.searchFtsPhrase(query, scopes, placeholders, limit));
+    }
+    if (merged.length < limit && terms.length === 1) {
+      merged.push(...this.searchLike(query, scopes, placeholders, limit));
+    }
+    if (terms.length > 1) {
+      merged.push(...this.searchFtsOr(terms, scopes, placeholders, limit));
+      if (merged.length < limit) {
+        merged.push(...this.searchTermsLike(terms, scopes, placeholders, limit));
+      }
+    }
+
+    const hits = dedupeHits(merged);
+    if (!input.category) return hits.slice(0, limit);
+
+    return hits
+      .filter((hit) => {
+        if (hit.kind !== 'item') return false;
+        const item = this.root.items.getItem(hit.refId);
+        return item?.category === input.category;
+      })
+      .slice(0, limit);
   }
 
-  private searchFts(
+  private searchFtsPhrase(
     query: string,
     scopes: readonly MemoryScope[],
     placeholders: string,
     limit: number,
-  ): MemorySearchHit[] {
+  ): RawSearchRow[] {
     try {
       const phrase = `"${query.replace(/"/g, '""')}"`;
       const rows = this.sql
@@ -62,12 +78,39 @@ export class MemorySearchRepo {
            ORDER BY rank LIMIT ?`,
         )
         .all(phrase, ...scopes, limit * 3) as unknown as RawSearchRow[];
-      return dedupeHits(
-        rows.map((row) => ({
-          ...row,
-          score: -Number(row.rank ?? 0),
-        })),
-      ).slice(0, limit);
+      return rows.map((row) => ({
+        ...row,
+        score: Math.max(0.1, -Number(row.rank ?? 0)),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  private searchFtsOr(
+    terms: readonly string[],
+    scopes: readonly MemoryScope[],
+    placeholders: string,
+    limit: number,
+  ): RawSearchRow[] {
+    const ftsTerms = terms.filter((term) => codepointLength(term) >= 3);
+    if (ftsTerms.length === 0) return [];
+    try {
+      const expr = ftsTerms.map((term) => `"${term.replace(/"/g, '""')}"`).join(' OR ');
+      const rows = this.sql
+        .prepare(
+          `SELECT scope, end_id AS endId, kind, ref_id AS refId, authority,
+                  document_id AS documentId, chunk_no AS chunkNo, text,
+                  bm25(mem_search) AS rank
+           FROM mem_search
+           WHERE mem_search MATCH ? AND scope IN (${placeholders})
+           ORDER BY rank LIMIT ?`,
+        )
+        .all(expr, ...scopes, limit * 4) as unknown as RawSearchRow[];
+      return rows.map((row) => ({
+        ...row,
+        score: Math.max(0.1, -Number(row.rank ?? 0)),
+      }));
     } catch {
       return [];
     }
@@ -78,7 +121,7 @@ export class MemorySearchRepo {
     scopes: readonly MemoryScope[],
     placeholders: string,
     limit: number,
-  ): MemorySearchHit[] {
+  ): RawSearchRow[] {
     const pattern = `%${escapeLike(query)}%`;
     const rows = this.sql
       .prepare(
@@ -92,12 +135,12 @@ export class MemorySearchRepo {
     return rows.map((row) => ({ ...row, score: 1 }));
   }
 
-  private searchTerms(
+  private searchTermsLike(
     terms: readonly string[],
     scopes: readonly MemoryScope[],
     placeholders: string,
     limit: number,
-  ): MemorySearchHit[] {
+  ): RawSearchRow[] {
     const conditions = terms.map(() => `text LIKE ? ESCAPE '\\'`).join(' OR ');
     const patterns = terms.map((term) => `%${escapeLike(term)}%`);
     const rows = this.sql
@@ -112,13 +155,15 @@ export class MemorySearchRepo {
     const scored = rows.map((row) => {
       const haystack = row.text.toLowerCase();
       const hits = terms.reduce(
-        (total, term) => total + countOccurrences(haystack, term.toLowerCase()),
+        (total, term) =>
+          total +
+          countOccurrences(haystack, term.toLowerCase()) * (codepointLength(term) >= 3 ? 2 : 1),
         0,
       );
       return { ...row, score: hits };
     });
-    scored.sort((a, b) => b.score - a.score);
-    return dedupeHits(scored).slice(0, limit);
+    scored.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+    return scored;
   }
 
   indexSearch(input: {
@@ -131,8 +176,6 @@ export class MemorySearchRepo {
     chunkNo?: number | null;
     text: string;
   }): void {
-    // Documents insert one row per chunk; the caller clears the whole document
-    // before inserting, so deleting by ref_id here would drop earlier chunks.
     if (input.kind !== 'document') {
       this.sql
         .prepare(`DELETE FROM mem_search WHERE kind = ? AND ref_id = ?`)
@@ -157,41 +200,37 @@ export class MemorySearchRepo {
       );
   }
 
-  refreshClaimIndex(claim: MemoryClaim): void {
-    if (claim.sensitivity === 'secret') {
-      this.sql.prepare(`DELETE FROM mem_search WHERE kind = 'claim' AND ref_id = ?`).run(claim.id);
+  removeSearch(kind: string, refId: string): void {
+    this.sql.prepare(`DELETE FROM mem_search WHERE kind = ? AND ref_id = ?`).run(kind, refId);
+  }
+
+  refreshItemIndex(item: MemoryItem): void {
+    if (item.status !== 'active') {
+      this.removeSearch('item', item.id);
       return;
     }
     this.indexSearch({
-      scope: claim.scope,
-      endId: claim.endId,
-      kind: 'claim',
-      refId: claim.id,
-      authority: claim.authority,
-      text: `${claim.predicate} ${claim.objectText ?? ''} ${claim.summary}`.trim(),
+      scope: item.scope,
+      endId: item.endId,
+      kind: 'item',
+      refId: item.id,
+      authority: item.authority,
+      text: [item.category, item.topicKey, item.content, item.keywords.join(' ')]
+        .filter(Boolean)
+        .join(' '),
     });
   }
 
-  /** One-time upgrade for databases written before mem_search existed. */
-  backfillSearchIndex(): void {
-    const row = this.sql.prepare(`SELECT COUNT(*) AS n FROM mem_search`).get() as { n: number };
-    if (Number(row.n) > 0) return;
-    const claims = this.sql
-      .prepare(`SELECT ${CLAIM_COLUMNS} FROM mem_claims WHERE sensitivity <> 'secret'`)
-      .all() as unknown as RawClaim[];
-    for (const claim of claims) this.refreshClaimIndex(mapClaim(claim));
-    const sources = this.sql
-      .prepare(`SELECT ${SOURCE_COLUMNS} FROM mem_sources WHERE sensitivity <> 'secret'`)
-      .all() as unknown as MemorySource[];
-    for (const source of sources) {
-      this.indexSearch({
-        scope: source.scope,
-        endId: source.endId,
-        kind: 'source',
-        refId: source.id,
-        authority: null,
-        text: source.content,
-      });
-    }
+  refreshEpisodeIndex(episode: MemoryEpisode): void {
+    this.indexSearch({
+      scope: episode.scope,
+      endId: episode.endId,
+      kind: 'episode',
+      refId: episode.id,
+      authority: null,
+      text: [episode.title, episode.summary, episode.outcomes.join(' '), episode.handoff]
+        .filter(Boolean)
+        .join('\n'),
+    });
   }
 }

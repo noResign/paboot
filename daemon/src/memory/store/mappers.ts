@@ -1,15 +1,12 @@
 import { createHash } from 'node:crypto';
 import type {
-  EntityKind,
-  MemoryClaim,
   MemoryDocument,
-  MemoryEntity,
-  MemoryObservation,
+  MemoryEpisode,
+  MemoryItem,
   MemoryScope,
-  MemorySessionSummary,
-  UpsertObservationInput,
+  MemorySessionSnapshot,
 } from '../types.js';
-import { type MemorySearchKind, type MemorySearchHit } from './shared.js';
+import { type MemorySearchHit, type MemorySearchKind } from './shared.js';
 
 export interface RawSearchRow {
   scope: MemoryScope;
@@ -65,95 +62,76 @@ export function countOccurrences(haystack: string, needle: string): number {
   return count;
 }
 
-export interface RawObservation extends Omit<MemoryObservation, 'facts' | 'concepts' | 'filesRead' | 'filesModified' | 'evidence'> {
-  factsJson: string;
-  conceptsJson: string;
+export interface RawItem extends Omit<MemoryItem, 'keywords'> {
+  keywordsJson: string;
+}
+
+export function mapItem(row: RawItem): MemoryItem {
+  return {
+    id: row.id,
+    scope: row.scope,
+    endId: row.endId,
+    category: row.category,
+    topicKey: row.topicKey,
+    content: row.content,
+    keywords: parseStringArray(row.keywordsJson),
+    authority: row.authority,
+    shareClass: row.shareClass,
+    promotedFrom: row.promotedFrom,
+    confidence: Number(row.confidence),
+    importance: Number(row.importance),
+    sensitivity: row.sensitivity,
+    status: row.status,
+    hitCount: Number(row.hitCount ?? 0),
+    lastUsedAt: row.lastUsedAt === null ? null : Number(row.lastUsedAt),
+    createdAt: Number(row.createdAt),
+    updatedAt: Number(row.updatedAt),
+  };
+}
+
+export interface RawEpisode extends Omit<MemoryEpisode, 'outcomes' | 'filesRead' | 'filesModified'> {
+  outcomesJson: string;
   filesReadJson: string;
   filesModifiedJson: string;
-  evidenceJson: string;
 }
 
-export function mapObservation(row: RawObservation): MemoryObservation {
+export function mapEpisode(row: RawEpisode): MemoryEpisode {
   return {
-    ...row,
-    facts: parseStringArray(row.factsJson),
-    concepts: parseStringArray(row.conceptsJson),
+    id: row.id,
+    scope: row.scope,
+    endId: row.endId,
+    sessionId: row.sessionId,
+    lastRunId: row.lastRunId,
+    title: row.title,
+    summary: row.summary,
+    outcomes: parseStringArray(row.outcomesJson),
+    handoff: row.handoff,
     filesRead: parseStringArray(row.filesReadJson),
     filesModified: parseStringArray(row.filesModifiedJson),
-    evidence: parseEvidenceArray(row.evidenceJson),
+    sensitivity: row.sensitivity,
+    createdAt: Number(row.createdAt),
+    updatedAt: Number(row.updatedAt),
   };
 }
 
-export function parseEvidenceArray(value: string): { runId: string; seq: number }[] {
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is { runId: string; seq: number } =>
-        item !== null &&
-        typeof item === 'object' &&
-        typeof (item as { runId?: unknown }).runId === 'string' &&
-        typeof (item as { seq?: unknown }).seq === 'number',
-    );
-  } catch {
-    return [];
-  }
+export interface RawSessionSnapshot {
+  sessionId: string;
+  scope: MemoryScope;
+  markdown: string;
+  itemIdsJson: string;
+  truncated: number;
+  createdAt: number;
 }
 
-export interface RawSummary extends Omit<MemorySessionSummary, 'filesRead' | 'filesEdited'> {
-  filesReadJson: string;
-  filesEditedJson: string;
-}
-
-export function mapSummary(row: RawSummary): MemorySessionSummary {
+export function mapSessionSnapshot(row: RawSessionSnapshot): MemorySessionSnapshot {
   return {
-    ...row,
-    filesRead: parseStringArray(row.filesReadJson),
-    filesEdited: parseStringArray(row.filesEditedJson),
+    sessionId: row.sessionId,
+    scope: row.scope,
+    markdown: row.markdown,
+    itemIds: parseStringArray(row.itemIdsJson),
+    truncated: Number(row.truncated) === 1,
+    createdAt: Number(row.createdAt),
   };
-}
-
-export function observationHash(input: UpsertObservationInput): string {
-  return hashContent(
-    JSON.stringify({
-      type: input.type,
-      title: input.title,
-      subtitle: input.subtitle ?? null,
-      facts: input.facts ?? [],
-      narrative: input.narrative ?? null,
-      filesRead: input.filesRead ?? [],
-      filesModified: input.filesModified ?? [],
-    }),
-  );
-}
-
-export interface RawEntity extends Omit<MemoryEntity, 'aliases'> {
-  aliasesJson: string;
-}
-
-export function mapEntity(row: RawEntity): MemoryEntity {
-  return { ...row, aliases: parseStringArray(row.aliasesJson) };
-}
-
-export function normalizeEntityName(value: string): string {
-  return value.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
-}
-
-export function entityRelation(kind: EntityKind): string {
-  switch (kind) {
-    case 'person':
-      return 'same_person';
-    case 'place':
-      return 'same_place';
-    case 'org':
-      return 'same_org';
-    case 'pet':
-      return 'same_pet';
-    case 'project':
-      return 'same_project';
-    case 'thing':
-      return 'same_thing';
-  }
 }
 
 export interface RawDocument extends Omit<MemoryDocument, 'tags'> {
@@ -202,17 +180,6 @@ export function chunkDocument(body: string, title: string, summary: string, maxC
   return chunks.length === 0 ? [title] : chunks;
 }
 
-export interface RawClaim extends Omit<MemoryClaim, 'reinforcementDates'> {
-  reinforcementDates: string;
-}
-
-export function mapClaim(row: RawClaim): MemoryClaim {
-  return {
-    ...row,
-    reinforcementDates: parseStringArray(row.reinforcementDates),
-  };
-}
-
 export function parseStringArray(value: string): string[] {
   try {
     const parsed = JSON.parse(value) as unknown;
@@ -222,23 +189,42 @@ export function parseStringArray(value: string): string[] {
   }
 }
 
-export function normalizeObject(value: string): string {
-  return value.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+export function normalizeKeywords(keywords: readonly string[] | undefined): string[] {
+  if (!keywords) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of keywords) {
+    const cleaned = raw.normalize('NFKC').trim();
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned.slice(0, 60));
+    if (out.length >= 16) break;
+  }
+  return out;
 }
 
-/** Latin words + CJK bigrams; used only for Tier-1 candidate scoring. */
-export function tokenizeForDedup(value: string): Set<string> {
-  const text = value.normalize('NFKC').toLowerCase();
-  const tokens = new Set<string>();
-  for (const match of text.matchAll(/[a-z0-9][a-z0-9._-]{1,}/g)) tokens.add(match[0]);
-  for (const sequence of text.match(/[㐀-鿿]+/g) ?? []) {
-    const chars = Array.from(sequence);
-    if (chars.length === 1) tokens.add(chars[0]!);
-    for (let index = 0; index + 2 <= chars.length; index += 1) {
-      tokens.add(chars.slice(index, index + 2).join(''));
-    }
+/**
+ * Deterministic topic key within `(scope, category)`. Explicit keys from the
+ * model or user are slugified; missing keys derive a compact stable key from
+ * normalized content so identical statements upsert cleanly.
+ */
+export function normalizeTopicKey(rawTopicKey: string | null | undefined, fallbackContent: string): string {
+  const candidate = (rawTopicKey ?? '').normalize('NFKC').trim().toLowerCase();
+  if (candidate !== '') {
+    const slug = candidate
+      .replace(/[\s/\\:|]+/g, '-')
+      .replace(/[^a-z0-9\u3400-\u9fff._-]+/g, '')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 64);
+    if (slug !== '') return slug;
   }
-  return tokens;
+  const normalized = fallbackContent.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+  const digest = createHash('sha256').update(normalized, 'utf8').digest('hex').slice(0, 12);
+  const readable = normalized.replace(/[^a-z0-9\u3400-\u9fff]+/g, '').slice(0, 18);
+  return readable ? `${readable}-${digest}` : `topic-${digest}`;
 }
 
 /** CRLF/NFKC normalization keeps the dedup key stable across editors. */

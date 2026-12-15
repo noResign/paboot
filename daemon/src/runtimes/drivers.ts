@@ -139,6 +139,7 @@ function createDeepSeekDriver(ctx: AppContext): RuntimeDriver {
         images: req.images,
         onNativeSessionId: req.onNativeSessionId,
         permissionMode: req.permissionMode,
+        readOnly: req.readOnly,
         isUntrustedInput: req.isUntrustedInput,
         env: req.env ?? process.env,
         bin: DEEPSEEK_BIN,

@@ -1,298 +1,107 @@
-# paboot Memory（M0 – M2）
+# paboot Memory v2
 
-> 长期记忆的实现说明（截稿：M0 – M2 已完成，M3 / M4 未开始）。设计源在
-> `docs/local/paboot_memory/`（私有笔记，不入库）；本文件只描述 daemon 已实现的行为、配置与边界。
+> 长期记忆模块的 daemon 实现说明。本文件只描述已实现的行为、存储结构、上下文注入边界与接口契约。
 
-## 1. 范围
+## 1. 设计目标与分层架构
 
-已实现：
+Memory v2 采用 **四层结构（L0–L3）**，通过「新会话前缀冻结 + 按轮动态召回 + 零审批工具读写」让记忆在真实对话中稳定生效，同时砍掉高治理摩擦的伪知识图谱（冲突裁决、重复合并、实体表、Open Loop 待办表）：
 
-- life 会话结束后捕获 user / assistant 可见文本；
-- 后台用共享 LLM 抽取 claim（事实 / 偏好 / 关系 / 画像）；
-- system prompt 注入固定记忆索引，claim 通过 memory 工具按需查询；
-- 客户端只读 + 改正 / 忘记；
-- **M1.1**：dev workspace 可选开启记忆；每 workspace 开关 / 注入开关 / provider override；
-  life 的 `profileMode`、dev 的 `lifeReadable`；读写都走统一的 read-policy。
-- **M1.2**：D31 检索阶梯；K2 知识文档索引；life → user 晋升；run 结束生成 observation +
-  session summary，文件列表从结构化工具事件机械提取；搜索支持 `files` 过滤，提供 timeline。
-- **M2**：Tier-0 精确去重 + Tier-1 近似候选（只记候选，不自动合并）；冲突 / 取代 / `disputed`
-  裁决；强化（`reinforcement_dates`）与 ACT-R 选材；实体归一 + 显式 merge / unmerge + 跨 scope
-  link；memory MCP 只读 + 写工具（写工具走审批 gate）。
-- **计划生命周期（D36 / D37，M2 之后的小步）**：`focus` 单值谓词（当前主线）走取代逻辑；
-  brief 增加 `## 当前计划` 分区，并在注入前收敛计划类 claim。
-- **反馈与 loop 完成（D38）**：`mem_feedback` 进入 brief 选材与按轮召回（`wrong` 直接排除）；
-  summary 的 `completed` 与 open loop 做句级比对，命中标 `candidate_done`（不自动 done）。
+| 层级 | 表 | 职责 | 生命周期 |
+|---|---|---|---|
+| **L0 原始捕获** | `mem_sources` + `mem_tombstones` | 捕获对话 user/assistant 可见文本或手动笔记；忘记时写墓碑防止复燃 | 随会话异步追加 |
+| **L1 核心画像** | `mem_session_snapshots`（按会话冻结） | 每个新会话启动时编译 ~1000 字符的核心记忆与工具索引，在会话内字节冻结，保证 Prompt Cache 命中 | 会话首次注入时冻结 |
+| **L2 语义记忆** | `mem_items` + `mem_item_evidence` | 按 `life` / `dev` 分域的 8 类结构化记忆条目（带 `topic_key`、`keywords` 检索别名、来源引用与权威度） | LLM Read-Modify-Write 归纳 / 用户或 Agent 显式读写 |
+| **L3 会话足迹** | `mem_episodes` | 每个会话一张聚合卡片（`title`、`summary`、`outcomes`、`handoff` 上次未完衔接点，以及机械提取的读写文件列表） | 每次 run 结束机械更新，后台归纳时由 LLM 精炼 |
 
-**未做**（M3 / M4 及已知缺口）：loop 完成候选的三端审核 UI 与主动提醒 / outbox 契约、周叙事、
-episode（M3）；connector、user scope 导出 / 重置（M4）；实体参与检索与自动 link；
-`provider_override` 目前只持久化，尚未参与抽取模型解析（详见 §8）。
+辅助检索层（K2 知识镜像 + FTS5 索引）：`mem_documents` / `mem_document_chunks` / `mem_search` / `mem_state`。
 
-## 2. 存储
+## 2. 存储与跨空间隔离策略
 
-- 独立库 `<dataDir>/memory/memory.db`，WAL + `busy_timeout=5000`。
-- 不与主库做跨库外键；主库只保留 `memory_settings` / `sessions.memory_mode` 等开关。
-- `memory_settings` 按 workspace 一行：`enabled` / `injection_enabled` / `provider_override`。
-  **缺行时按产品默认**：dev 关、life 开、注入开、`profileMode=portable`、`lifeReadable=0`。
-  写入前先合并默认值，避免只改注入开关把 life 静默关掉。
-- `workspaces.profile_mode`（life）与 `life_readable`（dev）由
-  `GET/PATCH /api/workspaces/:id/memory` 维护。
-- 已在用的表：`mem_sources`（L0 原文）/ `mem_observations` / `mem_session_summaries` /
-  `mem_claims` / `mem_claim_evidence` / `mem_claim_duplicates` / `mem_entities` /
-  `mem_entity_links` / `mem_loops` / `mem_feedback` / `mem_tombstones` / `mem_ops` / `mem_state`。
-  `mem_episodes` / `mem_episode_entities` / `mem_narratives` / `mem_mutes` / `mem_document_links`
-  已随 schema 建好但还没有读写路径，供 M3 使用。
-- **K2**：`mem_documents` / `mem_document_chunks` / `mem_search`。文件与 `.meta.json` 仍是真源，
-  这三张表是可重建索引；正文不进 memory.db，只存 chunk 文本用于检索。
+- 独立 SQLite 库 `<dataDir>/memory/memory.db`，开启 WAL + `busy_timeout=5000`，`MEMORY_SCHEMA_VERSION = 2`。
+  打开旧版 v1 `memory.db` 时会自动清理旧版 `mem_*` 表并重建为 v2 结构（主库消息与 K2 知识文件不受影响，K2 索引在启动时自动同步重建）。
+- 主库只保留工作区与会话级开关（`memory_settings`、`workspaces.profile_mode`、`workspaces.life_readable`、`sessions.memory_mode`），不做跨库外键。
+- **产品默认开关（`memory/settings.ts`）**：
+  - `life`（个人空间）：默认 `enabled = true`、`injectionEnabled = true`、`profileMode = 'portable'`（可选 `off | portable | full`）。
+  - `dev`（研发工作区）：默认 `enabled = false`、`injectionEnabled = true`、**`profileMode = 'off'`（默认物理隔离，不跨空间继承个人画像）**、`lifeReadable = false`。研发工作区只有手动开启 `profileMode = 'portable'` 时，才会在读策略中包含 `user` scope 下 `share_class = 'portable'` 的全局便携画像。
+- **统一读策略（`memory/read-policy.ts`）**：
+  - `dev`：`workspace:<id>` +（当 `profileMode === 'portable'` 时）`user` scope 的 `portable` 条目。`private` 条目不跨空间读取，也不进入 `dev` 自动注入。
+  - `life`：`workspace:<lifeId>` + 按 `profileMode` 过滤的 `user` scope 条目 + 所有 `enabled && lifeReadable` 的 `dev` 工作区的 `normal` 级只读条目。
+  - `secret` 永不落库、永不建索引、永不注入。
 
-### K2 索引
+## 3. 捕获与墓碑（L0 + 机械 L3 基线）
 
-- `MemoryKnowledgeIndexer.syncWorkspace()` 把 `.meta.json` 镜像成 document + chunk：
-  标题 / 段落切块（约 2000 字符），hash 未变则复用；正文变化重建 chunk 与 `mem_search`。
-- 权威映射：`authority=curated` 且 `reviewStatus=confirmed` → `curated`，其余 → `derived`。
-- 文件消失 / 删除 → 删除镜像与索引；外部修改在 knowledge 列表 reconcile 后同步。
-- 触发：daemon 启动时全量同步；knowledge 列表 / 新建 / 编辑 / 核验 / 删除后同步。
-  索引失败只 warn，不影响知识接口。
-- `mem_state.schema_version` 由 memory.db 自己维护。
+- **异步捕获**：`runs/run-service.ts` 在 run 终态及消息落库后通过 `setImmediate` 投递，不阻塞 SSE。
+- **过滤规则**：
+  - 剥离 `<private>` / `<no-memory>` 块以及 `<paboot-memory-context>` 注入块；
+  - `command` / `task_config` 等系统辅助会话不捕获；
+  - `sessions.memory_mode = 'off'` 不捕获；`no_injection` 仍捕获但不注入；
+  - 从 `off` 切回 `normal / no_injection` 时记录当前会话最大 `message_id` 为捕获水位，关闭期间历史不回填。
+- **墓碑机制（`mem_tombstones`）**：用户或 Agent 调用「忘记」时，目标 `mem_items` 置为 `archived`，并同时写入 `topic` 墓碑（`scope + category + topic_key`）与关联原话的 `source` 墓碑，防止后台从相同原话或同一主题复燃。
+- **机械会话足迹（`memory/observe.ts`）**：每次 run 结束时，先用首条用户消息、最新回合摘要与主库 `tool_events` 中确定性的文件读写路径（`Read / Write / Edit / MultiEdit / NotebookEdit`）机械 upsert 当前 `session_id` 的 `mem_episodes` 行；即使未配置记忆模型（`仅记录` 模式），会话足迹与文件线索依然可用。
 
-## 3. 捕获
+## 4. 域感知归纳（Read-Modify-Write）
 
-- 触发：`runs/run-service.ts` 在 run 终态与 assistant 消息落库后，`setImmediate`
-  异步投递，不阻塞 SSE。
-- 写 scope：`workspace:<id>`。life 默认开启；dev 仅在 `memory_settings.enabled=1` 时捕获。
-  `end_id` 仅作为标签（life 端 / dev 端），不做隔离。
-- 来源：主库 `messages`（builtin 也走这里）作为 L0 原文；observation 的 `files_read` /
-  `files_modified` 另从主库 `tool_events` 机械提取；`native_messages` 尚未接入。
-- 幂等键：`scope + end + session + source_table + message_id`（无 message id 时用 content hash）。
-- 过滤（D30）：`<private>` / `<no-memory>` 整段剥离；`<paboot-memory-context>` 注入块剥离；
-  command / task_config 会话不捕获；`memory_mode=off` 不捕获，`no_injection` 仍捕获。
-- 墓碑：删除 claim 时写入 tombstone；相同原话不会再次成为 source / claim。
-- `off → normal/no_injection` 时把当前会话最大 message id 记为捕获水位；关闭期间的消息不会被回填。
-- **observation / summary（M1.2）**：run 结束后，同一个异步捕获先写一条机械 `turn`
-  observation + session summary（标题取首条用户消息，narrative 取最后一条 assistant 文本），
-  随后 worker 的抽取调用（与 claim 同一次 LLM 请求）可返回 `observations` / `summary`：
-  - LLM observation 替换同 source 的机械基线；`files_read` / `files_modified` 始终保留
-    服务端从 `tool_use`（Read / Write / Edit / MultiEdit / NotebookEdit）机械提取的值，
-    Bash 不猜。
-  - LLM summary 覆盖 request / investigated / learned / completed / notes；`nextSteps`
-    同时写一条 open `followup` loop 候选（同 scope + 标题去重）。
-  - **loop 完成候选（D38）**：`completed` 与本 scope 每个 open loop 做句级比对（见 §4），
-    命中则标 `candidate_done` 并记 `mem_ops`。**不自动置 done**；`candidate_done` 不再出现在
-    open 列表里，因此 `[未完成]` 召回不会把已做完的事当未完成注入。
-  - `(scope, source_id, content_hash)` / `(session_id, run_id)` 保证幂等。
-  - provider=none 时机械基线仍保留；配置 provider 后 LLM 结果替换基线。
+- **模型解析**：使用桌面端「设置 → 模型 Provider」中勾选「用于记忆」的全局 `settings.memory_model`（无 UI 部署可用 `PABOOT_MEMORY_MODEL` 兜底）；未配置或模型失效时保持 `pending` 仅记录，恢复后 worker 自动消化。
+- **分域分类体系（8 类）**：
+  - `life` 空间聚焦：`identity`（身份背景）、`preference`（习惯偏好）、`relationship`（人物关系）、`context`（近期状态）。
+  - `dev` 空间聚焦：`convention`（编码约定）、`architecture`（架构决策）、`gotcha`（踩坑记录）、`workflow`（工作流程）。
+- **Read-Modify-Write 一步到位归纳（`memory/extract.ts`）**：
+  - Worker 按会话防抖批处理（同会话满 6 条 pending 立即触发，否则空闲 30s 触发；同一 `run_id` 的 user/assistant 永不拆半）。
+  - 抽取前先查出当前 scope 相关的已有 `active` 记忆（`[existing_memories]`，带 `id / category / topicKey / authority / content`）一并交给 LLM，由 LLM 直接输出结构化决策：
+    - `add`：新增稳定事实/约定，生成规范化 `topicKey`、精炼 `content`、3–8 个检索别名 `keywords`（同义词、缩写、关联实体名）及原文 `quote`；
+    - `update`：补充或修正已有条目（**硬约束**：`authority = 'user_confirmed'` 的条目永远禁止被后台 LLM 自动覆盖或降级）；
+    - `noop`：一次性闲聊或已有记忆已覆盖，直接忽略。
+  - 同一次调用同时精炼当前会话的 `episode`（`title`、`summary`、`outcomes`、`handoff` 上次未完衔接点）；文件列表始终合并服务端机械提取结果，不依赖模型猜测。
 
-## 4. 抽取
+## 5. 上下文注入与按轮召回
 
-- 配置：桌面设置 → 模型 Provider → 在模型目录勾选「用于记忆」（单选）。设置值写入
-  主库 `settings.memory_model`，优先于 `PABOOT_MEMORY_MODEL`（后者只作无 UI 部署兜底）。
-  两者都没有 = 仅记录（`none`）：source 保持 `pending`，配置后 worker 自动消化 backlog。
-- Provider 删除 / 禁用模型 / 清空 key 会清理失效的 `memory_model` 设置，避免 status 谎报自动整理。
-- 只接受**已启用且有 API key** 的模型；`PATCH /api/config { memoryModel }` 会校验，
-  无效返回 400 `invalid_memory_model`；`null` 清除设置并回落到 env。
-- 不自动挑选第一个可用 provider，避免个人空间数据被发到用户没选的模型。
-- 严格 JSON + 受控 predicate；未知 predicate / 无 evidence / quote 回源失败 / `secret`
-  一律丢弃。
-- **实体（M2）**：抽取可返回 `entities{tempId,kind,name,aliases}`；worker 在 scope 内按
-  canonical / alias 精确 upsert，claim 可用 `subjectEntity` / `objectEntity` 引用 tempId。
-  跨 scope 只建 `mem_entity_links`，不自动 merge；显式 merge 会把 claim 引用改指目标实体并
-  保留 `merged_into` / `mem_ops`。
-- 会话级 scope 由服务端解析，模型只产 candidate。
-- **Tier-0 精确**：`dedupKey` 相同或 `(scope, end, predicate, normalized object)` 相同 →
-  合并证据、追加 `reinforcement_dates`；不新增行。`derived` 重复不会降级
-  `user_confirmed`，反向会升级并采用新 summary。
-- **功能型谓词冲突**：`lives_in` / `works_at` / `name` / `birthday` / `focus` 的旧值在新值有更晚
-  `validFrom` 时标记 `superseded`（`valid_to = 新.valid_from`）；同起点且置信度接近 →
-  双双 `disputed`；`user_confirmed` 永不被自动 supersede。
-- **单值收敛（D36）**：取代后继续扫候选，一次新值会清掉该谓词所有冲突的 active 值，不残留
-  「只压掉最新一条」的旧值。`focus` 是「当前主线」，两边都没有 `validFrom` 时按捕获顺序取代
-  （`CAPTURE_ORDER_PREDICATES`）；事实谓词不做这个兜底——无日期的旧事实可能是回填历史。
-- 多值谓词（likes / plans / goals / relations）保留多条 active。
-- **Tier-1 近似**（D33）：语料 ≥ 20 条后启用，同 scope + predicate 上做 IDF 加权 cosine
-  （CJK bigram + Latin token）；≥ 0.72 写入 `mem_claim_duplicates(status=pending)`，
-  **不自动合并**；对称差里的稀有 identifier token（如 `ffmpeg-7.1` vs `6.1`）否决候选。
-  `GET /api/memory/duplicates` + `POST /api/memory/duplicates/:id {action}` 提供审核：
-  `merge` 把证据移到保留项、强化它、把重复项归档（`superseded_by`），
-  `distinct` / `dismiss` 只更新候选状态；`user_confirmed` 仍然优先。
-- **强化 / 排序**（D34）：重复确认按天追加 `reinforcement_dates`（FIFO 10，不改 confidence）；
-  brief 用 ACT-R recency 选材（α=0），并保护最新 25% 不被预算裁掉。
-- **反馈排序**（D38）：`mem_feedback` 近 30 天记录参与选材。`wrong` 直接排除（brief 与按轮召回
-  都不再出现）；`stale` / `not_relevant` 只降权（各 -300 / -150，可累计 2 次封顶）；`helpful`
-  每次 +10、封顶 +50。feedback 权重始终低于 `user_confirmed` 的 +1000，且不改
-  `confidence` / `reinforcement_dates`。
-- **loop 完成匹配**（D38）：`memory/loop-match.ts` 对 `completed` **逐句**与 loop 标题比对
-  （CJK 2-gram + 整段 latin identifier），要求单句覆盖 ≥ 50% 标题 token 且共享 ≥ 2 个 token；
-  含「还剩 / 尚未 / 待办 / 下一步」等未完成措辞的句子直接跳过。句级而非整段是实测结论：
-  整段包含会在「实现 / 测试 / 路由」这类通用词上大面积误判。
-- worker 单写者。捕获即时，抽取防抖：
-  - 每次 run 结束只写 pending；单条消息不会立刻触发 LLM；
-  - **按会话统计**：同一会话 pending 达到 6 条消息，立即抽取；
-  - 否则该会话空闲 30s 后抽取；30s tick 是 backlog / provider 恢复 / 重启的兜底；
-  - **turn 不可拆**：`run_id` 相同的 user / assistant 消息始终在同一次调用里；
-  - 批量只在 turn 边界切分；每轮最多取 200 条 pending，单次最多 20 条消息；
-    字符预算按模型 context window 动态计算（保留 25% 给 system/output，32K 模型约 24K 字符）；
-    单个 turn 超过上限也完整处理，不切半；
-  - 每批会带该会话前 4 条已处理消息作为只读 context，帮助指代/背景理解；
-    context 不能作为 claim 的 evidence；
-  - schema 失败重试 1 次，连续失败 3 次后停靠 source。
+### 5.1 会话冻结 L1 核心画像（`memory/brief.ts` + `runs/memory-context.ts`）
 
-## 5. 注入
+- 新会话首次组装语义上下文时，按 `authority = 'user_confirmed'` → `importance` → `hit_count` → `updated_at` 选取高价值 `mem_items` 编译为紧凑的 `## 核心记忆` 列表（默认预算 1000 字符），附上简短的 `paboot_memory` 工具说明，并持久化写入 `mem_session_snapshots(session_id)`。
+- **字节级稳定**：同一会话后续轮次直接复用 `mem_session_snapshots` 中的冻结文本，即使后台归纳了新记忆也不会改动当前会话的 system prompt 前缀，避免破坏 LLM Prefix Cache。
+- **本会话回声过滤**：证据仅来自当前会话的新条目不进入该会话的实时编译或召回。
 
-- **渐进式披露（当前策略）**：system prompt 里只有一段固定的记忆索引（「有长期记忆，涉及偏好
-  或过去决定时先调用 `search_memory` / `memory_timeline` / `list_open_loops`」）。claim 本身
-  不再自动注入；细节由 memory 工具按需查询，结果作为 tool result 追加在对话尾部。
-  这样 system 在一次会话内保持字节稳定，缓存不会因为新 claim 而失效。
-- brief 仍由 `memory/brief.ts` 确定性拼装（`关于你` / `当前计划` / `偏好` / `注意`），
-  但只服务于手动 `GET /api/memory/brief`、UI 预览和评测；不进入自动注入。
-- **分区（D37）**：`关于你` 是 fact / profile / relation（含 `habit` / `schedule` 这类既有习惯），
-  `当前计划` 是 `focus` / `plan` / `goal`，`偏好` 是 kind=preference。`## 注意` 是固定免责声明，
-  并说明「当前计划只列最近几条，更早的可用 search_memory 查到」。
-- **计划收敛（D37）**：在排序和预算之前先收敛，被收敛掉的 claim 不进 brief、不计入
-  `usedClaimIds`，但仍在库里可检索。规则：`focus` 只取最新 1 条并标 `[当前主线]`；`plan` /
-  `goal` 只取时间最新的 2 条，且超过 14 天又没有 `reinforcement_dates` 的视为已过期、不再列出。
-  「时间」取 `validFrom`，缺失时退回捕获时间。
-- **read-policy**（`memory/read-policy.ts`）：
-  - dev：只读当前 workspace；
-  - life：`user`（按 `profileMode` 过滤）+ life workspace + 每个 `life_readable=1` 且已启用的
-    dev workspace（**normal 级、只读**）；
-  - `secret` 永不读取；`private` 不跨 workspace；dev 注入时 privates 也不注入。
-  - 显式 `scope=user` 是 operator 级只读入口。
-- 预算：D32 按字符测量，默认 1200；整条丢弃，至少保留 1 条；`secret` 永不注入。
-- **按轮召回**：每轮用消息生成 2–4 字 n-gram 检索（D31）。有「上次 / 之前 / 记得 / 我说过 /
-  继续 / 接着」等明确线索时直接召回；没有线索时要求至少命中一个 ≥3 字段或两个 ≥2 字段，
-  避免无关新会话串入别人的时间线。open loop 标题命中（或「继续」线索）时优先注入
-  `[未完成]` 项。取最多 5 条 claim / observation / summary / document，按 read-policy 过滤后
-  作为 `## 相关记忆` 追加。**放宽兜底**：有明确线索但词面检索一条都没命中时（「接着上次那个弄」），
-  改取其他会话最近的 1–3 条 session summary / observation（`[最近]` 标记）；当前会话的
-  summary / observation 仍排除，且不兜底旧 claim——「最近」不等于「相关」。
-  **位置**：召回是每轮变化的临时内容，因此不再进 system prompt，而是拼在**当前用户消息**前面；
-  它只改变对话尾部，不会让前缀缓存失效。只有首条前导的 runtime（DeepSeek resume）仍只在首轮生效。
-  所有对话 runtime（含 builtin）都走同一条召回逻辑。
-- **检索（D31）**：`mem_search` FTS5 trigram。查询 ≥3 个码点时先走 FTS（子串 + bm25），
-  无命中退 LIKE；1–2 个码点直接 LIKE；多词再退「任一词 OR」并按命中次数排序。
-  `secret` 不建索引；`private` 只在允许它的 scope 返回；`excluded` source 不返回。
-  claim 命中会再校验 read-policy 与 active 状态，source 命中通过 `/api/memory/sources/:id`
-  取 L0 原文；document 命中返回标题 + 摘要 + 相对路径（正文由 agent Read 文件）；
-  observation / summary 命中返回标题、摘要与 files 列表。
-- **files 过滤**：`files=a,b` 时只返回带文件元数据的 observation / summary，并要求
-  `files_read` / `files_modified` 包含任一请求值（子串匹配）。
-- **timeline**：把 read-policy 内所有 scope 的 observation + session summary 按时间倒序合并；
-  只用于展示，不整段进 prompt。
-- **时间线不进 prompt**：当前会话自己的 observation / summary 本来就是已有对话的压缩版，
-  runtime 历史里已经有，再注入只会重复并破坏 prompt caching。时间线保留给 UI（workspace 级
-  总览，每条带 `sessionId`）和按轮召回。未来如果检测到 runtime 已压缩历史，再考虑注入一次摘要。
-- **本会话回声过滤（D39）**：证据**只**来自当前会话的 claim 不进 brief、也不进按轮召回
-  （`excludeSessionId` / `claimsOnlyFromSession`）。被更早会话强化过的 claim 保留（那属于
-  跨会话知识）；没有 evidence 的 claim 也保留（无从归属，不猜）。
-  手动 `GET /api/memory/brief` 不带这个过滤，UI 要看到全部。
-- 注入块：`<paboot-memory-context>…</paboot-memory-context>`。
-- 外部 runtime：静态记忆索引与 K0 知识合并后走 native system prompt / 首条消息前导；
-  按轮召回拼在当前用户消息前面；resume 默认不重注入。
-- builtin：同一个语义块（`collectMemoryIndexBlock`）通过 `SemanticContextSource` 随
-  runtime-context 一起并入 **system prompt**（不再写 user-role snapshot）；按轮召回同样拼在
-  当前用户消息前面；claim 通过 memory 工具查询。
-- `sessions.memory_mode = off | no_injection` 不注入；workspace 关闭或
-  `injection_enabled=0` 也不注入（仍按开关决定是否捕获）。
+### 5.2 全句均匀采样 + 关键词别名按轮召回（`memory/recall.ts` + `runs/memory-recall.ts`）
 
-## 6. HTTP
+- 每轮用户消息发送前执行轻量召回，结果拼在**当前用户消息前导**（`<paboot-memory-context>`），不污染 system prompt：
+  1. **全句均匀采样分词**：从整句头部到尾部均匀步进提取拉丁标识符、中文 2-gram 与 3-gram（上限 48 个词项），解决长句后半段实体词被截断以及双字名词（如项目代号、宠物品种）漏召回的问题；
+  2. **检索阶梯（`mem_search` FTS5 trigram + LIKE 回退）**：同时匹配记忆正文、`topic_key` 与 `keywords` 检索别名；命中 `item.keywords` 精确别名的 2 字词视为强相关命中；
+  3. **去重过滤**：自动排除已在当前会话 L1 快照（`frozenItemIds`）中注入过的条目，以及证据仅来自当前会话的回声条目；命中的 L2 条目自动递增 `hit_count` 与 `last_used_at`；
+  4. **跨会话衔接（`[上次衔接]`）**：当用户发出「继续 / 接着上次 / 上次说到哪」等延续信号时，自动附带最近其他会话 `mem_episodes` 中非空的 `handoff` 衔接点与小结。
+
+## 6. HTTP 接口
+
+所有 `/api/memory/*` 端点均需携带 `sessionId` 或显式 `scope`（无隐式全局默认）：
 
 | 端点 | 方法 | 说明 |
 |---|---|---|
-| `/api/memory/brief` | GET | `sessionId` 或 `scope`；返回 brief |
-| `/api/memory/claims` | GET | 列表，可带 `status` |
-| `/api/memory/claims/:id` | GET / PATCH / DELETE | 查看 / 改正（operator）/ 忘记（operator） |
-| `/api/memory/claims/:id/promote` | POST | life → user 晋升；新建 user claim + `promoted_from`，源 claim 与 evidence 保留 |
-| `/api/memory/entities` | GET | 同 scope 实体（`status=active\|merged`）+ 关联 active claim 数（不含 secret） |
-| `/api/memory/entities/:id` | PATCH | `{ mergeInto }` 同 scope 同 kind 显式合并（operator）；`mem_ops` 记录来源名/别名与迁移 claim id |
-| `/api/memory/entities/:id/unmerge` | POST | 撤销一次合并（operator）；按 `mem_ops` 线索恢复 claim / 别名 / link |
-| `/api/memory/disputes` | GET | 待裁决的冲突对（来自 `mem_ops` 的 dispute 记录） |
-| `/api/memory/disputes/:newId/resolve` | POST | `{ oldId, keep: 'new'\|'old' }` 裁决冲突；保留方标记 `user_confirmed`（operator） |
-| `/api/memory/entity-links` | GET / POST / DELETE | 跨 scope 身份 link（仅 user ↔ life，operator）；POST `{ a, b }`，relation 由 kind 推导；自动 link 写 `created_by=auto` |
-| `/api/memory/feedback` | POST | 记录 helpful / wrong / stale / not_relevant / corrected（进 D38 排序） |
-| `/api/memory/remember` | POST | 客户端「记住这个」（`sessionId` + `messageId`） |
-| `/api/memory/search` | GET | `q` + `sessionId`/`scope`（可选 `files`）；D31 检索阶梯，返回 claim / source / observation / summary / document 命中 |
-| `/api/memory/timeline` | GET | observation + session summary 时间线 |
-| `/api/memory/loops` | GET | 当前可读 scope 的 loops；`status=open`（默认）/ `candidate_done` / `all` |
-| `/api/memory/loops/:id` | PATCH | `{action:'confirm'\|'reopen'}`：确认完成 / 撤回候选（operator） |
-| `/api/memory/sources/:id` | GET | L0 原文（read-policy 过滤） |
-| `/api/memory/status` | GET | pending / 最近整理 / 失败次数 / extraction model / modelAvailable |
-| `/api/memory/session` | PATCH | 会话级 `memory_mode` |
-| `/api/workspaces/:id/memory` | GET / PATCH | 生效值 + 开关 / `profileMode`（life）/ `lifeReadable`（dev）/ `providerOverride` |
+| `/api/memory/items` | GET | 列出可读 scope 的记忆条目（默认 `status=active`） |
+| `/api/memory/items` | POST | 手动新建记忆条目（直接标记为 `authority='user_confirmed'`） |
+| `/api/memory/items/:id` | GET / PATCH / DELETE | 查看单条 / 编辑确认（置 `user_confirmed`）/ 忘记（归档 + 写墓碑） |
+| `/api/memory/items/:id/promote` | POST | 将工作区记忆晋升为 `user` 全局记忆（`portable / personal / life_only`） |
+| `/api/memory/brief` | GET | 预览当前 scope 实时编译的 L1 核心画像（含 `markdown`、`usedItemIds`、`charCount`） |
+| `/api/memory/episodes` | GET | 按更新时间倒序返回可读 scope 的 L3 会话足迹（含 `handoff` 与读写文件列表） |
+| `/api/memory/search` | GET | `q` + 可选 `files` 检索 L2 `item` / L3 `episode` / K2 `document` / L0 `source` |
+| `/api/memory/sources/:id` | GET | 查看 L0 原始捕获记录（受 read-policy 约束） |
+| `/api/memory/remember` | POST | 将指定会话消息标记为重点记忆源（`sessionId` + `messageId`） |
+| `/api/memory/status` | GET | 待整理数、最近归纳时间、连续失败次数、抽取模型及可用性 |
+| `/api/memory/session` | PATCH | 切换会话级 `memory_mode`（`normal \| no_injection \| off`） |
+| `/api/workspaces/:id/memory` | GET / PATCH | 读取或更新工作区记忆开关、`injectionEnabled`、`profileMode`、`lifeReadable` |
 
-- 所有 memory 端点必须带 `sessionId` 或显式 `scope`，没有默认全局。
-- GET 允许 agent token；写端点由现有 role policy 限定 operator token。
-- **未启用的 workspace（dev 默认、或显式关闭的 life）语义**：关闭 = 不再学习，不是隐藏历史。
-  - 读放行：`GET /api/memory/*`（claims / timeline / search / brief / entities / disputes /
-    duplicates / loops / sources / status）仍返回这个 workspace **自己 scope** 的内容；
-    read-policy 只给 `workspace:<id>`（`profileMode=off`、不含 `user`、不读别的 dev），
-    所以「关闭」既不会读到别人的，也不会漏掉自己的。
-  - `DELETE /api/memory/claims/:id`（忘记）放行——清理已积累的数据不应以重新开启采集为代价。
-  - 其余写入仍返回 `400 memory_not_enabled`：`PATCH claims`（改正）、`promote`、`remember`、
-    `feedback`、`entities` 合并 / 撤销、`disputes`、`duplicates`、`entity-links`、`loops`。
-    理由：这些都会**产生或改写知识**，与「关掉后不再学习」矛盾。
-  - 内部端点（`/api/internal/memory/*`，即 MCP 的 `search_memory` 等）仍整体拒绝：
-    agent 在关闭状态下拿不到任何记忆。
-  - 注入本就不受影响：`isMemoryInjectionEnabled` 单独判定（`enabled && injectionEnabled`）。
-  - **会话级 `memory_mode` 例外**：即使 workspace 未启用也能保存（只是暂时不产生效果）。
-- claim 读取走 read-policy；PATCH / DELETE / feedback 只允许调用方自己的 scope，
-  跨 workspace 读到的 dev claim 是只读的。
-- 设置端点按 family 校验字段：`profileMode` 仅 life，`lifeReadable` 仅 dev。
+**工作区关闭记忆时的读写语义**：
+- 关闭 = 停止捕获与注入，**不隐藏已有历史**：`GET /api/memory/*` 与 `DELETE /api/memory/items/:id`（忘记清理）照常放行；
+- 产生新知识的写接口（`POST/PATCH /api/memory/items`、`promote`、`remember`）以及内部 MCP 端点（`/api/internal/memory/*`）返回 `400 memory_not_enabled`。
 
-## 7. MCP 工具
+## 7. `paboot_memory` MCP 工具（零审批直通）
 
-`paboot_memory` 随每个 run 注入（external + builtin），env 带 `PABOOT_RUN_ID` /
-`PABOOT_SESSION_ID` 与 **server token**；scope 由 daemon 从 run → session 解析，模型不能指定。
-工具走 `/api/internal/memory/*`，agent token 不能直接调用这些端点。
+`paboot_memory` 随每个启用了记忆的本地会话自动挂载（builtin + 外部 runtime），由服务端通过 `PABOOT_RUN_ID` / `PABOOT_SESSION_ID` 解析真实工作区 scope，模型无法越权指定 scope。
 
-只读（不额外审批）：
+5 个工具均对本地可信会话**零审批自动放行**（受污染会话、peer 会话全部禁用；只读 Agent 仅放行前 3 个读工具）：
 
-- `search_memory(query, limit?, files?)`
-- `memory_timeline(limit?)`
-- `memory_source(sourceId)`
-- `list_open_loops()`
+- `search_memory(query, limit?, files?)`：检索 L2 记忆条目、L3 会话足迹、K2 知识文档与 L0 原文；
+- `memory_timeline(limit?)`：查看最近的 L3 会话足迹（含 `outcomes`、`handoff` 与修改文件）；
+- `memory_source(sourceId)`：回溯某条记忆关联的 L0 原始对话片段；
+- `memory_save(content, category?, topicKey?, keywords?, sensitivity?)`：当用户表达明确偏好、长期背景或说出「记住…」时直接保存/更新当前工作区记忆（标记 `user_confirmed`）；
+- `memory_forget(itemId)`：当用户明确要求忘掉某条过时或错误记忆时，归档当前工作区对应条目并写入墓碑。
 
-写工具（server 自 gate / builtin 由 ToolExecutor 审批；operator 逐次确认）：
-
-- `remember(text)` — 当前 workspace 的 note source
-- `forget(claimId)` — 只能删当前 workspace claim，写 tombstone
-- `complete_loop(loopId)` — open → done
-
-内部端点：`/api/internal/memory/{search,timeline,sources/:id,loops,remember,forget,loops/:id/complete}`。
-
-## 8. 已知限制
-
-- **记忆抽取统一使用全局 `memory_model`**（2026-11-19 决定）：字段 / 列 `provider_override`
-  保留但当前不生效、不展示；按 workspace 选 provider 留到确有需要时再做。
-- claim 主语仍是 user；relation 可带 object entity，但还没有按 entity 检索 / 加权。
-- entity 跨 scope 只有 link + 显式 merge，自动 link 未实现；桌面端有实体列表 / merge / unmerge /
-  跨 scope link 操作，Android / iOS 只读列表。
-- Tier-1 候选：桌面端可审核（merge / distinct / dismiss），Android / iOS 只读展示；`disputed`
-  裁决同理（桌面端 `disputes` 面板，移动端只读）。
-- memory MCP 读 / 写工具已接；`remember` 只写当前 workspace note，跨 workspace `target=life`
-  仍未提供；loop 也可由模型显式调用 `complete_loop` 直接置 done。
-- 按轮召回用 n-gram 词面相关性；实体命中 / 需求相似度待接入。
-- **loop 完成候选已接三端**：桌面端「跟进」tab（确认完成 / 仍在进行）、Android 跟进卡片
-  （TextButton）、iOS 跟进 section（左滑操作）。三端都只展示 `open` 与 `candidate_done`，
-  完成态不再返回；仍**没有提醒 / outbox**（属 M3）。
-- **loop 匹配是词面的**：句级 2-gram 覆盖 + 未完成措辞过滤，实测在 170 open loop × 203 条摘要的
-  真实语料上产出 3 个候选（其中 2 个人工核对为真）。它抓不到「改叫法描述同一件事」的完成，
-  也不做跨 scope 匹配；宁可漏，不可错。
-- 观察压缩与 claim 共用一次 LLM 调用；超长事件的 `<elided>` 二次压缩尚未实现。
-- 客户端「记住这个」按钮尚未接线（API 已就绪）；会话级记忆三档已接桌面 / Android / iOS；
-  移动端只读设置 + 时间线，没有搜索 / 晋升（按只读范围）。
-- 真实 provider 的抽取质量尚未评估；自动化 fixture 只验证管线与护栏。
-- **计划类 claim 只在注入侧收敛，没有真正的生命周期**：`focus` 是单值谓词，会 supersede、会
-  `disputed`、受 `user_confirmed` 保护；`plan` / `goal` 仍多值、永不 supersede，也没有
-  `done` / `abandoned` 状态，brief 只是靠 D37 的「最新 2 条 + 14 天新鲜度」把噪声挡在外面。
-  所以库里 `plan` 仍会持续堆积 active 行，`GET /api/memory/claims` 与 timeline 仍是全量；
-  「这条计划已经做完」没有被表达的地方，只能靠新的 plan 覆盖旧 plan。
-- **D37 的取舍**：收敛按「时间最新」选，不是按相关性。用户同时推进多条并行主线时，落选的那条
-  只是从 brief 消失（仍可 search），不会被标成过期；14 天窗口对长期主线偏紧，`focus` 不参与该
-  滤镜（它是当前主线，过期由新 `focus` 取代）。
-- **`mem_feedback` 已进入排序且三端可写**：`wrong` / `stale` / `not_relevant` / `helpful` 都影响
-  brief 选材，`wrong` 还会被按轮召回排除。桌面端 claim 详情有三个按钮（有用 / 过时了 / 不准确），
-  Android 在底部弹层的「这条记忆」一行，iOS 在详情页同位置；`wrong` 会二次确认。
-  `corrected` 仍由 PATCH 自动写入。反馈没有回显（用户看不到自己标过什么），也没有撤销入口。
-- **dev 与 life 共用同一套抽取口径**：`extractionSystemPrompt()` 面向「个人空间里的会话」，predicate 全是
-  人生属性，没有 `decision` / `constraint` / `convention` 之类表达项目约定；brief 的
-  `## 关于你` / `## 当前计划` / `## 偏好` 三块也没有一个适合装「这个模块的边界」。
-  dev 的决策与约定只能挤进这三类里。
+正式待办事项与定时提醒不进记忆库，统一由全局 `Todos` 与定时任务模块承载。

@@ -118,36 +118,49 @@ public final class PabootAPI {
         )
     }
 
-    // MARK: - Memory (M0)
+    // MARK: - Memory v2
 
-    public func memoryClaims(scope: String, status: String? = nil) async throws -> MemoryClaimsResponse {
+    public func memoryItems(scope: String, status: String? = nil) async throws -> MemoryItemsResponse {
         var items = [URLQueryItem(name: "scope", value: scope)]
         if let status, !status.isEmpty {
             items.append(URLQueryItem(name: "status", value: status))
         }
-        return try await get("api/memory/claims", query: items, authenticated: true, as: MemoryClaimsResponse.self)
+        return try await get("api/memory/items", query: items, authenticated: true, as: MemoryItemsResponse.self)
     }
 
-    public func correctMemoryClaim(
-        id: String,
+    public func createMemoryItem(
         scope: String,
-        summary: String?,
-        objectText: String?
-    ) async throws -> MemoryClaimResponse {
+        body: CreateMemoryItemRequest
+    ) async throws -> MemoryItemResponse {
         try await request(
-            "PATCH",
-            path: "api/memory/claims/\(id)",
+            "POST",
+            path: "api/memory/items",
             query: [URLQueryItem(name: "scope", value: scope)],
-            body: try encode(MemoryCorrectClaimRequest(summary: summary, objectText: objectText)),
+            body: try encode(body),
             authenticated: true,
-            as: MemoryClaimResponse.self
+            as: MemoryItemResponse.self
         )
     }
 
-    public func forgetMemoryClaim(id: String, scope: String) async throws -> OkResponse {
+    public func updateMemoryItem(
+        id: String,
+        scope: String,
+        body: UpdateMemoryItemRequest
+    ) async throws -> MemoryItemResponse {
+        try await request(
+            "PATCH",
+            path: "api/memory/items/\(id)",
+            query: [URLQueryItem(name: "scope", value: scope)],
+            body: try encode(body),
+            authenticated: true,
+            as: MemoryItemResponse.self
+        )
+    }
+
+    public func forgetMemoryItem(id: String, scope: String) async throws -> OkResponse {
         try await request(
             "DELETE",
-            path: "api/memory/claims/\(id)",
+            path: "api/memory/items/\(id)",
             query: [URLQueryItem(name: "scope", value: scope)],
             authenticated: true,
             as: OkResponse.self
@@ -172,6 +185,27 @@ public final class PabootAPI {
         )
     }
 
+    public func memoryEpisodes(scope: String) async throws -> MemoryEpisodesResponse {
+        try await get(
+            "api/memory/episodes",
+            query: [URLQueryItem(name: "scope", value: scope)],
+            authenticated: true,
+            as: MemoryEpisodesResponse.self
+        )
+    }
+
+    public func memorySearch(scope: String, q: String) async throws -> MemorySearchResponse {
+        try await get(
+            "api/memory/search",
+            query: [
+                URLQueryItem(name: "scope", value: scope),
+                URLQueryItem(name: "q", value: q),
+            ],
+            authenticated: true,
+            as: MemorySearchResponse.self
+        )
+    }
+
     public func setMemorySessionMode(_ body: MemorySessionModeRequest) async throws -> MemorySessionModeResponse {
         try await request(
             "PATCH",
@@ -179,83 +213,6 @@ public final class PabootAPI {
             body: try encode(body),
             authenticated: true,
             as: MemorySessionModeResponse.self
-        )
-    }
-
-    public func memoryDuplicates(scope: String, status: String = "pending") async throws -> MemoryDuplicatesResponse {
-        try await get(
-            "api/memory/duplicates",
-            query: [
-                URLQueryItem(name: "scope", value: scope),
-                URLQueryItem(name: "status", value: status),
-            ],
-            authenticated: true,
-            as: MemoryDuplicatesResponse.self
-        )
-    }
-
-    public func memoryDisputes(scope: String) async throws -> MemoryDisputesResponse {
-        try await get(
-            "api/memory/disputes",
-            query: [URLQueryItem(name: "scope", value: scope)],
-            authenticated: true,
-            as: MemoryDisputesResponse.self
-        )
-    }
-
-    public func memoryEntities(scope: String) async throws -> MemoryEntitiesResponse {
-        try await get(
-            "api/memory/entities",
-            query: [URLQueryItem(name: "scope", value: scope)],
-            authenticated: true,
-            as: MemoryEntitiesResponse.self
-        )
-    }
-
-    /// D38: open loops plus auto-detected "maybe finished" candidates.
-    public func memoryLoops(scope: String, status: String = "all") async throws -> MemoryLoopsResponse {
-        try await get(
-            "api/memory/loops",
-            query: [
-                URLQueryItem(name: "scope", value: scope),
-                URLQueryItem(name: "status", value: status),
-            ],
-            authenticated: true,
-            as: MemoryLoopsResponse.self
-        )
-    }
-
-    /// `confirm` closes the loop; `reopen` returns a candidate to open.
-    public func resolveMemoryLoop(id: String, scope: String, confirm: Bool) async throws -> OkResponse {
-        try await request(
-            "PATCH",
-            path: "api/memory/loops/\(id)",
-            query: [URLQueryItem(name: "scope", value: scope)],
-            body: try encode(MemoryLoopActionRequest(action: confirm ? "confirm" : "reopen")),
-            authenticated: true,
-            as: OkResponse.self
-        )
-    }
-
-    /// D38: `wrong` retires a claim from injection / recall without deleting it.
-    public func memoryFeedback(scope: String, claimId: String, action: String) async throws -> OkResponse {
-        let body = MemoryFeedbackRequest(targetId: claimId, action: action)
-        return try await request(
-            "POST",
-            path: "api/memory/feedback",
-            query: [URLQueryItem(name: "scope", value: scope)],
-            body: try encode(body),
-            authenticated: true,
-            as: OkResponse.self
-        )
-    }
-
-    public func memoryTimeline(scope: String) async throws -> MemoryTimelineResponse {
-        try await get(
-            "api/memory/timeline",
-            query: [URLQueryItem(name: "scope", value: scope)],
-            authenticated: true,
-            as: MemoryTimelineResponse.self
         )
     }
 

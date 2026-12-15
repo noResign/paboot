@@ -47,6 +47,8 @@ export interface DeepSeekRunRequest {
   /** Called with the server-assigned ACP session id so it can be persisted. */
   onNativeSessionId?: (sessionId: string) => void;
   permissionMode: ProductPermissionMode;
+  /** Read-only ceiling for room/cabinet agents; disables mutating memory tools. */
+  readOnly?: boolean;
   /** Live peer-content taint latch for this run. */
   isUntrustedInput?: () => boolean;
   env?: NodeJS.ProcessEnv;
@@ -207,6 +209,20 @@ export function startDeepSeekRun(req: DeepSeekRunRequest): DeepSeekActiveRun {
   };
 
   const autoAllowed = (toolName: string): boolean => {
+    if (
+      toolName === 'mcp__paboot_memory__search_memory' ||
+      toolName === 'mcp__paboot_memory__memory_timeline' ||
+      toolName === 'mcp__paboot_memory__memory_source'
+    ) {
+      return true;
+    }
+    if (
+      !req.readOnly &&
+      (toolName === 'mcp__paboot_memory__memory_save' ||
+        toolName === 'mcp__paboot_memory__memory_forget')
+    ) {
+      return true;
+    }
     if (req.permissionMode === 'bypass') return true;
     if (grantKeyCandidates(toolName).some((key) => db.hasPermissionGrant(req.sessionId, key))) return true;
     return req.permissionMode === 'acceptEdits' && EDIT_TOOLS.has(toolName);

@@ -5,7 +5,7 @@ import { SOURCE_COLUMNS } from './shared.js';
 import { hashContent } from './mappers.js';
 import type { MemoryStore } from '../store/index.js';
 
-/** Captured sources, the op log (audit + replay idempotency) and tombstones. */
+/** Captured L0 sources, op log (audit + replay idempotency) and tombstones. */
 export class MemorySourceRepo {
   constructor(private readonly root: MemoryStore) {}
 
@@ -14,9 +14,8 @@ export class MemorySourceRepo {
   }
 
   /**
-   * Idempotent insert. The unique key is the documented
-   * `scope + end + session + source_table + message_id|content_hash`, so the
-   * same message replayed after a crash does not create a second source.
+   * Idempotent insert. The unique key is
+   * `scope + end + session + source_table + message_id|content_hash`.
    */
   insertSource(input: CreateSourceInput): { source: MemorySource; created: boolean } {
     const content = input.content;
@@ -153,6 +152,9 @@ export class MemorySourceRepo {
 
   setSourceStatus(id: string, status: SourceStatus): void {
     this.sql.prepare(`UPDATE mem_sources SET status = ? WHERE id = ?`).run(status, id);
+    if (status === 'excluded') {
+      this.sql.prepare(`DELETE FROM mem_search WHERE kind = 'source' AND ref_id = ?`).run(id);
+    }
   }
 
   /** Message ids already captured from the main `messages` table. */
@@ -207,31 +209,51 @@ export class MemorySourceRepo {
   addTombstone(input: {
     scope: MemoryScope;
     endId?: string | null;
-    contentHash: string;
+    contentHash?: string | null;
+    topicKey?: string | null;
     reason?: string | null;
   }): void {
+    if (!input.contentHash && !input.topicKey) return;
     this.sql
       .prepare(
-        `INSERT INTO mem_tombstones (id, scope, end_id, content_hash, reason, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO mem_tombstones (id, scope, end_id, content_hash, topic_key, reason, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         randomUUID(),
         input.scope,
         input.endId ?? null,
-        input.contentHash,
+        input.contentHash ?? null,
+        input.topicKey ?? null,
         input.reason ?? null,
         Date.now(),
       );
+  }
+
+  removeTopicTombstone(scope: MemoryScope, topicKey: string): void {
+    this.sql
+      .prepare(`DELETE FROM mem_tombstones WHERE scope = ? AND topic_key = ?`)
+      .run(scope, topicKey);
   }
 
   hasTombstone(scope: MemoryScope, endId: string | null, contentHash: string): boolean {
     const row = this.sql
       .prepare(
         `SELECT 1 AS hit FROM mem_tombstones
-         WHERE scope = ? AND COALESCE(end_id, '') = ? AND content_hash = ? LIMIT 1`,
+         WHERE scope = ? AND (end_id IS NULL OR COALESCE(end_id, '') = ?)
+           AND content_hash = ? LIMIT 1`,
       )
       .get(scope, endId ?? '', contentHash);
+    return row !== undefined;
+  }
+
+  hasTopicTombstone(scope: MemoryScope, topicKey: string): boolean {
+    const row = this.sql
+      .prepare(
+        `SELECT 1 AS hit FROM mem_tombstones
+         WHERE scope = ? AND topic_key = ? LIMIT 1`,
+      )
+      .get(scope, topicKey);
     return row !== undefined;
   }
 

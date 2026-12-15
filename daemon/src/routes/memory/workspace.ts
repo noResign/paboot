@@ -1,6 +1,10 @@
 import type { Express } from 'express';
 import type { AppContext } from '../../app/context.js';
-import { effectiveMemorySettings, isMemoryProfileMode, type MemoryProfileMode } from '../../memory/settings.js';
+import {
+  effectiveMemorySettings,
+  isWorkspaceProfileModeAllowed,
+  type MemoryProfileMode,
+} from '../../memory/settings.js';
 import { workspaceMemoryDto } from './dto.js';
 
 /** Per-workspace memory switches (`/api/workspaces/:id/memory`). */
@@ -22,13 +26,6 @@ export function registerWorkspaceMemoryRoutes(app: Express, ctx: AppContext): vo
     }
     const body = (req.body ?? {}) as Record<string, unknown>;
     const life = workspace.family === 'life';
-    if (body['profileMode'] !== undefined && !life) {
-      res.status(400).json({
-        error: 'profileMode is only available for the life workspace',
-        code: 'bad_setting',
-      });
-      return;
-    }
     if (body['lifeReadable'] !== undefined && life) {
       res.status(400).json({
         error: 'lifeReadable is only available for dev workspaces',
@@ -44,10 +41,19 @@ export function registerWorkspaceMemoryRoutes(app: Express, ctx: AppContext): vo
       res.status(400).json({ error: 'enabled/injectionEnabled must be boolean', code: 'bad_setting' });
       return;
     }
-    if (body['profileMode'] !== undefined && !isMemoryProfileMode(body['profileMode'])) {
-      res.status(400).json({ error: 'invalid profileMode', code: 'bad_setting' });
+    if (
+      body['profileMode'] !== undefined &&
+      !isWorkspaceProfileModeAllowed(workspace.family, body['profileMode'])
+    ) {
+      res.status(400).json({
+        error: life
+          ? 'invalid profileMode (expected off | portable | full)'
+          : 'invalid profileMode for dev workspace (expected off | portable)',
+        code: 'bad_setting',
+      });
       return;
     }
+
     let providerOverride = effectiveMemorySettings(
       workspace,
       ctx.db.workspaces.getMemorySettings(workspace.id),

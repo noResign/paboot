@@ -235,6 +235,20 @@ export function startCodexRun(req: CodexRunRequest): CodexActiveRun {
    * the rule is extracted.
    */
   const autoAllowed = (toolName: string, toolInput: unknown): boolean => {
+    if (
+      toolName === 'mcp__paboot_memory__search_memory' ||
+      toolName === 'mcp__paboot_memory__memory_timeline' ||
+      toolName === 'mcp__paboot_memory__memory_source'
+    ) {
+      return true;
+    }
+    if (
+      !req.readOnly &&
+      (toolName === 'mcp__paboot_memory__memory_save' ||
+        toolName === 'mcp__paboot_memory__memory_forget')
+    ) {
+      return true;
+    }
     if (grantKeyCandidates(toolName).some((key) => db.hasPermissionGrant(req.sessionId, key))) return true;
     if (toolName !== 'Bash') return false;
     const command = readString(asRecord(toolInput), 'command');

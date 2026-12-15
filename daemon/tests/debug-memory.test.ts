@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../src/app/context';
 import { Db } from '../src/db/db';
 import type { LlmProvider, LlmRequest } from '../src/llm/types';
-import { MemoryStore } from '../src/memory/store/index';
 import type { MemoryModelSelection } from '../src/memory/model';
+import { MemoryStore } from '../src/memory/store/index';
 import type { MemorySource } from '../src/memory/types';
 import { MemoryWorker, type MemoryExtractionDebugRecord } from '../src/memory/worker';
 import { memoryContext } from '../src/runs/memory-context';
@@ -23,9 +23,10 @@ afterEach(() => {
 });
 
 function tmpDir(name: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `paboot-${name}-`));
-  dirs.push(dir);
-  return dir;
+  const raw = fs.mkdtempSync(path.join(os.tmpdir(), `paboot-${name}-`));
+  const real = fs.realpathSync(raw);
+  dirs.push(real);
+  return real;
 }
 
 function setup() {
@@ -65,12 +66,15 @@ function fakeProvider(respond: (request: LlmRequest) => string, calls: LlmReques
     id: 'fake',
     kind: 'openai',
     available: true,
-    async *stream() {
-      // Not used by Memory.
-    },
+    async *stream() {},
     async complete(request) {
       calls.push(request);
-      return { text: respond(request), toolCalls: [], finishReason: 'stop', usage: { inputTokens: 5, outputTokens: 7 } };
+      return {
+        text: respond(request),
+        toolCalls: [],
+        finishReason: 'stop',
+        usage: { inputTokens: 5, outputTokens: 7 },
+      };
     },
   } as unknown as LlmProvider;
 }
@@ -88,12 +92,13 @@ function model(provider: LlmProvider): MemoryModelSelection {
 
 function validExtraction(sourceId: string): string {
   return JSON.stringify({
-    claims: [
+    operations: [
       {
-        predicate: 'lives_in',
-        object: '上海',
-        kind: 'fact',
-        summary: '住在上海',
+        op: 'add',
+        category: 'identity',
+        topicKey: 'residence',
+        content: '现居上海',
+        keywords: ['上海'],
         confidence: 0.9,
         importance: 0.8,
         sensitivity: 'normal',
@@ -104,38 +109,30 @@ function validExtraction(sourceId: string): string {
 }
 
 describe('memory injection metadata', () => {
-  it('exposes the stable index instead of claim ids', () => {
+  it('exposes the session-frozen L1 item count and item ids', () => {
     const { store, workspace, session, ctx } = setup();
-    const claim = store.claims.insertClaim({
+    const item = store.items.upsertItem({
       scope: `workspace:${workspace.id}`,
-      endId: null,
-      predicate: 'lives_in',
-      objectText: '上海',
-      kind: 'fact',
-      summary: '住在上海',
-      confidence: 0.8,
-      importance: 0.8,
-    });
+      category: 'identity',
+      topicKey: 'residence',
+      content: '现居上海',
+    })!;
 
     const result = memoryContext(ctx, session, workspace);
     expect(result).not.toBeNull();
-    expect(result!.claims).toBe(0);
-    expect(result!.usedClaimIds).toEqual([]);
-    expect(result!.prefix).toContain('长期记忆');
-    expect(result!.prefix).not.toContain(claim.summary);
+    expect(result!.claims).toBe(1);
+    expect(result!.usedClaimIds).toEqual([item.id]);
+    expect(result!.prefix).toContain('现居上海');
   });
 
   it('exposes recall query, cue and dropped items', () => {
     const { store, workspace, session, ctx } = setup();
-    store.claims.insertClaim({
+    store.items.upsertItem({
       scope: `workspace:${workspace.id}`,
-      endId: null,
-      predicate: 'lives_in',
-      objectText: '上海',
-      kind: 'fact',
-      summary: '住在上海',
-      confidence: 0.8,
-      importance: 0.8,
+      category: 'identity',
+      topicKey: 'residence',
+      content: '现居上海',
+      keywords: ['上海'],
     });
 
     const result = memoryRecall(ctx, session, workspace, '上次我说过上海那件事，后来怎么样了？');
@@ -151,11 +148,8 @@ describe('memory injection metadata', () => {
 
 describe('memory extraction debug', () => {
   it('emits one record per successful attempt with the full request', async () => {
-    const store = (() => {
-      const s = new MemoryStore(tmpDir('debug-extract'));
-      stores.push(s);
-      return s;
-    })();
+    const store = new MemoryStore(tmpDir('debug-extract'));
+    stores.push(store);
     const source = addSource(store, '我搬到上海了');
     const records: MemoryExtractionDebugRecord[] = [];
     const provider = fakeProvider(() => validExtraction(source.id));
@@ -184,11 +178,8 @@ describe('memory extraction debug', () => {
   });
 
   it('emits a retry record, then the final failure state', async () => {
-    const store = (() => {
-      const s = new MemoryStore(tmpDir('debug-extract-fail'));
-      stores.push(s);
-      return s;
-    })();
+    const store = new MemoryStore(tmpDir('debug-extract-fail'));
+    stores.push(store);
     addSource(store, '我搬到上海了');
     const records: MemoryExtractionDebugRecord[] = [];
     const provider = fakeProvider(() => 'not json');

@@ -1,71 +1,105 @@
-// Transport contract types: memory.
+// Transport contract types: Memory v2.
 // Re-exported through `types/api.ts`; keep existing imports on that path.
-// ---- memory (M0) ----
 
 export type MemoryScopeDto = 'user' | `workspace:${string}`;
 
-export type MemorySensitivityDto = 'normal' | 'private' | 'secret';
+export type MemorySensitivityDto = 'normal' | 'private';
 
-export type MemoryClaimKindDto = 'fact' | 'preference' | 'relation' | 'profile';
+export type MemoryCategoryDto =
+  | 'identity'
+  | 'preference'
+  | 'relationship'
+  | 'context'
+  | 'convention'
+  | 'architecture'
+  | 'gotcha'
+  | 'workflow';
 
-export type MemoryClaimAuthorityDto = 'derived' | 'user_confirmed';
+export type MemoryItemAuthorityDto = 'derived' | 'user_confirmed';
 
-export type MemoryClaimStatusDto = 'active' | 'superseded' | 'disputed' | 'archived';
+export type MemoryItemStatusDto = 'active' | 'archived';
 
-export type MemoryEvidenceRelationDto = 'supports' | 'contradicts' | 'corrects';
+export type MemoryShareClassDto = 'portable' | 'personal' | 'life_only';
 
 export type MemorySessionModeDto = 'normal' | 'no_injection' | 'off';
 
-export interface MemoryClaimEvidenceDto {
+export type MemoryProfileModeDto = 'off' | 'portable' | 'full';
+
+export interface MemoryItemEvidenceDto {
   sourceId: string;
   quote: string | null;
-  relation: MemoryEvidenceRelationDto;
 }
 
-export interface MemoryClaimDto {
+export interface MemoryItemDto {
   id: string;
   scope: MemoryScopeDto;
   /** Human-readable scope: 全局 / 个人空间 / workspace name. */
   scopeLabel: string;
   endId: string | null;
-  predicate: string;
-  objectText: string | null;
-  kind: MemoryClaimKindDto;
-  summary: string;
-  authority: MemoryClaimAuthorityDto;
-  /** User-scope claims only. */
-  shareClass?: 'portable' | 'personal' | 'life_only' | null;
-  /** Set when this user claim was promoted from a workspace claim. */
+  category: MemoryCategoryDto;
+  topicKey: string;
+  content: string;
+  keywords: string[];
+  authority: MemoryItemAuthorityDto;
+  /** User-scope items only. */
+  shareClass?: MemoryShareClassDto | null;
+  /** Set when this user item was promoted from a workspace item. */
   promotedFrom?: string | null;
-  validFrom: number | null;
-  validTo: number | null;
-  timePrecision: 'exact' | 'day' | 'month' | 'year' | 'unknown';
   confidence: number;
   importance: number;
   sensitivity: MemorySensitivityDto;
-  status: MemoryClaimStatusDto;
-  evidence: MemoryClaimEvidenceDto[];
+  status: MemoryItemStatusDto;
+  hitCount: number;
+  lastUsedAt: number | null;
+  evidence: MemoryItemEvidenceDto[];
+  createdAt: number;
   updatedAt: number;
+}
+
+export interface MemoryItemsResponse {
+  items: MemoryItemDto[];
+}
+
+export interface MemoryItemResponse {
+  item: MemoryItemDto;
+}
+
+export interface CreateMemoryItemRequest {
+  category: MemoryCategoryDto;
+  content: string;
+  topicKey?: string;
+  keywords?: string[];
+  sensitivity?: MemorySensitivityDto;
+}
+
+export interface UpdateMemoryItemRequest {
+  category?: MemoryCategoryDto;
+  topicKey?: string;
+  content?: string;
+  keywords?: string[];
+  sensitivity?: MemorySensitivityDto;
+}
+
+export interface PromoteMemoryItemRequest {
+  shareClass?: MemoryShareClassDto;
 }
 
 export interface MemoryBriefDto {
   scope: MemoryScopeDto;
   markdown: string;
   charCount: number;
-  usedClaimIds: string[];
+  usedItemIds: string[];
   truncated: boolean;
   builtAt: number;
 }
-
-export type MemoryProfileModeDto = 'off' | 'portable' | 'full';
 
 /** Per-workspace memory switches; effective values include product defaults. */
 export interface WorkspaceMemoryDto {
   workspaceId: string;
   enabled: boolean;
   injectionEnabled: boolean;
-  /** Life only; defaults to `portable`. */
-  profileMode?: MemoryProfileModeDto;
+  /** `life`: `off | portable | full` (default `portable`); `dev`: `off | portable` (default `off`). */
+  profileMode: MemoryProfileModeDto;
   /** Dev only; defaults to false. */
   lifeReadable?: boolean;
   providerOverride: string | null;
@@ -77,21 +111,34 @@ export interface MemoryStatusDto {
   lastConsolidatedAt: number | null;
   lastSuccessAt: number | null;
   consecutiveFailures: number;
-  /** `none` = record-only; otherwise the configured `<provider>:<model>`. */
+  /** `null` = record-only; otherwise `<provider>:<model>`. */
   extractionModel: string | null;
-  /**
-   * Whether the configured provider still has a key and an enabled model.
-   * The string above is configuration; this flag is the runtime reality.
-   */
   modelAvailable: boolean;
   enabled: boolean;
 }
 
-export interface MemoryClaimsResponse {
-  claims: MemoryClaimDto[];
+export interface MemoryEpisodeDto {
+  id: string;
+  scope: MemoryScopeDto;
+  scopeLabel: string;
+  endId: string | null;
+  sessionId: string;
+  lastRunId: string | null;
+  title: string;
+  summary: string;
+  outcomes: string[];
+  handoff: string;
+  filesRead: string[];
+  filesModified: string[];
+  createdAt: number;
+  updatedAt: number;
 }
 
-export type MemorySearchKindDto = 'source' | 'claim' | 'observation' | 'summary' | 'document';
+export interface MemoryEpisodesResponse {
+  episodes: MemoryEpisodeDto[];
+}
+
+export type MemorySearchKindDto = 'source' | 'item' | 'episode' | 'document';
 
 export interface MemorySearchHitDto {
   kind: MemorySearchKindDto;
@@ -101,149 +148,18 @@ export interface MemorySearchHitDto {
   title: string;
   snippet: string;
   score: number;
+  category?: MemoryCategoryDto;
   /** Knowledge documents: the file the agent should Read for the body. */
   path?: string;
-  /** Observation / summary hits: files read or modified by the run. */
+  /** Episode hits: files read or modified across the session. */
   files?: string[];
-}
-
-export interface MemoryTimelineItemDto {
-  kind: 'observation' | 'summary';
-  id: string;
-  scope: MemoryScopeDto;
-  endId: string | null;
-  sessionId: string | null;
-  title: string;
-  subtitle: string | null;
-  at: number;
-  files: string[];
-}
-
-export interface MemoryTimelineResponse {
-  items: MemoryTimelineItemDto[];
 }
 
 export interface MemorySearchResponse {
   hits: MemorySearchHitDto[];
 }
 
-/** D33 Tier-1 review candidate. `pending` is the only actionable state. */
-export interface MemoryDuplicateDto {
-  id: string;
-  scope: MemoryScopeDto;
-  claimId: string;
-  duplicateOf: string;
-  claimSummary: string;
-  duplicateSummary: string;
-  score: number;
-  method: string;
-  status: string;
-}
-
-export interface MemoryDuplicatesResponse {
-  duplicates: MemoryDuplicateDto[];
-}
-
-export type MemoryEntityKindDto = 'person' | 'place' | 'org' | 'pet' | 'project' | 'thing';
-
-export interface MemoryEntityDto {
-  id: string;
-  scope: MemoryScopeDto;
-  kind: MemoryEntityKindDto;
-  canonicalName: string;
-  aliases: string[];
-  importance: number;
-  sensitivity: MemorySensitivityDto;
-  status: 'active' | 'merged';
-  mergedInto: string | null;
-  mergedIntoName: string | null;
-  claimCount: number;
-  linkCount: number;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface MemoryEntitiesResponse {
-  entities: MemoryEntityDto[];
-}
-
-export interface MemoryEntityResponse {
-  ok: boolean;
-  entity: MemoryEntityDto;
-}
-
-export interface MemoryEntityLinkEndpointDto {
-  id: string;
-  scope: MemoryScopeDto;
-  kind: MemoryEntityKindDto;
-  canonicalName: string;
-}
-
-export interface MemoryEntityLinkDto {
-  id: string;
-  a: MemoryEntityLinkEndpointDto;
-  b: MemoryEntityLinkEndpointDto;
-  relation: string;
-  createdBy: string;
-  createdAt: number;
-}
-
-export interface MemoryEntityLinksResponse {
-  links: MemoryEntityLinkDto[];
-}
-
-export interface MemoryEntityLinkResponse {
-  ok: boolean;
-  link: MemoryEntityLinkDto;
-}
-
-/** D38: `candidate_done` is a proposed completion awaiting operator review. */
-export type MemoryLoopStatusDto = 'open' | 'candidate_done';
-
-export interface MemoryLoopDto {
-  id: string;
-  scope: MemoryScopeDto;
-  title: string;
-  detail: string | null;
-  status: MemoryLoopStatusDto;
-}
-
-export interface MemoryLoopsResponse {
-  loops: MemoryLoopDto[];
-}
-
-/** `confirm` closes the loop; `reopen` sends a candidate back to open. */
-export type MemoryLoopActionDto = 'confirm' | 'reopen';
-
-export interface MemoryLoopActionRequest {
-  action: MemoryLoopActionDto;
-}
-
-export interface MemoryDisputeClaimDto {
-  id: string;
-  summary: string;
-  objectText: string | null;
-  authority: MemoryClaimAuthorityDto;
-  updatedAt: number;
-}
-
-export interface MemoryDisputeDto {
-  id: string;
-  scope: MemoryScopeDto;
-  predicate: string;
-  newClaim: MemoryDisputeClaimDto;
-  oldClaim: MemoryDisputeClaimDto;
-}
-
-export interface MemoryDisputesResponse {
-  disputes: MemoryDisputeDto[];
-}
-
-export interface MemoryDisputeResolveResponse {
-  ok: boolean;
-}
-
-/** L0 原文；`memory_source` 三层披露的最底层。 */
+/** L0 raw turn or manual note source. */
 export interface MemorySourceDto {
   id: string;
   scope: MemoryScopeDto;
@@ -253,24 +169,8 @@ export interface MemorySourceDto {
   runId: string | null;
   occurredAt: number;
   content: string;
-  sensitivity: MemorySensitivityDto;
+  sensitivity: 'normal' | 'private' | 'secret';
   status: string;
-}
-
-export interface MemoryClaimResponse {
-  claim: MemoryClaimDto;
-}
-
-export interface MemoryFeedbackRequest {
-  targetType: 'claim';
-  targetId: string;
-  action: 'helpful' | 'wrong' | 'stale' | 'not_relevant' | 'corrected';
-  note?: string | null;
-}
-
-export interface MemoryCorrectClaimRequest {
-  summary?: string;
-  objectText?: string;
 }
 
 export interface MemoryRememberRequest {

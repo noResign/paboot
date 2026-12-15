@@ -6,7 +6,11 @@ import { renderEndContext } from '../ends/render.js';
 import { buildKnowledgeSections } from '../knowledge/index.js';
 import { renderPlanContext } from '../knowledge/plan-context.js';
 import type { KnowledgeDocument, KnowledgeDocumentDetail } from '../knowledge/types.js';
-import { buildConfirmedProfile } from '../memory/brief.js';
+import {
+  buildMemoryBrief,
+  MEMORY_TOOL_GUIDANCE,
+  resolveSessionMemoryPrompt,
+} from '../memory/brief.js';
 import { resolveReadPolicy, type MemoryReadPolicy } from '../memory/read-policy.js';
 import { isMemoryInjectionEnabled } from '../memory/settings.js';
 import type { MemoryStore } from '../memory/store/index.js';
@@ -246,15 +250,16 @@ export function buildPlanContextBlock(input: {
   }
 }
 
-// ---- memory index ----
+// ---- memory index & session-frozen L1 core profile ----
 
-/** Progressive disclosure: a fixed instruction, never the claim list itself. */
-export const MEMORY_INDEX = [
-  '## 长期记忆',
-  '本机保存了跨会话的长期记忆。涉及用户偏好、过去决定、未完成事项，或用户说「上次 / 之前 / 记得」时，',
-  '先调用 `search_memory(query)` 查询；需要原文用 `memory_source(id)`，需要时间线用 `memory_timeline`，',
-  '未完成事项用 `list_open_loops`。不要凭印象编造记忆内容。',
-].join('\n');
+/** Base tool guidance when a workspace has no stored memory items yet. */
+export const MEMORY_INDEX = MEMORY_TOOL_GUIDANCE;
+
+export interface ResolvedMemoryContextBlock {
+  block: SemanticContextBlock;
+  itemIds: string[];
+  truncated: boolean;
+}
 
 export function resolveMemoryReadPolicy(
   ctx: AppContext,
@@ -270,36 +275,99 @@ export function resolveMemoryReadPolicy(
   return policy.scopes.length === 0 ? null : policy;
 }
 
+export function resolveMemoryIndexBlock(input: {
+  memoryMode: string | null;
+  purpose: string | null;
+  policy: MemoryReadPolicy;
+  store?: MemoryStore;
+  sessionId?: string;
+  includePrivate?: boolean;
+  now?: number;
+}): ResolvedMemoryContextBlock | null {
+  if (input.memoryMode !== 'normal') return null;
+  if (input.purpose === 'task_config') return null;
+  if (input.policy.scopes.length === 0) return null;
+
+  let content = MEMORY_INDEX;
+  let itemIds: string[] = [];
+  let truncated = false;
+
+  if (input.store) {
+    if (input.sessionId) {
+      const frozen = resolveSessionMemoryPrompt(input.store, input.sessionId, input.policy, {
+        ...(input.now === undefined ? {} : { now: input.now }),
+        ...(input.includePrivate === undefined ? {} : { includePrivate: input.includePrivate }),
+      });
+      content = frozen.content;
+      itemIds = frozen.itemIds;
+      truncated = frozen.truncated;
+    } else {
+      const brief = buildMemoryBrief(input.store, input.policy, {
+        ...(input.now === undefined ? {} : { now: input.now }),
+        ...(input.includePrivate === undefined ? {} : { includePrivate: input.includePrivate }),
+      });
+      if (brief) {
+        content = `${brief.markdown}\n\n${MEMORY_INDEX}`;
+        itemIds = brief.usedItemIds;
+        truncated = brief.truncated;
+      }
+    }
+  }
+
+  return {
+    block: {
+      source: 'memory:index',
+      kind: 'memory',
+      scope: 'workspace',
+      content,
+      stability: 'stable',
+      trust: 'workspace',
+      priority: 8,
+    },
+    itemIds,
+    truncated,
+  };
+}
+
 export function buildMemoryIndexBlock(input: {
   memoryMode: string | null;
   purpose: string | null;
   policy: MemoryReadPolicy;
   store?: MemoryStore;
+  sessionId?: string;
+  includePrivate?: boolean;
   now?: number;
 }): SemanticContextBlock | null {
-  if (input.memoryMode !== 'normal') return null;
-  if (input.purpose === 'task_config') return null;
-  if (input.policy.scopes.length === 0) return null;
-  const confirmed = input.store
-    ? buildConfirmedProfile(
-        input.store,
-        input.policy,
-        input.now === undefined ? {} : { now: input.now },
-      )
-    : [];
-  const content =
-    confirmed.length > 0
-      ? `${MEMORY_INDEX}\n\n## 已确认画像\n${confirmed.join('\n')}`
-      : MEMORY_INDEX;
-  return {
-    source: 'memory:index',
-    kind: 'memory',
-    scope: 'workspace',
-    content,
-    stability: 'stable',
-    trust: 'workspace',
-    priority: 8,
-  };
+  return resolveMemoryIndexBlock(input)?.block ?? null;
+}
+
+export function collectResolvedMemoryBlock(
+  ctx: AppContext,
+  session: SessionRow,
+  workspace: WorkspaceRow,
+  options: { now?: number } = {},
+): ResolvedMemoryContextBlock | null {
+  if (session.runtime === 'command') return null;
+  if (!ctx.memory) return null;
+  if (session.purpose === 'task_config') return null;
+  if (session.memory_mode !== 'normal') return null;
+  try {
+    const policy = resolveMemoryReadPolicy(ctx, workspace);
+    if (!policy) return null;
+    return resolveMemoryIndexBlock({
+      memoryMode: session.memory_mode,
+      purpose: session.purpose,
+      policy,
+      store: ctx.memory,
+      sessionId: session.id,
+      includePrivate: workspace.family === 'life',
+      ...(options.now === undefined ? {} : { now: options.now }),
+    });
+  } catch (err) {
+    // Injection is best-effort; a broken memory.db must not block the run.
+    log.warn(`memory context failed for workspace ${workspace.id}: ${String(err)}`);
+    return null;
+  }
 }
 
 export function collectMemoryIndexBlock(
@@ -308,25 +376,7 @@ export function collectMemoryIndexBlock(
   workspace: WorkspaceRow,
   options: { now?: number } = {},
 ): SemanticContextBlock | null {
-  if (session.runtime === 'command') return null;
-  if (!ctx.memory) return null;
-  if (session.purpose === 'task_config') return null;
-  if (session.memory_mode !== 'normal') return null;
-  try {
-    const policy = resolveMemoryReadPolicy(ctx, workspace);
-    if (!policy) return null;
-    return buildMemoryIndexBlock({
-      memoryMode: session.memory_mode,
-      purpose: session.purpose,
-      policy,
-      store: ctx.memory,
-      ...(options.now === undefined ? {} : { now: options.now }),
-    });
-  } catch (err) {
-    // Injection is best-effort; a broken memory.db must not block the run.
-    log.warn(`memory context failed for workspace ${workspace.id}: ${String(err)}`);
-    return null;
-  }
+  return collectResolvedMemoryBlock(ctx, session, workspace, options)?.block ?? null;
 }
 
 // ---- shared stable blocks for builtin ----

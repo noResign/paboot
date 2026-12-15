@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Db, type SessionRow, type WorkspaceRow } from '../src/db/db';
 import { buildMemoryBrief } from '../src/memory/brief';
-import { claimAllowed, resolveReadPolicy } from '../src/memory/read-policy';
+import { itemAllowed, resolveReadPolicy } from '../src/memory/read-policy';
 import { resolveRunMemoryScope } from '../src/memory/scope-resolver';
 import {
   effectiveMemorySettings,
@@ -12,7 +12,7 @@ import {
   isMemoryInjectionEnabled,
 } from '../src/memory/settings';
 import { MemoryStore } from '../src/memory/store/index';
-import type { MemoryClaim } from '../src/memory/types';
+import type { MemoryItem, MemoryShareClass } from '../src/memory/types';
 
 const dbs: Db[] = [];
 const stores: MemoryStore[] = [];
@@ -25,17 +25,13 @@ afterEach(() => {
 });
 
 function tmpDir(name: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `paboot-${name}-`));
-  dirs.push(dir);
-  return dir;
+  const raw = fs.mkdtempSync(path.join(os.tmpdir(), `paboot-${name}-`));
+  const real = fs.realpathSync(raw);
+  dirs.push(real);
+  return real;
 }
 
-function setup(): {
-  db: Db;
-  store: MemoryStore;
-  life: WorkspaceRow;
-  dev: WorkspaceRow;
-} {
+function setup() {
   const db = new Db(':memory:');
   dbs.push(db);
   const store = new MemoryStore(tmpDir('memory'));
@@ -43,7 +39,7 @@ function setup(): {
   const { workspace: life } = db.ends.ensureLifeWorkspace(tmpDir('life'));
   const dev = db.workspaces.createWorkspace({
     name: 'repo',
-    path: fs.realpathSync(tmpDir('repo')),
+    path: tmpDir('repo'),
     isDefault: false,
   });
   return { db, store, life, dev };
@@ -59,30 +55,33 @@ function session(db: Db, workspace: WorkspaceRow): SessionRow {
   });
 }
 
-function claim(
+function addItem(
   store: MemoryStore,
   scope: `workspace:${string}` | 'user',
-  overrides: Partial<{ sensitivity: MemoryClaim['sensitivity']; shareClass: MemoryClaim['shareClass']; summary: string }> = {},
-): MemoryClaim {
-  return store.claims.insertClaim({
+  overrides: {
+    content?: string;
+    topicKey?: string;
+    sensitivity?: 'normal' | 'private';
+    shareClass?: MemoryShareClass;
+  } = {},
+): MemoryItem {
+  return store.items.upsertItem({
     scope,
-    predicate: 'lives_in',
-    objectText: overrides.summary ?? '上海',
-    kind: 'fact',
-    summary: overrides.summary ?? '住在上海',
+    category: scope.startsWith('workspace:dev') ? 'convention' : 'preference',
+    topicKey: overrides.topicKey ?? overrides.content ?? 'topic',
+    content: overrides.content ?? '偏好简洁回复',
     sensitivity: overrides.sensitivity ?? 'normal',
     ...(scope === 'user' ? { shareClass: overrides.shareClass ?? 'portable' } : {}),
-    confidence: 0.8,
-    importance: 0.8,
-  });
+  })!;
 }
 
 describe('workspace memory defaults', () => {
-  it('is off for dev and on for life until a row exists', () => {
+  it('defaults dev to disabled & isolated (profileMode=off), and life to enabled & portable', () => {
     const { db, life, dev } = setup();
     expect(effectiveMemorySettings(dev, undefined)).toMatchObject({
       enabled: false,
       injectionEnabled: true,
+      profileMode: 'off',
       lifeReadable: false,
     });
     expect(effectiveMemorySettings(life, undefined)).toMatchObject({
@@ -96,19 +95,22 @@ describe('workspace memory defaults', () => {
     expect(db.workspaces.getMemorySettings(dev.id)).toBeUndefined();
   });
 
-  it('persists resolved switches and profile/lifeReadable columns', () => {
+  it('persists switches and supports dev opting into global portable profile', () => {
     const { db, life, dev } = setup();
     db.workspaces.putMemorySettings(dev.id, {
       enabled: true,
-      injectionEnabled: false,
-      providerOverride: 'work-provider',
+      injectionEnabled: true,
+      providerOverride: null,
     });
-    db.workspaces.updateWorkspaceMemory(dev.id, { lifeReadable: true });
+    db.workspaces.updateWorkspaceMemory(dev.id, {
+      profileMode: 'portable',
+      lifeReadable: true,
+    });
     const reloadedDev = db.workspaces.getWorkspace(dev.id)!;
     expect(effectiveMemorySettings(reloadedDev, db.workspaces.getMemorySettings(dev.id))).toMatchObject({
       enabled: true,
-      injectionEnabled: false,
-      providerOverride: 'work-provider',
+      injectionEnabled: true,
+      profileMode: 'portable',
       lifeReadable: true,
     });
 
@@ -117,7 +119,7 @@ describe('workspace memory defaults', () => {
   });
 });
 
-describe('capture scope follows the workspace switch', () => {
+describe('capture scope follows workspace switch', () => {
   it('captures a dev workspace only when enabled', () => {
     const { db, dev } = setup();
     const s = session(db, dev);
@@ -137,91 +139,54 @@ describe('capture scope follows the workspace switch', () => {
       workspaceId: dev.id,
     });
   });
-
-  it('stops capturing life when explicitly disabled', () => {
-    const { db, life } = setup();
-    const s = session(db, life);
-    db.workspaces.putMemorySettings(life.id, { enabled: false, injectionEnabled: true, providerOverride: null });
-    expect(
-      resolveRunMemoryScope(
-        s,
-        db.workspaces.getWorkspace(life.id)!,
-        db.ends.listEnds(life.id),
-        null,
-        db.workspaces.getMemorySettings(life.id),
-      ),
-    ).toBeNull();
-  });
 });
 
 describe('memory read policy', () => {
-  it('keeps dev to its own workspace', () => {
-    const { db, dev } = setup();
+  it('isolates dev by default, and includes portable user profile only when opted in', () => {
+    const { db, store, dev } = setup();
     db.workspaces.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
-    const workspace = db.workspaces.getWorkspace(dev.id)!;
-    const policy = resolveReadPolicy({
-      workspace,
+
+    const isolatedPolicy = resolveReadPolicy({
+      workspace: db.workspaces.getWorkspace(dev.id)!,
       workspaces: db.workspaces.listWorkspaces(),
       getSettings: (id) => db.workspaces.getMemorySettings(id),
     });
-    expect(policy.scopes).toEqual([
+    expect(isolatedPolicy.scopes).toEqual([{ scope: `workspace:${dev.id}`, includePrivate: true }]);
+    expect(isolatedPolicy.includesUser).toBe(false);
+
+    // Opt in to portable global profile on dev workspace:
+    db.workspaces.updateWorkspaceMemory(dev.id, { profileMode: 'portable' });
+    const portablePolicy = resolveReadPolicy({
+      workspace: db.workspaces.getWorkspace(dev.id)!,
+      workspaces: db.workspaces.listWorkspaces(),
+      getSettings: (id) => db.workspaces.getMemorySettings(id),
+    });
+    expect(portablePolicy.scopes).toEqual([
+      { scope: 'user', includePrivate: false },
       { scope: `workspace:${dev.id}`, includePrivate: true },
     ]);
-    expect(policy.includesUser).toBe(false);
+    expect(portablePolicy.includesUser).toBe(true);
+
+    const portableItem = addItem(store, 'user', { content: '代码风格极简', shareClass: 'portable' });
+    const lifeOnlyItem = addItem(store, 'user', { content: '周末去露营', shareClass: 'life_only' });
+    expect(itemAllowed(portableItem, portablePolicy)).toBe(true);
+    expect(itemAllowed(lifeOnlyItem, portablePolicy)).toBe(false);
   });
 
-  it('keeps a disabled workspace readable, but only through its own scope', () => {
+  it('keeps a disabled workspace readable only through its own scope', () => {
     const { db, life } = setup();
     db.workspaces.putMemorySettings(life.id, { enabled: false, injectionEnabled: true, providerOverride: null });
-    const workspace = db.workspaces.getWorkspace(life.id)!;
-    const policy = resolveReadPolicy({
-      workspace,
-      workspaces: db.workspaces.listWorkspaces(),
-      getSettings: (id) => db.workspaces.getMemorySettings(id),
-    });
-    // Its own history stays reviewable (the panel can show and forget it), but a
-    // closed workspace must not pull in the shared profile or other workspaces.
-    expect(policy.scopes).toEqual([{ scope: `workspace:${life.id}`, includePrivate: true }]);
-    expect(policy.includesUser).toBe(false);
-    expect(policy.profileMode).toBe('off');
-  });
-
-  it('lets life read user + life + only readable/enabled dev workspaces', () => {
-    const { db, life, dev } = setup();
-    const readable = db.workspaces.createWorkspace({
-      name: 'client',
-      path: fs.realpathSync(tmpDir('client')),
-      isDefault: false,
-    });
-    db.workspaces.updateWorkspaceMemory(readable.id, { lifeReadable: true });
-    db.workspaces.putMemorySettings(readable.id, {
-      enabled: true,
-      injectionEnabled: true,
-      providerOverride: null,
-    });
-    const hiddenReadable = db.workspaces.createWorkspace({
-      name: 'secret-client',
-      path: fs.realpathSync(tmpDir('secret-client')),
-      isDefault: false,
-    });
-    db.workspaces.updateWorkspaceMemory(hiddenReadable.id, { lifeReadable: true });
-
     const policy = resolveReadPolicy({
       workspace: db.workspaces.getWorkspace(life.id)!,
       workspaces: db.workspaces.listWorkspaces(),
       getSettings: (id) => db.workspaces.getMemorySettings(id),
     });
-    expect(policy.scopes.map((item) => item.scope)).toEqual([
-      'user',
-      `workspace:${life.id}`,
-      `workspace:${readable.id}`,
-    ]);
-    expect(policy.scopes.find((item) => item.scope === `workspace:${readable.id}`)?.includePrivate)
-      .toBe(false);
-    expect(policy.scopes.some((item) => item.scope === `workspace:${dev.id}`)).toBe(false);
+    expect(policy.scopes).toEqual([{ scope: `workspace:${life.id}`, includePrivate: true }]);
+    expect(policy.includesUser).toBe(false);
+    expect(policy.profileMode).toBe('off');
   });
 
-  it('filters cross-private, secret and profile share class', () => {
+  it('filters cross-workspace private items and respects shareClass in life brief', () => {
     const { db, store, life, dev } = setup();
     db.workspaces.updateWorkspaceMemory(dev.id, { lifeReadable: true });
     db.workspaces.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
@@ -231,30 +196,23 @@ describe('memory read policy', () => {
       getSettings: (id) => db.workspaces.getMemorySettings(id),
     });
 
-    const normal = claim(store, `workspace:${dev.id}`, { summary: 'normal' });
-    const privateClaim = claim(store, `workspace:${dev.id}`, {
-      summary: 'private',
+    const normalDev = addItem(store, `workspace:${dev.id}`, { content: '项目用 TypeScript strict' });
+    const privateDev = addItem(store, `workspace:${dev.id}`, {
+      content: '内网测试账号说明',
       sensitivity: 'private',
     });
-    const secret = claim(store, `workspace:${dev.id}`, {
-      summary: 'secret',
-      sensitivity: 'secret',
-    });
-    expect(claimAllowed(normal, policy)).toBe(true);
-    expect(claimAllowed(privateClaim, policy)).toBe(false);
-    expect(claimAllowed(secret, policy)).toBe(false);
+    const portable = addItem(store, 'user', { content: '习惯中文沟通', shareClass: 'portable' });
+    const personal = addItem(store, 'user', { content: '个人家庭信息', shareClass: 'personal' });
 
-    const portable = claim(store, 'user', { summary: 'portable', shareClass: 'portable' });
-    const personal = claim(store, 'user', { summary: 'personal', shareClass: 'personal' });
-    expect(claimAllowed(portable, policy)).toBe(true);
-    expect(claimAllowed(personal, policy)).toBe(false);
-    expect(claimAllowed(personal, { ...policy, profileMode: 'full' })).toBe(true);
-    expect(claimAllowed(portable, { ...policy, profileMode: 'off' })).toBe(false);
+    expect(itemAllowed(normalDev, policy)).toBe(true);
+    expect(itemAllowed(privateDev, policy)).toBe(false);
+    expect(itemAllowed(portable, policy)).toBe(true);
+    expect(itemAllowed(personal, policy)).toBe(false);
 
     const brief = buildMemoryBrief(store, policy)!;
-    expect(brief.markdown).toContain('normal');
-    expect(brief.markdown).not.toContain('private');
-    expect(brief.markdown).not.toContain('secret');
-    expect(brief.markdown).not.toContain('personal');
+    expect(brief.markdown).toContain('项目用 TypeScript strict');
+    expect(brief.markdown).toContain('习惯中文沟通');
+    expect(brief.markdown).not.toContain('内网测试账号说明');
+    expect(brief.markdown).not.toContain('个人家庭信息');
   });
 });

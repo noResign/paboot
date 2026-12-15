@@ -746,14 +746,15 @@ function scheduleMemoryCapture(
         const observed = captureRunObservation({
           store: memory,
           scope,
+          sessionTitle: latestSession.title,
           messages,
           toolEvents: ctx.db.runs.listToolEvents(runId),
         });
-        if (observed.observation) {
+        if (observed.episode) {
           log.info(
-            `run ${runId}: observation ${observed.observation.id.slice(0, 8)}, ` +
-              `${observed.observation.filesRead.length} read / ` +
-              `${observed.observation.filesModified.length} modified file(s)`,
+            `run ${runId}: episode ${observed.episode.id.slice(0, 8)}, ` +
+              `${observed.episode.filesRead.length} read / ` +
+              `${observed.episode.filesModified.length} modified file(s)`,
           );
         }
       }

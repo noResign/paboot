@@ -3,47 +3,67 @@ package com.noresign.paboot.network.daemon.dto
 import kotlinx.serialization.Serializable
 
 /**
- * Memory M0 wire 模型。与 `daemon/src/types/api.ts` 的 MemoryClaimDto /
- * MemoryBriefDto / MemoryStatusDto 对齐；移动端只读 + 改正，不做整理配置。
+ * Memory v2 wire 模型。与 `daemon/src/types/api/memory.ts` 的 `MemoryItemDto` /
+ * `MemoryEpisodeDto` / `MemoryBriefDto` / `MemoryStatusDto` 对齐；
+ * 移动端提供浏览、编辑确认与忘记，工作区开关配置留在桌面端。
  */
 
 @Serializable
-data class MemoryClaimEvidenceDto(
+data class MemoryItemEvidenceDto(
     val sourceId: String = "",
     val quote: String? = null,
-    val relation: String = "supports",
 )
 
 @Serializable
-data class MemoryClaimDto(
+data class MemoryItemDto(
     val id: String = "",
     val scope: String = "",
     val scopeLabel: String = "",
     val endId: String? = null,
-    val predicate: String = "",
-    val objectText: String? = null,
-    val kind: String = "fact",
-    val summary: String = "",
+    val category: String = "context",
+    val topicKey: String = "",
+    val content: String = "",
+    val keywords: List<String> = emptyList(),
     val authority: String = "derived",
-    val validFrom: Long? = null,
-    val validTo: Long? = null,
-    val timePrecision: String = "unknown",
+    val shareClass: String? = null,
+    val promotedFrom: String? = null,
     val confidence: Double = 0.0,
     val importance: Double = 0.0,
     val sensitivity: String = "normal",
     val status: String = "active",
-    val evidence: List<MemoryClaimEvidenceDto> = emptyList(),
+    val hitCount: Int = 0,
+    val lastUsedAt: Long? = null,
+    val evidence: List<MemoryItemEvidenceDto> = emptyList(),
+    val createdAt: Long = 0,
     val updatedAt: Long = 0,
 )
 
 @Serializable
-data class MemoryClaimsResponse(
-    val claims: List<MemoryClaimDto> = emptyList(),
+data class MemoryItemsResponse(
+    val items: List<MemoryItemDto> = emptyList(),
 )
 
 @Serializable
-data class MemoryClaimResponse(
-    val claim: MemoryClaimDto? = null,
+data class MemoryItemResponse(
+    val item: MemoryItemDto? = null,
+)
+
+@Serializable
+data class CreateMemoryItemRequest(
+    val category: String,
+    val content: String,
+    val topicKey: String? = null,
+    val keywords: List<String>? = null,
+    val sensitivity: String? = null,
+)
+
+@Serializable
+data class UpdateMemoryItemRequest(
+    val category: String? = null,
+    val topicKey: String? = null,
+    val content: String? = null,
+    val keywords: List<String>? = null,
+    val sensitivity: String? = null,
 )
 
 @Serializable
@@ -51,7 +71,7 @@ data class MemoryBriefDto(
     val scope: String = "",
     val markdown: String = "",
     val charCount: Int = 0,
-    val usedClaimIds: List<String> = emptyList(),
+    val usedItemIds: List<String> = emptyList(),
     val truncated: Boolean = false,
     val builtAt: Long = 0,
 )
@@ -69,32 +89,38 @@ data class MemoryStatusDto(
 )
 
 @Serializable
-data class MemoryTimelineItemDto(
-    val kind: String = "observation",
+data class MemoryEpisodeDto(
     val id: String = "",
     val scope: String = "",
+    val scopeLabel: String = "",
     val endId: String? = null,
-    val sessionId: String? = null,
+    val sessionId: String = "",
+    val lastRunId: String? = null,
     val title: String = "",
-    val subtitle: String? = null,
-    val at: Long = 0,
-    val files: List<String> = emptyList(),
+    val summary: String = "",
+    val outcomes: List<String> = emptyList(),
+    val handoff: String = "",
+    val filesRead: List<String> = emptyList(),
+    val filesModified: List<String> = emptyList(),
+    val createdAt: Long = 0,
+    val updatedAt: Long = 0,
 )
 
 @Serializable
-data class MemoryTimelineResponse(
-    val items: List<MemoryTimelineItemDto> = emptyList(),
+data class MemoryEpisodesResponse(
+    val episodes: List<MemoryEpisodeDto> = emptyList(),
 )
 
 @Serializable
 data class MemorySearchHitDto(
-    val kind: String = "claim",
+    val kind: String = "item",
     val id: String = "",
     val scope: String = "",
     val endId: String? = null,
     val title: String = "",
     val snippet: String = "",
     val score: Double = 0.0,
+    val category: String? = null,
     val path: String? = null,
     val files: List<String> = emptyList(),
 )
@@ -105,90 +131,6 @@ data class MemorySearchResponse(
 )
 
 @Serializable
-data class MemoryDuplicateDto(
-    val id: String = "",
-    val scope: String = "",
-    val claimId: String = "",
-    val duplicateOf: String = "",
-    val claimSummary: String = "",
-    val duplicateSummary: String = "",
-    val score: Double = 0.0,
-    val method: String = "",
-    val status: String = "pending",
-)
-
-@Serializable
-data class MemoryDuplicatesResponse(
-    val duplicates: List<MemoryDuplicateDto> = emptyList(),
-)
-
-/** D38: `candidate_done` is a proposed completion awaiting review. */
-@Serializable
-data class MemoryLoopDto(
-    val id: String = "",
-    val scope: String = "",
-    val title: String = "",
-    val detail: String? = null,
-    val status: String = "open",
-)
-
-@Serializable
-data class MemoryLoopsResponse(
-    val loops: List<MemoryLoopDto> = emptyList(),
-)
-
-@Serializable
-data class MemoryLoopActionRequest(
-    val action: String,
-)
-
-@Serializable
-data class MemoryDisputeClaimDto(
-    val id: String = "",
-    val summary: String = "",
-    val objectText: String? = null,
-    val authority: String = "derived",
-    val updatedAt: Long = 0L,
-)
-
-@Serializable
-data class MemoryDisputeDto(
-    val id: String = "",
-    val scope: String = "",
-    val predicate: String = "",
-    val newClaim: MemoryDisputeClaimDto = MemoryDisputeClaimDto(),
-    val oldClaim: MemoryDisputeClaimDto = MemoryDisputeClaimDto(),
-)
-
-@Serializable
-data class MemoryDisputesResponse(
-    val disputes: List<MemoryDisputeDto> = emptyList(),
-)
-
-@Serializable
-data class MemoryEntityDto(
-    val id: String = "",
-    val scope: String = "",
-    val kind: String = "thing",
-    val canonicalName: String = "",
-    val aliases: List<String> = emptyList(),
-    val importance: Double = 0.0,
-    val sensitivity: String = "normal",
-    val status: String = "active",
-    val mergedInto: String? = null,
-    val mergedIntoName: String? = null,
-    val claimCount: Int = 0,
-    val linkCount: Int = 0,
-    val createdAt: Long = 0L,
-    val updatedAt: Long = 0L,
-)
-
-@Serializable
-data class MemoryEntitiesResponse(
-    val entities: List<MemoryEntityDto> = emptyList(),
-)
-
-@Serializable
 data class WorkspaceMemoryDto(
     val workspaceId: String = "",
     val enabled: Boolean = false,
@@ -196,21 +138,6 @@ data class WorkspaceMemoryDto(
     val profileMode: String? = null,
     val lifeReadable: Boolean? = null,
     val providerOverride: String? = null,
-)
-
-@Serializable
-data class MemoryCorrectClaimRequest(
-    val summary: String? = null,
-    val objectText: String? = null,
-)
-
-/** D38: `wrong` hides a claim from injection and recall; others re-rank it. */
-@Serializable
-data class MemoryFeedbackRequest(
-    val targetType: String = "claim",
-    val targetId: String,
-    val action: String,
-    val note: String? = null,
 )
 
 @Serializable

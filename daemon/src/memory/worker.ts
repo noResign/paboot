@@ -1,14 +1,13 @@
 import {
   MemoryExtractionError,
-  claimDedupKey,
   extractMemory,
   type ExtractionResult,
+  type WorkspaceFamily,
 } from './extract.js';
 import type { LlmCompletion, LlmRequest } from '../llm/types.js';
-import { createCompletionMatcher, isCompletionMatch } from './loop-match.js';
 import type { MemoryModelSelection } from './model.js';
 import type { MemoryStore } from './store/index.js';
-import type { MemoryScope, MemorySource } from './types.js';
+import type { MemoryItem, MemoryScope, MemorySource } from './types.js';
 import { log } from '../platform/log.js';
 
 /** [debug] One model call inside a memory extraction batch. */
@@ -49,34 +48,22 @@ export interface MemoryWorkerOptions {
   store: MemoryStore;
   /** Resolve the explicitly configured memory model; null = record-only. */
   resolveModel: () => Promise<MemoryModelSelection | null>;
-  /** Fallback sweep interval for backlog / provider recovery. */
+  /** Resolve whether a scope belongs to a `life` or `dev` workspace. */
+  resolveFamily?: (scope: MemoryScope) => WorkspaceFamily;
   intervalMs?: number;
-  /** Wait this long after a session's last capture before spending an LLM call. */
   debounceMs?: number;
-  /** Bypass the debounce once one session has this many pending messages. */
   minBatchSources?: number;
-  /** Pending sources considered per sweep. */
   batchSize?: number;
-  /** Max messages in one LLM call. Turn boundaries are never split. */
   maxBatchSources?: number;
-  /**
-   * Optional fixed character cap for one LLM batch. When omitted the cap is
-   * derived from the model's context window (see `batchCharBudget`).
-   */
   maxBatchChars?: number;
-  /** Already-processed messages supplied as read-only context. */
   contextSources?: number;
-  /** Parse failures tolerated per source before it is parked. */
   failureLimit?: number;
-  /** Scopes that share one personal identity (user + life); dev is never here. */
-  personalScopes?: () => readonly MemoryScope[];
   now?: () => number;
   /** [debug] Observability hook for the `/debug` live page. Never throws. */
   onExtractionCall?: (record: MemoryExtractionDebugRecord) => void;
 }
 
 export interface MemoryWorkerResult {
-  /** True when no provider/model is configured; sources stay pending. */
   inactive: boolean;
   processed: number;
   extracted: number;
@@ -101,20 +88,16 @@ const BUSY: MemoryWorkerResult = {
 };
 
 /**
- * Single-writer consolidation loop. M0 only turns pending L0 sources into
- * claims; M1 adds observation/summary and M2 adds dedup/merge/strength.
+ * Single-writer Memory v2 consolidation loop.
  *
- * Capture stays immediate. Extraction is debounced per session: a single turn
- * waits for more context (or the idle window), while a burst is extracted once
- * one session reaches `minBatchSources`. Batches only split at turn boundaries,
- * so the user message and its assistant reply always share one LLM call.
- *
- * Provider/transport failures never mark a source extracted: the batch stays
- * pending so configuring a provider later digests the backlog.
+ * Debounces captured conversation turns per session, supplies the scope's
+ * existing active L2 items as context, and applies `add / update` item upserts
+ * plus session-level L3 `episode` updates.
  */
 export class MemoryWorker {
   private readonly store: MemoryStore;
   private readonly resolveModel: () => Promise<MemoryModelSelection | null>;
+  private readonly resolveFamily: (scope: MemoryScope) => WorkspaceFamily;
   private readonly intervalMs: number;
   private readonly debounceMs: number;
   private readonly minBatchSources: number;
@@ -123,7 +106,6 @@ export class MemoryWorker {
   private readonly maxBatchChars: number | undefined;
   private readonly contextSources: number;
   private readonly failureLimit: number;
-  private readonly personalScopes: (() => readonly MemoryScope[]) | undefined;
   private readonly now: () => number;
   private readonly onExtractionCall:
     | ((record: MemoryExtractionDebugRecord) => void)
@@ -137,6 +119,7 @@ export class MemoryWorker {
   constructor(options: MemoryWorkerOptions) {
     this.store = options.store;
     this.resolveModel = options.resolveModel;
+    this.resolveFamily = options.resolveFamily ?? (() => 'life');
     this.intervalMs = options.intervalMs ?? 30_000;
     this.debounceMs = options.debounceMs ?? 30_000;
     this.minBatchSources = options.minBatchSources ?? 6;
@@ -145,7 +128,6 @@ export class MemoryWorker {
     this.maxBatchChars = options.maxBatchChars;
     this.contextSources = options.contextSources ?? 4;
     this.failureLimit = options.failureLimit ?? 3;
-    this.personalScopes = options.personalScopes;
     this.now = options.now ?? Date.now;
     this.onExtractionCall = options.onExtractionCall;
   }
@@ -155,11 +137,9 @@ export class MemoryWorker {
     this.stopped = false;
     this.timer = setInterval(() => this.safeTick(), this.intervalMs);
     this.timer.unref?.();
-    // Drain whatever survived a restart without waiting for the first sweep.
     setImmediate(() => this.safeTick());
   }
 
-  /** Stop scheduling and give an in-flight batch a short chance to finish. */
   async stop(waitMs = 2_000): Promise<void> {
     this.stopped = true;
     if (this.timer) {
@@ -189,11 +169,6 @@ export class MemoryWorker {
     });
   }
 
-  /**
-   * All background entry points go through here. The worker writes to a
-   * separate SQLite file and must never turn a transient disk/DB/provider
-   * failure into an unhandled rejection that terminates the daemon.
-   */
   private safeRun(): void {
     if (this.stopped || this.running) return;
     const run = this.runOnce();
@@ -214,11 +189,6 @@ export class MemoryWorker {
     }
   }
 
-  /**
-   * Capture finished. If one session already accumulated enough pending
-   * messages, extract now; otherwise wait for the debounce window so
-   * consecutive turns share one extraction call.
-   */
   kick(): void {
     if (this.stopped) return;
     try {
@@ -239,7 +209,6 @@ export class MemoryWorker {
     }
   }
 
-  /** Interval/sweep entry: per-session threshold or idle window. */
   tick(): void {
     if (this.running) return;
     const stats = this.store.sources.pendingSessionStats();
@@ -253,7 +222,6 @@ export class MemoryWorker {
     if (ready) this.safeRun();
   }
 
-  /** Force one extraction pass. Called by timers and directly by tests/tools. */
   async runOnce(): Promise<MemoryWorkerResult> {
     if (this.running) return BUSY;
     this.running = true;
@@ -313,7 +281,9 @@ export class MemoryWorker {
     result: MemoryWorkerResult,
   ): Promise<void> {
     const first = sources[0]!;
-    const batchKey = `extract:${first.scope}:${sources[0]!.id}:${sources.length}`;
+    const family = this.resolveFamily(first.scope);
+    const existingItems = this.store.items.listItems(first.scope, 'active');
+    const batchKey = `extract:${first.scope}:${first.id}:${sources.length}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 60_000);
     const attempts: ExtractionAttempt[] = [];
@@ -321,136 +291,52 @@ export class MemoryWorker {
       const extraction = await this.extractWithRetry(
         sources,
         contextSources,
+        existingItems,
+        family,
         model,
         controller.signal,
         attempts,
       );
-      const entityIds = new Map<string, string>();
-      for (const entity of extraction.entities) {
-        const row = this.store.entities.upsertEntity({
-          scope: first.scope,
-          kind: entity.kind,
-          name: entity.name,
-          aliases: entity.aliases,
-        });
-        try {
-          this.store.entities.autoLinkPersonalEntity(row, this.personalScopes?.() ?? []);
-        } catch (err) {
-          log.warn('memory entity auto-link failed', err);
-        }
-        entityIds.set(entity.tempId, row.id);
-      }
-      const claims = extraction.claims;
-      for (const [index, claim] of claims.entries()) {
-        const claimRow = this.store.claims.insertClaim(
+
+      let persistedItems = 0;
+      for (const op of extraction.operations) {
+        const item = this.store.items.upsertItem(
           {
             scope: first.scope,
             endId: first.endId,
-            entityId: claim.subjectEntityTempId
-              ? entityIds.get(claim.subjectEntityTempId) ?? null
-              : null,
-            predicate: claim.predicate,
-            objectText: claim.objectText,
-            objectEntityId: claim.objectEntityTempId
-              ? entityIds.get(claim.objectEntityTempId) ?? null
-              : null,
-            kind: claim.kind,
-            summary: claim.summary,
+            category: op.category,
+            topicKey: op.topicKey,
+            content: op.content,
+            keywords: op.keywords,
             authority: 'derived',
-            validFrom: claim.validFrom,
-            timePrecision: claim.timePrecision,
-            confidence: claim.confidence,
-            importance: claim.importance,
-            dedupKey: claimDedupKey(claim.predicate, claim.objectText),
-            sensitivity: claim.sensitivity,
-            status: 'active',
+            confidence: op.confidence,
+            importance: op.importance,
+            sensitivity: op.sensitivity,
+            targetId: op.op === 'update' ? op.targetId : null,
           },
-          claim.evidence.map((item) => ({
-            sourceId: item.sourceId,
-            quote: item.quote,
-            relation: 'supports' as const,
+          op.evidence.map((entry) => ({
+            sourceId: entry.sourceId,
+            quote: entry.quote,
           })),
         );
-        this.store.sources.recordOp({
-          batchKey,
-          opIndex: index,
-          op: 'add',
-          targetType: 'claim',
-          targetId: claimRow.id,
-          payload: { predicate: claim.predicate, objectText: claim.objectText, sourceIds: claim.evidence.map((e) => e.sourceId) },
-        });
+        if (item) persistedItems += 1;
       }
 
-      const sourceId = first.id;
-      // Mechanical files are server-authoritative; keep them when the LLM
-      // observation replaces the baseline row.
-      const baseline = this.store.observations.findObservationForSource(first.scope, sourceId);
-      if (extraction.observations.length > 0) {
-        this.store.observations.replaceObservationsForSource(first.scope, sourceId);
-        for (const observation of extraction.observations) {
-          this.store.observations.upsertObservation({
-            scope: first.scope,
-            endId: first.endId,
-            sessionId: first.sessionId,
-            runId: first.runId,
-            sourceId,
-            kind: observation.kind,
-            type: observation.type,
-            title: observation.title,
-            subtitle: observation.subtitle,
-            facts: observation.facts,
-            narrative: observation.narrative,
-            concepts: observation.concepts,
-            filesRead: baseline?.filesRead ?? [],
-            filesModified: baseline?.filesModified ?? [],
-            sensitivity: observation.sensitivity,
-          });
-        }
-      }
-      if (extraction.summary && first.sessionId) {
-        this.store.observations.upsertSessionSummary({
+      if (extraction.episode && first.sessionId) {
+        const lastSource = sources[sources.length - 1]!;
+        this.store.episodes.upsertEpisode({
           scope: first.scope,
           endId: first.endId,
           sessionId: first.sessionId,
-          runId: first.runId,
-          request: extraction.summary.request,
-          investigated: extraction.summary.investigated,
-          learned: extraction.summary.learned,
-          completed: extraction.summary.completed,
-          nextSteps: extraction.summary.nextSteps,
-          notes: extraction.summary.notes,
-          filesRead: baseline?.filesRead ?? [],
-          filesEdited: baseline?.filesModified ?? [],
+          lastRunId: lastSource.runId ?? first.runId,
+          title: extraction.episode.title,
+          summary: extraction.episode.summary,
+          outcomes: extraction.episode.outcomes,
+          handoff: extraction.episode.handoff,
         });
-        // D38: a loop whose topic shows up in this batch's `completed` becomes
-        // a candidate, never `done`. Run this before creating the new
-        // nextSteps loop so a freshly created loop cannot match itself.
-        if (extraction.summary.completed.trim() !== '') {
-          const match = createCompletionMatcher(extraction.summary.completed);
-          for (const loop of this.store.loops.listOpenLoops(first.scope)) {
-            const candidate = match(loop.title);
-            if (!isCompletionMatch(candidate)) continue;
-            this.store.loops.markLoopCandidateDone(first.scope, loop.id, candidate.sentence);
-            log.info(
-              `run ${first.runId ?? '-'}: loop ${loop.id.slice(0, 8)} marked candidate_done`,
-            );
-          }
-        }
-        if (extraction.summary.nextSteps.trim() !== '') {
-          this.store.loops.upsertLoopCandidate({
-            scope: first.scope,
-            endId: first.endId,
-            title: extraction.summary.nextSteps.trim().slice(0, 200),
-            detail: extraction.summary.notes,
-            sourceId,
-          });
-        }
       }
 
-      const durable =
-        claims.length > 0 ||
-        extraction.observations.length > 0 ||
-        extraction.summary !== null;
+      const durable = persistedItems > 0 || extraction.episode !== null;
       const status = durable ? 'extracted' : 'skipped';
       for (const source of sources) {
         this.store.sources.setSourceStatus(source.id, status);
@@ -474,8 +360,6 @@ export class MemoryWorker {
         if (deterministic) {
           this.recordFailure(source, message);
         } else {
-          // Transport/auth/quota/disk failures may recover. Keep the source
-          // pending so a later provider/key/config change can drain it.
           this.store.setState(`extract_last_error:${source.id}`, message);
         }
       }
@@ -492,20 +376,36 @@ export class MemoryWorker {
   private async extractWithRetry(
     sources: MemorySource[],
     contextSources: MemorySource[],
+    existingItems: readonly MemoryItem[],
+    family: WorkspaceFamily,
     model: MemoryModelSelection,
     signal: AbortSignal,
     attempts: ExtractionAttempt[],
   ): Promise<ExtractionResult> {
-    const first = this.runAttempt(sources, contextSources, model, signal, attempts);
     try {
-      return await first;
+      return await this.runAttempt(
+        sources,
+        contextSources,
+        existingItems,
+        family,
+        model,
+        signal,
+        attempts,
+      );
     } catch (err) {
-      // Schema drift is worth one retry; transport/quota failures are not.
       if (
         err instanceof MemoryExtractionError &&
         (err.code === 'invalid_json' || err.code === 'invalid_schema')
       ) {
-        return await this.runAttempt(sources, contextSources, model, signal, attempts);
+        return await this.runAttempt(
+          sources,
+          contextSources,
+          existingItems,
+          family,
+          model,
+          signal,
+          attempts,
+        );
       }
       throw err;
     }
@@ -514,6 +414,8 @@ export class MemoryWorker {
   private runAttempt(
     sources: MemorySource[],
     contextSources: MemorySource[],
+    existingItems: readonly MemoryItem[],
+    family: WorkspaceFamily,
     model: MemoryModelSelection,
     signal: AbortSignal,
     attempts: ExtractionAttempt[],
@@ -530,10 +432,11 @@ export class MemoryWorker {
       provider: model.provider,
       providerId: model.providerId,
       model: model.model,
+      family,
       sources,
       contextSources,
+      existingItems,
       signal,
-      // [debug] capture this attempt for the live page
       debug: {
         onRequest: (request) => {
           capture.request = request;
@@ -550,7 +453,6 @@ export class MemoryWorker {
     });
   }
 
-  /** [debug] Emit one debug record per model attempt (no-op without a hook). */
   private emitExtractionAttempts(
     batchKey: string,
     attempts: ExtractionAttempt[],
@@ -630,10 +532,6 @@ interface SessionTurns {
   turns: SourceTurn[];
 }
 
-/**
- * One turn = one run's messages. A turn is never split: the user message and
- * the assistant reply (and any future tool events) share one extraction call.
- */
 function groupTurns(sources: readonly MemorySource[]): SourceTurn[] {
   const turns = new Map<string, SourceTurn>();
   for (const source of sources) {
@@ -662,17 +560,11 @@ function groupBySession(sources: readonly MemorySource[]): SessionTurns[] {
   return [...sessions.values()];
 }
 
-/**
- * Character budget derived from the model window. CJK is roughly 1 token per
- * character, so keeping 75% of the window leaves room for the system prompt,
- * output and provider overhead. Unknown windows fall back to 32K tokens.
- */
 function batchCharBudget(contextWindow: number | undefined): number {
   const window = contextWindow && contextWindow > 0 ? contextWindow : 32_000;
   return Math.max(8_000, Math.floor(window * 0.75));
 }
 
-/** Split only between whole turns; an oversized turn stays intact. */
 function batchTurns(
   turns: readonly SourceTurn[],
   maxSources: number,

@@ -1,0 +1,492 @@
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import type {
+  MemoryCategory,
+  MemoryItem,
+  MemoryItemEvidence,
+  MemoryItemEvidenceInput,
+  MemoryItemStatus,
+  MemoryScope,
+  MemorySessionSnapshot,
+  MemoryShareClass,
+  UpdateMemoryItemInput,
+  UpsertMemoryItemInput,
+} from '../types.js';
+import { ITEM_COLUMNS } from './shared.js';
+import {
+  mapItem,
+  mapSessionSnapshot,
+  normalizeKeywords,
+  normalizeTopicKey,
+  type RawItem,
+  type RawSessionSnapshot,
+} from './mappers.js';
+import type { MemoryStore } from './index.js';
+
+/** L2 topic-keyed semantic memory items + L1 session-frozen profile snapshots. */
+export class MemoryItemRepo {
+  constructor(private readonly root: MemoryStore) {}
+
+  private get sql(): DatabaseSync {
+    return this.root.sql;
+  }
+
+  /**
+   * Insert or consolidate an item within `(scope, category, topic_key)`.
+   *
+   * - Background (`derived`) writes respect topic tombstones and never overwrite
+   *   `user_confirmed` wording.
+   * - Explicit (`user_confirmed`) writes clear any prior topic tombstone so a
+   *   deliberately re-saved fact takes effect immediately.
+   */
+  upsertItem(
+    input: UpsertMemoryItemInput,
+    evidence: readonly MemoryItemEvidenceInput[] = [],
+  ): MemoryItem | null {
+    const content = input.content.trim();
+    if (content === '') return null;
+
+    const topicKey = normalizeTopicKey(input.topicKey, content);
+    const authority = input.authority ?? 'derived';
+    const keywords = normalizeKeywords(input.keywords);
+
+    if (authority === 'user_confirmed') {
+      this.root.sources.removeTopicTombstone(input.scope, topicKey);
+    } else if (this.root.sources.hasTopicTombstone(input.scope, topicKey)) {
+      return null;
+    }
+
+    const byTarget =
+      input.targetId
+        ? this.getItem(input.targetId)
+        : undefined;
+    const validTarget =
+      byTarget && byTarget.scope === input.scope && byTarget.status === 'active'
+        ? byTarget
+        : undefined;
+    const byTopic = this.findActiveByTopic(input.scope, input.category, topicKey);
+    const existing = validTarget ?? byTopic;
+
+    const now = Date.now();
+    this.sql.exec('BEGIN');
+    try {
+      if (existing) {
+        // If `targetId` changed category/topicKey and collided with another
+        // active row on the destination key, archive the colliding row first.
+        if (byTopic && byTopic.id !== existing.id) {
+          this.archiveDuplicateInto(byTopic.id, existing.id, now);
+        }
+        this.attachEvidence(existing.id, evidence);
+        const mergedKeywords = normalizeKeywords([...existing.keywords, ...keywords]);
+
+        if (existing.authority === 'user_confirmed' && authority !== 'user_confirmed') {
+          // Never overwrite operator-confirmed content from background extraction;
+          // only enrich search keywords and evidence.
+          this.sql
+            .prepare(`UPDATE mem_items SET keywords_json = ?, updated_at = ? WHERE id = ?`)
+            .run(JSON.stringify(mergedKeywords), now, existing.id);
+        } else {
+          const nextAuthority =
+            existing.authority === 'user_confirmed' || authority === 'user_confirmed'
+              ? 'user_confirmed'
+              : 'derived';
+          const shareClass =
+            input.scope === 'user'
+              ? (input.shareClass ?? existing.shareClass ?? 'portable')
+              : null;
+          this.sql
+            .prepare(
+              `UPDATE mem_items
+                  SET category = ?, topic_key = ?, content = ?, keywords_json = ?,
+                      authority = ?, share_class = ?, confidence = ?, importance = ?,
+                      sensitivity = ?, updated_at = ?
+                WHERE id = ?`,
+            )
+            .run(
+              input.category,
+              topicKey,
+              content,
+              JSON.stringify(mergedKeywords),
+              nextAuthority,
+              shareClass,
+              nextAuthority === 'user_confirmed'
+                ? 1.0
+                : clamp(input.confidence ?? existing.confidence, 0, 1),
+              clamp(input.importance ?? existing.importance, 0, 1),
+              input.sensitivity ?? existing.sensitivity,
+              now,
+              existing.id,
+            );
+        }
+
+        const updated = this.getItem(existing.id)!;
+        this.root.search.refreshItemIndex(updated);
+        this.root.sources.recordOp({
+          batchKey: `item-update:${existing.id}:${now}`,
+          opIndex: 0,
+          op: 'update',
+          targetType: 'item',
+          targetId: existing.id,
+          payload: { topicKey, category: input.category, authority },
+        });
+        this.sql.exec('COMMIT');
+        return updated;
+      }
+
+      const id = input.id ?? randomUUID();
+      const shareClass =
+        input.scope === 'user' ? (input.shareClass ?? 'portable') : null;
+      this.sql
+        .prepare(
+          `INSERT INTO mem_items
+             (id, scope, end_id, category, topic_key, content, keywords_json,
+              authority, share_class, promoted_from, confidence, importance,
+              sensitivity, status, hit_count, last_used_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
+        )
+        .run(
+          id,
+          input.scope,
+          input.endId ?? null,
+          input.category,
+          topicKey,
+          content,
+          JSON.stringify(keywords),
+          authority,
+          shareClass,
+          input.promotedFrom ?? null,
+          authority === 'user_confirmed' ? 1.0 : clamp(input.confidence ?? 0.8, 0, 1),
+          clamp(input.importance ?? 0.6, 0, 1),
+          input.sensitivity ?? 'normal',
+          input.status ?? 'active',
+          now,
+          now,
+        );
+      this.attachEvidence(id, evidence);
+      const created = this.getItem(id);
+      if (!created) throw new Error('failed to read back memory item');
+      this.root.search.refreshItemIndex(created);
+      this.root.sources.recordOp({
+        batchKey: `item-add:${id}`,
+        opIndex: 0,
+        op: 'add',
+        targetType: 'item',
+        targetId: id,
+        payload: { topicKey, category: input.category, authority },
+      });
+      this.sql.exec('COMMIT');
+      return created;
+    } catch (err) {
+      this.sql.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  getItem(id: string): MemoryItem | undefined {
+    const row = this.sql
+      .prepare(`SELECT ${ITEM_COLUMNS} FROM mem_items WHERE id = ?`)
+      .get(id) as unknown as RawItem | undefined;
+    return row ? mapItem(row) : undefined;
+  }
+
+  findActiveByTopic(
+    scope: MemoryScope,
+    category: MemoryCategory,
+    topicKey: string,
+  ): MemoryItem | undefined {
+    const row = this.sql
+      .prepare(
+        `SELECT ${ITEM_COLUMNS} FROM mem_items
+          WHERE scope = ? AND category = ? AND topic_key = ? AND status = 'active'
+          LIMIT 1`,
+      )
+      .get(scope, category, topicKey) as unknown as RawItem | undefined;
+    return row ? mapItem(row) : undefined;
+  }
+
+  listItems(scope: MemoryScope, status: MemoryItemStatus = 'active'): MemoryItem[] {
+    const rows = this.sql
+      .prepare(
+        `SELECT ${ITEM_COLUMNS} FROM mem_items
+          WHERE scope = ? AND status = ?
+          ORDER BY (authority = 'user_confirmed') DESC, updated_at DESC`,
+      )
+      .all(scope, status) as unknown as RawItem[];
+    return rows.map(mapItem);
+  }
+
+  /**
+   * Operator edit (`confirm: true` by default) or internal metadata update.
+   * Handles `(scope, category, topic_key)` collisions cleanly by archiving any
+   * pre-existing duplicate row on the destination topic key.
+   */
+  updateItem(
+    id: string,
+    patch: UpdateMemoryItemInput,
+    options: { confirm?: boolean } = {},
+  ): MemoryItem | undefined {
+    const current = this.getItem(id);
+    if (!current) return undefined;
+    const confirm = options.confirm ?? true;
+    const nextCategory = patch.category ?? current.category;
+    const nextContent = patch.content !== undefined ? patch.content.trim() : current.content;
+    if (nextContent === '') return current;
+    const nextTopicKey =
+      patch.topicKey !== undefined
+        ? normalizeTopicKey(patch.topicKey, nextContent)
+        : current.topicKey;
+    const nextKeywords =
+      patch.keywords !== undefined ? normalizeKeywords(patch.keywords) : current.keywords;
+    const nextSensitivity = patch.sensitivity ?? current.sensitivity;
+    const nextStatus = patch.status ?? current.status;
+    const nextImportance =
+      patch.importance !== undefined ? clamp(patch.importance, 0, 1) : current.importance;
+    const nextConfidence = confirm
+      ? 1.0
+      : patch.confidence !== undefined
+        ? clamp(patch.confidence, 0, 1)
+        : current.confidence;
+    const nextAuthority = confirm ? 'user_confirmed' : current.authority;
+    const now = Date.now();
+
+    this.sql.exec('BEGIN');
+    try {
+      if (nextStatus === 'active') {
+        const collision = this.findActiveByTopic(current.scope, nextCategory, nextTopicKey);
+        if (collision && collision.id !== id) {
+          this.archiveDuplicateInto(collision.id, id, now);
+        }
+      }
+      if (confirm) {
+        this.root.sources.removeTopicTombstone(current.scope, nextTopicKey);
+      }
+      this.sql
+        .prepare(
+          `UPDATE mem_items
+              SET category = ?, topic_key = ?, content = ?, keywords_json = ?,
+                  authority = ?, confidence = ?, importance = ?, sensitivity = ?,
+                  status = ?, updated_at = ?
+            WHERE id = ?`,
+        )
+        .run(
+          nextCategory,
+          nextTopicKey,
+          nextContent,
+          JSON.stringify(nextKeywords),
+          nextAuthority,
+          nextConfidence,
+          nextImportance,
+          nextSensitivity,
+          nextStatus,
+          now,
+          id,
+        );
+      const updated = this.getItem(id)!;
+      this.root.search.refreshItemIndex(updated);
+      this.sql.exec('COMMIT');
+      return updated;
+    } catch (err) {
+      this.sql.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  /**
+   * Soft-archive an item and tombstone both its `topic_key` and its evidence
+   * source hashes so background extraction will not resurrect it.
+   */
+  forgetItem(id: string, reason = 'forget'): boolean {
+    const item = this.getItem(id);
+    if (!item || item.status === 'archived') return false;
+    const evidence = this.itemEvidence(id);
+    const now = Date.now();
+
+    this.sql.exec('BEGIN');
+    try {
+      this.root.sources.addTombstone({
+        scope: item.scope,
+        endId: item.endId,
+        topicKey: item.topicKey,
+        reason,
+      });
+      for (const entry of evidence) {
+        const source = this.root.sources.getSource(entry.sourceId);
+        if (source && source.kind === 'message') {
+          this.root.sources.addTombstone({
+            scope: item.scope,
+            endId: item.endId,
+            contentHash: source.contentHash,
+            reason,
+          });
+        }
+      }
+      this.sql
+        .prepare(`UPDATE mem_items SET status = 'archived', updated_at = ? WHERE id = ?`)
+        .run(now, id);
+      this.root.search.removeSearch('item', id);
+      this.root.sources.recordOp({
+        batchKey: `forget:${id}:${now}`,
+        opIndex: 0,
+        op: 'archive',
+        targetType: 'item',
+        targetId: id,
+        payload: { topicKey: item.topicKey, reason },
+      });
+      this.sql.exec('COMMIT');
+      return true;
+    } catch (err) {
+      this.sql.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  /** Promote a workspace item to `user` scope (`portable | personal | life_only`). */
+  promoteItem(id: string, shareClass: MemoryShareClass = 'portable'): MemoryItem | null {
+    const source = this.getItem(id);
+    if (!source || source.scope === 'user' || source.status !== 'active') return null;
+    const promoted = this.upsertItem(
+      {
+        scope: 'user',
+        endId: null,
+        category: source.category,
+        topicKey: source.topicKey,
+        content: source.content,
+        keywords: source.keywords,
+        authority: 'user_confirmed',
+        shareClass,
+        promotedFrom: source.id,
+        confidence: 1.0,
+        importance: Math.max(source.importance, 0.8),
+        sensitivity: source.sensitivity,
+      },
+      this.itemEvidence(source.id),
+    );
+    if (!promoted) return null;
+    this.root.sources.recordOp({
+      batchKey: `promote:${source.id}:${Date.now()}`,
+      opIndex: 0,
+      op: 'promote',
+      targetType: 'item',
+      targetId: promoted.id,
+      payload: { from: source.id, shareClass },
+    });
+    return promoted;
+  }
+
+  itemEvidence(itemId: string): MemoryItemEvidence[] {
+    return this.sql
+      .prepare(`SELECT source_id AS sourceId, quote FROM mem_item_evidence WHERE item_id = ?`)
+      .all(itemId) as unknown as MemoryItemEvidence[];
+  }
+
+  recordHits(itemIds: readonly string[], now = Date.now()): void {
+    if (itemIds.length === 0) return;
+    const placeholders = itemIds.map(() => '?').join(', ');
+    this.sql
+      .prepare(
+        `UPDATE mem_items
+            SET hit_count = hit_count + 1, last_used_at = ?
+          WHERE id IN (${placeholders})`,
+      )
+      .run(now, ...itemIds);
+  }
+
+  /**
+   * Items whose evidence comes *only* from `sessionId` (echo prevention).
+   * Items without evidence (manual UI creation / direct `memory_save` without
+   * message source) are preserved.
+   */
+  itemsOnlyFromSession(itemIds: readonly string[], sessionId: string): Set<string> {
+    const only = new Set<string>();
+    if (itemIds.length === 0 || sessionId === '') return only;
+    const placeholders = itemIds.map(() => '?').join(', ');
+    const rows = this.sql
+      .prepare(
+        `SELECT e.item_id AS itemId,
+                COUNT(DISTINCT COALESCE(s.session_id, '')) AS sessionCount,
+                MAX(COALESCE(s.session_id, '')) AS lastSession
+           FROM mem_item_evidence e
+           JOIN mem_sources s ON s.id = e.source_id
+          WHERE e.item_id IN (${placeholders})
+          GROUP BY e.item_id`,
+      )
+      .all(...itemIds) as unknown as {
+      itemId: string;
+      sessionCount: number;
+      lastSession: string;
+    }[];
+    for (const row of rows) {
+      if (Number(row.sessionCount) === 1 && row.lastSession === sessionId) {
+        only.add(row.itemId);
+      }
+    }
+    return only;
+  }
+
+  getSessionSnapshot(sessionId: string): MemorySessionSnapshot | undefined {
+    const row = this.sql
+      .prepare(
+        `SELECT session_id AS sessionId, scope, markdown, item_ids_json AS itemIdsJson,
+                truncated, created_at AS createdAt
+           FROM mem_session_snapshots WHERE session_id = ?`,
+      )
+      .get(sessionId) as unknown as RawSessionSnapshot | undefined;
+    return row ? mapSessionSnapshot(row) : undefined;
+  }
+
+  saveSessionSnapshot(snapshot: MemorySessionSnapshot): void {
+    this.sql
+      .prepare(
+        `INSERT INTO mem_session_snapshots
+           (session_id, scope, markdown, item_ids_json, truncated, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET
+           scope = excluded.scope,
+           markdown = excluded.markdown,
+           item_ids_json = excluded.item_ids_json,
+           truncated = excluded.truncated,
+           created_at = excluded.created_at`,
+      )
+      .run(
+        snapshot.sessionId,
+        snapshot.scope,
+        snapshot.markdown,
+        JSON.stringify(snapshot.itemIds),
+        snapshot.truncated ? 1 : 0,
+        snapshot.createdAt,
+      );
+  }
+
+  clearSessionSnapshot(sessionId: string): void {
+    this.sql.prepare(`DELETE FROM mem_session_snapshots WHERE session_id = ?`).run(sessionId);
+  }
+
+  private attachEvidence(itemId: string, evidence: readonly MemoryItemEvidenceInput[]): void {
+    for (const entry of evidence) {
+      this.sql
+        .prepare(
+          `INSERT OR IGNORE INTO mem_item_evidence (item_id, source_id, quote)
+           VALUES (?, ?, ?)`,
+        )
+        .run(itemId, entry.sourceId, entry.quote ?? null);
+    }
+  }
+
+  private archiveDuplicateInto(duplicateId: string, keepId: string, now: number): void {
+    this.sql
+      .prepare(
+        `INSERT OR IGNORE INTO mem_item_evidence (item_id, source_id, quote)
+         SELECT ?, source_id, quote FROM mem_item_evidence WHERE item_id = ?`,
+      )
+      .run(keepId, duplicateId);
+    this.sql.prepare(`DELETE FROM mem_item_evidence WHERE item_id = ?`).run(duplicateId);
+    this.sql
+      .prepare(`UPDATE mem_items SET status = 'archived', updated_at = ? WHERE id = ?`)
+      .run(now, duplicateId);
+    this.root.search.removeSearch('item', duplicateId);
+  }
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}

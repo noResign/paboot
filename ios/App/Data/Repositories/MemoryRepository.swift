@@ -2,7 +2,7 @@ import Foundation
 import PabootClient
 import PabootProtocol
 
-/// Memory: read + correct / forget / feedback / follow-up review. Configuration stays on desktop.
+/// Memory v2: read L1 brief / L2 items / L3 episodes + edit / forget. Workspace switches stay on desktop.
 final class MemoryRepository {
     private let session: DaemonSession
 
@@ -10,10 +10,10 @@ final class MemoryRepository {
         self.session = session
     }
 
-    func list(workspaceId: String) async throws -> [MemoryClaimDto] {
+    func list(workspaceId: String) async throws -> [MemoryItemDto] {
         let client = try clientOrThrow()
         do {
-            return try await client.api.memoryClaims(scope: scope(workspaceId)).claims
+            return try await client.api.memoryItems(scope: scope(workspaceId)).items
         } catch {
             throw map(error)
         }
@@ -37,59 +37,43 @@ final class MemoryRepository {
         }
     }
 
-    func duplicates(workspaceId: String) async throws -> [MemoryDuplicateDto] {
+    func brief(workspaceId: String) async throws -> MemoryBriefDto {
         let client = try clientOrThrow()
         do {
-            return try await client.api.memoryDuplicates(scope: scope(workspaceId)).duplicates
+            return try await client.api.memoryBrief(scope: scope(workspaceId))
         } catch {
             throw map(error)
         }
     }
 
-    func disputes(workspaceId: String) async throws -> [MemoryDisputeDto] {
+    func episodes(workspaceId: String) async throws -> [MemoryEpisodeDto] {
         let client = try clientOrThrow()
         do {
-            return try await client.api.memoryDisputes(scope: scope(workspaceId)).disputes
+            return try await client.api.memoryEpisodes(scope: scope(workspaceId)).episodes
         } catch {
             throw map(error)
         }
     }
 
-    func entities(workspaceId: String) async throws -> [MemoryEntityDto] {
-        let client = try clientOrThrow()
-        do {
-            return try await client.api.memoryEntities(scope: scope(workspaceId)).entities
-        } catch {
-            throw map(error)
-        }
-    }
-
-    func timeline(workspaceId: String) async throws -> [MemoryTimelineItemDto] {
-        let client = try clientOrThrow()
-        do {
-            return try await client.api.memoryTimeline(scope: scope(workspaceId)).items
-        } catch {
-            throw map(error)
-        }
-    }
-
-    func correct(
+    func update(
         workspaceId: String,
         id: String,
-        summary: String,
-        objectText: String
-    ) async throws -> MemoryClaimDto {
+        content: String,
+        keywords: [String]
+    ) async throws -> MemoryItemDto {
         let client = try clientOrThrow()
         do {
-            guard let claim = try await client.api.correctMemoryClaim(
+            guard let item = try await client.api.updateMemoryItem(
                 id: id,
                 scope: scope(workspaceId),
-                summary: summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : summary,
-                objectText: objectText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : objectText
-            ).claim else {
+                body: UpdateMemoryItemRequest(
+                    content: content.trimmingCharacters(in: .whitespacesAndNewlines),
+                    keywords: keywords
+                )
+            ).item else {
                 throw WorkspaceRepositoryError.failed("daemon 未返回记忆")
             }
-            return claim
+            return item
         } catch let error as WorkspaceRepositoryError {
             throw error
         } catch {
@@ -100,43 +84,7 @@ final class MemoryRepository {
     func forget(workspaceId: String, id: String) async throws {
         let client = try clientOrThrow()
         do {
-            _ = try await client.api.forgetMemoryClaim(id: id, scope: scope(workspaceId))
-        } catch {
-            throw map(error)
-        }
-    }
-
-    /// D38: open loops plus the auto-detected "maybe finished" candidates.
-    func loops(workspaceId: String) async throws -> [MemoryLoopDto] {
-        let client = try clientOrThrow()
-        do {
-            return try await client.api.memoryLoops(scope: scope(workspaceId)).loops
-        } catch {
-            throw map(error)
-        }
-    }
-
-    func resolveLoop(workspaceId: String, id: String, confirm: Bool) async throws {
-        let client = try clientOrThrow()
-        do {
-            _ = try await client.api.resolveMemoryLoop(
-                id: id,
-                scope: scope(workspaceId),
-                confirm: confirm
-            )
-        } catch {
-            throw map(error)
-        }
-    }
-
-    func feedback(claimId: String, workspaceId: String, action: String) async throws {
-        let client = try clientOrThrow()
-        do {
-            _ = try await client.api.memoryFeedback(
-                scope: scope(workspaceId),
-                claimId: claimId,
-                action: action
-            )
+            _ = try await client.api.forgetMemoryItem(id: id, scope: scope(workspaceId))
         } catch {
             throw map(error)
         }

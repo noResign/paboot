@@ -2,28 +2,39 @@ import type { Express } from 'express';
 import type { AppContext } from '../../app/context.js';
 import { buildMemoryBrief } from '../../memory/brief.js';
 import { configuredMemoryModel, normalizeMemoryModelSelection } from '../../memory/model.js';
-import { claimAllowed, scopeAllowsSensitivity } from '../../memory/read-policy.js';
+import { itemAllowed, scopeAllowsSensitivity } from '../../memory/read-policy.js';
 import { effectiveMemorySettings } from '../../memory/settings.js';
 import { log } from '../../platform/log.js';
 import type {
   MemoryBriefDto,
+  MemoryEpisodeDto,
+  MemoryEpisodesResponse,
+  MemoryScopeDto,
   MemorySearchResponse,
   MemorySourceDto,
   MemoryStatusDto,
-  MemoryTimelineItemDto,
-  MemoryTimelineResponse,
 } from '../../types/api.js';
-import { resolveScope, numberState } from './scope.js';
-import { compact, emptyBrief } from './dto.js';
+import { isMemoryCategory, numberState, resolveScope } from './scope.js';
+import { compact, toMemoryEpisodeDto } from './dto.js';
 
-/** Read side: brief, search, timeline, source lookup and status. */
+function emptyBrief(scope: MemoryScopeDto): MemoryBriefDto {
+  return {
+    scope,
+    markdown: '',
+    charCount: 0,
+    usedItemIds: [],
+    truncated: false,
+    builtAt: Date.now(),
+  };
+}
+
+/** Read side: L1 brief preview, search, L3 episodes, L0 source lookup and status. */
 export function registerMemorySearchRoutes(app: Express, ctx: AppContext): void {
   app.get('/api/memory/brief', (req, res) => {
     const target = resolveScope(ctx, req, res, { allowDisabled: true });
     if (!target) return;
     const brief = buildMemoryBrief(ctx.memory!, target.policy, {
       scope: target.scope,
-      // Work sessions never inject private claims; life briefs may include them.
       includePrivate: target.workspace?.family !== 'dev',
     });
     if (!brief) {
@@ -34,7 +45,7 @@ export function registerMemorySearchRoutes(app: Express, ctx: AppContext): void 
       scope: brief.scope,
       markdown: brief.markdown,
       charCount: brief.charCount,
-      usedClaimIds: brief.usedClaimIds,
+      usedItemIds: brief.usedItemIds,
       truncated: brief.truncated,
       builtAt: Date.now(),
     };
@@ -47,6 +58,17 @@ export function registerMemorySearchRoutes(app: Express, ctx: AppContext): void 
     const query = typeof req.query['q'] === 'string' ? req.query['q'].trim() : '';
     if (query === '') {
       res.status(400).json({ error: 'q is required', code: 'bad_request' });
+      return;
+    }
+    const categoryRaw = req.query['category'];
+    const category =
+      categoryRaw === undefined
+        ? undefined
+        : isMemoryCategory(categoryRaw)
+          ? categoryRaw
+          : null;
+    if (category === null) {
+      res.status(400).json({ error: 'invalid category filter', code: 'bad_request' });
       return;
     }
     const requestedLimit = Number(req.query['limit'] ?? 20);
@@ -70,83 +92,51 @@ export function registerMemorySearchRoutes(app: Express, ctx: AppContext): void 
       scopes: target.policy.scopes.map((item) => item.scope),
       query,
       limit: Math.max(limit * 5, limit),
+      ...(category ? { category } : {}),
     });
 
     const dto: MemorySearchResponse = { hits: [] };
     for (const hit of hits) {
-      // Only observations / summaries carry file metadata; a files filter is
-      // therefore a hard restriction, not an extra ranking signal.
-      if (files.length > 0 && hit.kind !== 'observation' && hit.kind !== 'summary') continue;
-      if (hit.kind === 'claim') {
-        const claim = ctx.memory!.claims.getClaim(hit.refId);
-        if (!claim || claim.status !== 'active' || !claimAllowed(claim, target.policy)) continue;
+      if (files.length > 0 && hit.kind !== 'episode') continue;
+      if (hit.kind === 'item') {
+        const item = ctx.memory!.items.getItem(hit.refId);
+        if (!item || !itemAllowed(item, target.policy)) continue;
         dto.hits.push({
-          kind: 'claim',
-          id: claim.id,
-          scope: claim.scope,
-          endId: claim.endId,
-          title: claim.summary,
-          snippet: compact(claim.summary, 240),
+          kind: 'item',
+          id: item.id,
+          scope: item.scope,
+          endId: item.endId,
+          category: item.category,
+          title: item.content,
+          snippet: compact(
+            item.keywords.length > 0
+              ? `${item.content}（关键词：${item.keywords.join('、')}）`
+              : item.content,
+            240,
+          ),
           score: hit.score,
         });
-      } else if (hit.kind === 'source') {
-        const source = ctx.memory!.sources.getSource(hit.refId);
+      } else if (hit.kind === 'episode') {
+        const episode = ctx.memory!.episodes.getEpisode(hit.refId);
+        const paths = episode ? [...episode.filesRead, ...episode.filesModified] : [];
         if (
-          !source ||
-          source.status === 'excluded' ||
-          !scopeAllowsSensitivity(target.policy, source.scope, source.sensitivity)
-        ) {
-          continue;
-        }
-        dto.hits.push({
-          kind: 'source',
-          id: source.id,
-          scope: source.scope,
-          endId: source.endId,
-          title: compact(source.content, 80),
-          snippet: compact(source.content, 240),
-          score: hit.score,
-        });
-      } else if (hit.kind === 'observation') {
-        const observation = ctx.memory!.observations.getObservation(hit.refId);
-        const paths = observation
-          ? [...observation.filesRead, ...observation.filesModified]
-          : [];
-        if (
-          !observation ||
-          observation.status !== 'active' ||
-          !scopeAllowsSensitivity(target.policy, observation.scope, observation.sensitivity) ||
+          !episode ||
+          !scopeAllowsSensitivity(target.policy, episode.scope, episode.sensitivity) ||
           !fileMatches(paths)
         ) {
           continue;
         }
+        const snippetSource =
+          episode.handoff.trim() !== ''
+            ? `${episode.summary} · 未完衔接：${episode.handoff}`
+            : episode.summary || episode.outcomes.join('；');
         dto.hits.push({
-          kind: 'observation',
-          id: observation.id,
-          scope: observation.scope,
-          endId: observation.endId,
-          title: observation.title,
-          snippet: compact(observation.subtitle ?? observation.narrative ?? observation.title, 240),
-          score: hit.score,
-          files: paths,
-        });
-      } else if (hit.kind === 'summary') {
-        const summary = ctx.memory!.observations.getSessionSummary(hit.refId);
-        const paths = summary ? [...summary.filesRead, ...summary.filesEdited] : [];
-        if (
-          !summary ||
-          !scopeAllowsSensitivity(target.policy, summary.scope, summary.sensitivity) ||
-          !fileMatches(paths)
-        ) {
-          continue;
-        }
-        dto.hits.push({
-          kind: 'summary',
-          id: summary.id,
-          scope: summary.scope,
-          endId: summary.endId,
-          title: compact(summary.request || '会话摘要', 120),
-          snippet: compact(summary.completed || summary.learned, 240),
+          kind: 'episode',
+          id: episode.id,
+          scope: episode.scope,
+          endId: episode.endId,
+          title: episode.title,
+          snippet: compact(snippetSource || episode.title, 240),
           score: hit.score,
           files: paths,
         });
@@ -169,53 +159,46 @@ export function registerMemorySearchRoutes(app: Express, ctx: AppContext): void 
           score: hit.score,
           path: document.path,
         });
+      } else if (hit.kind === 'source') {
+        const source = ctx.memory!.sources.getSource(hit.refId);
+        if (
+          !source ||
+          source.status === 'excluded' ||
+          !scopeAllowsSensitivity(target.policy, source.scope, source.sensitivity)
+        ) {
+          continue;
+        }
+        dto.hits.push({
+          kind: 'source',
+          id: source.id,
+          scope: source.scope,
+          endId: source.endId,
+          title: compact(source.content, 80),
+          snippet: compact(source.content, 240),
+          score: hit.score,
+        });
       }
       if (dto.hits.length >= limit) break;
     }
     res.json(dto);
   });
 
-  app.get('/api/memory/timeline', (req, res) => {
+  app.get('/api/memory/episodes', (req, res) => {
     const target = resolveScope(ctx, req, res, { allowDisabled: true });
     if (!target) return;
     const requestedLimit = Number(req.query['limit'] ?? 50);
     const limit = Number.isInteger(requestedLimit)
       ? Math.min(Math.max(requestedLimit, 1), 200)
       : 50;
-    const items: MemoryTimelineItemDto[] = [];
+    const episodes: MemoryEpisodeDto[] = [];
     for (const readScope of target.policy.scopes) {
-      for (const observation of ctx.memory!.observations.listObservations(readScope.scope, limit)) {
-        if (!scopeAllowsSensitivity(target.policy, observation.scope, observation.sensitivity)) continue;
-        items.push({
-          kind: 'observation',
-          id: observation.id,
-          scope: observation.scope,
-          endId: observation.endId,
-          sessionId: observation.sessionId,
-          title: observation.title,
-          subtitle: observation.subtitle,
-          at: observation.createdAt,
-          files: [...observation.filesRead, ...observation.filesModified],
-        });
-      }
-      for (const summary of ctx.memory!.observations.listSessionSummaries(readScope.scope, undefined, limit)) {
-        if (!scopeAllowsSensitivity(target.policy, summary.scope, summary.sensitivity)) continue;
-        items.push({
-          kind: 'summary',
-          id: summary.id,
-          scope: summary.scope,
-          endId: summary.endId,
-          sessionId: summary.sessionId,
-          title: compact(summary.request || '会话摘要', 120),
-          subtitle: summary.completed === '' ? null : compact(summary.completed, 160),
-          at: summary.createdAt,
-          files: [...summary.filesRead, ...summary.filesEdited],
-        });
+      for (const episode of ctx.memory!.episodes.listEpisodes(readScope.scope, limit)) {
+        if (!scopeAllowsSensitivity(target.policy, episode.scope, episode.sensitivity)) continue;
+        episodes.push(toMemoryEpisodeDto(ctx, episode));
       }
     }
-    items.sort((a, b) => b.at - a.at);
-    const dto: MemoryTimelineResponse = { items: items.slice(0, limit) };
-    res.json(dto);
+    episodes.sort((a, b) => b.updatedAt - a.updatedAt);
+    res.json({ episodes: episodes.slice(0, limit) } satisfies MemoryEpisodesResponse);
   });
 
   app.get('/api/memory/sources/:id', (req, res) => {
@@ -224,6 +207,7 @@ export function registerMemorySearchRoutes(app: Express, ctx: AppContext): void 
     const source = ctx.memory!.sources.getSource(req.params['id']!);
     if (
       !source ||
+      source.status === 'excluded' ||
       !scopeAllowsSensitivity(target.policy, source.scope, source.sensitivity)
     ) {
       res.status(404).json({ error: 'source not found', code: 'source_not_found' });
@@ -255,10 +239,8 @@ export function registerMemorySearchRoutes(app: Express, ctx: AppContext): void 
       let modelAvailable = false;
       if (extractionModel && ctx.providers?.list) {
         try {
-          modelAvailable = normalizeMemoryModelSelection(
-            extractionModel,
-            await ctx.providers.list(),
-          ) !== null;
+          modelAvailable =
+            normalizeMemoryModelSelection(extractionModel, await ctx.providers.list()) !== null;
         } catch (err) {
           log.warn('memory status: provider catalog unavailable', err);
         }

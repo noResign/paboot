@@ -32,20 +32,16 @@ import com.noresign.paboot.network.daemon.dto.SkillRuntimesRequest
 import com.noresign.paboot.network.daemon.dto.SkillRuntimesResponse
 import com.noresign.paboot.network.daemon.dto.SkillsResponse
 import com.noresign.paboot.network.daemon.dto.UpsertSkillRequest
+import com.noresign.paboot.network.daemon.dto.CreateMemoryItemRequest
 import com.noresign.paboot.network.daemon.dto.MemoryBriefDto
-import com.noresign.paboot.network.daemon.dto.MemoryClaimResponse
-import com.noresign.paboot.network.daemon.dto.MemoryClaimsResponse
-import com.noresign.paboot.network.daemon.dto.MemoryCorrectClaimRequest
+import com.noresign.paboot.network.daemon.dto.MemoryEpisodesResponse
+import com.noresign.paboot.network.daemon.dto.MemoryItemResponse
+import com.noresign.paboot.network.daemon.dto.MemoryItemsResponse
+import com.noresign.paboot.network.daemon.dto.MemorySearchResponse
 import com.noresign.paboot.network.daemon.dto.MemorySessionModeRequest
-import com.noresign.paboot.network.daemon.dto.MemoryDisputesResponse
-import com.noresign.paboot.network.daemon.dto.MemoryDuplicatesResponse
-import com.noresign.paboot.network.daemon.dto.MemoryEntitiesResponse
-import com.noresign.paboot.network.daemon.dto.MemoryFeedbackRequest
-import com.noresign.paboot.network.daemon.dto.MemoryLoopActionRequest
-import com.noresign.paboot.network.daemon.dto.MemoryLoopsResponse
 import com.noresign.paboot.network.daemon.dto.MemorySessionModeResponse
 import com.noresign.paboot.network.daemon.dto.MemoryStatusDto
-import com.noresign.paboot.network.daemon.dto.MemoryTimelineResponse
+import com.noresign.paboot.network.daemon.dto.UpdateMemoryItemRequest
 import com.noresign.paboot.network.daemon.dto.WorkspaceMemoryDto
 import com.noresign.paboot.network.daemon.dto.OkResponse
 import com.noresign.paboot.network.daemon.dto.ProviderResponse
@@ -502,21 +498,29 @@ interface PabootApi {
         @Body body: KnowledgeVerifyRequest,
     ): KnowledgeVerifyResponse
 
-    @GET("api/memory/claims")
-    suspend fun memoryClaims(
+    // ---- Memory v2 ----
+
+    @GET("api/memory/items")
+    suspend fun memoryItems(
         @Query("scope") scope: String,
         @Query("status") status: String? = null,
-    ): MemoryClaimsResponse
+    ): MemoryItemsResponse
 
-    @PATCH("api/memory/claims/{id}")
-    suspend fun correctMemoryClaim(
+    @POST("api/memory/items")
+    suspend fun createMemoryItem(
+        @Query("scope") scope: String,
+        @Body body: CreateMemoryItemRequest,
+    ): MemoryItemResponse
+
+    @PATCH("api/memory/items/{id}")
+    suspend fun updateMemoryItem(
         @Path("id") id: String,
         @Query("scope") scope: String,
-        @Body body: MemoryCorrectClaimRequest,
-    ): MemoryClaimResponse
+        @Body body: UpdateMemoryItemRequest,
+    ): MemoryItemResponse
 
-    @DELETE("api/memory/claims/{id}")
-    suspend fun forgetMemoryClaim(
+    @DELETE("api/memory/items/{id}")
+    suspend fun forgetMemoryItem(
         @Path("id") id: String,
         @Query("scope") scope: String,
     ): OkResponse
@@ -527,42 +531,17 @@ interface PabootApi {
     @GET("api/memory/brief")
     suspend fun memoryBrief(@Query("scope") scope: String): MemoryBriefDto
 
+    @GET("api/memory/episodes")
+    suspend fun memoryEpisodes(@Query("scope") scope: String): MemoryEpisodesResponse
+
+    @GET("api/memory/search")
+    suspend fun memorySearch(
+        @Query("scope") scope: String,
+        @Query("q") q: String,
+    ): MemorySearchResponse
+
     @PATCH("api/memory/session")
     suspend fun setMemorySessionMode(@Body body: MemorySessionModeRequest): MemorySessionModeResponse
-
-    @GET("api/memory/timeline")
-    suspend fun memoryTimeline(@Query("scope") scope: String): MemoryTimelineResponse
-
-    @GET("api/memory/duplicates")
-    suspend fun memoryDuplicates(
-        @Query("scope") scope: String,
-        @Query("status") status: String = "pending",
-    ): MemoryDuplicatesResponse
-
-    @GET("api/memory/entities")
-    suspend fun memoryEntities(@Query("scope") scope: String): MemoryEntitiesResponse
-
-    @GET("api/memory/disputes")
-    suspend fun memoryDisputes(@Query("scope") scope: String): MemoryDisputesResponse
-
-    @GET("api/memory/loops")
-    suspend fun memoryLoops(
-        @Query("scope") scope: String,
-        @Query("status") status: String = "all",
-    ): MemoryLoopsResponse
-
-    @PATCH("api/memory/loops/{id}")
-    suspend fun resolveMemoryLoop(
-        @Path("id") id: String,
-        @Query("scope") scope: String,
-        @Body body: MemoryLoopActionRequest,
-    ): OkResponse
-
-    @POST("api/memory/feedback")
-    suspend fun memoryFeedback(
-        @Query("scope") scope: String,
-        @Body body: MemoryFeedbackRequest,
-    ): OkResponse
 
     @GET("api/workspaces/{id}/memory")
     suspend fun workspaceMemory(@Path("id") id: String): WorkspaceMemoryDto

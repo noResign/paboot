@@ -1,120 +1,69 @@
 import type { AppContext } from '../../app/context.js';
 import type { WorkspaceRow } from '../../db/db.js';
-import { type EntityWithCounts, type MemoryDisputePair, type MemoryEntityLinkPair } from '../../memory/store/index.js';
-import { type ResolvedMemoryScope } from '../../memory/scope.js';
+import type { ResolvedMemoryScope } from '../../memory/scope.js';
 import { effectiveMemorySettings } from '../../memory/settings.js';
-import type { MemoryClaim, MemoryEntity, MemoryScope } from '../../memory/types.js';
+import type { MemoryEpisode, MemoryItem, MemoryScope } from '../../memory/types.js';
 import type {
-  MemoryBriefDto,
-  MemoryClaimDto,
-  MemoryDisputeDto,
-  MemoryEntityDto,
-  MemoryEntityLinkDto,
-  MemoryEvidenceRelationDto,
+  MemoryEpisodeDto,
+  MemoryItemDto,
+  MemoryScopeDto,
   WorkspaceMemoryDto,
 } from '../../types/api.js';
 
-export function scopeDto(scope: ResolvedMemoryScope): MemoryScope {
-  return scope.kind === 'user' ? 'user' : `workspace:${scope.workspaceId}`;
+export function scopeDto(resolved: ResolvedMemoryScope): MemoryScopeDto {
+  return resolved.kind === 'user' ? 'user' : `workspace:${resolved.workspaceId!}`;
 }
 
-export function toEntityDto(entity: EntityWithCounts): MemoryEntityDto {
-  return {
-    id: entity.id,
-    scope: entity.scope as MemoryEntityDto['scope'],
-    kind: entity.kind,
-    canonicalName: entity.canonicalName,
-    aliases: entity.aliases,
-    importance: entity.importance,
-    sensitivity: entity.sensitivity,
-    status: entity.status,
-    mergedInto: entity.mergedInto,
-    mergedIntoName: entity.mergedIntoName,
-    claimCount: entity.claimCount,
-    linkCount: entity.linkCount,
-    createdAt: entity.createdAt,
-    updatedAt: entity.updatedAt,
-  };
-}
-
-export function entityDtoFromList(
-  ctx: AppContext,
-  scope: MemoryScope,
-  id: string,
-  status: 'active' | 'merged' = 'active',
-): MemoryEntityDto | undefined {
-  const entity = ctx.memory!.entities.listEntitiesWithCounts(scope, status).find((item) => item.id === id);
-  return entity ? toEntityDto(entity) : undefined;
-}
-
-export function toLinkDto(link: MemoryEntityLinkPair): MemoryEntityLinkDto {
-  const endpoint = (entity: MemoryEntity) => ({
-    id: entity.id,
-    scope: entity.scope as MemoryEntityLinkDto['a']['scope'],
-    kind: entity.kind,
-    canonicalName: entity.canonicalName,
-  });
-  return {
-    id: link.id,
-    a: endpoint(link.a),
-    b: endpoint(link.b),
-    relation: link.relation,
-    createdBy: link.createdBy,
-    createdAt: link.createdAt,
-  };
-}
-
-export function toDisputeDto(pair: MemoryDisputePair): MemoryDisputeDto {
-  const slim = (claim: MemoryClaim) => ({
-    id: claim.id,
-    summary: claim.summary,
-    objectText: claim.objectText,
-    authority: claim.authority,
-    updatedAt: claim.updatedAt,
-  });
-  return {
-    id: pair.id,
-    scope: pair.scope as MemoryDisputeDto['scope'],
-    predicate: pair.predicate,
-    newClaim: slim(pair.newClaim),
-    oldClaim: slim(pair.oldClaim),
-  };
-}
-
-export function claimScopeLabel(ctx: AppContext, scope: MemoryScope): string {
+export function scopeLabelFor(ctx: AppContext, scope: MemoryScope): string {
   if (scope === 'user') return '全局';
-  const workspaceId = scope.startsWith('workspace:') ? scope.slice('workspace:'.length) : null;
-  const workspace = workspaceId ? ctx.db.workspaces.getWorkspace(workspaceId) : undefined;
-  if (!workspace) return scope;
+  if (!scope.startsWith('workspace:')) return scope;
+  const workspaceId = scope.slice('workspace:'.length);
+  const workspace = ctx.db.workspaces.getWorkspace(workspaceId);
+  if (!workspace) return workspaceId;
   return workspace.family === 'life' ? '个人空间' : workspace.name;
 }
 
-export function toClaimDto(claim: MemoryClaim, ctx: AppContext): MemoryClaimDto {
+export function toMemoryItemDto(ctx: AppContext, item: MemoryItem): MemoryItemDto {
   return {
-    id: claim.id,
-    scope: claim.scope,
-    scopeLabel: claimScopeLabel(ctx, claim.scope),
-    endId: claim.endId,
-    predicate: claim.predicate,
-    objectText: claim.objectText,
-    kind: claim.kind,
-    summary: claim.summary,
-    authority: claim.authority,
-    shareClass: claim.shareClass,
-    promotedFrom: claim.promotedFrom,
-    validFrom: claim.validFrom,
-    validTo: claim.validTo,
-    timePrecision: claim.timePrecision,
-    confidence: claim.confidence,
-    importance: claim.importance,
-    sensitivity: claim.sensitivity,
-    status: claim.status,
-    evidence: ctx.memory!.claims.claimEvidence(claim.id).map((item) => ({
-      sourceId: item.sourceId,
-      quote: item.quote,
-      relation: item.relation as MemoryEvidenceRelationDto,
-    })),
-    updatedAt: claim.updatedAt,
+    id: item.id,
+    scope: item.scope,
+    scopeLabel: scopeLabelFor(ctx, item.scope),
+    endId: item.endId,
+    category: item.category,
+    topicKey: item.topicKey,
+    content: item.content,
+    keywords: item.keywords,
+    authority: item.authority,
+    ...(item.scope === 'user' ? { shareClass: item.shareClass } : {}),
+    ...(item.promotedFrom ? { promotedFrom: item.promotedFrom } : {}),
+    confidence: item.confidence,
+    importance: item.importance,
+    sensitivity: item.sensitivity,
+    status: item.status,
+    hitCount: item.hitCount,
+    lastUsedAt: item.lastUsedAt,
+    evidence: ctx.memory!.items.itemEvidence(item.id),
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  };
+}
+
+export function toMemoryEpisodeDto(ctx: AppContext, episode: MemoryEpisode): MemoryEpisodeDto {
+  return {
+    id: episode.id,
+    scope: episode.scope,
+    scopeLabel: scopeLabelFor(ctx, episode.scope),
+    endId: episode.endId,
+    sessionId: episode.sessionId,
+    lastRunId: episode.lastRunId,
+    title: episode.title,
+    summary: episode.summary,
+    outcomes: episode.outcomes,
+    handoff: episode.handoff,
+    filesRead: episode.filesRead,
+    filesModified: episode.filesModified,
+    createdAt: episode.createdAt,
+    updatedAt: episode.updatedAt,
   };
 }
 
@@ -127,7 +76,7 @@ export function workspaceMemoryDto(ctx: AppContext, workspace: WorkspaceRow): Wo
     workspaceId: workspace.id,
     enabled: effective.enabled,
     injectionEnabled: effective.injectionEnabled,
-    ...(effective.profileMode === undefined ? {} : { profileMode: effective.profileMode }),
+    profileMode: effective.profileMode,
     ...(effective.lifeReadable === undefined ? {} : { lifeReadable: effective.lifeReadable }),
     providerOverride: effective.providerOverride,
   };
@@ -137,8 +86,4 @@ export function compact(text: string, max: number): string {
   const normalized = text.replace(/\s+/g, ' ').trim();
   const chars = Array.from(normalized);
   return chars.length <= max ? normalized : `${chars.slice(0, max - 1).join('')}…`;
-}
-
-export function emptyBrief(scope: MemoryScope): MemoryBriefDto {
-  return { scope, markdown: '', charCount: 0, usedClaimIds: [], truncated: false, builtAt: Date.now() };
 }

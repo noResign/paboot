@@ -2,40 +2,41 @@ import UIKit
 import PabootProtocol
 
 private struct MemoryGroup {
-    let kind: String
+    let category: String
     let label: String
-    let claims: [MemoryClaimDto]
+    let items: [MemoryItemDto]
 }
 
-private let memoryGroupSpec: [(kind: String, label: String)] = [
-    ("fact", "关于你"),
-    ("preference", "偏好"),
-    ("relation", "关系"),
-    ("profile", "画像"),
+private let memoryGroupSpec: [(category: String, label: String)] = [
+    ("identity", "身份背景"),
+    ("preference", "习惯偏好"),
+    ("relationship", "人物关系"),
+    ("context", "近期状态"),
+    ("convention", "编码约定"),
+    ("architecture", "架构决策"),
+    ("gotcha", "踩坑记录"),
+    ("workflow", "工作流程"),
 ]
 
-private func memoryKindLabel(_ kind: String) -> String {
-    memoryGroupSpec.first { $0.kind == kind }?.label ?? kind
+private func memoryCategoryLabel(_ category: String) -> String {
+    memoryGroupSpec.first { $0.category == category }?.label ?? category
 }
 
-private func shortClaimId(_ id: String) -> String {
-    String(id.replacingOccurrences(of: "-", with: "").prefix(4))
-}
-
-private func entityKindLabel(_ kind: String) -> String {
-    switch kind {
-    case "person": return "人物"
-    case "place": return "地点"
-    case "org": return "组织"
-    case "pet": return "宠物"
-    case "project": return "项目"
-    case "thing": return "事物"
-    default: return kind
+private func profileModeLabel(_ mode: String) -> String {
+    switch mode {
+    case "off": return "不继承全局画像"
+    case "portable": return "便携画像"
+    case "full": return "完整画像"
+    default: return "画像 \(mode)"
     }
 }
 
-private func memoryAuthorityLabel(_ claim: MemoryClaimDto) -> String {
-    claim.authority == "user_confirmed" ? "你已确认" : "自动整理"
+private func shortItemId(_ id: String) -> String {
+    String(id.replacingOccurrences(of: "-", with: "").prefix(4))
+}
+
+private func memoryAuthorityLabel(_ item: MemoryItemDto) -> String {
+    item.authority == "user_confirmed" ? "你已确认" : "自动整理"
 }
 
 private func memoryDateLabel(_ timestamp: Int64?) -> String {
@@ -45,38 +46,22 @@ private func memoryDateLabel(_ timestamp: Int64?) -> String {
     return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(timestamp) / 1000))
 }
 
-/// validFrom = 事实开始生效；validTo 为空表示仍然有效。
-private func memoryValidityLabel(_ claim: MemoryClaimDto) -> String {
-    let from = claim.validFrom.flatMap { $0 > 0 ? $0 : nil }
-    let to = claim.validTo.flatMap { $0 > 0 ? $0 : nil }
-    switch (from, to) {
-    case (nil, nil):
-        return "未知"
-    case let (from?, to?):
-        return "\(memoryDateLabel(from)) – \(memoryDateLabel(to))"
-    case let (from?, nil):
-        return "\(memoryDateLabel(from)) 起"
-    case let (nil, to?):
-        return "至 \(memoryDateLabel(to))"
-    }
-}
-
-private func memoryMatches(_ claim: MemoryClaimDto, query: String) -> Bool {
+private func memoryMatches(_ item: MemoryItemDto, query: String) -> Bool {
     let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     if needle.isEmpty { return true }
     let haystack = [
-        claim.summary,
-        claim.objectText ?? "",
-        claim.predicate,
-        claim.evidence.map { $0.quote ?? "" }.joined(separator: "\n"),
+        item.content,
+        item.topicKey,
+        item.keywords.joined(separator: "\n"),
+        item.evidence.map { $0.quote ?? "" }.joined(separator: "\n"),
     ].joined(separator: "\n").lowercased()
     return haystack.contains(needle)
 }
 
-private func groupedMemory(_ claims: [MemoryClaimDto], query: String) -> [MemoryGroup] {
+private func groupedMemory(_ items: [MemoryItemDto], query: String) -> [MemoryGroup] {
     memoryGroupSpec.compactMap { spec in
-        let rows = claims
-            .filter { $0.kind == spec.kind && memoryMatches($0, query: query) }
+        let rows = items
+            .filter { $0.category == spec.category && memoryMatches($0, query: query) }
             .sorted { lhs, rhs in
                 let leftConfirmed = lhs.authority == "user_confirmed" ? 1 : 0
                 let rightConfirmed = rhs.authority == "user_confirmed" ? 1 : 0
@@ -84,11 +69,11 @@ private func groupedMemory(_ claims: [MemoryClaimDto], query: String) -> [Memory
                 if lhs.importance != rhs.importance { return lhs.importance > rhs.importance }
                 return lhs.updatedAt > rhs.updatedAt
             }
-        return rows.isEmpty ? nil : MemoryGroup(kind: spec.kind, label: spec.label, claims: rows)
+        return rows.isEmpty ? nil : MemoryGroup(category: spec.category, label: spec.label, items: rows)
     }
 }
 
-/// Memory M0「关于你」: grouped compact list + search + detail page.
+/// Memory v2: L1 Core Profile preview, L3 recent session episodes, grouped L2 items + detail page.
 final class MemoryViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate {
     private let repository = MemoryRepository()
     private let workspaceId: String
@@ -101,15 +86,13 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let emptyLabel = UILabel()
 
-    private var claims: [MemoryClaimDto] = []
+    private var items: [MemoryItemDto] = []
     private var groups: [MemoryGroup] = []
     private var status: MemoryStatusDto?
     private var settings: WorkspaceMemoryDto?
-    private var timeline: [MemoryTimelineItemDto] = []
-    private var duplicates: [MemoryDuplicateDto] = []
-    private var entities: [MemoryEntityDto] = []
-    private var disputes: [MemoryDisputeDto] = []
-    private var loops: [MemoryLoopDto] = []
+    private var brief: MemoryBriefDto?
+    private var briefExpanded = false
+    private var episodes: [MemoryEpisodeDto] = []
     private var statusUnavailable = false
     private var query = ""
     private var hasLoaded = false
@@ -145,7 +128,7 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
         statusLabel.textColor = Theme.Colors.textSecondary
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        searchBar.placeholder = "搜索摘要、内容或来源原话"
+        searchBar.placeholder = "搜索内容、关键词或来源原话"
         searchBar.delegate = self
         searchBar.searchBarStyle = .minimal
         searchBar.translatesAutoresizingMaskIntoConstraints = false
@@ -209,8 +192,9 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
                 if !currentSettings.enabled {
                     hasLoaded = true
                     spinner.stopAnimating()
-                    claims = []
-                    timeline = []
+                    items = []
+                    brief = nil
+                    episodes = []
                     statusUnavailable = true
                     updateStatusLabel()
                     rebuildGroups()
@@ -223,7 +207,7 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
                 guard generation == loadGeneration else { return }
                 hasLoaded = true
                 spinner.stopAnimating()
-                claims = rows
+                items = rows
                 rebuildGroups()
             } catch {
                 guard generation == loadGeneration else { return }
@@ -249,27 +233,14 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
                 settings = currentSettings
                 updateStatusLabel()
             }
-            if let items = try? await repository.timeline(workspaceId: workspaceId) {
+            if let currentBrief = try? await repository.brief(workspaceId: workspaceId) {
                 guard generation == loadGeneration else { return }
-                timeline = items
-                UIView.performWithoutAnimation { tableView.reloadData() }
+                brief = currentBrief
+                rebuildGroups()
             }
-            if let items = try? await repository.disputes(workspaceId: workspaceId) {
+            if let currentEpisodes = try? await repository.episodes(workspaceId: workspaceId) {
                 guard generation == loadGeneration else { return }
-                disputes = items
-                UIView.performWithoutAnimation { tableView.reloadData() }
-            }
-            if let items = try? await repository.duplicates(workspaceId: workspaceId) {
-                guard generation == loadGeneration else { return }
-                duplicates = items
-                UIView.performWithoutAnimation { tableView.reloadData() }
-            }
-            if let items = try? await repository.loops(workspaceId: workspaceId) {
-                loops = items
-            }
-            if let items = try? await repository.entities(workspaceId: workspaceId) {
-                guard generation == loadGeneration else { return }
-                entities = items
+                episodes = Array(currentEpisodes.prefix(6))
                 rebuildGroups()
             }
         }
@@ -285,7 +256,7 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
             let pending = status?.pendingSources ?? 0
             if let model = status?.extractionModel, !model.isEmpty {
                 base = status?.modelAvailable == true
-                    ? "自动整理（\(model)）· \(pending) 条待整理"
+                    ? "自动整理（\(model)）· 已记 \(items.count) 条 · \(pending) 条待整理"
                     : "记忆模型配置不可用（\(model)）：请检查 Provider 的 Key、启用状态和模型目录。"
             } else {
                 base = "仅记录，未整理：在桌面设置 → 模型 Provider 里勾选「用于记忆」后会自动补齐。"
@@ -298,24 +269,22 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
     private func settingsSummary() -> String {
         guard let settings, settings.enabled else { return "" }
         var parts = ["记忆已启用"]
-        if settings.enabled {
-            parts.append(settings.injectionEnabled ? "注入开" : "只记录")
-            if let profile = settings.profileMode { parts.append("画像 \(profile)") }
-            if let readable = settings.lifeReadable {
-                parts.append(readable ? "个人空间可读" : "个人空间不可读")
-            }
+        parts.append(settings.injectionEnabled ? "注入开" : "只记录")
+        if let profile = settings.profileMode {
+            parts.append(profileModeLabel(profile))
+        }
+        if let readable = settings.lifeReadable {
+            parts.append(readable ? "个人空间可读" : "个人空间不可读")
         }
         return "\n" + parts.joined(separator: " · ")
     }
 
     private func rebuildGroups() {
-        groups = groupedMemory(claims, query: query)
-        emptyLabel.isHidden =
-            !groups.isEmpty || showsTimeline || showsDisputes || showsDuplicates ||
-            showsEntities || showsLoops
+        groups = groupedMemory(items, query: query)
+        emptyLabel.isHidden = !groups.isEmpty || showsBrief || showsEpisodes
         emptyLabel.text = query.isEmpty
             ? (family == "life"
-                ? "还没有记忆。在「个人空间」里正常聊天即可，消息会在后台整理。"
+                ? "还没有记忆。在「个人空间」里正常聊天即可，消息会在后台归纳。"
                 : "还没有记忆。先在桌面端启用这个工作区的记忆，再正常聊天。")
             : "没有匹配的记忆。"
         UIView.performWithoutAnimation { tableView.reloadData() }
@@ -326,31 +295,24 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
         rebuildGroups()
     }
 
-    private var showsTimeline: Bool { !timeline.isEmpty }
-    private var showsDisputes: Bool { !disputes.isEmpty }
-    private var showsDuplicates: Bool { !duplicates.isEmpty }
-    private var showsEntities: Bool { !entities.isEmpty }
-    private var showsLoops: Bool { !loops.isEmpty }
+    private var showsBrief: Bool {
+        guard let brief else { return false }
+        return !brief.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var showsEpisodes: Bool { !episodes.isEmpty }
+
+    private var briefSection: Int? {
+        showsBrief ? 0 : nil
+    }
+
+    private var episodesSection: Int? {
+        guard showsEpisodes else { return nil }
+        return showsBrief ? 1 : 0
+    }
+
     private var fixedSections: Int {
-        (showsTimeline ? 1 : 0) + (showsDisputes ? 1 : 0) +
-            (showsDuplicates ? 1 : 0) + (showsEntities ? 1 : 0) + (showsLoops ? 1 : 0)
-    }
-    private var disputesSection: Int? {
-        guard showsDisputes else { return nil }
-        return showsTimeline ? 1 : 0
-    }
-    private var duplicatesSection: Int? {
-        guard showsDuplicates else { return nil }
-        return (showsTimeline ? 1 : 0) + (showsDisputes ? 1 : 0)
-    }
-    private var entitiesSection: Int? {
-        guard showsEntities else { return nil }
-        return (showsTimeline ? 1 : 0) + (showsDisputes ? 1 : 0) + (showsDuplicates ? 1 : 0)
-    }
-    private var loopsSection: Int? {
-        guard showsLoops else { return nil }
-        return (showsTimeline ? 1 : 0) + (showsDisputes ? 1 : 0) +
-            (showsDuplicates ? 1 : 0) + (showsEntities ? 1 : 0)
+        (showsBrief ? 1 : 0) + (showsEpisodes ? 1 : 0)
     }
 
     private func groupIndex(for section: Int) -> Int {
@@ -362,141 +324,89 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        if showsTimeline && section == 0 { return "最近工作（只读）" }
-        if let disputesSection, section == disputesSection {
-            return "待裁决（只读，共 \(disputes.count)）"
+        if let briefSection, section == briefSection, let brief {
+            return "新对话默认带入（\(brief.usedItemIds.count) 条 · \(brief.charCount) 字）"
         }
-        if let duplicatesSection, section == duplicatesSection {
-            return "重复候选（只读，共 \(duplicates.count)）"
-        }
-        if let entitiesSection, section == entitiesSection {
-            return "实体（只读，共 \(entities.count)）"
-        }
-        if let loopsSection, section == loopsSection {
-            let pending = loops.filter { $0.status == "candidate_done" }.count
-            return pending > 0 ? "跟进（\(pending) 个可能已完成）" : "跟进（\(loops.count)）"
+        if let episodesSection, section == episodesSection {
+            return "最近会话足迹（只读）"
         }
         let group = groups[groupIndex(for: section)]
-        return "\(group.label)（\(group.claims.count)）"
+        return "\(group.label)（\(group.items.count)）"
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        if showsTimeline && section == 0 { return timeline.count }
-        if let disputesSection, section == disputesSection { return disputes.count }
-        if let duplicatesSection, section == duplicatesSection { return duplicates.count }
-        if let entitiesSection, section == entitiesSection { return entities.count }
-        if let loopsSection, section == loopsSection { return loops.count }
-        return groups[groupIndex(for: section)].claims.count
+        if let briefSection, section == briefSection { return 1 }
+        if let episodesSection, section == episodesSection { return episodes.count }
+        return groups[groupIndex(for: section)].items.count
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        if showsTimeline && indexPath.section == 0 {
-            let item = timeline[indexPath.row]
-            let cell = tableView.dequeueReusableCell(withIdentifier: "memory-timeline")
-                ?? UITableViewCell(style: .subtitle, reuseIdentifier: "memory-timeline")
-            cell.textLabel?.text = item.title
+        if let briefSection, indexPath.section == briefSection, let brief {
+            let cell = tableView.dequeueReusableCell(withIdentifier: "memory-brief")
+                ?? UITableViewCell(style: .subtitle, reuseIdentifier: "memory-brief")
+            if briefExpanded {
+                cell.textLabel?.text = brief.markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+                cell.textLabel?.numberOfLines = 0
+                cell.textLabel?.font = Typography.caption
+                cell.detailTextLabel?.text = "点击收起"
+            } else {
+                cell.textLabel?.text = "每次开启新对话时自动带入的核心记忆摘要"
+                cell.textLabel?.numberOfLines = 2
+                cell.textLabel?.font = Typography.body
+                cell.detailTextLabel?.text = "点击展开查看完整带入内容"
+            }
+            cell.textLabel?.textColor = Theme.Colors.textPrimary
+            cell.detailTextLabel?.font = Typography.caption
+            cell.detailTextLabel?.textColor = Theme.Colors.textSecondary
+            cell.accessoryType = .none
+            cell.backgroundColor = Theme.Colors.surface
+            return cell
+        }
+        if let episodesSection, indexPath.section == episodesSection {
+            let episode = episodes[indexPath.row]
+            let cell = tableView.dequeueReusableCell(withIdentifier: "memory-episode")
+                ?? UITableViewCell(style: .subtitle, reuseIdentifier: "memory-episode")
+            cell.textLabel?.text = episode.title.isEmpty ? "会话小结" : episode.title
             cell.textLabel?.numberOfLines = 2
             cell.textLabel?.font = Typography.body
             cell.textLabel?.textColor = Theme.Colors.textPrimary
-            let sessionHint = item.sessionId.map {
-                " · 会话 \(String($0.replacingOccurrences(of: "-", with: "").prefix(4)))"
-            } ?? ""
-            cell.detailTextLabel?.text =
-                "\(item.kind == "summary" ? "摘要" : "观察") · \(memoryDateLabel(item.at))" +
-                sessionHint +
-                (item.files.isEmpty ? "" : " · \(item.files.count) 个文件")
+
+            let fileCount = Set(episode.filesRead + episode.filesModified).count
+            let sessionHint = episode.sessionId.isEmpty
+                ? ""
+                : " · 会话 \(String(episode.sessionId.replacingOccurrences(of: "-", with: "").prefix(4)))"
+            let fileHint = fileCount > 0 ? " · \(fileCount) 个文件" : ""
+            var lines: [String] = []
+            if !episode.summary.isEmpty && episode.summary != episode.title {
+                lines.append(episode.summary)
+            }
+            if !episode.handoff.isEmpty {
+                lines.append("衔接：\(episode.handoff)")
+            }
+            lines.append("\(memoryDateLabel(episode.updatedAt))\(sessionHint)\(fileHint)")
+
+            cell.detailTextLabel?.text = lines.joined(separator: "\n")
+            cell.detailTextLabel?.numberOfLines = 0
             cell.detailTextLabel?.font = Typography.caption
             cell.detailTextLabel?.textColor = Theme.Colors.textSecondary
             cell.accessoryType = .none
             cell.backgroundColor = Theme.Colors.surface
             return cell
         }
-        if let disputesSection, indexPath.section == disputesSection {
-            let item = disputes[indexPath.row]
-            let cell = tableView.dequeueReusableCell(withIdentifier: "memory-dispute")
-                ?? UITableViewCell(style: .subtitle, reuseIdentifier: "memory-dispute")
-            cell.textLabel?.text = "新：\(item.newClaim.summary)"
-            cell.textLabel?.numberOfLines = 2
-            cell.textLabel?.font = Typography.body
-            cell.textLabel?.textColor = Theme.Colors.textPrimary
-            cell.detailTextLabel?.text =
-                "旧：\(item.oldClaim.summary) · \(item.predicate) · 请在桌面端裁决"
-            cell.detailTextLabel?.font = Typography.caption
-            cell.detailTextLabel?.textColor = Theme.Colors.textSecondary
-            cell.accessoryType = .none
-            cell.backgroundColor = Theme.Colors.surface
-            return cell
-        }
-        if let duplicatesSection, indexPath.section == duplicatesSection {
-            let item = duplicates[indexPath.row]
-            let cell = tableView.dequeueReusableCell(withIdentifier: "memory-duplicate")
-                ?? UITableViewCell(style: .subtitle, reuseIdentifier: "memory-duplicate")
-            cell.textLabel?.text = item.claimSummary
-            cell.textLabel?.numberOfLines = 2
-            cell.textLabel?.font = Typography.body
-            cell.textLabel?.textColor = Theme.Colors.textPrimary
-            cell.detailTextLabel?.text =
-                "与「\(item.duplicateSummary)」相似 \(Int((item.score * 100).rounded()))%" +
-                " · 请在桌面端合并或忽略"
-            cell.detailTextLabel?.font = Typography.caption
-            cell.detailTextLabel?.textColor = Theme.Colors.textSecondary
-            cell.accessoryType = .none
-            cell.backgroundColor = Theme.Colors.surface
-            return cell
-        }
-        if let entitiesSection, indexPath.section == entitiesSection {
-            let item = entities[indexPath.row]
-            let cell = tableView.dequeueReusableCell(withIdentifier: "memory-entity")
-                ?? UITableViewCell(style: .subtitle, reuseIdentifier: "memory-entity")
-            cell.textLabel?.text = item.canonicalName
-            cell.textLabel?.numberOfLines = 1
-            cell.textLabel?.font = Typography.body
-            cell.textLabel?.textColor = Theme.Colors.textPrimary
-            let aliasLabel = item.aliases.isEmpty ? "" : "\(item.aliases.count) 个别名 · "
-            let linkLabel = item.linkCount > 0 ? " · 关联 \(item.linkCount)" : ""
-            cell.detailTextLabel?.text =
-                "\(entityKindLabel(item.kind)) · \(aliasLabel)\(item.claimCount) 条记忆" +
-                "\(linkLabel) · 合并请在桌面端处理"
-            cell.detailTextLabel?.font = Typography.caption
-            cell.detailTextLabel?.textColor = Theme.Colors.textSecondary
-            cell.accessoryType = .none
-            cell.backgroundColor = Theme.Colors.surface
-            return cell
-        }
-        if let loopsSection, indexPath.section == loopsSection {
-            let loop = loops[indexPath.row]
-            let cell = tableView.dequeueReusableCell(withIdentifier: "memory-loop")
-                ?? UITableViewCell(style: .subtitle, reuseIdentifier: "memory-loop")
-            cell.textLabel?.text = loop.title
-            cell.textLabel?.numberOfLines = 3
-            cell.textLabel?.font = Typography.body
-            cell.textLabel?.textColor = Theme.Colors.textPrimary
-            let isCandidate = loop.status == "candidate_done"
-            cell.detailTextLabel?.text = isCandidate
-                ? "可能已完成 · 确认后才关闭"
-                : "未完成 · 左滑可标记完成"
-            cell.detailTextLabel?.font = Typography.caption
-            cell.detailTextLabel?.textColor = isCandidate
-                ? Theme.Colors.warning
-                : Theme.Colors.textSecondary
-            cell.accessoryType = .none
-            cell.backgroundColor = Theme.Colors.surface
-            return cell
-        }
-        let claim = groups[groupIndex(for: indexPath.section)].claims[indexPath.row]
+        let item = groups[groupIndex(for: indexPath.section)].items[indexPath.row]
         let cell = tableView.dequeueReusableCell(withIdentifier: "memory-row")
             ?? UITableViewCell(style: .subtitle, reuseIdentifier: "memory-row")
-        cell.textLabel?.text = claim.summary
+        cell.textLabel?.text = item.content
         cell.textLabel?.numberOfLines = 2
         cell.textLabel?.font = Typography.body
         cell.textLabel?.textColor = Theme.Colors.textPrimary
-        let privateLabel = claim.sensitivity == "private" ? " · 私密" : ""
+        let privateLabel = item.sensitivity == "private" ? " · 私密" : ""
         let scopeLabel =
-            claim.scope != "workspace:\(workspaceId)" && !claim.scopeLabel.isEmpty
-                ? " · \(claim.scopeLabel)"
+            item.scope != "workspace:\(workspaceId)" && !item.scopeLabel.isEmpty
+                ? " · \(item.scopeLabel)"
                 : ""
         cell.detailTextLabel?.text =
-            "\(memoryAuthorityLabel(claim))\(scopeLabel)\(privateLabel) · #\(shortClaimId(claim.id)) · \(memoryDateLabel(claim.updatedAt))"
+            "\(memoryAuthorityLabel(item))\(scopeLabel)\(privateLabel) · #\(shortItemId(item.id)) · \(memoryDateLabel(item.updatedAt))"
         cell.detailTextLabel?.font = Typography.caption
         cell.detailTextLabel?.textColor = Theme.Colors.textSecondary
         cell.accessoryType = .disclosureIndicator
@@ -504,57 +414,21 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
         return cell
     }
 
-    func tableView(
-        _ tableView: UITableView,
-        trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
-    ) -> UISwipeActionsConfiguration? {
-        guard let loopsSection, indexPath.section == loopsSection else { return nil }
-        let loop = loops[indexPath.row]
-        let isCandidate = loop.status == "candidate_done"
-        // D38: a candidate is only a proposal — confirming or rejecting it is
-        // the whole point of the review list.
-        let confirm = UIContextualAction(style: .normal, title: "确认完成") { [weak self] _, _, done in
-            self?.resolveLoop(loop, confirm: true, completion: done)
-        }
-        confirm.backgroundColor = Theme.Colors.success
-        var actions = [confirm]
-        if isCandidate {
-            let reopen = UIContextualAction(style: .normal, title: "仍在进行") { [weak self] _, _, done in
-                self?.resolveLoop(loop, confirm: false, completion: done)
-            }
-            reopen.backgroundColor = Theme.Colors.textSecondary
-            actions.append(reopen)
-        }
-        return UISwipeActionsConfiguration(actions: actions)
-    }
-
-    private func resolveLoop(_ loop: MemoryLoopDto, confirm: Bool, completion: @escaping (Bool) -> Void) {
-        Task { @MainActor in
-            do {
-                try await repository.resolveLoop(
-                    workspaceId: workspaceId,
-                    id: loop.id,
-                    confirm: confirm
-                )
-                load()
-                completion(true)
-            } catch {
-                presentError(error)
-                completion(false)
-            }
-        }
-    }
-
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        if let briefSection, indexPath.section == briefSection {
+            briefExpanded.toggle()
+            tableView.reloadSections(IndexSet(integer: briefSection), with: .automatic)
+            return
+        }
         if indexPath.section < fixedSections { return }
-        let claim = groups[groupIndex(for: indexPath.section)].claims[indexPath.row]
+        let item = groups[groupIndex(for: indexPath.section)].items[indexPath.row]
         let detail = MemoryDetailViewController(
-            claim: claim,
+            item: item,
             repository: repository,
             workspaceId: workspaceId,
             workspaceName: workspaceName,
-            // 关闭记忆后仍可查看与忘记；改正 / 反馈这类写入由服务端拒绝，这里同步置灰。
+            // 关闭记忆后仍可查看与忘记；编辑这类写入由服务端拒绝，这里同步置灰。
             writesEnabled: settings?.enabled != false
         ) { [weak self] in
             self?.load()
@@ -570,28 +444,28 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
     }
 }
 
-/// Detail page: full source quotes, confidence and the only place with edit/forget.
+/// Detail page: full content, topicKey/keywords, metrics, source quotes, and edit/forget actions.
 private final class MemoryDetailViewController: UIViewController {
     private let repository: MemoryRepository
     private let workspaceId: String
     private let workspaceName: String
     /// False when the workspace's memory switch is off: the daemon refuses writes.
     private let writesEnabled: Bool
-    private var claim: MemoryClaimDto
+    private var item: MemoryItemDto
     private let onChanged: () -> Void
 
     private let scrollView = UIScrollView()
     private let stack = UIStackView()
 
     init(
-        claim: MemoryClaimDto,
+        item: MemoryItemDto,
         repository: MemoryRepository,
         workspaceId: String,
         workspaceName: String,
         writesEnabled: Bool,
         onChanged: @escaping () -> Void
     ) {
-        self.claim = claim
+        self.item = item
         self.repository = repository
         self.workspaceId = workspaceId
         self.workspaceName = workspaceName
@@ -641,34 +515,44 @@ private final class MemoryDetailViewController: UIViewController {
         }
 
         let badge = UILabel()
-        let privateLabel = claim.sensitivity == "private" ? " · 私密" : ""
+        let privateLabel = item.sensitivity == "private" ? " · 私密" : ""
+        let scopeLabel = !item.scopeLabel.isEmpty ? " · \(item.scopeLabel)" : ""
         badge.text =
-            "\(memoryKindLabel(claim.kind)) · \(memoryAuthorityLabel(claim))\(privateLabel) · #claim_\(shortClaimId(claim.id))"
+            "\(memoryCategoryLabel(item.category)) · \(memoryAuthorityLabel(item))\(scopeLabel)\(privateLabel) · #mem_\(shortItemId(item.id))"
         badge.font = Typography.caption
         badge.textColor = Theme.Colors.textSecondary
+        badge.numberOfLines = 0
         stack.addArrangedSubview(badge)
 
-        let titleLabel = UILabel()
-        titleLabel.text = claim.summary
-        titleLabel.font = Typography.pageTitle
-        titleLabel.textColor = Theme.Colors.textPrimary
-        titleLabel.numberOfLines = 0
-        stack.addArrangedSubview(titleLabel)
+        let contentLabel = UILabel()
+        contentLabel.text = item.content
+        contentLabel.font = Typography.pageTitle
+        contentLabel.textColor = Theme.Colors.textPrimary
+        contentLabel.numberOfLines = 0
+        stack.addArrangedSubview(contentLabel)
 
-        if let object = claim.objectText, object != claim.summary {
-            let objectLabel = UILabel()
-            objectLabel.text = object
-            objectLabel.font = Typography.body
-            objectLabel.textColor = Theme.Colors.textSecondary
-            objectLabel.numberOfLines = 0
-            stack.addArrangedSubview(objectLabel)
+        if !item.topicKey.isEmpty || !item.keywords.isEmpty {
+            var detailLines: [String] = []
+            if !item.topicKey.isEmpty {
+                detailLines.append("主题：\(item.topicKey)")
+            }
+            if !item.keywords.isEmpty {
+                detailLines.append("关键词：\(item.keywords.joined(separator: " · "))")
+            }
+            let topicLabel = UILabel()
+            topicLabel.text = detailLines.joined(separator: "\n")
+            topicLabel.font = Typography.caption
+            topicLabel.textColor = Theme.Colors.textSecondary
+            topicLabel.numberOfLines = 0
+            stack.addArrangedSubview(topicLabel)
         }
 
         let meta = UILabel()
         meta.text =
-            "置信度 \(Int((claim.confidence * 100).rounded()))% · 更新 \(memoryDateLabel(claim.updatedAt)) · 生效 \(memoryValidityLabel(claim))"
+            "置信度 \(Int((item.confidence * 100).rounded()))% · 重要度 \(Int((item.importance * 100).rounded()))% · 召回命中 \(item.hitCount) 次 · 更新 \(memoryDateLabel(item.updatedAt))"
         meta.font = Typography.caption
         meta.textColor = Theme.Colors.textMuted
+        meta.numberOfLines = 0
         stack.addArrangedSubview(meta)
 
         let sourceTitle = UILabel()
@@ -677,7 +561,7 @@ private final class MemoryDetailViewController: UIViewController {
         sourceTitle.textColor = Theme.Colors.textSecondary
         stack.addArrangedSubview(sourceTitle)
 
-        if claim.evidence.isEmpty {
+        if item.evidence.isEmpty {
             let empty = UILabel()
             empty.text = "这条记忆没有可展示的来源。"
             empty.font = Typography.caption
@@ -685,11 +569,9 @@ private final class MemoryDetailViewController: UIViewController {
             empty.numberOfLines = 0
             stack.addArrangedSubview(empty)
         } else {
-            for item in claim.evidence {
+            for evidence in item.evidence {
                 let quote = UILabel()
-                // Keep the fallback out of the interpolation: a nested string
-                // literal there terminates the outer one in the Swift lexer.
-                let quoted = item.quote ?? "（无原话）"
+                let quoted = evidence.quote ?? "（无原话）"
                 quote.text = "“\(quoted)”"
                 quote.font = Typography.body
                 quote.textColor = Theme.Colors.textSecondary
@@ -717,10 +599,8 @@ private final class MemoryDetailViewController: UIViewController {
         actions.axis = .horizontal
         actions.spacing = Spacing.sm
         let edit = UIButton(type: .system)
-        edit.setTitle("改正", for: .normal)
+        edit.setTitle("编辑", for: .normal)
         edit.titleLabel?.font = Typography.body
-        // Off means "stop learning": viewing and forgetting stay available, but
-        // correcting is a write the daemon refuses (memory_not_enabled).
         edit.isEnabled = writesEnabled
         edit.addTarget(self, action: #selector(startEdit), for: .touchUpInside)
         let forget = UIButton(type: .system)
@@ -732,86 +612,39 @@ private final class MemoryDetailViewController: UIViewController {
         actions.addArrangedSubview(forget)
         actions.addArrangedSubview(UIView())
         stack.addArrangedSubview(actions)
-
-        // D38: feedback re-ranks or retires a claim without deleting it;
-        // `wrong` keeps it out of both the brief and per-turn recall.
-        let feedbackLabel = UILabel()
-        feedbackLabel.text = "这条记忆"
-        feedbackLabel.font = Typography.caption
-        feedbackLabel.textColor = Theme.Colors.textSecondary
-        stack.addArrangedSubview(feedbackLabel)
-
-        let feedback = UIStackView()
-        feedback.axis = .horizontal
-        feedback.spacing = Spacing.sm
-        for (action, title) in [("helpful", "有用"), ("stale", "过时了"), ("wrong", "不准确")] {
-            let button = UIButton(type: .system)
-            button.setTitle(title, for: .normal)
-            button.titleLabel?.font = Typography.body
-            button.tintColor = action == "wrong" ? Theme.Colors.error : Theme.Colors.primary
-            button.isEnabled = writesEnabled
-            button.addAction(
-                UIAction { [weak self] _ in self?.sendFeedback(action) },
-                for: .touchUpInside
-            )
-            feedback.addArrangedSubview(button)
-        }
-        feedback.addArrangedSubview(UIView())
-        stack.addArrangedSubview(feedback)
-
-        let feedbackHint = UILabel()
-        feedbackHint.text = "「不准确」后不会再注入或召回，但不会删除。"
-        feedbackHint.font = Typography.caption
-        feedbackHint.textColor = Theme.Colors.textSecondary
-        feedbackHint.numberOfLines = 0
-        stack.addArrangedSubview(feedbackHint)
-    }
-
-    private func sendFeedback(_ action: String) {
-        Task { @MainActor in
-            do {
-                try await repository.feedback(
-                    claimId: claim.id,
-                    workspaceId: workspaceId,
-                    action: action
-                )
-                navigationController?.popViewController(animated: true)
-                onChanged()
-            } catch {
-                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                let alert = UIAlertController(title: "操作失败", message: message, preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: "好", style: .default))
-                present(alert, animated: true)
-            }
-        }
     }
 
     @objc private func startEdit() {
         let alert = UIAlertController(
-            title: "改正记忆",
-            message: "改正后标记为「你已确认」，自动抽取不会覆盖。",
+            title: "编辑记忆",
+            message: "保存后标记为「你已确认」，自动抽取不会覆盖。",
             preferredStyle: .alert
         )
         alert.addTextField { field in
-            field.text = self.claim.summary
-            field.placeholder = "摘要"
+            field.text = self.item.content
+            field.placeholder = "记忆内容"
         }
         alert.addTextField { field in
-            field.text = self.claim.objectText
-            field.placeholder = "内容"
+            field.text = self.item.keywords.joined(separator: ", ")
+            field.placeholder = "检索关键词（逗号分隔）"
         }
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        alert.addAction(UIAlertAction(title: "保存改正", style: .default) { [weak self, weak alert] _ in
+        alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self, weak alert] _ in
             guard let self else { return }
-            let summary = alert?.textFields?.first?.text ?? ""
-            let object = alert?.textFields?.last?.text ?? ""
-            Task {
+            let content = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !content.isEmpty else { return }
+            let rawKeywords = alert?.textFields?.last?.text ?? ""
+            let keywords = rawKeywords
+                .components(separatedBy: CharacterSet(charactersIn: ",，\n"))
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            Task { @MainActor in
                 do {
-                    self.claim = try await self.repository.correct(
+                    self.item = try await self.repository.update(
                         workspaceId: self.workspaceId,
-                        id: self.claim.id,
-                        summary: summary,
-                        objectText: object
+                        id: self.item.id,
+                        content: content,
+                        keywords: keywords
                     )
                     self.onChanged()
                     self.render()
@@ -826,15 +659,15 @@ private final class MemoryDetailViewController: UIViewController {
     @objc private func confirmForget() {
         let alert = UIAlertController(
             title: "忘记这条记忆？",
-            message: "会删除这条记忆，并阻止后续从相同原话重新抽取。",
+            message: "会归档这条记忆，并阻止后续从相同主题或原话重新抽取。",
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         alert.addAction(UIAlertAction(title: "确认忘记", style: .destructive) { [weak self] _ in
             guard let self else { return }
-            Task {
+            Task { @MainActor in
                 do {
-                    try await self.repository.forget(workspaceId: self.workspaceId, id: self.claim.id)
+                    try await self.repository.forget(workspaceId: self.workspaceId, id: self.item.id)
                     self.onChanged()
                     self.navigationController?.popViewController(animated: true)
                 } catch {

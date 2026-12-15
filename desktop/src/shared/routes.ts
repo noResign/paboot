@@ -80,30 +80,16 @@ export const ROUTES = {
   planTasks: (workspaceId: string, kid: string) =>
     `/api/workspaces/${encodeURIComponent(workspaceId)}/plans/${encodeURIComponent(kid)}/tasks`,
   memoryBrief: '/api/memory/brief',
-  memoryClaims: '/api/memory/claims',
-  memoryClaim: (id: string) => `/api/memory/claims/${encodeURIComponent(id)}`,
+  memoryItems: '/api/memory/items',
+  memoryItem: (id: string) => `/api/memory/items/${encodeURIComponent(id)}`,
+  memoryItemPromote: (id: string) =>
+    `/api/memory/items/${encodeURIComponent(id)}/promote`,
+  memoryEpisodes: '/api/memory/episodes',
   memoryStatus: '/api/memory/status',
-  memoryFeedback: '/api/memory/feedback',
   memoryRemember: '/api/memory/remember',
   memorySession: '/api/memory/session',
   memorySearch: '/api/memory/search',
-  memoryTimeline: '/api/memory/timeline',
-  memoryDuplicates: '/api/memory/duplicates',
-  memoryDuplicate: (id: string) =>
-    `/api/memory/duplicates/${encodeURIComponent(id)}`,
-  memoryDisputes: '/api/memory/disputes',
-  memoryDisputeResolve: (newId: string) =>
-    `/api/memory/disputes/${encodeURIComponent(newId)}/resolve`,
-  memoryEntities: '/api/memory/entities',
-  memoryEntity: (id: string) => `/api/memory/entities/${encodeURIComponent(id)}`,
-  memoryEntityUnmerge: (id: string) =>
-    `/api/memory/entities/${encodeURIComponent(id)}/unmerge`,
-  memoryEntityLinks: '/api/memory/entity-links',
-  memoryLoops: '/api/memory/loops',
-  memoryLoop: (id: string) => `/api/memory/loops/${encodeURIComponent(id)}`,
   memorySource: (id: string) => `/api/memory/sources/${encodeURIComponent(id)}`,
-  memoryClaimPromote: (id: string) =>
-    `/api/memory/claims/${encodeURIComponent(id)}/promote`,
   workspaceMemory: (id: string) => `/api/workspaces/${encodeURIComponent(id)}/memory`,
   workspaceEnds: (id: string) => `/api/workspaces/${encodeURIComponent(id)}/ends`,
   workspaceEndSuggestions: (id: string) =>

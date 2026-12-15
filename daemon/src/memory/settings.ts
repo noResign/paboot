@@ -6,8 +6,11 @@ export interface EffectiveMemorySettings {
   enabled: boolean;
   injectionEnabled: boolean;
   providerOverride: string | null;
-  /** Only meaningful for life; undefined for dev. */
-  profileMode?: MemoryProfileMode;
+  /**
+   * `life`: `'off' | 'portable' | 'full'` (default `'portable'`).
+   * `dev`:  `'off' | 'portable'` (default `'off'`, isolated until opted in).
+   */
+  profileMode: MemoryProfileMode;
   /** Only meaningful for dev; undefined for life. */
   lifeReadable?: boolean;
 }
@@ -16,23 +19,40 @@ export function isMemoryProfileMode(value: unknown): value is MemoryProfileMode 
   return value === 'off' || value === 'portable' || value === 'full';
 }
 
+export function isWorkspaceProfileModeAllowed(
+  family: string,
+  value: unknown,
+): value is MemoryProfileMode {
+  if (!isMemoryProfileMode(value)) return false;
+  if (family !== 'life' && value === 'full') return false;
+  return true;
+}
+
 /**
- * Product defaults (D35): dev workspaces are opt-in, life is on, injection is
- * on, `profileMode=portable`, and `life_readable=0`. A missing settings row is
- * therefore not equivalent to "all zeros".
+ * Product defaults (Memory v2):
+ *  - `life`: enabled=true, injectionEnabled=true, profileMode='portable'
+ *  - `dev`:  enabled=false, injectionEnabled=true, profileMode='off', lifeReadable=false
  */
 export function effectiveMemorySettings(
   workspace: WorkspaceRow,
   row: MemorySettingsRow | undefined,
 ): EffectiveMemorySettings {
   const life = workspace.family === 'life';
+  const storedMode = workspace.profile_mode;
+  const profileMode: MemoryProfileMode = life
+    ? isMemoryProfileMode(storedMode)
+      ? storedMode
+      : 'portable'
+    : storedMode === 'portable'
+      ? 'portable'
+      : 'off';
+
   return {
     enabled: row ? row.enabled === 1 : life,
     injectionEnabled: row ? row.injection_enabled === 1 : true,
     providerOverride: row?.provider_override ?? null,
-    ...(life
-      ? { profileMode: (workspace.profile_mode as MemoryProfileMode) || 'portable' }
-      : { lifeReadable: workspace.life_readable === 1 }),
+    profileMode,
+    ...(life ? {} : { lifeReadable: workspace.life_readable === 1 }),
   };
 }
 

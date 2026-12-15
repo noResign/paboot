@@ -144,7 +144,9 @@ export class EndRepo extends DbRepo {
     const cwd = path.resolve(opts.dataDir, def.cwd.path);
     fs.mkdirSync(cwd, { recursive: true });
     const realPath = fs.realpathSync(cwd);
-    const base = path.join(opts.dataDir, 'spaces', def.key);
+    const baseDir = path.join(opts.dataDir, 'spaces', def.key);
+    fs.mkdirSync(baseDir, { recursive: true });
+    const base = fs.realpathSync(baseDir);
     const relative = path.relative(base, realPath);
     if (relative.startsWith('..') || path.isAbsolute(relative)) {
       throw new Error(`space "${def.key}" cwd escapes its runtime home: ${realPath}`);

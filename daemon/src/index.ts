@@ -345,9 +345,10 @@ async function main(): Promise<void> {
     // headless fallback. Neither = record-only.
     resolveModel: () =>
       resolveMemoryModel(configuredMemoryModel((key) => ctx.db.misc.getSetting(key), config.memoryModel)),
-    personalScopes: () => {
-      const life = db.workspaces.listWorkspaces().find((workspace) => workspace.family === 'life');
-      return life ? ['user', `workspace:${life.id}`] : ['user'];
+    resolveFamily: (scope) => {
+      if (!scope.startsWith('workspace:')) return 'life';
+      const workspace = db.workspaces.getWorkspace(scope.slice('workspace:'.length));
+      return workspace?.family === 'dev' ? 'dev' : 'life';
     },
     // [debug] mirror background memory model calls into the live page
     onExtractionCall: (record) => {

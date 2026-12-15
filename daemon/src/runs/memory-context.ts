@@ -2,23 +2,22 @@ import type { AppContext } from '../app/context.js';
 import type { SessionRow, WorkspaceRow } from '../db/db.js';
 import { renderContextPrelude, type ContextPrelude } from '../context/prelude.js';
 import {
-  collectMemoryIndexBlock,
+  collectResolvedMemoryBlock,
   semanticBlocksToSections,
 } from '../context/semantic.js';
 import { log } from '../platform/log.js';
 
 export interface RunMemoryContext extends ContextPrelude {
-  /** [debug] Kept for compatibility; the index injects no claims. */
+  /** Number of L1 items frozen into this session's system prompt. */
   claims: number;
   truncated: boolean;
-  /** [debug] Kept for compatibility; the index injects no claims. */
+  /** Item IDs included in the frozen L1 core profile. */
   usedClaimIds: string[];
 }
 
 /**
- * Static memory guidance for external runtimes. The block content is resolved
- * by the shared semantic layer; builtin renders the same block as its own
- * runtime-context section. Details come from the memory tools.
+ * Session-Frozen L1 memory block for external runtimes. Builtin renders the
+ * exact same block through `collectSharedRunContextBlocks`.
  */
 export function memoryContext(
   ctx: AppContext,
@@ -27,18 +26,20 @@ export function memoryContext(
 ): RunMemoryContext | null {
   if (!ctx.memory) return null;
   if (session.runtime === 'builtin') return null;
-  const block = collectMemoryIndexBlock(ctx, session, workspace);
-  if (!block) return null;
+  const resolved = collectResolvedMemoryBlock(ctx, session, workspace);
+  if (!resolved) return null;
   const prelude = renderContextPrelude(
-    semanticBlocksToSections([block]),
+    semanticBlocksToSections([resolved.block]),
     session.runtime,
   );
   if (!prelude) return null;
-  log.info(`memory index: ${prelude.used} chars (progressive disclosure)`);
+  log.info(
+    `memory profile: ${prelude.used} chars, ${resolved.itemIds.length} item(s) (session-frozen)`,
+  );
   return {
     ...prelude,
-    claims: 0,
-    truncated: false,
-    usedClaimIds: [],
+    claims: resolved.itemIds.length,
+    truncated: resolved.truncated,
+    usedClaimIds: resolved.itemIds,
   };
 }

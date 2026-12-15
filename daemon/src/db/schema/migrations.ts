@@ -296,4 +296,14 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
       ensureColumn(sql, 'runs', 'untrusted_input', 'INTEGER NOT NULL DEFAULT 0');
     },
   },
+  {
+    version: 6,
+    name: 'dev-workspace-profile-mode-default-off',
+    up(sql: DatabaseSync): void {
+      // Dev workspaces previously ignored `profile_mode` while the column carried
+      // a `portable` default. Memory v2 honors `profile_mode` (`off` | `portable`)
+      // on dev workspaces and isolates them by default.
+      sql.exec(`UPDATE workspaces SET profile_mode = 'off' WHERE family = 'dev';`);
+    },
+  },
 ];

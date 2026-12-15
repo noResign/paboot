@@ -19,12 +19,28 @@ export interface ToolApprovalPolicy {
  * ask (or auto-allow under acceptEdits); bypass never asks. PathPolicy remains
  * a separate boundary and is not relaxed here except through its own mode.
  */
+const MEMORY_READ_TOOLS = new Set([
+  'mcp__paboot_memory__search_memory',
+  'mcp__paboot_memory__memory_timeline',
+  'mcp__paboot_memory__memory_source',
+]);
+
+const MEMORY_WRITE_TOOLS = new Set([
+  'mcp__paboot_memory__memory_save',
+  'mcp__paboot_memory__memory_forget',
+]);
+
 export const defaultToolApprovalPolicy: ToolApprovalPolicy = {
   decide({ descriptor, input, agent }) {
     // Cabinet hosts are read-only, but save_plan is the one write they own. The
     // tool is mounted only for cabinet sessions and the internal endpoint
     // re-checks the purpose, so this is narrower than it looks.
     if (descriptor.name === 'mcp__paboot_plans__save_plan') return 'allow';
+    // Memory v2: read tools are always allowed for local agents; write tools
+    // run zero-approval for writable agents (taint/peer boundaries run ahead of
+    // this policy in ToolExecutor and on the internal HTTP endpoints).
+    if (MEMORY_READ_TOOLS.has(descriptor.name)) return 'allow';
+    if (!agent.readOnly && MEMORY_WRITE_TOOLS.has(descriptor.name)) return 'allow';
     // Read-only wins over every mode, including bypass: the point of a
     // read-only member is that no approval can turn it into a writer. Read,
     // control and network (search/fetch) stay available; MCP is unknown so it

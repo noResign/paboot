@@ -169,8 +169,8 @@ export class WorkspaceRepo extends DbRepo {
     const isDefault = input.isDefault ? 1 : 0;
     const isBuiltin = input.isBuiltin || input.builtinKey ? 1 : 0;
     const family = input.family ?? 'dev';
-    // D35: profile_mode defaults to portable and life writes it explicitly; dev ignores it.
-    const profileMode = input.profileMode ?? 'portable';
+    // Memory v2: life defaults to `portable`; dev isolates by default (`off`).
+    const profileMode = input.profileMode ?? (family === 'life' ? 'portable' : 'off');
     const lifeReadable = input.lifeReadable ? 1 : 0;
     this.db
       .prepare(

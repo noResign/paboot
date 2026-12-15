@@ -2,25 +2,17 @@ import type { EventRow, MessageRow } from '../db/db.js';
 import { filterCaptureText } from './capture-filter.js';
 import type { MemoryRunScope } from './scope-resolver.js';
 import type { MemoryStore } from './store/index.js';
-import type {
-  MemoryObservation,
-  MemorySessionSummary,
-  ObservationType,
-} from './types.js';
+import type { MemoryEpisode } from './types.js';
 
-export interface CaptureObservationInput {
+export interface CaptureEpisodeInput {
   store: MemoryStore;
   scope: MemoryRunScope;
+  sessionTitle?: string | null;
   messages: readonly MessageRow[];
   toolEvents: readonly EventRow[];
 }
 
-export interface CaptureObservationResult {
-  observation: MemoryObservation | null;
-  summary: MemorySessionSummary | null;
-}
-
-interface ToolFiles {
+export interface ToolFiles {
   filesRead: string[];
   filesModified: string[];
 }
@@ -29,52 +21,39 @@ const READ_TOOLS = new Set(['Read']);
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
 /**
- * Mechanical L0.5 capture. This is the provider-independent baseline: the
- * visible run text becomes one `turn` observation and one session summary,
- * and file lists come from structured tool events (never guessed from Bash).
- * A later LLM compression pass can refine the same rows.
+ * Mechanical L3 Episode baseline.
+ *
+ * Updates the single `(scope, sessionId)` episode card immediately after each
+ * run so file lists and recent progress exist even in record-only mode (no
+ * configured extraction model). When the background consolidation worker runs,
+ * its structured `episode` output refines `title / summary / outcomes / handoff`
+ * while preserving the unioned mechanical file lists.
  */
-export function captureRunObservation(input: CaptureObservationInput): CaptureObservationResult {
-  const request = firstUserText(input.messages);
-  const completed = lastAssistantText(input.messages);
-  if (request === '' && completed === '') return { observation: null, summary: null };
+export function captureRunObservation(input: CaptureEpisodeInput): { episode: MemoryEpisode | null } {
+  const firstUser = firstUserText(input.messages);
+  const lastAssistant = lastAssistantText(input.messages);
+  if (firstUser === '' && lastAssistant === '') return { episode: null };
 
-  const tool = extractToolFiles(input.toolEvents);
-  const source = input.store.sources.findSourceForRun(input.scope.scope, input.scope.runId ?? '');
-  const title = compact(request || completed, 120);
-  const observation = input.store.observations.upsertObservation({
+  const files = extractToolFiles(input.toolEvents);
+  const existing = input.store.episodes.findBySession(input.scope.scope, input.scope.sessionId);
+  const derivedTitle = compact(input.sessionTitle?.trim() || firstUser || lastAssistant, 120);
+
+  // Preserve LLM-distilled summary/outcomes/handoff if an earlier turn in this
+  // session was already consolidated; otherwise maintain a clean mechanical baseline.
+  const hasRichSummary = existing !== undefined && existing.outcomes.length > 0;
+  const episode = input.store.episodes.upsertEpisode({
     scope: input.scope.scope,
     endId: input.scope.endId,
     sessionId: input.scope.sessionId,
-    runId: input.scope.runId,
-    sourceId: source?.id ?? null,
-    kind: 'turn',
-    type: inferType(request, completed, tool),
-    title,
-    subtitle: completed === '' ? null : compact(firstLine(completed), 160),
-    facts: [request, completed].filter((text) => text !== '').map((text) => compact(text, 300)),
-    narrative: completed === '' ? null : compact(completed, 4000),
-    concepts: inferConcepts(completed, tool),
-    filesRead: tool.filesRead,
-    filesModified: tool.filesModified,
-    evidence:
-      input.scope.runId === null
-        ? []
-        : [{ runId: input.scope.runId, seq: input.toolEvents[0]?.seq ?? 0 }],
-  }).observation;
-
-  const summary = input.store.observations.upsertSessionSummary({
-    scope: input.scope.scope,
-    endId: input.scope.endId,
-    sessionId: input.scope.sessionId,
-    runId: input.scope.runId,
-    request: compact(request, 2000),
-    completed: compact(completed, 4000),
-    filesRead: tool.filesRead,
-    filesEdited: tool.filesModified,
+    lastRunId: input.scope.runId,
+    title: existing?.title && hasRichSummary ? existing.title : derivedTitle,
+    summary: hasRichSummary ? existing.summary : compact(lastAssistant || firstUser, 320),
+    ...(hasRichSummary ? {} : { outcomes: lastAssistant ? [compact(firstLine(lastAssistant), 200)] : [] }),
+    filesRead: files.filesRead,
+    filesModified: files.filesModified,
   });
 
-  return { observation, summary };
+  return { episode };
 }
 
 /** Structured file tools only; Bash stays empty rather than guessing. */
@@ -127,27 +106,6 @@ function lastAssistantText(messages: readonly MessageRow[]): string {
     if (text !== '') return text;
   }
   return '';
-}
-
-function inferType(
-  request: string,
-  completed: string,
-  files: ToolFiles,
-): ObservationType {
-  const text = `${request}\n${completed}`;
-  if (/修复|bug|fix|报错|失败|regression/i.test(text)) return 'bugfix';
-  if (/重构|refactor|拆分|整理/i.test(text)) return 'refactor';
-  if (/决定|决策|decide|decision|方案/i.test(text)) return 'decision';
-  if (/新增|添加|实现|feature|add\s/i.test(text)) return 'feature';
-  if (files.filesModified.length > 0) return 'change';
-  return 'discovery';
-}
-
-function inferConcepts(completed: string, files: ToolFiles): string[] {
-  const concepts: string[] = [];
-  if (files.filesModified.length > 0) concepts.push('what-changed');
-  if (/注意|坑|gotcha|trap/i.test(completed)) concepts.push('gotcha');
-  return concepts;
 }
 
 function firstLine(text: string): string {
