@@ -392,6 +392,7 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
     }
     const running = runningRunIdsBySession(ctx);
     const messages = ctx.db.messages.listMessages(s.id);
+    const taskByRun = ctx.db.turns.taskIdByRunForSession(s.id);
     const committedByTask = new Map(
       messages
         .filter((row) => row.role === 'assistant' && row.task_id && row.committed_seq !== null)
@@ -400,10 +401,14 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
     res.json({
       session: sessionDto(ctx, s, running.get(s.id) ?? [], ctx.db.workspaces.countScheduledTasksForSession(s.id)),
       messages,
-      runs: ctx.db.runs.listRuns(s.id).map((r) => ({
-        ...runDto(r, s.workspace_id),
-        answerCommittedSeq: r.task_id ? (committedByTask.get(r.task_id) ?? null) : null,
-      })),
+      runs: ctx.db.runs.listRuns(s.id).map((r) => {
+        const effectiveTaskId = r.task_id ?? taskByRun.get(r.id) ?? null;
+        return {
+          ...runDto(r, s.workspace_id),
+          taskId: effectiveTaskId,
+          answerCommittedSeq: effectiveTaskId ? (committedByTask.get(effectiveTaskId) ?? null) : null,
+        };
+      }),
     });
   });
 

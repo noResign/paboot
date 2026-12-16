@@ -1571,17 +1571,34 @@ async function rebuildHistory(
   }
 
   const committedRunIds = new Set<string>();
+  const matchedRunByRowIndex = new Map<number, RunDto>();
   const lastCommittedAssistantIndexByTurn = new Map<string, number>();
   for (let rowIndex = 0; rowIndex < rawRows.length; rowIndex += 1) {
     const row = rawRows[rowIndex]!;
     if (row.role !== 'assistant') continue;
+    const at = typeof row.created_at === 'number' ? row.created_at : undefined;
     const run =
       (row.task_id ? runByTask.get(row.task_id) : undefined) ??
       (typeof row.committed_seq === 'number'
         ? runByAnswerSeq.get(row.committed_seq)
+        : undefined) ??
+      (row.turn_id
+        ? runs
+            .filter(
+              (candidate) =>
+                !committedRunIds.has(candidate.id) &&
+                candidate.turnId === row.turn_id &&
+                (!row.agent_id || candidate.agentId === row.agent_id),
+            )
+            .sort(
+              (a, b) =>
+                Math.abs((a.endedAt ?? a.startedAt) - (at ?? a.startedAt)) -
+                Math.abs((b.endedAt ?? b.startedAt) - (at ?? b.startedAt)),
+            )[0]
         : undefined);
     if (run) {
       committedRunIds.add(run.id);
+      matchedRunByRowIndex.set(rowIndex, run);
       if (run.turnId) lastCommittedAssistantIndexByTurn.set(run.turnId, rowIndex);
     } else if (row.turn_id) {
       lastCommittedAssistantIndexByTurn.set(row.turn_id, rowIndex);
@@ -1664,11 +1681,7 @@ async function rebuildHistory(
       continue;
     }
 
-    const run =
-      (row.task_id ? runByTask.get(row.task_id) : undefined) ??
-      (typeof row.committed_seq === 'number'
-        ? runByAnswerSeq.get(row.committed_seq)
-        : undefined);
+    const run = matchedRunByRowIndex.get(rowIndex);
     const items: ChatMessage[] = [];
     if (run) {
       renderedRuns.add(run.id);

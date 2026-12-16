@@ -1912,6 +1912,68 @@ describe('re-opening a session with a pending approval', () => {
     ).toEqual(['u:第一轮问题', 'a:run-fail', 'u:第二轮问题', 'a:run-ok']);
   });
 
+  it('does not duplicate a historical assistant reply when run.taskId is null', async () => {
+    const legacyRoomRun = {
+      id: 'run-legacy-room',
+      status: 'succeeded',
+      prompt: '提交代码',
+      startedAt: 100,
+      endedAt: 120,
+      turnId: 'turn-dec7',
+      taskId: null,
+      agentId: 'a1',
+      attachmentIds: [],
+      answerCommittedSeq: null,
+    } as unknown as RunDto;
+    vi.mocked(api.session).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        session: {
+          id: 's-dec7',
+          title: '历史会话',
+          runtime: 'claude',
+          cwd: '/w',
+          permissionMode: 'acceptEdits',
+          running: false,
+          runningRunId: null,
+        },
+        runs: [legacyRoomRun],
+        messages: [
+          { id: 1, role: 'user', content: '提交代码', created_at: 100, committed_seq: 1, turn_id: 'turn-dec7' },
+          {
+            id: 2,
+            role: 'assistant',
+            content: '已提交，分两条',
+            created_at: 120,
+            committed_seq: 2,
+            turn_id: 'turn-dec7',
+            task_id: 'task-dec7',
+            agent_id: 'a1',
+          },
+        ],
+      },
+    } as never);
+    vi.mocked(api.runEvents).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        runId: 'run-legacy-room',
+        events: [
+          { runId: 'run-legacy-room', seq: 1, event: { type: 'text_delta', delta: '已提交，分两条' } },
+          { runId: 'run-legacy-room', seq: 2, event: { type: 'status', label: 'succeeded', terminal: true } },
+        ],
+      },
+    } as never);
+    vi.mocked(connectionApi.streamStart).mockResolvedValue({ ok: true } as never);
+
+    await useChat.getState().openSession('host', 's-dec7');
+
+    const messages = useChat.getState().byKey['host::s-dec7']!.messages;
+    expect(messages.map((message) => message.kind)).toEqual(['user', 'assistant']);
+    expect(messages[1]).toMatchObject({ kind: 'assistant', runId: 'run-legacy-room' });
+  });
+
   it('restores the request the run is still blocked on', async () => {
     // A turn run (room-owned): opening a session does not attach a per-run
     // stream, so the room cursor skips the approval the run is waiting on.

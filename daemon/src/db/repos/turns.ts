@@ -509,6 +509,14 @@ export class TurnRepo extends DbRepo {
       .all(sessionId) as unknown as AgentTaskRow[];
   }
 
+  /** Map `run_id → agent_tasks.id` for historical runs whose `runs.task_id` was NULL. */
+  taskIdByRunForSession(sessionId: string): Map<string, string> {
+    const rows = this.db
+      .prepare(`SELECT id, run_id FROM agent_tasks WHERE session_id = ? AND run_id IS NOT NULL`)
+      .all(sessionId) as unknown as Array<{ id: string; run_id: string }>;
+    return new Map(rows.map((row) => [row.run_id, row.id]));
+  }
+
   updateTask(
     id: string,
     patch: {

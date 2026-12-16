@@ -244,11 +244,26 @@ final class ChatViewModel {
         }
 
         var committedRunIds = Set<String>()
+        var matchedRunByRowIndex: [Int: RunDto] = [:]
         var lastCommittedAssistantIndexByTurn: [String: Int] = [:]
         for (idx, row) in committedRows.enumerated() where row.role == "assistant" {
-            let run = row.taskId.flatMap { runByTask[$0] } ?? row.committedSeq.flatMap { runByAnswerSeq[$0] }
+            let run = row.taskId.flatMap { runByTask[$0] }
+                ?? row.committedSeq.flatMap { runByAnswerSeq[$0] }
+                ?? row.turnId.flatMap { tid in
+                    runs
+                        .filter { candidate in
+                            !committedRunIds.contains(candidate.id)
+                                && candidate.turnId == tid
+                                && (row.agentId == nil || candidate.agentId == row.agentId)
+                        }
+                        .min {
+                            abs(($0.endedAt ?? $0.startedAt) - row.createdAt)
+                                < abs(($1.endedAt ?? $1.startedAt) - row.createdAt)
+                        }
+                }
             if let run {
                 committedRunIds.insert(run.id)
+                matchedRunByRowIndex[idx] = run
                 if let tid = run.turnId { lastCommittedAssistantIndexByTurn[tid] = idx }
             } else if let tid = row.turnId {
                 lastCommittedAssistantIndexByTurn[tid] = idx
@@ -311,7 +326,7 @@ final class ChatViewModel {
                 }
                 timeline.append((row.createdAt, items))
             } else {
-                let run = row.taskId.flatMap { runByTask[$0] } ?? row.committedSeq.flatMap { runByAnswerSeq[$0] }
+                let run = matchedRunByRowIndex[idx]
                 var items: [ChatUiMessage] = []
                 if let run {
                     renderedRuns.insert(run.id)

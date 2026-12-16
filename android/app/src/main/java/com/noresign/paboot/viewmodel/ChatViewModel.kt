@@ -533,12 +533,24 @@ class ChatViewModel(
         }
 
         val committedRunIds = mutableSetOf<String>()
+        val matchedRunByRowIndex = mutableMapOf<Int, RunDto>()
         val lastCommittedAssistantIndexByTurn = mutableMapOf<String, Int>()
         committedRows.forEachIndexed { idx, row ->
             if (row.role != "assistant") return@forEachIndexed
-            val run = row.taskId?.let { runByTask[it] } ?: row.committedSeq?.let { runByAnswerSeq[it] }
+            val run = row.taskId?.let { runByTask[it] }
+                ?: row.committedSeq?.let { runByAnswerSeq[it] }
+                ?: row.turnId?.let { tid ->
+                    runs
+                        .filter { candidate ->
+                            candidate.id !in committedRunIds &&
+                                candidate.turnId == tid &&
+                                (row.agentId == null || candidate.agentId == row.agentId)
+                        }
+                        .minByOrNull { kotlin.math.abs((it.endedAt ?: it.startedAt) - row.createdAt) }
+                }
             if (run != null) {
                 committedRunIds += run.id
+                matchedRunByRowIndex[idx] = run
                 run.turnId?.let { lastCommittedAssistantIndexByTurn[it] = idx }
             } else {
                 row.turnId?.let { lastCommittedAssistantIndexByTurn[it] = idx }
@@ -593,7 +605,7 @@ class ChatViewModel(
                 }
                 timeline += TimelineEntry(row.createdAt, items)
             } else {
-                val run = row.taskId?.let { runByTask[it] } ?: row.committedSeq?.let { runByAnswerSeq[it] }
+                val run = matchedRunByRowIndex[idx]
                 val items = mutableListOf<ChatUiMessage>()
                 if (run != null) {
                     renderedRuns += run.id
