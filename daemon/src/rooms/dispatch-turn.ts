@@ -9,7 +9,7 @@ import {
 } from '../agents/index.js';
 import { normalizeAttachmentIds } from '../attachments/request.js';
 import { log } from '../platform/log.js';
-import { taskRunnerDeps } from './session-events.js';
+import { publishUserMessage, taskRunnerDeps } from './session-events.js';
 
 /**
  * Create one turn on a session and start its runs.
@@ -249,6 +249,18 @@ export async function dispatchTurn(
   // A retry re-attaches to the turn it already created; starting its tasks a
   // second time would run the same agent twice.
   if (created.replayed) return dispatched;
+
+  if (created.userMessageId !== undefined) {
+    publishUserMessage(ctx, {
+      sessionId: session.id,
+      messageId: created.userMessageId,
+      turnId: created.turn.id,
+      commandId: created.turn.command_id ?? null,
+      text: input.prompt,
+      attachmentIds,
+      createdAt: created.turn.created_at,
+    });
+  }
 
   // Fire and forget: the response is the acknowledgement, not the answer. A
   // failure here is per-task and reported on the room stream.

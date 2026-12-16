@@ -308,6 +308,7 @@ export const useChat = create<ChatStore>((set, get) => ({
     if (!key || !chat || !prompt || turnsInFlight.has(key)) return;
 
     turnsInFlight.add(key);
+    const commandId = crypto.randomUUID();
     const messageId = nextId('u');
     // Put the user's bubble on screen before any await. Room-stream setup can
     // involve a roster fetch and an SSE handshake; a slow/failed handshake must
@@ -324,6 +325,7 @@ export const useChat = create<ChatStore>((set, get) => ({
             kind: 'user',
             id: messageId,
             text: prompt,
+            commandId,
             at: Date.now(),
             ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
           },
@@ -334,7 +336,6 @@ export const useChat = create<ChatStore>((set, get) => ({
       // A new chat is created and its first turn sent in a single request, so
       // the agent starts after one round trip. Older daemons ignore `prompt`
       // and the turn is sent through `/turns` below instead.
-      const commandId = crypto.randomUUID();
       let current = get().byKey[key];
       if (!current?.sessionId) {
         const pending = current?.pendingNew;
@@ -1298,6 +1299,32 @@ export function reduceRoomFrames(chat: ChatSessionState, frames: SseFrame[]): Ch
   for (const frame of frames) {
     const event = frame.event;
 
+    if (event.type === 'user_message') {
+      const index = messages.findIndex(
+        (message) =>
+          message.kind === 'user' &&
+          (message.serverMessageId === event.messageId ||
+            message.turnId === event.turnId ||
+            (event.commandId !== null && message.commandId === event.commandId)),
+      );
+      const reconciled = {
+        ...(index >= 0 && messages[index]!.kind === 'user' ? messages[index] : null),
+        kind: 'user' as const,
+        id: index >= 0 ? messages[index]!.id : `server-u-${event.messageId}`,
+        text: event.text,
+        turnId: event.turnId,
+        commandId: event.commandId,
+        serverMessageId: event.messageId,
+        at: event.createdAt,
+        ...(event.attachmentIds.length > 0 ? { attachmentIds: event.attachmentIds } : {}),
+      };
+      messages =
+        index >= 0
+          ? messages.map((message, at) => (at === index ? reconciled : message))
+          : [...messages, reconciled];
+      continue;
+    }
+
     if (event.type === 'permission_request') {
       permissions = enqueuePermission(permissions, {
         permissionId: event.permissionId,
@@ -1474,25 +1501,27 @@ async function rebuildHistory(
   const pendingAnswers: PendingAnswer[] = [];
   let contextUsage: ContextUsage | null = null;
   let todos: TodoItem[] = [];
-  // Room tasks: one user question, several runs (one per answering agent).
-  // Draw the question on the first run of each turn only.
-  const seenTurns = new Set<string>();
+  type RawMessage = {
+    id?: number;
+    role?: string;
+    content?: string;
+    created_at?: number;
+    committed_seq?: number | null;
+    turn_id?: string | null;
+    task_id?: string | null;
+    agent_id?: string | null;
+  };
+  const rawRows = (rawMessages as RawMessage[])
+    .filter(
+      (row): row is RawMessage & { content: string } =>
+        typeof row?.content === 'string' &&
+        typeof row.committed_seq === 'number' &&
+        (row.role === 'user' || row.role === 'assistant'),
+    )
+    .sort((a, b) => (a.committed_seq ?? 0) - (b.committed_seq ?? 0));
 
+  const derivedByRunId = new Map<string, Extract<ChatMessage, { kind: 'assistant' }>>();
   runs.forEach((run, index) => {
-    const turnId = run.turnId ?? null;
-    const questionDrawn = turnId !== null && seenTurns.has(turnId);
-    if (turnId !== null) seenTurns.add(turnId);
-    if (!questionDrawn) {
-      messages.push({
-        kind: 'user',
-        id: nextId('u'),
-        text: run.prompt,
-        runId: run.id,
-        ...(turnId !== null ? { turnId } : {}),
-        at: run.startedAt,
-        ...(run.attachmentIds?.length ? { attachmentIds: run.attachmentIds } : {}),
-      });
-    }
     const response = fetched[index];
     const active = run.status === 'running';
     const fallback = {
@@ -1501,51 +1530,138 @@ async function rebuildHistory(
       runId: run.id,
       agentId: run.agentId ?? null,
     };
-    if (!response || !response.ok) {
-      if (active) pendingAnswers.push({ runId: run.id, agentId: run.agentId ?? null, message: fallback });
-      else messages.push(fallback);
-      return;
-    }
-    const rebuilt = buildAssistantFromEvents(response.data.events, () => nextId('a'), {
-      finalize: !active,
-    });
-    const assistant = { ...rebuilt.assistant, runId: run.id, agentId: run.agentId ?? null };
+    const rebuilt =
+      response?.ok
+        ? buildAssistantFromEvents(response.data.events, () => nextId('a'), {
+            finalize: !active,
+          })
+        : null;
+    const assistant = {
+      ...(rebuilt?.assistant ?? fallback),
+      runId: run.id,
+      agentId: run.agentId ?? null,
+    };
+    if (rebuilt?.contextUsage) contextUsage = rebuilt.contextUsage;
+    if (rebuilt?.todos.length) todos = rebuilt.todos;
+
     if (active) {
-      pendingAnswers.push({ runId: run.id, agentId: run.agentId ?? null, message: assistant });
+      pendingAnswers.push({
+        runId: run.id,
+        agentId: run.agentId ?? null,
+        message: assistant,
+      });
     } else {
-      // The speaker is a property of the run, not of its frames: keep it when
-      // folding the replay so the room timeline can label the answer.
-      messages.push(assistant);
+      derivedByRunId.set(run.id, assistant);
     }
-    if (rebuilt.contextUsage) contextUsage = rebuilt.contextUsage;
-    if (rebuilt.todos.length) todos = rebuilt.todos;
   });
 
-  // Legacy sessions predate per-run events; fall back to the aggregated rows.
-  // These are raw snake_case DB rows — the one place the contract lies.
-  if (messages.length === 0) {
-    for (const raw of rawMessages) {
-      const row = raw as {
-        role?: unknown;
-        content?: unknown;
-        created_at?: unknown;
-        agent_id?: unknown;
-      };
-      if (typeof row?.content !== 'string') continue;
-      const at = typeof row.created_at === 'number' ? row.created_at : undefined;
-      if (row.role === 'user') {
-        messages.push({ kind: 'user', id: nextId('u'), text: row.content, at });
-      } else {
-        messages.push({
-          kind: 'assistant',
-          id: nextId('a'),
-          blocks: [{ kind: 'text', text: row.content }],
-          usage: null,
-          error: null,
-          done: true,
-          agentId: typeof row.agent_id === 'string' ? row.agent_id : null,
-        });
+  const runByTurn = new Map<string, RunDto>();
+  const runByTask = new Map<string, RunDto>();
+  const runByAnswerSeq = new Map<number, RunDto>();
+  for (const run of runs) {
+    if (run.turnId) runByTurn.set(run.turnId, run);
+    if (run.taskId) runByTask.set(run.taskId, run);
+    if (typeof run.answerCommittedSeq === 'number') {
+      runByAnswerSeq.set(run.answerCommittedSeq, run);
+    }
+  }
+
+  const claimedRuns = new Set<string>();
+  const renderedTurns = new Set<string>();
+  const renderedRuns = new Set<string>();
+
+  // Durable messages are the timeline authority. Run events only replace their
+  // matching assistant row with a richer card. This preserves a freshly
+  // committed question even when its run is not visible yet.
+  for (const row of rawRows) {
+    const at = typeof row.created_at === 'number' ? row.created_at : undefined;
+    if (row.role === 'user') {
+      const candidate =
+        (row.turn_id ? runByTurn.get(row.turn_id) : undefined) ??
+        runs
+          .filter(
+            (run) =>
+              !claimedRuns.has(run.id) &&
+              run.prompt === row.content &&
+              typeof run.turnId === 'string',
+          )
+          .sort(
+            (a, b) =>
+              Math.abs(a.startedAt - (at ?? a.startedAt)) -
+              Math.abs(b.startedAt - (at ?? b.startedAt)),
+          )[0];
+      const turnId = row.turn_id ?? candidate?.turnId ?? null;
+      if (candidate) {
+        claimedRuns.add(candidate.id);
+        if (turnId) renderedTurns.add(turnId);
       }
+      const message = {
+        kind: 'user' as const,
+        id: typeof row.id === 'number' ? `server-u-${row.id}` : nextId('u'),
+        ...(typeof row.id === 'number' ? { serverMessageId: row.id } : {}),
+        text: row.content,
+        ...(turnId ? { turnId } : {}),
+        at,
+        ...(candidate?.attachmentIds?.length
+          ? { attachmentIds: candidate.attachmentIds }
+          : {}),
+      };
+      messages.push(message);
+      continue;
+    }
+
+    const run =
+      (row.task_id ? runByTask.get(row.task_id) : undefined) ??
+      (typeof row.committed_seq === 'number'
+        ? runByAnswerSeq.get(row.committed_seq)
+        : undefined);
+    if (run) {
+      renderedRuns.add(run.id);
+      if (run.turnId) renderedTurns.add(run.turnId);
+      const derived = derivedByRunId.get(run.id);
+      if (derived) {
+        messages.push(derived);
+        continue;
+      }
+    }
+    messages.push({
+      kind: 'assistant',
+      id: nextId('a'),
+      blocks: [{ kind: 'text', text: row.content }],
+      usage: null,
+      error: null,
+      done: true,
+      agentId: typeof row.agent_id === 'string' ? row.agent_id : null,
+    });
+  }
+
+  // Compatibility for incomplete history snapshots: runs always carry enough
+  // information to restore a missing question/answer pair.
+  for (const run of runs) {
+    const turnId = run.turnId ?? null;
+    if (turnId && !renderedTurns.has(turnId)) {
+      const message = {
+        kind: 'user' as const,
+        id: nextId('u'),
+        text: run.prompt,
+        runId: run.id,
+        turnId,
+        at: run.startedAt,
+        ...(run.attachmentIds?.length ? { attachmentIds: run.attachmentIds } : {}),
+      };
+      messages.push(message);
+      renderedTurns.add(turnId);
+    }
+    if (run.status !== 'running' && !renderedRuns.has(run.id)) {
+      messages.push(
+        derivedByRunId.get(run.id) ?? {
+          ...newAssistant(nextId('a')),
+          done: true,
+          runId: run.id,
+          agentId: run.agentId ?? null,
+        },
+      );
+      renderedRuns.add(run.id);
     }
   }
 

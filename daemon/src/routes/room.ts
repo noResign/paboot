@@ -7,6 +7,7 @@ import { asyncRoute } from '../http/async-route.js';
 import { sseHeaders, writeSseFrame } from '../http/sse.js';
 import {
   addRoomSubscriber,
+  publishUserMessage,
   removeRoomSubscriber,
   REPLAY_PAGE,
   roomSubscribers,
@@ -251,7 +252,16 @@ export function registerRoomRoutes(app: Express, ctx: AppContext): void {
         return;
       }
       try {
-        const { turnId } = beginPendingPanel(ctx, pendingPanel.id, parsed.prompt);
+        const { turnId, userMessageId } = beginPendingPanel(ctx, pendingPanel.id, parsed.prompt);
+        publishUserMessage(ctx, {
+          sessionId: session.id,
+          messageId: userMessageId,
+          turnId,
+          commandId: parsed.commandId,
+          text: parsed.prompt,
+          attachmentIds: [],
+          createdAt: Date.now(),
+        });
         void runPanel(ctx, pendingPanel.id);
         res.status(202).json({ turnId, addressed: [], dropped: [], tasks: [] });
       } catch (err) {

@@ -814,6 +814,55 @@ describe('room stream reducer', () => {
   const frame = (runId: string, agentId: string | null, seq: number, event: unknown) =>
     ({ runId, seq, agentId, event }) as never;
 
+  it('inserts another client’s user message and reconciles the optimistic bubble', () => {
+    const base = {
+      ...emptyChat('host::room', 'host'),
+      messages: [
+        {
+          kind: 'user' as const,
+          id: 'local-u1',
+          text: '本端刚发送',
+          commandId: 'cmd-local',
+        },
+      ],
+    };
+    const next = reduceRoomFrames(base, [
+      frame('', null, 0, {
+        type: 'user_message',
+        messageId: 41,
+        turnId: 'turn-local',
+        commandId: 'cmd-local',
+        text: '本端刚发送',
+        attachmentIds: [],
+        createdAt: 1000,
+      }),
+      frame('', null, 0, {
+        type: 'user_message',
+        messageId: 42,
+        turnId: 'turn-remote',
+        commandId: null,
+        text: '另一端发送',
+        attachmentIds: ['image-1'],
+        createdAt: 2000,
+      }),
+    ]);
+
+    expect(next.messages).toHaveLength(2);
+    expect(next.messages[0]).toMatchObject({
+      id: 'local-u1',
+      kind: 'user',
+      turnId: 'turn-local',
+      serverMessageId: 41,
+    });
+    expect(next.messages[1]).toMatchObject({
+      kind: 'user',
+      text: '另一端发送',
+      turnId: 'turn-remote',
+      serverMessageId: 42,
+      attachmentIds: ['image-1'],
+    });
+  });
+
   it('keeps answers in the pending area until their run commits', () => {
     const base = emptyChat('host::room', 'host');
     const streaming = reduceRoomFrames(base, [
@@ -1505,6 +1554,91 @@ describe('leader discovery', () => {
 });
 
 describe('re-opening a session with a pending approval', () => {
+  it('keeps a committed user message that has no run in the history snapshot yet', async () => {
+    const oldRun = {
+      id: 'run-old',
+      status: 'succeeded',
+      prompt: '旧问题',
+      startedAt: 10,
+      endedAt: 20,
+      turnId: 'turn-old',
+      taskId: 'task-old',
+      agentId: 'a1',
+      attachmentIds: [],
+      answerCommittedSeq: 2,
+    } as unknown as RunDto;
+    vi.mocked(api.session).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        session: {
+          id: 's-race',
+          title: '切换中的会话',
+          runtime: 'codex',
+          cwd: '/w',
+          permissionMode: 'acceptEdits',
+          running: false,
+          runningRunId: null,
+        },
+        runs: [oldRun],
+        messages: [
+          {
+            id: 10,
+            role: 'user',
+            content: '旧问题',
+            created_at: 10,
+            committed_seq: 1,
+            turn_id: 'turn-old',
+          },
+          {
+            id: 11,
+            role: 'assistant',
+            content: '旧回答',
+            created_at: 20,
+            committed_seq: 2,
+            turn_id: 'turn-old',
+            task_id: 'task-old',
+            agent_id: 'a1',
+          },
+          {
+            id: 12,
+            role: 'user',
+            content: '刚发但 run 还没进入快照',
+            created_at: 30,
+            committed_seq: 3,
+            turn_id: null,
+          },
+        ],
+      },
+    } as never);
+    vi.mocked(api.runEvents).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        runId: 'run-old',
+        events: [
+          { runId: 'run-old', seq: 1, event: { type: 'text_delta', delta: '旧回答' } },
+          {
+            runId: 'run-old',
+            seq: 2,
+            event: { type: 'status', label: 'succeeded', terminal: true },
+          },
+        ],
+      },
+    } as never);
+    vi.mocked(connectionApi.streamStart).mockResolvedValue({ ok: true } as never);
+
+    await useChat.getState().openSession('host', 's-race');
+
+    const messages = useChat.getState().byKey['host::s-race']!.messages;
+    expect(
+      messages
+        .filter((message) => message.kind === 'user')
+        .map((message) => (message.kind === 'user' ? message.text : '')),
+    ).toEqual(['旧问题', '刚发但 run 还没进入快照']);
+    expect(messages.filter((message) => message.kind === 'assistant')).toHaveLength(1);
+  });
+
   it('restores the request the run is still blocked on', async () => {
     // A turn run (room-owned): opening a session does not attach a per-run
     // stream, so the room cursor skips the approval the run is waiting on.

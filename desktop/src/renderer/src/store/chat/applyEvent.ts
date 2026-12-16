@@ -93,6 +93,10 @@ function applyToLastAssistant(
 /** Per-event update of a single assistant message. */
 export function applyEvent(a: AssistantMessage, event: NormalizedEvent): AssistantMessage {
   switch (event.type) {
+    case 'user_message':
+      // Room transcripts render these as standalone bubbles; an assistant card
+      // never consumes one.
+      return a;
     case 'status':
       return event.terminal === true ? finalizeAssistant(a) : a;
     case 'text_delta':

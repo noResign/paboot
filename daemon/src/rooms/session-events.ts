@@ -87,6 +87,36 @@ export function broadcast(
   for (const subscriber of subscribers.get(sessionId) ?? []) subscriber.write(full);
 }
 
+/** Persist and fan out the user message that opened a room turn. */
+export function publishUserMessage(
+  ctx: AppContext,
+  input: {
+    sessionId: string;
+    messageId: number;
+    turnId: string;
+    commandId: string | null;
+    text: string;
+    attachmentIds: readonly string[];
+    createdAt: number;
+  },
+): void {
+  broadcast(ctx, input.sessionId, {
+    runId: `room:${input.sessionId}`,
+    seq: input.messageId,
+    taskId: null,
+    agentId: null,
+    event: {
+      type: 'user_message',
+      messageId: input.messageId,
+      turnId: input.turnId,
+      commandId: input.commandId,
+      text: input.text,
+      attachmentIds: [...input.attachmentIds],
+      createdAt: input.createdAt,
+    },
+  });
+}
+
 /**
  * Publish one run frame onto the room stream.
  *

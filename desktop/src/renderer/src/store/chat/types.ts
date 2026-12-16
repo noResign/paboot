@@ -54,6 +54,10 @@ export type ChatMessage =
       runId?: string;
       /** The room turn this question started; several runs answer it. */
       turnId?: string | null;
+      /** Client idempotency key, used to reconcile the optimistic bubble with the room frame. */
+      commandId?: string | null;
+      /** Durable daemon message id; absent only on a local optimistic bubble. */
+      serverMessageId?: number;
       at?: number;
       attachmentIds?: string[];
     }

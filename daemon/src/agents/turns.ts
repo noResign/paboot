@@ -46,6 +46,8 @@ export interface CreateTurnInput {
 
 export interface CreatedTurn {
   turn: TurnRow;
+  /** Committed user message id; absent on an idempotent replay. */
+  userMessageId?: number;
   tasks: AgentTaskRow[];
   /** The agents that will answer, in start order. */
   addressed: { agentId: string; name: string; source: string }[];
@@ -200,18 +202,18 @@ export function createTurn(db: Db, input: CreateTurnInput): CreatedTurn {
   //
   // Committed immediately (a task that cannot see the question it is answering
   // is worse than useless; it sees it as `prompt`) and given a timeline position.
-  db.messages.addCommittedMessage({
+  const now = Date.now();
+  const turnId = `turn_${randomUUID()}`;
+  const userMessageId = db.messages.addCommittedMessage({
     sessionId: input.session.id,
     role: 'user',
     content: input.prompt,
     agentId: null,
-    turnId: null,
+    turnId,
     taskId: null,
   });
   db.sessions.touchSession(input.session.id);
 
-  const now = Date.now();
-  const turnId = `turn_${randomUUID()}`;
   db.turns.createTurn({
     id: turnId,
     sessionId: input.session.id,
@@ -244,6 +246,7 @@ export function createTurn(db: Db, input: CreateTurnInput): CreatedTurn {
 
   return {
     turn: db.turns.getTurn(turnId)!,
+    userMessageId,
     tasks,
     addressed: tasks.map((task, index) => ({
       agentId: task.agent_id,

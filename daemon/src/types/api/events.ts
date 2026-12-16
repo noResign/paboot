@@ -31,6 +31,16 @@ export type QuestionAnswers = Record<string, string[]>;
 
 export type NormalizedEvent =
   | {
+      /** Room-stream-only transcript fact; never emitted by a runtime. */
+      type: 'user_message';
+      messageId: number;
+      turnId: string;
+      commandId: string | null;
+      text: string;
+      attachmentIds: string[];
+      createdAt: number;
+    }
+  | {
       type: 'status';
       label: string;
       model?: string | null;

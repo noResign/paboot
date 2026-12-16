@@ -227,7 +227,7 @@ export function beginPendingPanel(
   ctx: AppContext,
   panelId: string,
   prompt: string,
-): { turnId: string } {
+): { turnId: string; userMessageId: number } {
   const panel = ctx.db.turns.getPanel(panelId);
   if (!panel) throw new PanelError('panel_not_found', 404, 'panel not found');
   if (panel.status !== 'pending') {
@@ -252,7 +252,7 @@ export function beginPendingPanel(
     commandId: null,
     attachmentIds: [],
   });
-  ctx.db.messages.addCommittedMessage({
+  const userMessageId = ctx.db.messages.addCommittedMessage({
     sessionId: session.id,
     role: 'user',
     content: text,
@@ -274,7 +274,7 @@ export function beginPendingPanel(
     round: 0,
     turnId,
   });
-  return { turnId };
+  return { turnId, userMessageId };
 }
 
 /** Stop a meeting and its in-flight work; the orchestrator checks the status. */

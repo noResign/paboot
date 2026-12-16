@@ -1236,6 +1236,50 @@ describe('room stream', () => {
     expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
   });
 
+  it('broadcasts the committed user message before its run frames', async () => {
+    const h = await startApi();
+    const sessionId = seedRoom(h, []);
+    const controller = new AbortController();
+    const frames: Array<{
+      roomSeq: number;
+      agentId: string | null;
+      event: { type: string; [key: string]: unknown };
+    }> = [];
+    const streamPromise = readRoomStream(
+      h,
+      sessionId,
+      controller.signal,
+      (frame) => frames.push(frame),
+    );
+
+    await turns(h, sessionId, {
+      prompt: '另一端发出的问题',
+      commandId: 'command-user-message',
+    });
+    await waitFor(() =>
+      frames.some((frame) => frame.event.type === 'user_message') &&
+      h.db.turns.listTurns(sessionId, null, 1)[0]?.status !== 'running',
+    );
+    controller.abort();
+    await streamPromise;
+
+    const user = frames.find((frame) => frame.event.type === 'user_message');
+    expect(user).toMatchObject({
+      agentId: null,
+      event: {
+        text: '另一端发出的问题',
+        commandId: 'command-user-message',
+      },
+    });
+    expect(user!.roomSeq).toBeLessThan(
+      frames.find((frame) => frame.agentId !== null)!.roomSeq,
+    );
+    const saved = h.db.messages
+      .listMessages(sessionId)
+      .find((message) => message.content === '另一端发出的问题');
+    expect(saved?.turn_id).toBe(user!.event.turnId);
+  });
+
   it('404s for an unknown session', async () => {
     const h = await startApi();
     expect((await h.request('GET', '/api/sessions/nope/stream')).status).toBe(404);
@@ -1246,7 +1290,11 @@ async function readRoomStream(
   h: Harness,
   sessionId: string,
   signal: AbortSignal,
-  onFrame: (frame: { roomSeq: number; agentId: string | null }) => void,
+  onFrame: (frame: {
+    roomSeq: number;
+    agentId: string | null;
+    event: { type: string; [key: string]: unknown };
+  }) => void,
   after?: number,
 ): Promise<void> {
   const url = new URL(`${h.base}/api/sessions/${sessionId}/stream`);
