@@ -87,13 +87,14 @@ export function broadcast(
   for (const subscriber of subscribers.get(sessionId) ?? []) subscriber.write(full);
 }
 
-/** Persist and fan out the user message that opened a room turn. */
+/** Persist and fan out the user message that opened a room turn or chat run. */
 export function publishUserMessage(
   ctx: AppContext,
   input: {
     sessionId: string;
     messageId: number;
-    turnId: string;
+    turnId: string | null;
+    runId?: string | null;
     commandId: string | null;
     text: string;
     attachmentIds: readonly string[];
@@ -109,6 +110,7 @@ export function publishUserMessage(
       type: 'user_message',
       messageId: input.messageId,
       turnId: input.turnId,
+      ...(input.runId ? { runId: input.runId } : {}),
       commandId: input.commandId,
       text: input.text,
       attachmentIds: [...input.attachmentIds],

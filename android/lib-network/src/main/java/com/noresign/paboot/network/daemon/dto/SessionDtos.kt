@@ -57,6 +57,10 @@ data class MessageDto(
     @SerialName("created_at") val createdAt: Long = 0,
     /** 谁说的；null = 用户消息或老 daemon 的数据。 */
     @SerialName("agent_id") val agentId: String? = null,
+    /** 所属 turn；老 daemon 为 null。 */
+    @SerialName("turn_id") val turnId: String? = null,
+    /** 所属 agent task；老 daemon 为 null。 */
+    @SerialName("task_id") val taskId: String? = null,
     /** 时间线位置（提交时刻），与 `id`（插入顺序）不同。 */
     @SerialName("committed_seq") val committedSeq: Long? = null,
 )
@@ -174,4 +178,36 @@ data class SessionRunBriefDto(
     val agentId: String? = null,
     /** 群聊 task id；单聊/旧 daemon 为 null。 */
     val taskId: String? = null,
+    /** 任务来源（`leader_default` | `mention` | `summon` | `panel`）。 */
+    val taskSource: String? = null,
+)
+
+/** `POST /api/sessions`：创建会话，可附带 `prompt` 一次往返直接发起首轮 turn。 */
+@Serializable
+data class CreateSessionRequest(
+    val workspaceId: String? = null,
+    val runtime: String? = null,
+    val permissionMode: String? = null,
+    val model: String? = null,
+    val modelParameters: Map<String, String>? = null,
+    val title: String? = null,
+    val prompt: String? = null,
+    val mentions: List<String>? = null,
+    val commandId: String? = null,
+    val attachmentIds: List<String>? = null,
+)
+
+@Serializable
+data class CreateSessionResponse(
+    val session: SessionDto,
+    val turn: TurnDispatchDto? = null,
+)
+
+/** `POST /api/sessions/:id/turns`：在房间/会话内发起一轮问答。 */
+@Serializable
+data class CreateTurnRequest(
+    val prompt: String,
+    val mentions: List<String>? = null,
+    val commandId: String? = null,
+    val attachmentIds: List<String>? = null,
 )

@@ -244,8 +244,7 @@ export function registerIpc(
   ipcMain.handle(IPC.streamStart, (_event, spec: StreamSpec) => {
     if (
       !spec ||
-      (spec.kind !== 'chat' &&
-        spec.kind !== 'attach' &&
+      (spec.kind !== 'attach' &&
         spec.kind !== 'session' &&
         spec.kind !== 'room')
     ) {

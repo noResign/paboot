@@ -17,18 +17,6 @@ public final class PabootStream {
         self.sse = sse
     }
 
-    public func chat(_ request: ChatRequest) -> AsyncThrowingStream<SSEFrame, Error> {
-        do {
-            var urlRequest = try makeRequest(method: "POST", path: "api/chat")
-            urlRequest.httpBody = try JSONEncoder().encode(request)
-            urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            urlRequest.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-            return frames(from: urlRequest)
-        } catch {
-            return failedStream(error)
-        }
-    }
-
     public func runStream(runId: String, after: Int64? = nil) -> AsyncThrowingStream<SSEFrame, Error> {
         var query: [URLQueryItem] = []
         if let after {
@@ -38,6 +26,24 @@ public final class PabootStream {
             let request = try makeRequest(
                 method: "GET",
                 path: "api/runs/\(runId)/stream",
+                query: query
+            )
+            return frames(from: request)
+        } catch {
+            return failedStream(error)
+        }
+    }
+
+    /// Room-multiplexed stream (`GET /api/sessions/:id/stream`): carries every agent's frames and `user_message`.
+    public func roomStream(sessionId: String, after: Int64? = nil) -> AsyncThrowingStream<SSEFrame, Error> {
+        var query: [URLQueryItem] = []
+        if let after {
+            query.append(URLQueryItem(name: "after", value: String(after)))
+        }
+        do {
+            let request = try makeRequest(
+                method: "GET",
+                path: "api/sessions/\(sessionId)/stream",
                 query: query
             )
             return frames(from: request)

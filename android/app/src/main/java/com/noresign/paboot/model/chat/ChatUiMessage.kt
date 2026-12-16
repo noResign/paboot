@@ -7,6 +7,10 @@ sealed interface ChatUiMessage {
         val text: String,
         val at: Long = 0,
         val attachmentIds: List<String> = emptyList(),
+        val turnId: String? = null,
+        val runId: String? = null,
+        val commandId: String? = null,
+        val serverMessageId: Long? = null,
     ) : ChatUiMessage
 
     data class Assistant(
@@ -14,6 +18,7 @@ sealed interface ChatUiMessage {
         val usage: UsageInfo? = null,
         val error: String? = null,
         val done: Boolean = false,
+        val runId: String? = null,
         /**
          * 谁说的。`null` = 未知（老 daemon 的历史消息，或单聊里唯一的那个）。
          *

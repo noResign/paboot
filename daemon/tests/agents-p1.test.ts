@@ -21,7 +21,8 @@ import {
 } from '../src/agents/index';
 import { Db, type SessionRow } from '../src/db/db';
 import { PermissionManager } from '../src/permissions/permissions';
-import { registerChatRoutes } from '../src/routes/chat';
+import { registerRoomRoutes } from '../src/routes/room';
+import { registerSessionRoutes } from '../src/routes/sessions';
 import { startSessionRun } from '../src/runs/run-service';
 import { RunNotifier } from '../src/runs/run-notifier';
 import { SessionNotifier } from '../src/runs/session-notifier';
@@ -120,7 +121,8 @@ async function startApi(): Promise<Harness> {
 
   const app = express();
   app.use(express.json());
-  registerChatRoutes(app, ctx);
+  registerSessionRoutes(app, ctx);
+  registerRoomRoutes(app, ctx);
   const server = app.listen(0);
   servers.push(server);
   await new Promise<void>((resolve) => server.once('listening', resolve));
@@ -135,11 +137,33 @@ async function startApi(): Promise<Harness> {
 }
 
 async function chat(base: string, body: Record<string, unknown>): Promise<Response> {
-  return fetch(`${base}/api/chat`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId : null;
+  const res = sessionId
+    ? await fetch(`${base}/api/sessions/${sessionId}/turns`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    : await fetch(`${base}/api/sessions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+  if (res.ok) {
+    const clone = res.clone();
+    const json = (await clone.json().catch(() => null)) as { session?: { id?: string } } | null;
+    const sid = sessionId ?? json?.session?.id;
+    if (sid) {
+      for (let i = 0; i < 100; i++) {
+        const detail = (await (await fetch(`${base}/api/sessions/${sid}`)).json()) as {
+          session?: { running?: boolean };
+        };
+        if (!detail.session?.running) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    }
+  }
+  return res;
 }
 
 function workspaceOf(db: Db, id: string) {

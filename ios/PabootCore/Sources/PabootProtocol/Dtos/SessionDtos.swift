@@ -79,6 +79,10 @@ public struct MessageDto: Decodable, Equatable, Sendable {
     public let createdAt: Int64
     /// 谁说的；nil = 用户消息，或老 daemon 的助手消息。
     public let agentId: String?
+    /// 所属 turn；老 daemon 为 nil。
+    public let turnId: String?
+    /// 所属 agent task；老 daemon 为 nil。
+    public let taskId: String?
     /// 时间线位置（提交时刻），与 `id`（插入顺序）不同。
     public let committedSeq: Int64?
 
@@ -87,6 +91,8 @@ public struct MessageDto: Decodable, Equatable, Sendable {
         id = try container.decodeIfPresent(Int64.self, forKey: .id) ?? 0
         sessionId = try container.decodeIfPresent(String.self, forKey: .sessionId) ?? ""
         agentId = try container.decodeIfPresent(String.self, forKey: .agentId)
+        turnId = try container.decodeIfPresent(String.self, forKey: .turnId)
+        taskId = try container.decodeIfPresent(String.self, forKey: .taskId)
         committedSeq = try container.decodeIfPresent(Int64.self, forKey: .committedSeq)
         role = try container.decodeIfPresent(String.self, forKey: .role) ?? ""
         content = try container.decodeIfPresent(String.self, forKey: .content) ?? ""
@@ -99,6 +105,8 @@ public struct MessageDto: Decodable, Equatable, Sendable {
         case role, content
         case createdAt = "created_at"
         case agentId = "agent_id"
+        case turnId = "turn_id"
+        case taskId = "task_id"
         case committedSeq = "committed_seq"
     }
 }
@@ -257,4 +265,75 @@ public struct SetSessionLeaderResponse: Decodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey { case ok, leaderId }
+}
+
+/// `POST /api/sessions` — create a session and optionally start its first room turn in one round trip.
+public struct CreateSessionRequest: Encodable, Equatable, Sendable {
+    public let workspaceId: String?
+    public let runtime: String?
+    public let permissionMode: String?
+    public let model: String?
+    public let modelParameters: [String: String]?
+    public let title: String?
+    public let prompt: String?
+    public let mentions: [String]?
+    public let commandId: String?
+    public let attachmentIds: [String]?
+
+    public init(
+        workspaceId: String? = nil,
+        runtime: String? = nil,
+        permissionMode: String? = nil,
+        model: String? = nil,
+        modelParameters: [String: String]? = nil,
+        title: String? = nil,
+        prompt: String? = nil,
+        mentions: [String]? = nil,
+        commandId: String? = nil,
+        attachmentIds: [String]? = nil
+    ) {
+        self.workspaceId = workspaceId
+        self.runtime = runtime
+        self.permissionMode = permissionMode
+        self.model = model
+        self.modelParameters = modelParameters
+        self.title = title
+        self.prompt = prompt
+        self.mentions = mentions
+        self.commandId = commandId
+        self.attachmentIds = attachmentIds
+    }
+}
+
+public struct CreateSessionResponse: Decodable, Equatable, Sendable {
+    public let session: SessionDto
+    public let turn: TurnDispatchDto?
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        session = try container.decode(SessionDto.self, forKey: .session)
+        turn = try container.decodeIfPresent(TurnDispatchDto.self, forKey: .turn)
+    }
+
+    private enum CodingKeys: String, CodingKey { case session, turn }
+}
+
+/// `POST /api/sessions/:id/turns` — send a user question to a room session.
+public struct CreateTurnRequest: Encodable, Equatable, Sendable {
+    public let prompt: String
+    public let mentions: [String]?
+    public let commandId: String?
+    public let attachmentIds: [String]?
+
+    public init(
+        prompt: String,
+        mentions: [String]? = nil,
+        commandId: String? = nil,
+        attachmentIds: [String]? = nil
+    ) {
+        self.prompt = prompt
+        self.mentions = mentions
+        self.commandId = commandId
+        self.attachmentIds = attachmentIds
+    }
 }

@@ -131,7 +131,6 @@ export const ROUTES = {
   runStream: (id: string) => `/api/runs/${encodeURIComponent(id)}/stream`,
   runCancel: (id: string) => `/api/runs/${encodeURIComponent(id)}/cancel`,
   runEvents: (id: string) => `/api/runs/${encodeURIComponent(id)}/events`,
-  chat: '/api/chat',
   permissions: '/api/permissions',
   permissionDecision: (id: string) => `/api/permissions/${encodeURIComponent(id)}/decision`,
   sessionPermissions: (id: string) => `/api/sessions/${encodeURIComponent(id)}/permissions`,

@@ -98,6 +98,8 @@ export interface StartSessionRunInput {
   turnId?: string | null;
   /** The `agent_tasks` row driving this run, when it came from a turn. */
   agentTaskId?: string | null;
+  /** How the room task was triggered (`leader_default` | `mention` | `summon` | `panel`). */
+  taskSource?: string | null;
   /** Plan referenced by this turn (overrides the session-bound plan). */
   planId?: string | null;
   /**
@@ -250,10 +252,11 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
   // source of truth; this is only the "something started" hint.
   const createdRun = ctx.db.runs.getRun(runId);
   if (createdRun) {
+    const brief = sessionRunBrief(createdRun);
     ctx.sessionNotifier.publish(session.id, {
       type: 'run_started',
       sessionId: session.id,
-      run: sessionRunBrief(createdRun),
+      run: input.taskSource ? { ...brief, taskSource: input.taskSource } : brief,
     });
   }
   for (const id of input.attachmentIds ?? []) {

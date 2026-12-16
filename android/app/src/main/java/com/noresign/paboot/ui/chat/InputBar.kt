@@ -46,11 +46,13 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.noresign.paboot.model.chat.AttachmentDraft
+import com.noresign.paboot.network.daemon.dto.SessionAgentDto
 
 @Composable
 internal fun InputBar(
@@ -61,6 +63,7 @@ internal fun InputBar(
     attachments: List<AttachmentDraft>,
     uploading: Boolean,
     canAttach: Boolean,
+    mentionAgents: List<SessionAgentDto> = emptyList(),
     onPickImages: () -> Unit,
     onRemoveAttachment: (String) -> Unit,
     onInputChange: (TextFieldValue) -> Unit,
@@ -75,7 +78,49 @@ internal fun InputBar(
     val hasText = input.text.isNotBlank()
     val density = LocalDensity.current
     var preview by remember { mutableStateOf<AttachmentDraft?>(null) }
+    val mentionToken = remember(input) { mentionTokenAt(input.text, input.selection.start) }
+    val mentionCandidates = remember(mentionToken, mentionAgents) {
+        if (mentionToken == null || mentionAgents.isEmpty()) {
+            emptyList()
+        } else {
+            val q = mentionToken.query.trim().lowercase()
+            mentionAgents.filter { agent ->
+                q.isEmpty() || agent.name.lowercase().contains(q)
+            }
+        }
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
+        if (mentionToken != null && mentionCandidates.isNotEmpty()) {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(mentionCandidates, key = { it.id }) { agent ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                            .clickable {
+                                val before = input.text.substring(0, mentionToken.start)
+                                val after = input.text.substring(input.selection.start.coerceIn(mentionToken.start, input.text.length))
+                                val inserted = "@${agent.name} "
+                                val nextText = before + inserted + after
+                                val nextCursor = before.length + inserted.length
+                                onInputChange(TextFieldValue(nextText, TextRange(nextCursor)))
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = "@${agent.name}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
+        }
         if (attachments.isNotEmpty()) {
             LazyRow(
                 modifier = Modifier
@@ -109,15 +154,15 @@ internal fun InputBar(
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(
-                    onSend = { if (sendable && !streaming && !uploading) onSend() },
+                    onSend = { if (sendable && !uploading) onSend() },
                 ),
                 decorationBox = { innerTextField ->
                     Box {
                         if (input.text.isEmpty()) {
                             Text(
                                 when {
-                                    streaming -> "任务运行中…"
                                     uploading -> "图片上传中…"
+                                    mentionAgents.size > 1 -> "输入指令，@ 可指定助手…"
                                     else -> "输入指令…"
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
@@ -128,7 +173,7 @@ internal fun InputBar(
                     }
                 },
             )
-            if (streaming) {
+            if (streaming && !sendable) {
                 FilledIconButton(
                     onClick = onStop,
                     colors = IconButtonDefaults.filledIconButtonColors(
@@ -144,8 +189,17 @@ internal fun InputBar(
                     Icon(Icons.Rounded.Stop, contentDescription = "停止", modifier = Modifier.size(19.dp))
                 }
             } else {
+                if (streaming) {
+                    IconButton(onClick = onStop) {
+                        Icon(
+                            Icons.Rounded.Stop,
+                            contentDescription = "停止",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 // 「+ / 语音」贴着输入框最右；一旦有文字就换成发送按钮，减少拥挤。
-                if (!hasText) {
+                if (!hasText && !streaming) {
                     IconButton(
                         onClick = onPickImages,
                         enabled = canAttach && !uploading && attachments.size < 8,
@@ -284,4 +338,20 @@ private fun AttachmentChip(
             )
         }
     }
+}
+
+private data class MentionToken(val start: Int, val query: String)
+
+private fun mentionTokenAt(text: String, caret: Int): MentionToken? {
+    val end = caret.coerceIn(0, text.length)
+    val before = text.substring(0, end)
+    val at = before.lastIndexOf('@')
+    if (at < 0) return null
+    val query = before.substring(at + 1)
+    if (query.length > 40 || query.any { it.isWhitespace() }) return null
+    if (at > 0) {
+        val prev = before[at - 1]
+        if (prev.isLetterOrDigit() || prev == '_') return null
+    }
+    return MentionToken(start = at, query = query)
 }

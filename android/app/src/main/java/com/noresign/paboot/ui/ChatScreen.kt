@@ -551,6 +551,7 @@ fun ChatScreen(
                                 attachments = attachments,
                                 uploading = attachments.any { it.uploading },
                                 canAttach = true,
+                                mentionAgents = sessionAgents,
                                 onPickImages = {
                                     imagePicker.launch(
                                         PickVisualMediaRequest(

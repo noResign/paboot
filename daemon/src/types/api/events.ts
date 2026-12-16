@@ -34,7 +34,8 @@ export type NormalizedEvent =
       /** Room-stream-only transcript fact; never emitted by a runtime. */
       type: 'user_message';
       messageId: number;
-      turnId: string;
+      turnId: string | null;
+      runId?: string | null;
       commandId: string | null;
       text: string;
       attachmentIds: string[];
@@ -167,6 +168,8 @@ export interface SessionRunBrief {
   agentId?: string | null;
   /** The room task id, when this run answers a turn. */
   taskId?: string | null;
+  /** How the room task was triggered (`leader_default` | `mention` | `summon` | `panel`). */
+  taskSource?: string | null;
 }
 
 /**

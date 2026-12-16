@@ -121,14 +121,30 @@ sealed class NormalizedEvent {
         /** 重放时携带：用户手打的答案（选了「其他」）。 */
         val answerText: String? = null,
     ) : NormalizedEvent()
+
+    /** 房间流专属：daemon 落库的用户消息，用于跨端同步和乐观气泡对账。 */
+    @Serializable
+    @SerialName("user_message")
+    data class UserMessage(
+        val messageId: Long = 0,
+        val turnId: String? = null,
+        val runId: String? = null,
+        val commandId: String? = null,
+        val text: String = "",
+        val attachmentIds: List<String> = emptyList(),
+        val createdAt: Long = 0,
+    ) : NormalizedEvent()
 }
 
-/** 一帧 SSE 事件：`{runId, seq, event}`。 */
+/** 一帧 SSE 事件：`{runId, seq, event}`；房间流还会带 `roomSeq` / `taskId` / `agentId`。 */
 @Serializable
 data class SseFrame(
     val runId: String,
     val seq: Long,
     val event: NormalizedEvent,
+    val roomSeq: Long? = null,
+    val taskId: String? = null,
+    val agentId: String? = null,
 )
 
 /** `GET /api/runs/:id/events` 回放响应。 */
@@ -136,25 +152,6 @@ data class SseFrame(
 data class EventsResponse(
     val runId: String,
     val events: List<SseFrame> = emptyList(),
-)
-
-/** `POST /api/chat` 请求体。 */
-@Serializable
-data class ChatRequest(
-    val prompt: String,
-    val sessionId: String? = null,
-    val workspaceId: String? = null,
-    val model: String? = null,
-    val modelParameters: Map<String, String>? = null,
-    val runtime: String? = null,
-    val permissionMode: String? = null,
-    /** 已上传的图片附件 id；与文字一起发给 runtime。 */
-    val attachmentIds: List<String>? = null,
-    /**
-     * 幂等键：同一次「发送」重试时带同一个 id，daemon 会重连到它已经起的那个 run，
-     * 而不是起第二个——让「请求刚发出就断、run id 都没拿到」能自动重试。
-     */
-    val commandId: String? = null,
 )
 
 /** `POST /api/permissions/:id/decision` 请求体。 */

@@ -904,6 +904,104 @@ describe('room stream reducer', () => {
     ]);
   });
 
+  it('ignores internal panel/summon prompts and historyLoading in run_started', () => {
+    const sessionKey = 'host::run-hint-guard';
+    useChat.setState({
+      activeKey: sessionKey,
+      streamKeys: { session: sessionKey, room: sessionKey },
+      byKey: {
+        [sessionKey]: {
+          ...emptyChat(sessionKey, 'host'),
+          sessionId: 's-guard',
+          sessionStreamId: 'session',
+          roomStreamId: 'room',
+        },
+      },
+      failedIds: [],
+    });
+
+    for (const taskSource of ['panel', 'summon']) {
+      useChat.getState().applyStreamEvent({
+        streamId: 'session',
+        kind: 'session',
+        event: {
+          type: 'run_started',
+          sessionId: 's-guard',
+          run: {
+            id: `run-${taskSource}`,
+            prompt: `internal ${taskSource} prompt`,
+            turnId: `turn-${taskSource}`,
+            taskSource,
+            startedAt: 3000,
+            attachmentIds: [],
+          },
+        },
+      } as never);
+    }
+
+    useChat.setState((state) => ({
+      byKey: {
+        ...state.byKey,
+        [sessionKey]: { ...state.byKey[sessionKey]!, historyLoading: true },
+      },
+    }));
+    useChat.getState().applyStreamEvent({
+      streamId: 'session',
+      kind: 'session',
+      event: {
+        type: 'run_started',
+        sessionId: 's-guard',
+        run: {
+          id: 'run-loading',
+          prompt: '加载中到达',
+          turnId: 'turn-loading',
+          startedAt: 3001,
+          attachmentIds: [],
+        },
+      },
+    } as never);
+
+    expect(useChat.getState().byKey[sessionKey]!.messages).toHaveLength(0);
+  });
+
+  it('deduplicates a fallback bubble when user_message reconciles the optimistic bubble', () => {
+    const base = {
+      ...emptyChat('host::room', 'host'),
+      messages: [
+        {
+          kind: 'user' as const,
+          id: 'local-u1',
+          text: '本端消息',
+          commandId: 'cmd-1',
+        },
+        {
+          kind: 'user' as const,
+          id: 'turn-u-t1',
+          text: '本端消息',
+          turnId: 't1',
+        },
+      ],
+    };
+    const next = reduceRoomFrames(base, [
+      frame('room:s1', null, 1, {
+        type: 'user_message',
+        messageId: 77,
+        turnId: 't1',
+        commandId: 'cmd-1',
+        text: '本端消息',
+        attachmentIds: [],
+        createdAt: 1000,
+      }),
+    ]);
+
+    expect(next.messages).toHaveLength(1);
+    expect(next.messages[0]).toMatchObject({
+      id: 'local-u1',
+      turnId: 't1',
+      serverMessageId: 77,
+    });
+  });
+
   it('keeps answers in the pending area until their run commits', () => {
     const base = emptyChat('host::room', 'host');
     const streaming = reduceRoomFrames(base, [
@@ -1678,6 +1776,140 @@ describe('re-opening a session with a pending approval', () => {
         .map((message) => (message.kind === 'user' ? message.text : '')),
     ).toEqual(['旧问题', '刚发但 run 还没进入快照']);
     expect(messages.filter((message) => message.kind === 'assistant')).toHaveLength(1);
+  });
+
+  it('restores user bubbles for non-turn /api/chat runs and legacy rows', async () => {
+    const chatRun = {
+      id: 'run-chat-1',
+      status: 'succeeded',
+      prompt: '手机端发出的问题',
+      startedAt: 100,
+      endedAt: 120,
+      turnId: null,
+      taskId: null,
+      agentId: 'a1',
+      attachmentIds: [],
+      answerCommittedSeq: null,
+    } as unknown as RunDto;
+    vi.mocked(api.session).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        session: {
+          id: 's-chat',
+          title: '移动端会话',
+          runtime: 'codex',
+          cwd: '/w',
+          permissionMode: 'acceptEdits',
+          running: false,
+          runningRunId: null,
+        },
+        runs: [chatRun],
+        messages: [
+          { id: 1, role: 'user', content: '手机端发出的问题', created_at: 100, committed_seq: null },
+          { id: 2, role: 'assistant', content: '手机端回答', created_at: 120, committed_seq: null },
+        ],
+      },
+    } as never);
+    vi.mocked(api.runEvents).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        runId: 'run-chat-1',
+        events: [
+          { runId: 'run-chat-1', seq: 1, event: { type: 'text_delta', delta: '手机端回答' } },
+          { runId: 'run-chat-1', seq: 2, event: { type: 'status', label: 'succeeded', terminal: true } },
+        ],
+      },
+    } as never);
+    vi.mocked(connectionApi.streamStart).mockResolvedValue({ ok: true } as never);
+
+    await useChat.getState().openSession('host', 's-chat');
+
+    const messages = useChat.getState().byKey['host::s-chat']!.messages;
+    expect(messages.map((message) => message.kind)).toEqual(['user', 'assistant']);
+    expect(messages[0]).toMatchObject({ kind: 'user', text: '手机端发出的问题', runId: 'run-chat-1' });
+  });
+
+  it('keeps a failed room run attached to its own turn instead of moving it to the bottom', async () => {
+    const failedRun = {
+      id: 'run-fail',
+      status: 'failed',
+      prompt: '第一轮问题',
+      startedAt: 10,
+      endedAt: 15,
+      turnId: 'turn-1',
+      taskId: 'task-1',
+      agentId: 'a1',
+      attachmentIds: [],
+      answerCommittedSeq: null,
+    } as unknown as RunDto;
+    const okRun = {
+      id: 'run-ok',
+      status: 'succeeded',
+      prompt: '第二轮问题',
+      startedAt: 20,
+      endedAt: 30,
+      turnId: 'turn-2',
+      taskId: 'task-2',
+      agentId: 'a1',
+      attachmentIds: [],
+      answerCommittedSeq: 3,
+    } as unknown as RunDto;
+    vi.mocked(api.session).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        session: {
+          id: 's-order',
+          title: '顺序测试',
+          runtime: 'codex',
+          cwd: '/w',
+          permissionMode: 'acceptEdits',
+          running: false,
+          runningRunId: null,
+        },
+        runs: [failedRun, okRun],
+        messages: [
+          { id: 1, role: 'user', content: '第一轮问题', created_at: 10, committed_seq: 1, turn_id: 'turn-1' },
+          { id: 2, role: 'user', content: '第二轮问题', created_at: 20, committed_seq: 2, turn_id: 'turn-2' },
+          {
+            id: 3,
+            role: 'assistant',
+            content: '第二轮回答',
+            created_at: 30,
+            committed_seq: 3,
+            turn_id: 'turn-2',
+            task_id: 'task-2',
+            agent_id: 'a1',
+          },
+        ],
+      },
+    } as never);
+    vi.mocked(api.runEvents).mockImplementation(async (runId) => ({
+      ok: true,
+      status: 200,
+      data: {
+        runId,
+        events:
+          runId === 'run-fail'
+            ? [{ runId, seq: 1, event: { type: 'error', message: 'boom', terminal: true } }]
+            : [
+                { runId, seq: 1, event: { type: 'text_delta', delta: '第二轮回答' } },
+                { runId, seq: 2, event: { type: 'status', label: 'succeeded', terminal: true } },
+              ],
+      },
+    }) as never);
+    vi.mocked(connectionApi.streamStart).mockResolvedValue({ ok: true } as never);
+
+    await useChat.getState().openSession('host', 's-order');
+
+    const messages = useChat.getState().byKey['host::s-order']!.messages;
+    expect(
+      messages.map((message) =>
+        message.kind === 'user' ? `u:${message.text}` : `a:${message.runId}`,
+      ),
+    ).toEqual(['u:第一轮问题', 'a:run-fail', 'u:第二轮问题', 'a:run-ok']);
   });
 
   it('restores the request the run is still blocked on', async () => {

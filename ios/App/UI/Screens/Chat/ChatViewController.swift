@@ -577,6 +577,7 @@ final class ChatViewController: UIViewController {
         titleLabel.text = state.title
         updateSubtitle(state)
         inputBar.setStreaming(state.streaming)
+        inputBar.setMentionAgents(state.sessionAgents)
         inputBar.setAttachments(state.attachments)
         inputBar.setMicEnabled(!state.transcribing)
         inputBar.isUserInteractionEnabled = !state.loadingHistory

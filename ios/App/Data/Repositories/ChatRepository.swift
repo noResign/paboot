@@ -27,8 +27,11 @@ protocol ChatRepositoryProtocol {
     func sessionDetail(id: String) async throws -> SessionDetailResponse
     func runEvents(runId: String, after: Int64?) async throws -> [SSEFrame]
     func isRunActive(runId: String) async -> Bool?
-    func chat(_ request: ChatRequest) -> AsyncThrowingStream<SSEFrame, Error>
     func runStream(runId: String, after: Int64?) -> AsyncThrowingStream<SSEFrame, Error>
+    func roomStream(sessionId: String, after: Int64?) -> AsyncThrowingStream<SSEFrame, Error>
+    func createSession(_ request: CreateSessionRequest) async throws -> CreateSessionResponse
+    func createTurn(sessionId: String, request: CreateTurnRequest) async throws -> TurnDispatchDto
+    func cancelSession(id: String) async throws
     func sessionEvents(sessionId: String) -> AsyncThrowingStream<SessionEventDto, Error>
     func cancelRun(id: String) async throws
     func decidePermission(id: String, decision: String, response: JSONValue?) async throws
@@ -85,18 +88,45 @@ final class ChatRepository: ChatRepositoryProtocol, RunWatchingRepository {
         }
     }
 
-    func chat(_ request: ChatRequest) -> AsyncThrowingStream<SSEFrame, Error> {
-        guard let client = session.client else {
-            return failedStream(ChatRepositoryError.notConnected)
-        }
-        return client.stream.chat(request)
-    }
-
     func runStream(runId: String, after: Int64?) -> AsyncThrowingStream<SSEFrame, Error> {
         guard let client = session.client else {
             return failedStream(ChatRepositoryError.notConnected)
         }
         return client.stream.runStream(runId: runId, after: after)
+    }
+
+    func roomStream(sessionId: String, after: Int64?) -> AsyncThrowingStream<SSEFrame, Error> {
+        guard let client = session.client else {
+            return failedStream(ChatRepositoryError.notConnected)
+        }
+        return client.stream.roomStream(sessionId: sessionId, after: after)
+    }
+
+    func createSession(_ request: CreateSessionRequest) async throws -> CreateSessionResponse {
+        let client = try clientOrThrow()
+        do {
+            return try await client.api.createSession(request)
+        } catch {
+            throw map(error)
+        }
+    }
+
+    func createTurn(sessionId: String, request: CreateTurnRequest) async throws -> TurnDispatchDto {
+        let client = try clientOrThrow()
+        do {
+            return try await client.api.createTurn(sessionId: sessionId, body: request)
+        } catch {
+            throw map(error)
+        }
+    }
+
+    func cancelSession(id: String) async throws {
+        let client = try clientOrThrow()
+        do {
+            _ = try await client.api.cancelSession(id: id)
+        } catch {
+            throw map(error)
+        }
     }
 
     func sessionEvents(sessionId: String) -> AsyncThrowingStream<SessionEventDto, Error> {

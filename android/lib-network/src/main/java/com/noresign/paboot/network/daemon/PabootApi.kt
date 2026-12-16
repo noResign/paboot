@@ -72,6 +72,10 @@ import com.noresign.paboot.network.daemon.dto.WorkspaceDirsRequest
 import com.noresign.paboot.network.daemon.dto.WorkspaceDirsResponse
 import com.noresign.paboot.network.daemon.dto.WorkspaceResponse
 import com.noresign.paboot.network.daemon.dto.WorkspaceShortcutsResponse
+import com.noresign.paboot.network.daemon.dto.CreateSessionRequest
+import com.noresign.paboot.network.daemon.dto.CreateSessionResponse
+import com.noresign.paboot.network.daemon.dto.CreateTurnRequest
+import com.noresign.paboot.network.daemon.dto.TurnDispatchDto
 import com.noresign.paboot.network.daemon.dto.WorkspacesResponse
 import kotlinx.serialization.json.JsonObject
 import okhttp3.RequestBody
@@ -96,8 +100,20 @@ interface PabootApi {
     @GET("api/sessions")
     suspend fun sessions(@Query("workspaceId") workspaceId: String? = null): SessionsResponse
 
+    @POST("api/sessions")
+    suspend fun createSession(@Body body: CreateSessionRequest): CreateSessionResponse
+
     @GET("api/sessions/{id}")
     suspend fun session(@Path("id") id: String): SessionDetailResponse
+
+    @POST("api/sessions/{id}/turns")
+    suspend fun createTurn(
+        @Path("id") id: String,
+        @Body body: CreateTurnRequest,
+    ): TurnDispatchDto
+
+    @POST("api/sessions/{id}/cancel")
+    suspend fun cancelSession(@Path("id") id: String): OkResponse
 
     @PATCH("api/sessions/{id}")
     suspend fun renameSession(@Path("id") id: String, @Body body: RenameRequest): RenameResponse

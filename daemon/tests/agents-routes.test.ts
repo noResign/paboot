@@ -9,7 +9,8 @@ import type { AppContext } from '../src/app/context';
 import { Db } from '../src/db/db';
 import { PermissionManager } from '../src/permissions/permissions';
 import { registerAgentsRoutes } from '../src/routes/agents';
-import { registerChatRoutes } from '../src/routes/chat';
+import { registerRoomRoutes } from '../src/routes/room';
+import { registerSessionRoutes } from '../src/routes/sessions';
 import { RunNotifier } from '../src/runs/run-notifier';
 import { SessionNotifier } from '../src/runs/session-notifier';
 import type { RuntimeDriver, RuntimeDriverRequest } from '../src/runtimes/RuntimeDriver';
@@ -100,7 +101,8 @@ async function startApi(): Promise<Harness> {
 
   const app = express();
   app.use(express.json());
-  registerChatRoutes(app, ctx);
+  registerSessionRoutes(app, ctx);
+  registerRoomRoutes(app, ctx);
   registerAgentsRoutes(app, ctx);
   const server = app.listen(0);
   servers.push(server);
@@ -249,9 +251,19 @@ describe('agent API', () => {
 });
 
 describe('room membership API', () => {
+  async function waitTurn(h: Harness, sessionId: string): Promise<void> {
+    for (let i = 0; i < 100; i++) {
+      const latest = h.db.turns.listTurns(sessionId, null, 1)[0];
+      if (latest && latest.status !== 'running') return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+
   async function seedSession(h: Harness): Promise<string> {
-    await (await h.request('POST', '/api/chat', { prompt: 'hi' })).text();
-    return h.db.sessions.listSessions()[0]!.id;
+    await (await h.request('POST', '/api/sessions', { prompt: 'hi' })).text();
+    const sessionId = h.db.sessions.listSessions()[0]!.id;
+    await waitTurn(h, sessionId);
+    return sessionId;
   }
 
   it('adds a member but never lets the fixed leader be removed', async () => {
@@ -379,7 +391,8 @@ describe('room membership API', () => {
     const session = h.db.sessions.getSession(sessionId)!;
     ensureThread(h.db, session, getAgent(h.db, created.agent.id)!, h.db.workspaces.getWorkspace(h.workspaceId)!);
 
-    await h.request('POST', `/api/chat`, { prompt: 'again', sessionId });
+    await h.request('POST', `/api/sessions/${sessionId}/turns`, { prompt: 'again' });
+    await waitTurn(h, sessionId);
     const before = h.db.agents.listAgentThreads(sessionId);
     expect(before.length).toBeGreaterThanOrEqual(2);
 

@@ -7,17 +7,15 @@ import {
   decide as decideReconnect,
   HEALTHY_ATTEMPT_MS,
   INITIAL_STREAM_RETRIES,
-  isNonRetryable,
   isRetryableInitialStreamFailure,
-  UNREACHABLE_BUDGET_MS,
   type ReconnectDecision,
 } from '../../shared/reconnect';
 import { LineSplitter, SseParser } from '../../shared/sse-parse';
 import type { NormalizedEvent, SseFrame } from '../../shared/contract';
 import type { DaemonClient } from '../daemon/client';
-import type { AttachStreamSpec, ChatStreamSpec, StartStreamResult, StreamEvent } from '../../shared/ipc';
+import type { AttachStreamSpec, StartStreamResult, StreamEvent } from '../../shared/ipc';
 
-type RunSpec = ChatStreamSpec | AttachStreamSpec;
+type RunSpec = AttachStreamSpec;
 
 export interface StreamerDeps {
   client: DaemonClient;
@@ -106,9 +104,8 @@ export class RunStreamer {
 
   private async loop(spec: RunSpec, gen: number, ready: Deferred<StartStreamResult>): Promise<void> {
     let current: RunSpec = spec;
-    let after: number | null = spec.kind === 'attach' ? spec.after : null;
-    // An attach already knows its run; a new chat learns it from the first frame.
-    if (spec.kind === 'attach') this.runId = spec.runId;
+    let after: number | null = spec.after;
+    this.runId = spec.runId;
     let attempt = 0;
     let initialFailures = 0;
     let unreachableSince: number | null = null;
@@ -151,32 +148,9 @@ export class RunStreamer {
       // Health is judged on how long the *stream* lived, excluding the probe
       // below — the probe waits on a connection timeout and would skew it.
       const streamMs = this.deps.now() - startedAt;
-      const resumable = this.runId;
+      const resumable = this.runId ?? spec.runId;
 
-      // A run id we never learned means the POST died before its first frame.
-      // The command id makes that recoverable: re-send the same chat request and
-      // the daemon attaches us to the run it already started (or starts one if
-      // the first request never landed). Give up only once the daemon has been
-      // unreachable past the budget, or the failure is not worth retrying.
-      if (!outcome.terminal && resumable === null) {
-        const now = this.deps.now();
-        unreachableSince = unreachableSince ?? now;
-        if (
-          isNonRetryable(outcome.httpCode) ||
-          now - unreachableSince >= UNREACHABLE_BUDGET_MS
-        ) {
-          this.deps.emit(this.done('giveup', outcome.httpCode, outcome.apiCode, outcome.message));
-          return;
-        }
-        attempt = outcome.frames > 0 || streamMs > HEALTHY_ATTEMPT_MS ? 0 : attempt + 1;
-        this.deps.emit({ streamId: this.streamId, kind: 'phase', phase: 'reconnecting', attempt });
-        await this.deps.sleep(backoffMs(attempt, this.deps.random()));
-        if (this.stopped || gen !== this.gen) return;
-        current = spec;
-        continue;
-      }
-
-      const probed = outcome.terminal || resumable === null ? null : await this.deps.probeRunActive(resumable);
+      const probed = outcome.terminal ? null : await this.deps.probeRunActive(resumable);
       if (this.stopped || gen !== this.gen) return;
       const now = this.deps.now();
       unreachableSince = probed === null ? (unreachableSince ?? now) : null;
@@ -323,33 +297,11 @@ export class RunStreamer {
   }
 
   private open(spec: RunSpec, after: number | null, signal: AbortSignal): Promise<Response> {
-    if (spec.kind === 'attach') {
-      return this.deps.client.open(
-        {
-          method: 'GET',
-          path: ROUTES.runStream(spec.runId),
-          query: { after: after === null ? undefined : after },
-        },
-        signal,
-      );
-    }
     return this.deps.client.open(
       {
-        method: 'POST',
-        path: ROUTES.chat,
-        body: {
-          sessionId: spec.sessionId ?? undefined,
-          prompt: spec.prompt,
-          runtime: spec.runtime,
-          workspaceId: spec.workspaceId,
-          permissionMode: spec.permissionMode,
-          ...(spec.model ? { model: spec.model } : {}),
-          ...(spec.modelParameters && Object.keys(spec.modelParameters).length
-            ? { modelParameters: spec.modelParameters }
-            : {}),
-          ...(spec.attachmentIds?.length ? { attachmentIds: spec.attachmentIds } : {}),
-          commandId: spec.commandId,
-        },
+        method: 'GET',
+        path: ROUTES.runStream(spec.runId),
+        query: { after: after === null ? undefined : after },
       },
       signal,
     );

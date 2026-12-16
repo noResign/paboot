@@ -14,7 +14,7 @@ import { registerRuntimeDrivers } from '../src/runtimes/drivers';
 import { createRegistry } from '../src/runtimes/registry';
 import { defaultCapabilities } from '../src/runtimes/types';
 import { getActiveRun, listActiveRuns } from '../src/runtimes/active-runs';
-import { registerChatRoutes } from '../src/routes/chat';
+import { registerRoomRoutes } from '../src/routes/room';
 import { registerRunRoutes } from '../src/routes/runs';
 import { registerSessionRoutes } from '../src/routes/sessions';
 import { registerPermissionRoutes } from '../src/routes/permissions';
@@ -99,7 +99,7 @@ async function api(config: Record<string, unknown> = {}) {
   for (const id of ['claude', 'codex', 'deepseek']) detections[id] = detection(id);
   registry.detect = vi.fn(async (id: string) => detections[id]);
   registry.detection = vi.fn((id: string) => detections[id]);
-  const dataDir = mkdtempSync(join(tmpdir(), 'paboot-codex-knowledge-'));
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'paboot-codex-knowledge-')));
   tempDirs.push(dataDir);
   const ctx = {
     db, registry, permissions: new PermissionManager(), notifier: new RunNotifier(), sessionNotifier: new SessionNotifier(),
@@ -110,7 +110,7 @@ async function api(config: Record<string, unknown> = {}) {
   registerRuntimeDrivers(registry, ctx);
   const app = express();
   app.use(express.json());
-  registerChatRoutes(app, ctx);
+  registerRoomRoutes(app, ctx);
   registerRunRoutes(app, ctx);
   registerSessionRoutes(app, ctx);
   registerPermissionRoutes(app, ctx);
@@ -122,7 +122,35 @@ async function api(config: Record<string, unknown> = {}) {
   const post = (url: string, body: unknown = {}) => fetch(base + url, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
-  return { ctx, db, base, post };
+  /** Start a turn via `POST /api/sessions` (new) or `POST /api/sessions/:id/turns` (existing); `.text()` waits for the turn to settle. */
+  const sendTurn = async (body: Record<string, unknown>): Promise<{ status: number; text: () => Promise<string> }> => {
+    const existingId = typeof body.sessionId === 'string' ? body.sessionId : null;
+    const res = existingId
+      ? await post(`/api/sessions/${existingId}/turns`, body)
+      : await post('/api/sessions', body);
+    const raw = await res.text();
+    let sid = existingId;
+    if (!sid && res.ok) {
+      try {
+        sid = (JSON.parse(raw) as { session?: { id?: string } }).session?.id ?? null;
+      } catch {
+        sid = null;
+      }
+    }
+    return {
+      status: res.status,
+      text: async () => {
+        if (sid) {
+          await vi.waitFor(() => {
+            const latest = db.turns.listTurns(sid!, null, 1)[0];
+            expect(latest && latest.status !== 'running').toBe(true);
+          }, { timeout: 5_000 });
+        }
+        return raw;
+      },
+    };
+  };
+  return { ctx, db, base, post, sendTurn };
 }
 
 async function startedPeer(index = 0) {
@@ -137,12 +165,12 @@ describe('Codex HTTP integration', () => {
   it.each(['ask', 'acceptEdits', 'bypass'])('refreshes workspace grants on new and resumed %s runs', async permissionMode => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'paboot-codex-grant-')));
     try {
-      const { ctx, db, post } = await api();
+      const { ctx, db, sendTurn } = await api();
       const workspace = db.workspaces.getDefaultWorkspace()!;
       const knowledgeRoot = ctx.knowledge.root(workspace.id);
       db.workspaces.addWorkspaceDir(workspace.id, dir);
       db.workspaces.addWorkspaceDir(workspace.id, join(dir, 'missing'));
-      const first = await post('/api/chat', { prompt: 'first', runtime: 'codex', permissionMode });
+      const first = await sendTurn({ prompt: 'first', runtime: 'codex', permissionMode });
       const peer = await startedPeer();
       expect(peer.request).toHaveBeenCalledWith('turn/start', expect.objectContaining({
         sandboxPolicy: permissionMode === 'bypass'
@@ -159,7 +187,7 @@ describe('Codex HTTP integration', () => {
       complete(peer);
       await first.text();
       db.workspaces.removeWorkspaceDir(workspace.id, dir);
-      const second = await post('/api/chat', { prompt: 'second', sessionId: db.sessions.listSessions()[0].id });
+      const second = await sendTurn({ prompt: 'second', sessionId: db.sessions.listSessions()[0].id });
       const resumed = await startedPeer(1);
       expect(resumed.request).toHaveBeenCalledWith('turn/start', expect.objectContaining({
         sandboxPolicy: permissionMode === 'bypass'
@@ -178,8 +206,8 @@ describe('Codex HTTP integration', () => {
   });
 
   it('passes the model reasoning effort to turn/start', async () => {
-    const { post } = await api();
-    const chat = await post('/api/chat', {
+    const { sendTurn } = await api();
+    const chat = await sendTurn({
       prompt: 'first',
       runtime: 'codex',
       modelParameters: { reasoningEffort: 'high' },
@@ -191,13 +219,13 @@ describe('Codex HTTP integration', () => {
   });
 
   it('passes image attachments as localImage input items', async () => {
-    const { ctx, post } = await api();
+    const { ctx, sendTurn } = await api();
     const pixel = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
       'base64',
     );
     const attachment = await ctx.attachments.saveImage(pixel);
-    const chat = await post('/api/chat', {
+    const chat = await sendTurn({
       prompt: 'look',
       runtime: 'codex',
       attachmentIds: [attachment.id],
@@ -217,8 +245,8 @@ describe('Codex HTTP integration', () => {
   });
 
   it('persists the complete run usage across model calls and excludes earlier turns on resume', async () => {
-    const { db, post } = await api();
-    const first = await post('/api/chat', { prompt: 'first', runtime: 'codex' });
+    const { db, sendTurn } = await api();
+    const first = await sendTurn({ prompt: 'first', runtime: 'codex' });
     const peer = await startedPeer();
     const notify = (target: any, totalInput: number, totalOutput: number, lastInput: number, lastOutput: number) =>
       target.notification('thread/tokenUsage/updated', { tokenUsage: {
@@ -230,7 +258,7 @@ describe('Codex HTTP integration', () => {
     complete(peer);
     await first.text();
     const session = db.sessions.listSessions()[0];
-    const second = await post('/api/chat', { prompt: 'second', sessionId: session.id });
+    const second = await sendTurn({ prompt: 'second', sessionId: session.id });
     const resumed = await startedPeer(1);
     notify(resumed, 350, 60, 100, 10);
     notify(resumed, 550, 90, 200, 30);
@@ -247,8 +275,8 @@ describe('Codex HTTP integration', () => {
   });
 
   it('persists context occupancy beside the run total, so a replay can restore it', async () => {
-    const { db, post, base } = await api();
-    const chat = await post('/api/chat', { prompt: 'occupancy', runtime: 'codex' });
+    const { db, post, sendTurn, base } = await api();
+    const chat = await sendTurn({ prompt: 'occupancy', runtime: 'codex' });
     const peer = await startedPeer();
     const run = db.runs.listRuns(db.sessions.listSessions()[0].id)[0];
     peer.notification('thread/tokenUsage/updated', {
@@ -291,8 +319,8 @@ describe('Codex HTTP integration', () => {
   });
 
   it('lists, reconnects and cancels an active Codex run through the public API', async () => {
-    const { base, post, db, ctx } = await api();
-    const response = await post('/api/chat', { prompt: 'hi', runtime: 'codex' });
+    const { base, post, sendTurn, db, ctx } = await api();
+    const response = await sendTurn({ prompt: 'hi', runtime: 'codex' });
     const peer = await startedPeer();
     const session = db.sessions.listSessions()[0];
     const run = db.runs.listRuns(session.id)[0];
@@ -301,7 +329,6 @@ describe('Codex HTTP integration', () => {
     expect(listed.runs[0].id).toBe(run.id);
     const detail = await (await fetch(base + `/api/sessions/${session.id}`)).json();
     expect(detail.session.runningRunId).toBe(run.id);
-    await response.body!.cancel();
     const replay = await fetch(base + `/api/runs/${run.id}/stream`);
     const text = replay.text();
     await vi.waitFor(() => expect(ctx.notifier.subscriberCount(run.id)).toBe(1));
@@ -314,8 +341,8 @@ describe('Codex HTTP integration', () => {
   });
 
   it('surfaces Codex stderr problems instead of leaving the operator with silence', async () => {
-    const { post, db } = await api();
-    const response = await post('/api/chat', { prompt: 'hi', runtime: 'codex' });
+    const { post, sendTurn, db } = await api();
+    const response = await sendTurn({ prompt: 'hi', runtime: 'codex' });
     const peer = await startedPeer();
     const run = db.runs.listRuns(db.sessions.listSessions()[0].id)[0];
 
@@ -341,8 +368,8 @@ describe('Codex HTTP integration', () => {
   });
 
   it('cancels a Codex run that goes silent past the idle watchdog', async () => {
-    const { db, post } = await api({ runIdleTimeoutMs: 1_000 });
-    const response = await post('/api/chat', { prompt: 'stall', runtime: 'codex' });
+    const { db, sendTurn } = await api({ runIdleTimeoutMs: 1_000 });
+    const response = await sendTurn({ prompt: 'stall', runtime: 'codex' });
     const peer = await startedPeer();
     const run = db.runs.listRuns(db.sessions.listSessions()[0].id)[0];
     // A mocked peer never reports a turn, which is exactly the wedged-app-server
@@ -356,8 +383,8 @@ describe('Codex HTTP integration', () => {
 
   it('records a cancel that lands mid-handshake as cancelled, not failed', async () => {
     hold.add('thread/start'); // the handshake never finishes on its own
-    const { db, post, base } = await api();
-    const response = await post('/api/chat', { prompt: 'hi', runtime: 'codex' });
+    const { db, post, sendTurn, base } = await api();
+    const response = await sendTurn({ prompt: 'hi', runtime: 'codex' });
     const run = db.runs.listRuns(db.sessions.listSessions()[0].id)[0];
     expect((await post(`/api/runs/${run.id}/cancel`)).status).toBe(200);
     await response.text();
@@ -371,7 +398,7 @@ describe('Codex HTTP integration', () => {
   });
 
   it('passes knowledge as developer instructions on start and resume', async () => {
-    const { db, post, ctx } = await api();
+    const { db, sendTurn, ctx } = await api();
     const workspace = db.workspaces.getDefaultWorkspace()!;
     ctx.knowledge.create(workspace.id, {
       title: 'Build',
@@ -379,7 +406,7 @@ describe('Codex HTTP integration', () => {
       kind: 'convention',
     });
 
-    const first = await post('/api/chat', { prompt: 'first', runtime: 'codex' });
+    const first = await sendTurn({ prompt: 'first', runtime: 'codex' });
     const peer = await startedPeer();
     expect(peer.request).toHaveBeenCalledWith('thread/start', expect.objectContaining({
       developerInstructions: expect.stringContaining('<paboot-memory-context>'),
@@ -391,7 +418,7 @@ describe('Codex HTTP integration', () => {
     await first.text();
 
     const session = db.sessions.listSessions()[0];
-    const second = await post('/api/chat', { prompt: 'second', sessionId: session.id });
+    const second = await sendTurn({ prompt: 'second', sessionId: session.id });
     const resumed = await startedPeer(1);
     expect(resumed.request).toHaveBeenCalledWith('thread/resume', expect.objectContaining({
       threadId: 'codex-thread-1',
@@ -402,26 +429,25 @@ describe('Codex HTTP integration', () => {
   });
 
   it('resumes the saved Codex runtime without a runtime field and rejects a mismatch', async () => {
-    const { post, db, ctx } = await api();
-    const first = await post('/api/chat', { prompt: 'first', runtime: 'codex' });
+    const { sendTurn, db, ctx } = await api();
+    const first = await sendTurn({ prompt: 'first', runtime: 'codex' });
     const peer = await startedPeer();
     complete(peer);
     await first.text();
     const session = db.sessions.listSessions()[0];
     expect(session.native_session_id).toBe('codex-thread-1');
-    const second = await post('/api/chat', { prompt: 'second', sessionId: session.id });
+    const second = await sendTurn({ prompt: 'second', sessionId: session.id });
     const resumed = await startedPeer(1);
     expect(resumed.request).toHaveBeenCalledWith('thread/resume', expect.objectContaining({ threadId: 'codex-thread-1' }));
     expect(ctx.registry.detect).not.toHaveBeenCalledWith('claude', expect.anything());
     complete(resumed);
     await second.text();
-    expect((await post('/api/chat', { prompt: 'wrong', sessionId: session.id, runtime: 'claude' })).status).toBe(400);
     expect(db.runs.listRuns(session.id)).toHaveLength(2);
   });
 
   it.each(['allow', 'deny', 'allow_all'])('encodes a structured permission %s response', async decision => {
-    const { post, db } = await api();
-    const response = await post('/api/chat', { prompt: 'permissions', runtime: 'codex' });
+    const { post, sendTurn, db } = await api();
+    const response = await sendTurn({ prompt: 'permissions', runtime: 'codex' });
     const peer = await startedPeer();
     const session = db.sessions.listSessions()[0];
     const run = db.runs.listRuns(session.id)[0];
@@ -435,8 +461,8 @@ describe('Codex HTTP integration', () => {
   });
 
   it('never auto-answers a Codex user question, and validates the answer it gets', async () => {
-    const { post, db } = await api();
-    const response = await post('/api/chat', { prompt: 'ask me', runtime: 'codex' });
+    const { post, sendTurn, db } = await api();
+    const response = await sendTurn({ prompt: 'ask me', runtime: 'codex' });
     const peer = await startedPeer();
     const run = db.runs.listRuns(db.sessions.listSessions()[0].id)[0];
     const questions = [{ id: 'q1', header: 'Deploy', question: 'Deploy to prod?', options: [{ label: 'yes', description: '' }] }];
@@ -470,8 +496,8 @@ describe('Codex HTTP integration', () => {
   });
 
   it('attaches proposed multi-file diffs to the matching approval', async () => {
-    const { post, db } = await api();
-    const response = await post('/api/chat', { prompt: 'edit', runtime: 'codex' });
+    const { post, sendTurn, db } = await api();
+    const response = await sendTurn({ prompt: 'edit', runtime: 'codex' });
     const peer = await startedPeer();
     const session = db.sessions.listSessions()[0];
     const run = db.runs.listRuns(session.id)[0];

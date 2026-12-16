@@ -9,6 +9,7 @@ import {
   type Agent,
 } from '../agents/index.js';
 import { getActiveRun } from '../runtimes/active-runs.js';
+import { publishUserMessage } from '../rooms/session-events.js';
 import { titleFromPrompt } from '../runs/session-title.js';
 import { HOST_INSTRUCTIONS } from './prompts.js';
 import { addOp, newOpId } from './ops.js';
@@ -152,6 +153,7 @@ export function createPanel(ctx: AppContext, input: CreatePanelInput): CreatedPa
     // A pending meeting has no turn yet: its first user message creates one and
     // starts the orchestrator (see `beginPendingPanel`).
     const turnId = autoStart ? `turn_${randomUUID()}` : null;
+    let userMessageId: number | null = null;
     if (turnId) {
       ctx.db.turns.createTurn({
         id: turnId,
@@ -162,7 +164,7 @@ export function createPanel(ctx: AppContext, input: CreatePanelInput): CreatedPa
         commandId: null,
         attachmentIds: [],
       });
-      ctx.db.messages.addCommittedMessage({
+      userMessageId = ctx.db.messages.addCommittedMessage({
         sessionId: session.id,
         role: 'user',
         content: idea,
@@ -202,6 +204,17 @@ export function createPanel(ctx: AppContext, input: CreatePanelInput): CreatedPa
       configJson: JSON.stringify(config),
       now,
     });
+    if (turnId && userMessageId !== null) {
+      publishUserMessage(ctx, {
+        sessionId: session.id,
+        messageId: userMessageId,
+        turnId,
+        commandId: null,
+        text: idea,
+        attachmentIds: [],
+        createdAt: now,
+      });
+    }
     return { panelId, sessionId: session.id, turnId };
   } catch (err) {
     for (const id of createdAgents) {
@@ -227,7 +240,7 @@ export function beginPendingPanel(
   ctx: AppContext,
   panelId: string,
   prompt: string,
-): { turnId: string; userMessageId: number } {
+): { turnId: string; userMessageId: number; text: string } {
   const panel = ctx.db.turns.getPanel(panelId);
   if (!panel) throw new PanelError('panel_not_found', 404, 'panel not found');
   if (panel.status !== 'pending') {
@@ -274,7 +287,7 @@ export function beginPendingPanel(
     round: 0,
     turnId,
   });
-  return { turnId, userMessageId };
+  return { turnId, userMessageId, text };
 }
 
 /** Stop a meeting and its in-flight work; the orchestrator checks the status. */

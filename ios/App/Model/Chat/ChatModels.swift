@@ -19,6 +19,10 @@ struct ChatUiMessage: Equatable, Identifiable {
     var usage: UsageInfo?
     var error: String?
     var done: Bool = true
+    var turnId: String?
+    var runId: String?
+    var commandId: String?
+    var serverMessageId: Int64?
     /// 谁说的。nil = 未知（老 daemon 的历史，或单聊里唯一的那个）。
     ///
     /// 群聊里靠它区分发言人 —— 一条时间线，不分栏也不分标签页。

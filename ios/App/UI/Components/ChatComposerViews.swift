@@ -1,3 +1,4 @@
+import PabootProtocol
 import UIKit
 
 /// Bottom composer: attachments row + text field + add/send buttons.
@@ -21,6 +22,10 @@ final class ChatInputBar: UIView {
     private let attachmentsScroll = UIScrollView()
     private let attachmentsStack = UIStackView()
     private var attachmentsHeight: NSLayoutConstraint!
+    private let mentionsScroll = UIScrollView()
+    private let mentionsStack = UIStackView()
+    private var mentionsHeight: NSLayoutConstraint!
+    private var mentionAgents: [SessionAgentDto] = []
     private var hasUploadedAttachment = false
     private var isUploadingAttachment = false
 
@@ -95,6 +100,14 @@ final class ChatInputBar: UIView {
         attachmentsScroll.isHidden = true
         attachmentsScroll.addSubview(attachmentsStack)
 
+        mentionsStack.axis = .horizontal
+        mentionsStack.spacing = 6
+        mentionsStack.translatesAutoresizingMaskIntoConstraints = false
+        mentionsScroll.showsHorizontalScrollIndicator = false
+        mentionsScroll.translatesAutoresizingMaskIntoConstraints = false
+        mentionsScroll.isHidden = true
+        mentionsScroll.addSubview(mentionsStack)
+
         // Field first: attach/mic hug the right edge and give way to send on input.
         let row = UIStackView(arrangedSubviews: [fieldContainer, attachButton, micButton, actionButton])
         row.axis = .horizontal
@@ -102,19 +115,27 @@ final class ChatInputBar: UIView {
         row.spacing = Spacing.xs
         row.translatesAutoresizingMaskIntoConstraints = false
 
-        let contentStack = UIStackView(arrangedSubviews: [attachmentsScroll, row])
+        let contentStack = UIStackView(arrangedSubviews: [mentionsScroll, attachmentsScroll, row])
         contentStack.axis = .vertical
         contentStack.spacing = Spacing.xs
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(contentStack)
 
+        mentionsHeight = mentionsScroll.heightAnchor.constraint(equalToConstant: 0)
         attachmentsHeight = attachmentsScroll.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
+            mentionsHeight,
             attachmentsHeight,
             contentStack.topAnchor.constraint(equalTo: topAnchor),
             contentStack.bottomAnchor.constraint(equalTo: bottomAnchor),
             contentStack.leadingAnchor.constraint(equalTo: leadingAnchor),
             contentStack.trailingAnchor.constraint(equalTo: trailingAnchor),
+
+            mentionsStack.topAnchor.constraint(equalTo: mentionsScroll.contentLayoutGuide.topAnchor),
+            mentionsStack.bottomAnchor.constraint(equalTo: mentionsScroll.contentLayoutGuide.bottomAnchor),
+            mentionsStack.leadingAnchor.constraint(equalTo: mentionsScroll.contentLayoutGuide.leadingAnchor),
+            mentionsStack.trailingAnchor.constraint(equalTo: mentionsScroll.contentLayoutGuide.trailingAnchor),
+            mentionsStack.heightAnchor.constraint(equalTo: mentionsScroll.frameLayoutGuide.heightAnchor),
 
             attachmentsStack.topAnchor.constraint(equalTo: attachmentsScroll.contentLayoutGuide.topAnchor),
             attachmentsStack.bottomAnchor.constraint(equalTo: attachmentsScroll.contentLayoutGuide.bottomAnchor),
@@ -153,6 +174,13 @@ final class ChatInputBar: UIView {
         updateEnabled()
     }
 
+    func setMentionAgents(_ agents: [SessionAgentDto]) {
+        guard agents != mentionAgents else { return }
+        mentionAgents = agents
+        textField.placeholder = agents.count > 1 ? "输入指令，@ 可指定助手…" : "输入指令…"
+        updateMentions()
+    }
+
     func setAttachments(_ drafts: [ChatAttachmentDraft]) {
         for view in attachmentsStack.arrangedSubviews {
             attachmentsStack.removeArrangedSubview(view)
@@ -164,7 +192,7 @@ final class ChatInputBar: UIView {
         attachmentsHeight.constant = drafts.isEmpty ? 0 : 64
         hasUploadedAttachment = drafts.contains { $0.remoteId != nil }
         isUploadingAttachment = drafts.contains { $0.uploading }
-        attachButton.isEnabled = drafts.count < 8 && !isStreaming && !isUploadingAttachment
+        attachButton.isEnabled = drafts.count < 8 && !isUploadingAttachment
         attachButton.alpha = attachButton.isEnabled ? 1 : 0.4
 
         for draft in drafts {
@@ -255,7 +283,84 @@ final class ChatInputBar: UIView {
     }
 
     @objc private func textChanged() {
+        updateAction()
         updateEnabled()
+        updateMentions()
+    }
+
+    private func currentMentionToken() -> (start: Int, end: Int, query: String)? {
+        let text = textField.text ?? ""
+        guard !text.isEmpty else { return nil }
+        let caretOffset: Int
+        if let range = textField.selectedTextRange {
+            caretOffset = textField.offset(from: textField.beginningOfDocument, to: range.start)
+        } else {
+            caretOffset = text.utf16.count
+        }
+        let clamped = max(0, min(caretOffset, text.utf16.count))
+        let prefix = String(text.utf16.prefix(clamped)) ?? ""
+        guard let atIdx = prefix.lastIndex(of: "@") else { return nil }
+        let query = String(prefix[prefix.index(after: atIdx)...])
+        if query.count > 40 || query.contains(where: { $0.isWhitespace }) { return nil }
+        if atIdx > prefix.startIndex {
+            let prev = prefix[prefix.index(before: atIdx)]
+            if prev.isLetter || prev.isNumber || prev == "_" { return nil }
+        }
+        let startUtf16 = prefix[..<atIdx].utf16.count
+        return (startUtf16, clamped, query)
+    }
+
+    private func updateMentions() {
+        for view in mentionsStack.arrangedSubviews {
+            mentionsStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        guard let token = currentMentionToken(), !mentionAgents.isEmpty else {
+            mentionsScroll.isHidden = true
+            mentionsHeight.constant = 0
+            return
+        }
+        let q = token.query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let matches = mentionAgents.filter { q.isEmpty || $0.name.lowercased().contains(q) }
+        guard !matches.isEmpty else {
+            mentionsScroll.isHidden = true
+            mentionsHeight.constant = 0
+            return
+        }
+        mentionsScroll.isHidden = false
+        mentionsHeight.constant = 34
+        for agent in matches {
+            let button = UIButton(type: .system)
+            button.setTitle("@\(agent.name)", for: .normal)
+            button.titleLabel?.font = Typography.caption
+            button.setTitleColor(Theme.Colors.primaryDeep, for: .normal)
+            button.backgroundColor = Theme.Colors.primarySubtle
+            button.layer.cornerRadius = 14
+            button.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
+            button.addAction(
+                UIAction { [weak self] _ in self?.insertMention(agent.name, token: token) },
+                for: .touchUpInside
+            )
+            mentionsStack.addArrangedSubview(button)
+        }
+    }
+
+    private func insertMention(_ name: String, token: (start: Int, end: Int, query: String)) {
+        let current = (textField.text ?? "") as NSString
+        guard token.start >= 0, token.end <= current.length, token.start <= token.end else { return }
+        let inserted = "@\(name) "
+        let updated = current.replacingCharacters(
+            in: NSRange(location: token.start, length: token.end - token.start),
+            with: inserted
+        )
+        textField.text = updated
+        let nextOffset = token.start + (inserted as NSString).length
+        if let pos = textField.position(from: textField.beginningOfDocument, offset: nextOffset) {
+            textField.selectedTextRange = textField.textRange(from: pos, to: pos)
+        }
+        updateAction()
+        updateEnabled()
+        updateMentions()
     }
 
     @objc private func handleMicPress(_ gesture: UILongPressGestureRecognizer) {
@@ -328,10 +433,12 @@ final class ChatInputBar: UIView {
     }
 
     private func handleAction() {
-        if isStreaming {
-            onStop?()
-        } else {
+        let hasText = !(textField.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let sendable = hasText || hasUploadedAttachment
+        if sendable {
             send()
+        } else if isStreaming {
+            onStop?()
         }
     }
 
@@ -339,12 +446,17 @@ final class ChatInputBar: UIView {
         let text = textField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard (!text.isEmpty || hasUploadedAttachment), !isUploadingAttachment else { return }
         textField.text = ""
+        updateAction()
         updateEnabled()
+        updateMentions()
         onSend?(text)
     }
 
     private func updateAction() {
-        let imageName = isStreaming ? "stop.fill" : "arrow.up"
+        let hasText = !(textField.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let sendable = hasText || hasUploadedAttachment
+        let showStop = isStreaming && !sendable
+        let imageName = showStop ? "stop.fill" : "arrow.up"
         actionButton.setImage(
             UIImage(
                 systemName: imageName,
@@ -352,9 +464,9 @@ final class ChatInputBar: UIView {
             ),
             for: .normal
         )
-        actionButton.backgroundColor = isStreaming ? Theme.Colors.surface2 : Theme.Colors.primarySubtle
-        actionButton.tintColor = isStreaming ? Theme.Colors.textPrimary : Theme.Colors.primaryDeep
-        actionButton.accessibilityLabel = isStreaming ? "停止" : "发送"
+        actionButton.backgroundColor = showStop ? Theme.Colors.surface2 : Theme.Colors.primarySubtle
+        actionButton.tintColor = showStop ? Theme.Colors.textPrimary : Theme.Colors.primaryDeep
+        actionButton.accessibilityLabel = showStop ? "停止" : "发送"
     }
 
     private func updateEnabled() {
@@ -362,17 +474,16 @@ final class ChatInputBar: UIView {
         let sendable = hasText || hasUploadedAttachment
         // Attach + mic sit at the right edge; typing swaps them for the send button,
         // which keeps the text area uncluttered.
-        attachButton.isHidden = isStreaming || hasText
-        micButton.isHidden = isStreaming || hasText
+        attachButton.isHidden = hasText
+        micButton.isHidden = hasText
         actionButton.isHidden = !isStreaming && !sendable
-        actionButton.isEnabled = isStreaming || (sendable && !isUploadingAttachment)
+        actionButton.isEnabled = (isStreaming && !sendable) || (sendable && !isUploadingAttachment)
         actionButton.alpha = actionButton.isEnabled ? 1 : 0.4
     }
 }
 
 extension ChatInputBar: UITextFieldDelegate {
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        guard !isStreaming else { return false }
         textField.resignFirstResponder()
         send()
         return true

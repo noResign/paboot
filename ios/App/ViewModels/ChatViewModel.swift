@@ -51,23 +51,18 @@ final class ChatViewModel {
     private var runtime: String?
     private let agentRepository: any AgentRepositoryProtocol
 
-    private var streamTask: Task<Void, Never>?
+    private var roomStreamTask: Task<Void, Never>?
+    private var roomStreamGeneration = 0
+    private var roomCursor: Int64?
+    private var turnSending = false
+    private var sessionPurpose: String?
     private var historyTask: Task<Void, Never>?
-    /// Session watch (`/api/sessions/:id/events`); independent of any run stream.
+    /// Session watch (`/api/sessions/:id/events`); independent of the room stream.
     private var sessionWatchTask: Task<Void, Never>?
     /// Server recency, to notice runs finished while disconnected.
     private var lastActiveAt: Int64?
     /// Runs already rendered (dedupe for work started on another device).
     private var knownRunIds: Set<String> = []
-    private var streamGeneration = 0
-    private var lastSeq: Int64 = -1
-    /// SSE frames are applied in small batches instead of one by one. Text streams
-    /// token-by-token (and older daemons still stream thinking), so folding deltas
-    /// keeps string growth and Combine/UI churn off the critical path.
-    private var pendingFrames: [SSEFrame] = []
-    private var flushTask: Task<Void, Never>?
-    private static let streamFlushInterval: UInt64 = 120_000_000
-    private var giveUp = false
     private var permissionQueue: [PendingPermission] = []
     private var seenPermissionIds: Set<String> = []
     private var didStart = false
@@ -147,6 +142,7 @@ final class ChatViewModel {
             state.memoryMode = session.memoryMode ?? "normal"
             state.model = session.model
             state.modelParameters = session.modelParameters ?? [:]
+            sessionPurpose = session.purpose
             lastActiveAt = session.lastActiveAt
             knownRunIds = Set(detail.runs.map(\.id))
             loadModels()
@@ -154,106 +150,16 @@ final class ChatViewModel {
             // built, so a fire-and-forget fetch would leave them all unnamed.
             await refreshSessionAgents()
 
-            var messages: [ChatUiMessage] = []
-            var todos: [TodoItem] = []
-            var context: ContextUsage?
-            var runningRunId: String?
-            // Room tasks: every run of one turn shares the same user question.
-            var seenTurns = Set<String>()
+            let rebuilt = await reconstructHistory(runs: detail.runs, rawMessages: detail.messages)
+            guard !Task.isCancelled else { return }
 
-            for run in detail.runs {
-                let alreadyDrawn = run.turnId.map { !seenTurns.insert($0).inserted } ?? false
-                if !alreadyDrawn {
-                    messages.append(
-                        ChatUiMessage(
-                            id: "u-\(run.id)",
-                            role: .user,
-                            text: run.prompt,
-                            sentAt: run.startedAt,
-                            attachmentIds: run.attachmentIds
-                        )
-                    )
-                }
+            roomCursor = rebuilt.roomCursor
+            state.messages = rebuilt.messages
+            state.todos = rebuilt.todos
+            state.contextUsage = rebuilt.contextUsage
+            state.streaming = rebuilt.messages.contains { $0.role == .assistant && !$0.done }
 
-                if run.id == session.runningRunId {
-                    messages.append(
-                        ChatUiMessage(
-                            id: "a-\(run.id)",
-                            role: .assistant,
-                            done: false,
-                            agentId: run.agentId,
-                            agentName: nameFor(run.agentId)
-                        )
-                    )
-                    runningRunId = run.id
-                    continue
-                }
-
-                let frames = (try? await repository.runEvents(runId: run.id, after: nil)) ?? []
-                guard !Task.isCancelled else { return }
-                var assistant = ChatUiMessage(
-                    id: "a-\(run.id)",
-                    role: .assistant,
-                    done: true,
-                    agentId: run.agentId,
-                    agentName: nameFor(run.agentId)
-                )
-
-                for event in ChatEventReducer.coalesced(frames.map(\.event)) {
-                    if case .permissionRequest = event {
-                        continue
-                    }
-                    if case .toolUse(let tool) = event, tool.name == "TodoWrite" {
-                        let parsed = parseTodos(tool.input)
-                        if !parsed.isEmpty {
-                            todos = parsed
-                        }
-                        continue
-                    }
-                    if case .usage(let usage) = event, let tokens = usage.contextTokens {
-                        context = ContextUsage(tokens: tokens, window: usage.contextWindow)
-                    }
-                    ChatEventReducer.apply(event, to: &assistant)
-                }
-
-                ChatEventReducer.finalize(&assistant)
-                messages.append(assistant)
-            }
-
-            if messages.isEmpty && !detail.messages.isEmpty {
-                messages = detail.messages.enumerated().map { index, message in
-                    if message.role == "user" {
-                        return ChatUiMessage(
-                            id: "m-\(index)",
-                            role: .user,
-                            text: message.content,
-                            sentAt: message.createdAt
-                        )
-                    }
-                    return ChatUiMessage(
-                        id: "m-\(index)",
-                        role: .assistant,
-                        blocks: message.content.isEmpty ? [] : [.text(message.content)],
-                        done: true,
-                        agentId: message.agentId,
-                        agentName: nameFor(message.agentId)
-                    )
-                }
-            }
-
-            state.messages = messages
-            state.todos = todos
-            state.contextUsage = context
-
-            if let runningRunId {
-                state.runId = runningRunId
-                startStream(
-                    initial: repository.runStream(runId: runningRunId, after: nil),
-                    runId: runningRunId,
-                    after: nil,
-                    resend: nil
-                )
-            }
+            openRoomStream(sessionId: session.id, after: roomCursor)
             if startWatch {
                 startSessionWatch(sessionId: session.id)
             }
@@ -261,6 +167,257 @@ final class ChatViewModel {
             guard !Task.isCancelled else { return }
             handleLoadError(error)
         }
+    }
+
+    private struct RebuiltHistory {
+        let messages: [ChatUiMessage]
+        let todos: [TodoItem]
+        let contextUsage: ContextUsage?
+        let roomCursor: Int64?
+    }
+
+    /// Rebuild the transcript from committed messages + per-run event replays,
+    /// preserving freshly committed user messages, non-turn `/api/chat` runs,
+    /// failed/empty room runs in turn order, and legacy run-less rows.
+    private func reconstructHistory(
+        runs inputRuns: [RunDto],
+        rawMessages: [MessageDto]
+    ) async -> RebuiltHistory {
+        let runs = inputRuns.sorted { a, b in
+            let ac = a.answerCommittedSeq ?? Int64.max
+            let bc = b.answerCommittedSeq ?? Int64.max
+            return ac != bc ? ac < bc : a.startedAt < b.startedAt
+        }
+
+        var todos: [TodoItem] = []
+        var context: ContextUsage?
+        var cursor: Int64?
+        var derivedByRunId: [String: ChatUiMessage] = [:]
+
+        for run in runs {
+            let active = run.status == "running"
+            let frames = (try? await repository.runEvents(runId: run.id, after: nil)) ?? []
+            if Task.isCancelled { return RebuiltHistory(messages: [], todos: [], contextUsage: nil, roomCursor: nil) }
+            for frame in frames {
+                if let rs = frame.roomSeq {
+                    cursor = max(cursor ?? 0, rs)
+                }
+            }
+            var assistant = ChatUiMessage(
+                id: "a-\(run.id)",
+                role: .assistant,
+                done: !active,
+                runId: run.id,
+                agentId: run.agentId,
+                agentName: nameFor(run.agentId)
+            )
+            for event in ChatEventReducer.coalesced(frames.map(\.event)) {
+                if case .permissionRequest = event { continue }
+                if case .userMessage = event { continue }
+                if case .toolUse(let tool) = event, tool.name == "TodoWrite" {
+                    let parsed = parseTodos(tool.input)
+                    if !parsed.isEmpty { todos = parsed }
+                    continue
+                }
+                if case .usage(let usage) = event, let tokens = usage.contextTokens {
+                    context = ContextUsage(tokens: tokens, window: usage.contextWindow)
+                }
+                ChatEventReducer.apply(event, to: &assistant)
+            }
+            if !active {
+                ChatEventReducer.finalize(&assistant)
+            }
+            derivedByRunId[run.id] = assistant
+        }
+
+        let committedRows = rawMessages
+            .filter { $0.committedSeq != nil && ($0.role == "user" || $0.role == "assistant") }
+            .sorted { ($0.committedSeq ?? 0) < ($1.committedSeq ?? 0) }
+
+        var runByTurn: [String: RunDto] = [:]
+        var runByTask: [String: RunDto] = [:]
+        var runByAnswerSeq: [Int64: RunDto] = [:]
+        for run in runs {
+            if let tid = run.turnId, runByTurn[tid] == nil { runByTurn[tid] = run }
+            if let taskId = run.taskId { runByTask[taskId] = run }
+            if let seq = run.answerCommittedSeq { runByAnswerSeq[seq] = run }
+        }
+
+        var committedRunIds = Set<String>()
+        var lastCommittedAssistantIndexByTurn: [String: Int] = [:]
+        for (idx, row) in committedRows.enumerated() where row.role == "assistant" {
+            let run = row.taskId.flatMap { runByTask[$0] } ?? row.committedSeq.flatMap { runByAnswerSeq[$0] }
+            if let run {
+                committedRunIds.insert(run.id)
+                if let tid = run.turnId { lastCommittedAssistantIndexByTurn[tid] = idx }
+            } else if let tid = row.turnId {
+                lastCommittedAssistantIndexByTurn[tid] = idx
+            }
+        }
+
+        var uncommittedRunsByTurn: [String: [RunDto]] = [:]
+        for run in runs {
+            guard let tid = run.turnId, !committedRunIds.contains(run.id) else { continue }
+            uncommittedRunsByTurn[tid, default: []].append(run)
+        }
+
+        var claimedRuns = Set<String>()
+        var renderedTurns = Set<String>()
+        var renderedRuns = Set<String>()
+        var timeline: [(at: Int64, items: [ChatUiMessage])] = []
+
+        func flushTurnRuns(_ turnId: String, into target: inout [ChatUiMessage]) {
+            guard let extras = uncommittedRunsByTurn[turnId] else { return }
+            for extra in extras where renderedRuns.insert(extra.id).inserted {
+                target.append(
+                    derivedByRunId[extra.id] ?? ChatUiMessage(
+                        id: "a-\(extra.id)",
+                        role: .assistant,
+                        done: extra.status != "running",
+                        runId: extra.id,
+                        agentId: extra.agentId,
+                        agentName: nameFor(extra.agentId)
+                    )
+                )
+            }
+        }
+
+        for (idx, row) in committedRows.enumerated() {
+            if row.role == "user" {
+                let candidate: RunDto? = row.turnId.flatMap { runByTurn[$0] } ?? runs
+                    .filter { r in
+                        !claimedRuns.contains(r.id)
+                            && r.turnId != nil
+                            && !renderedTurns.contains(r.turnId!)
+                            && r.prompt == row.content
+                    }
+                    .min { abs($0.startedAt - row.createdAt) < abs($1.startedAt - row.createdAt) }
+                let turnId = row.turnId ?? candidate?.turnId
+                if let candidate { claimedRuns.insert(candidate.id) }
+                if let turnId { renderedTurns.insert(turnId) }
+                var items: [ChatUiMessage] = [
+                    ChatUiMessage(
+                        id: row.id > 0 ? "server-u-\(row.id)" : "u-\(UUID().uuidString)",
+                        role: .user,
+                        text: row.content,
+                        sentAt: row.createdAt,
+                        attachmentIds: candidate?.attachmentIds ?? [],
+                        turnId: turnId,
+                        serverMessageId: row.id > 0 ? row.id : nil
+                    )
+                ]
+                if let turnId, lastCommittedAssistantIndexByTurn[turnId] == nil {
+                    flushTurnRuns(turnId, into: &items)
+                }
+                timeline.append((row.createdAt, items))
+            } else {
+                let run = row.taskId.flatMap { runByTask[$0] } ?? row.committedSeq.flatMap { runByAnswerSeq[$0] }
+                var items: [ChatUiMessage] = []
+                if let run {
+                    renderedRuns.insert(run.id)
+                    if let tid = run.turnId { renderedTurns.insert(tid) }
+                    items.append(
+                        derivedByRunId[run.id] ?? ChatUiMessage(
+                            id: "a-\(run.id)",
+                            role: .assistant,
+                            blocks: row.content.isEmpty ? [] : [.text(row.content)],
+                            done: true,
+                            runId: run.id,
+                            agentId: row.agentId ?? run.agentId,
+                            agentName: nameFor(row.agentId ?? run.agentId)
+                        )
+                    )
+                } else {
+                    items.append(
+                        ChatUiMessage(
+                            id: "m-\(row.id > 0 ? String(row.id) : UUID().uuidString)",
+                            role: .assistant,
+                            blocks: row.content.isEmpty ? [] : [.text(row.content)],
+                            done: true,
+                            agentId: row.agentId,
+                            agentName: nameFor(row.agentId)
+                        )
+                    )
+                }
+                if let tid = run?.turnId ?? row.turnId, lastCommittedAssistantIndexByTurn[tid] == idx {
+                    flushTurnRuns(tid, into: &items)
+                }
+                timeline.append((row.createdAt, items))
+            }
+        }
+
+        for run in runs {
+            var items: [ChatUiMessage] = []
+            if let tid = run.turnId {
+                if renderedTurns.insert(tid).inserted {
+                    items.append(
+                        ChatUiMessage(
+                            id: "u-\(run.id)",
+                            role: .user,
+                            text: run.prompt,
+                            sentAt: run.startedAt,
+                            attachmentIds: run.attachmentIds,
+                            turnId: tid,
+                            runId: run.id
+                        )
+                    )
+                }
+            } else if !renderedRuns.contains(run.id) {
+                items.append(
+                    ChatUiMessage(
+                        id: "u-\(run.id)",
+                        role: .user,
+                        text: run.prompt,
+                        sentAt: run.startedAt,
+                        attachmentIds: run.attachmentIds,
+                        runId: run.id
+                    )
+                )
+            }
+            if renderedRuns.insert(run.id).inserted {
+                items.append(
+                    derivedByRunId[run.id] ?? ChatUiMessage(
+                        id: "a-\(run.id)",
+                        role: .assistant,
+                        done: run.status != "running",
+                        runId: run.id,
+                        agentId: run.agentId,
+                        agentName: nameFor(run.agentId)
+                    )
+                )
+            }
+            if !items.isEmpty {
+                if let insertAt = timeline.firstIndex(where: { $0.at > run.startedAt }) {
+                    timeline.insert((run.startedAt, items), at: insertAt)
+                } else {
+                    timeline.append((run.startedAt, items))
+                }
+            }
+        }
+
+        var messages = timeline.flatMap(\.items)
+        if messages.isEmpty && !rawMessages.isEmpty {
+            messages = rawMessages.enumerated().map { index, message in
+                if message.role == "user" {
+                    return ChatUiMessage(
+                        id: message.id > 0 ? "server-u-\(message.id)" : "m-\(index)",
+                        role: .user,
+                        text: message.content,
+                        sentAt: message.createdAt,
+                        serverMessageId: message.id > 0 ? message.id : nil
+                    )
+                }
+                return ChatUiMessage(
+                    id: "m-\(index)",
+                    role: .assistant,
+                    blocks: message.content.isEmpty ? [] : [.text(message.content)],
+                    done: true,
+                    agentId: message.agentId,
+                    agentName: nameFor(message.agentId)
+                )
+            }
+        }
+        return RebuiltHistory(messages: messages, todos: todos, contextUsage: context, roomCursor: cursor)
     }
 
     private func handleLoadError(_ error: Error) {
@@ -326,7 +483,7 @@ final class ChatViewModel {
         return try await asrRepository.transcribeAudio(data)
     }
 
-    func send(_ text: String) {
+    func send(_ text: String, mentions: [String] = []) {
         let uploaded = state.attachments.compactMap(\.remoteId)
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let prompt = trimmed.isEmpty
@@ -334,66 +491,376 @@ final class ChatViewModel {
             : trimmed
         guard
             !prompt.isEmpty,
-            !state.streaming,
+            !turnSending,
             !state.loadingHistory,
             !state.attachments.contains(where: { $0.uploading })
         else { return }
+        let resolvedMentions = mentions.isEmpty ? extractMentionedAgentIds(in: prompt, agents: state.sessionAgents) : mentions
 
         if state.sessionId == nil, state.title == "新会话" {
             state.title = String(prompt.prefix(60))
         }
 
+        let commandId = UUID().uuidString
         state.messages.append(
             ChatUiMessage(
                 id: "u-\(UUID().uuidString)",
                 role: .user,
                 text: prompt,
                 sentAt: Int64(Date().timeIntervalSince1970 * 1000),
-                attachmentIds: uploaded
+                attachmentIds: uploaded,
+                commandId: commandId
             )
         )
-        state.messages.append(
-            ChatUiMessage(id: "a-\(UUID().uuidString)", role: .assistant, done: false)
-        )
         state.error = nil
+        state.streaming = true
+        state.attachments = []
+        turnSending = true
 
-        let isNewSession = state.sessionId == nil
-        let request = ChatRequest(
-            prompt: prompt,
-            sessionId: state.sessionId,
-            workspaceId: isNewSession ? workspaceId : nil,
-            model: isNewSession ? state.model : nil,
-            modelParameters: isNewSession && !state.modelParameters.isEmpty ? state.modelParameters : nil,
-            runtime: isNewSession ? runtime : nil,
-            permissionMode: isNewSession ? state.permissionMode : nil,
-            attachmentIds: uploaded.isEmpty ? nil : uploaded,
-            commandId: UUID().uuidString
-        )
+        let existingSessionId = state.sessionId
+        let model = existingSessionId == nil ? state.model : nil
+        let modelParameters = existingSessionId == nil && !state.modelParameters.isEmpty ? state.modelParameters : nil
+        let selectedRuntime = existingSessionId == nil ? runtime : nil
+        let selectedPermissionMode = existingSessionId == nil ? state.permissionMode : nil
+        let selectedWorkspaceId = existingSessionId == nil ? workspaceId : nil
 
-        let resend = { [repository] in
-            repository.chat(request)
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.turnSending = false }
+            do {
+                var targetSessionId = existingSessionId
+                if targetSessionId == nil {
+                    let created = try await self.repository.createSession(
+                        CreateSessionRequest(
+                            workspaceId: selectedWorkspaceId,
+                            runtime: selectedRuntime,
+                            permissionMode: selectedPermissionMode,
+                            model: model,
+                            modelParameters: modelParameters,
+                            title: prompt,
+                            prompt: prompt,
+                            mentions: resolvedMentions.isEmpty ? nil : resolvedMentions,
+                            commandId: commandId,
+                            attachmentIds: uploaded.isEmpty ? nil : uploaded
+                        )
+                    )
+                    let session = created.session
+                    targetSessionId = session.id
+                    self.sessionId = session.id
+                    self.runtime = session.runtime
+                    self.sessionPurpose = session.purpose
+                    self.state.sessionId = session.id
+                    if let title = session.title, !title.isEmpty { self.state.title = title }
+                    if !session.runtime.isEmpty { self.state.runtime = session.runtime }
+                    self.state.permissionMode = PermissionModeOptions.clamp(
+                        session.permissionMode,
+                        bypassAllowed: self.state.bypassAllowed
+                    )
+                    self.state.memoryMode = session.memoryMode ?? "normal"
+                    self.state.model = session.model
+                    self.state.modelParameters = session.modelParameters ?? [:]
+                    self.startSessionWatch(sessionId: session.id)
+                    Task { await self.refreshSessionAgents() }
+
+                    if let firstTurn = created.turn {
+                        self.stampTurnOnUserBubble(commandId: commandId, turnId: firstTurn.turnId)
+                        if let notice = self.describeDropped(firstTurn.dropped) {
+                            self.state.error = notice
+                        }
+                        self.roomCursor = 0
+                        self.openRoomStream(sessionId: session.id, after: 0)
+                        return
+                    }
+                }
+
+                guard let sid = targetSessionId else { return }
+                self.openRoomStream(sessionId: sid, after: self.roomCursor)
+                let dispatched = try await self.repository.createTurn(
+                    sessionId: sid,
+                    request: CreateTurnRequest(
+                        prompt: prompt,
+                        mentions: resolvedMentions.isEmpty ? nil : resolvedMentions,
+                        commandId: commandId,
+                        attachmentIds: uploaded.isEmpty ? nil : uploaded
+                    )
+                )
+                self.stampTurnOnUserBubble(commandId: commandId, turnId: dispatched.turnId)
+                if let notice = self.describeDropped(dispatched.dropped) {
+                    self.state.error = notice
+                }
+            } catch {
+                self.handleLoadError(error)
+                self.state.streaming = self.hasActiveAssistant()
+            }
+        }
+    }
+
+    private func stampTurnOnUserBubble(commandId: String, turnId: String) {
+        guard !turnId.isEmpty else { return }
+        let hasOptimistic = state.messages.contains { $0.role == .user && $0.commandId == commandId }
+        state.messages = state.messages.compactMap { message in
+            if message.role == .user, message.commandId == commandId {
+                var copy = message
+                copy.turnId = turnId
+                return copy
+            }
+            if hasOptimistic,
+               message.role == .user,
+               message.turnId == turnId,
+               message.serverMessageId == nil,
+               message.commandId != commandId {
+                return nil
+            }
+            return message
+        }
+    }
+
+    private func hasActiveAssistant() -> Bool {
+        state.messages.contains { $0.role == .assistant && !$0.done }
+    }
+
+    private func extractMentionedAgentIds(in text: String, agents: [SessionAgentDto]) -> [String] {
+        guard !agents.isEmpty, text.contains("@") else { return [] }
+        var ids: [String] = []
+        var seen = Set<String>()
+        for agent in agents {
+            let needle = "@\(agent.name)"
+            var searchStart = text.startIndex
+            while let range = text.range(of: needle, range: searchStart..<text.endIndex) {
+                let prevOk: Bool = {
+                    guard range.lowerBound > text.startIndex else { return true }
+                    let prev = text[text.index(before: range.lowerBound)]
+                    return !prev.isLetter && !prev.isNumber && prev != "_"
+                }()
+                let nextOk: Bool = {
+                    guard range.upperBound < text.endIndex else { return true }
+                    let next = text[range.upperBound]
+                    return !next.isLetter && !next.isNumber && next != "_"
+                }()
+                if prevOk && nextOk {
+                    if seen.insert(agent.id).inserted { ids.append(agent.id) }
+                    break
+                }
+                searchStart = range.upperBound
+            }
+        }
+        return ids
+    }
+
+    private func describeDropped(_ dropped: [TurnDroppedAgentDto]) -> String? {
+        guard !dropped.isEmpty else { return nil }
+        let details = dropped.map { item -> String in
+            let reason: String
+            switch item.reason {
+            case "room_full": reason = "房间已满"
+            case "disabled": reason = "已停用"
+            case "offline": reason = "不在线"
+            case "writable_limit": reason = "已有可写助手"
+            default: reason = item.reason
+            }
+            return reason.isEmpty ? item.name : "\(item.name)（\(reason)）"
+        }.joined(separator: "、")
+        return "未发给 \(details)"
+    }
+
+    private func openRoomStream(sessionId: String, after: Int64? = nil) {
+        if roomStreamTask != nil && self.sessionId == sessionId { return }
+        roomStreamTask?.cancel()
+        roomStreamGeneration += 1
+        let generation = roomStreamGeneration
+
+        roomStreamTask = Task { [weak self] in
+            var attempt = 0
+            var cursor = after
+            while !Task.isCancelled {
+                guard let self, self.sessionId == sessionId, self.roomStreamGeneration == generation else { return }
+                var reached = false
+                var fatal = false
+                do {
+                    for try await frame in self.repository.roomStream(sessionId: sessionId, after: cursor) {
+                        if Task.isCancelled || self.roomStreamGeneration != generation { return }
+                        reached = true
+                        if self.state.reconnecting { self.state.reconnecting = false }
+                        if let rs = frame.roomSeq {
+                            cursor = max(cursor ?? 0, rs)
+                            self.roomCursor = max(self.roomCursor ?? 0, rs)
+                        }
+                        self.handleRoomFrame(sessionId: sessionId, frame: frame)
+                    }
+                } catch {
+                    if Task.isCancelled || self.roomStreamGeneration != generation { return }
+                    if let pabootError = error as? PabootError,
+                       case .http(let status, _) = pabootError,
+                       status == 401 || status == 403 || status == 404 {
+                        fatal = true
+                    }
+                }
+                guard !Task.isCancelled, !fatal, self.sessionId == sessionId, self.roomStreamGeneration == generation else {
+                    break
+                }
+                attempt = reached ? 0 : attempt + 1
+                if self.state.streaming { self.state.reconnecting = true }
+                let seconds = min(10, 1 << min(attempt, 4))
+                try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
+                cursor = self.roomCursor ?? cursor
+            }
+            if let self, self.roomStreamGeneration == generation {
+                self.roomStreamTask = nil
+                self.state.reconnecting = false
+            }
+        }
+    }
+
+    private func closeRoomStream() {
+        roomStreamGeneration += 1
+        roomStreamTask?.cancel()
+        roomStreamTask = nil
+        state.reconnecting = false
+    }
+
+    private func handleRoomFrame(sessionId: String, frame: SSEFrame) {
+        let event = frame.event
+        if case .userMessage(let user) = event {
+            reconcileUserMessage(user)
+            return
+        }
+        if case .permissionRequest(let request) = event {
+            if let idx = state.messages.lastIndex(where: { $0.role == .assistant && $0.runId == frame.runId }) {
+                var assistant = state.messages[idx]
+                ChatEventReducer.endThinking(&assistant)
+                state.messages[idx] = assistant
+            }
+            handlePermissionRequest(request, runId: frame.runId)
+            return
+        }
+        if case .status(let status) = event {
+            if let id = status.sessionId, !id.isEmpty, self.sessionId == nil {
+                self.sessionId = id
+                state.sessionId = id
+            }
+        }
+        guard !frame.runId.isEmpty else { return }
+        knownRunIds.insert(frame.runId)
+
+        let terminal = ChatEventReducer.isTerminal(event)
+        if !terminal {
+            state.runId = frame.runId
+            state.streaming = true
+            RunNotifications.shared.watch(runId: frame.runId, sessionId: sessionId, title: state.title)
+            if AppRouter.shared.isViewingSession(sessionId) { RunNotifications.shared.clearSession(sessionId) }
+        }
+        if case .usage(let usage) = event, let tokens = usage.contextTokens {
+            state.contextUsage = ContextUsage(tokens: tokens, window: usage.contextWindow)
+        }
+        if case .toolUse(let tool) = event, tool.name == "TodoWrite" {
+            let parsed = parseTodos(tool.input)
+            if !parsed.isEmpty { state.todos = parsed }
+            return
         }
 
-        startStream(
-            initial: repository.chat(request),
-            runId: nil,
-            after: nil,
-            resend: resend
-        )
-        state.attachments = []
+        let index: Int
+        if let existing = state.messages.lastIndex(where: { $0.role == .assistant && $0.runId == frame.runId }) {
+            index = existing
+        } else {
+            state.messages.append(
+                ChatUiMessage(
+                    id: "a-\(frame.runId)",
+                    role: .assistant,
+                    done: false,
+                    runId: frame.runId,
+                    agentId: frame.agentId,
+                    agentName: nameFor(frame.agentId)
+                )
+            )
+            index = state.messages.count - 1
+        }
+        var assistant = state.messages[index]
+        if let agentId = frame.agentId, assistant.agentId == nil {
+            assistant.agentId = agentId
+            assistant.agentName = nameFor(agentId)
+        }
+        ChatEventReducer.apply(event, to: &assistant)
+        if terminal {
+            if case .status(let status) = event, status.label == "succeeded" {
+                assistant.error = nil
+            }
+            ChatEventReducer.finalize(&assistant)
+        }
+        state.messages[index] = assistant
+
+        if terminal {
+            let stillRunning = hasActiveAssistant()
+            state.streaming = stillRunning
+            if !stillRunning { state.runId = nil }
+        }
+    }
+
+    private func reconcileUserMessage(_ event: NormalizedEvent.UserMessage) {
+        func matches(_ message: ChatUiMessage) -> Bool {
+            guard message.role == .user else { return false }
+            if event.messageId > 0 && message.serverMessageId == event.messageId { return true }
+            if let tid = event.turnId, message.turnId == tid { return true }
+            if let rid = event.runId, message.runId == rid { return true }
+            if let cid = event.commandId, message.commandId == cid { return true }
+            return false
+        }
+
+        if let idx = state.messages.firstIndex(where: matches) {
+            let existing = state.messages[idx]
+            let reconciled = ChatUiMessage(
+                id: existing.id,
+                role: .user,
+                text: event.text,
+                sentAt: event.createdAt > 0 ? event.createdAt : existing.sentAt,
+                attachmentIds: event.attachmentIds.isEmpty ? existing.attachmentIds : event.attachmentIds,
+                turnId: event.turnId ?? existing.turnId,
+                runId: event.runId ?? existing.runId,
+                commandId: event.commandId ?? existing.commandId,
+                serverMessageId: event.messageId > 0 ? event.messageId : existing.serverMessageId
+            )
+            state.messages = state.messages.enumerated().compactMap { at, msg in
+                if at == idx { return reconciled }
+                return matches(msg) ? nil : msg
+            }
+        } else {
+            state.messages.append(
+                ChatUiMessage(
+                    id: event.messageId > 0 ? "server-u-\(event.messageId)" : "u-\(UUID().uuidString)",
+                    role: .user,
+                    text: event.text,
+                    sentAt: event.createdAt,
+                    attachmentIds: event.attachmentIds,
+                    turnId: event.turnId,
+                    runId: event.runId,
+                    commandId: event.commandId,
+                    serverMessageId: event.messageId > 0 ? event.messageId : nil
+                )
+            )
+        }
     }
 
     func stop() {
+        let sid = sessionId
         let runId = state.runId
 
-        streamGeneration += 1
-        streamTask?.cancel()
-        streamTask = nil
-        giveUp = true
-        finish()
+        state.messages = state.messages.map { message in
+            guard message.role == .assistant, !message.done else { return message }
+            var copy = message
+            ChatEventReducer.finalize(&copy)
+            return copy
+        }
+        state.streaming = false
+        state.reconnecting = false
+        state.runId = nil
+        state.permission = nil
+        state.permissionError = nil
+        permissionQueue.removeAll()
+        seenPermissionIds.removeAll()
 
-        if let runId {
-            Task {
+        Task {
+            if let sid {
+                try? await repository.cancelSession(id: sid)
+            } else if let runId {
                 try? await repository.cancelRun(id: runId)
             }
         }
@@ -405,12 +872,7 @@ final class ChatViewModel {
         historyTask = nil
         sessionWatchTask?.cancel()
         sessionWatchTask = nil
-        streamGeneration += 1
-        streamTask?.cancel()
-        streamTask = nil
-        flushTask?.cancel()
-        flushTask = nil
-        pendingFrames.removeAll(keepingCapacity: true)
+        closeRoomStream()
         state.streaming = false
         state.reconnecting = false
     }
@@ -456,8 +918,8 @@ final class ChatViewModel {
         case .state(let session):
             guard session.id == sid else { return }
             if let title = session.title, !title.isEmpty { state.title = title }
-            // Our own run stream is the truth while it is open.
-            guard !state.streaming else { return }
+            // The room stream already owns the live transcript.
+            guard roomStreamTask == nil, !state.streaming else { return }
             let stale = lastActiveAt == nil || session.lastActiveAt > (lastActiveAt ?? 0)
             if session.runningRunId != nil || stale {
                 Task { [weak self] in
@@ -468,337 +930,70 @@ final class ChatViewModel {
             if eventSessionId == sid, let title, !title.isEmpty {
                 state.title = title
             }
-        case .runStarted(let eventSessionId, let run),
-             .runFinished(let eventSessionId, let run):
-            appendExternalRun(sid: sid, eventSessionId: eventSessionId, run: run)
-        case .panelUpdated, .membersChanged:
-            // Cabinet meetings / roster hints have no mobile consumer yet.
+        case .runStarted(let eventSessionId, let run):
+            guard eventSessionId == sid, !state.loadingHistory else { return }
+            if sessionPurpose != "cabinet", run.taskSource != "panel", run.taskSource != "summon" {
+                reconcileRunStartedUser(run)
+            }
+            if roomStreamTask == nil {
+                openRoomStream(sessionId: sid, after: roomCursor)
+            }
+        case .runFinished(let eventSessionId, _):
+            guard eventSessionId == sid, !state.loadingHistory else { return }
+            if roomStreamTask == nil {
+                Task { [weak self] in
+                    await self?.loadHistory(sessionId: sid, startWatch: false)
+                }
+            }
+        case .panelUpdated:
             break
+        case .membersChanged(let eventSessionId):
+            if eventSessionId == sid {
+                Task { [weak self] in
+                    await self?.refreshSessionAgents()
+                }
+            }
         case .unknown:
             break
         }
     }
 
-    /// Another device started (or just finished) a run: add its prompt, then
-    /// attach to the run stream — which replays from zero even if it is over.
-    private func appendExternalRun(
-        sid: String,
-        eventSessionId: String,
-        run: SessionEventDto.RunBrief
-    ) {
-        guard eventSessionId == sid, !state.streaming, !knownRunIds.contains(run.id) else { return }
-        // History is on its way: the messages are about to be replaced by the
-        // rebuild, and `knownRunIds` is still empty in that window — the two
-        // together are what made a known run look unknown and get appended twice.
-        guard !state.loadingHistory else { return }
-        knownRunIds.insert(run.id)
+    private func reconcileRunStartedUser(_ run: SessionEventDto.RunBrief) {
+        let turnId = run.turnId
+        let exists = state.messages.contains { message in
+            message.role == .user
+                && ((turnId != nil && message.turnId == turnId) || message.runId == run.id)
+        }
+        if exists { return }
+
+        if let localIdx = state.messages.lastIndex(where: { message in
+            message.role == .user
+                && message.turnId == nil
+                && message.serverMessageId == nil
+                && message.runId == nil
+                && message.text == run.prompt
+        }) {
+            var copy = state.messages[localIdx]
+            if let turnId {
+                copy.turnId = turnId
+            } else {
+                copy.runId = run.id
+            }
+            state.messages[localIdx] = copy
+            return
+        }
+
         state.messages.append(
             ChatUiMessage(
-                id: "u-\(run.id)",
+                id: turnId.map { "turn-u-\($0)" } ?? "run-u-\(run.id)",
                 role: .user,
                 text: run.prompt,
                 sentAt: run.startedAt,
-                attachmentIds: run.attachmentIds
+                attachmentIds: run.attachmentIds,
+                turnId: turnId,
+                runId: turnId == nil ? run.id : nil
             )
         )
-        state.messages.append(ChatUiMessage(id: "a-\(run.id)", role: .assistant, done: false))
-        state.runId = run.id
-        startStream(
-            initial: repository.runStream(runId: run.id, after: nil),
-            runId: run.id,
-            after: nil,
-            resend: nil
-        )
-    }
-
-    // MARK: - Stream loop
-
-    private func startStream(
-        initial: AsyncThrowingStream<SSEFrame, Error>,
-        runId: String?,
-        after: Int64?,
-        resend: (() -> AsyncThrowingStream<SSEFrame, Error>)?
-    ) {
-        streamTask?.cancel()
-        streamGeneration += 1
-        let generation = streamGeneration
-
-        flushTask?.cancel()
-        flushTask = nil
-        pendingFrames.removeAll(keepingCapacity: true)
-
-        state.streaming = true
-        state.reconnecting = false
-        state.runId = runId
-        if let runId, let sessionId = state.sessionId {
-            RunNotifications.shared.watch(runId: runId, sessionId: sessionId, title: state.title)
-        }
-        giveUp = false
-        lastSeq = -1
-
-        streamTask = Task {
-            var currentRunId = runId
-            var after = after
-            var stream = initial
-            var attempt = 0
-            var unreachableSince: Date?
-
-            while !Task.isCancelled && !giveUp && generation == streamGeneration {
-                var terminal = false
-                var failure: Error?
-                var frameCount = 0
-                let startedAt = Date()
-
-                do {
-                    for try await frame in stream {
-                        if Task.isCancelled || generation != streamGeneration { return }
-
-                        frameCount += 1
-                        if state.reconnecting { state.reconnecting = false }
-                        if frame.seq > lastSeq { lastSeq = frame.seq }
-                        if currentRunId == nil { currentRunId = frame.runId }
-
-                        enqueue(frame)
-                        if ChatEventReducer.isTerminal(frame.event) { terminal = true }
-                    }
-                } catch {
-                    failure = error
-                }
-
-                if Task.isCancelled || giveUp || generation != streamGeneration { return }
-                flushPendingFrames()
-
-                let streamMs = Date().timeIntervalSince(startedAt) * 1000
-                let resumable = currentRunId ?? state.runId
-                let probed: Bool?
-                if terminal || resumable == nil {
-                    probed = nil
-                } else {
-                    probed = await repository.isRunActive(runId: resumable!)
-                }
-                guard !Task.isCancelled, generation == streamGeneration else { return }
-
-                let now = Date()
-                if probed == nil {
-                    if unreachableSince == nil { unreachableSince = now }
-                } else {
-                    unreachableSince = nil
-                }
-                let unreachableMs = unreachableSince.map {
-                    Int64(now.timeIntervalSince($0) * 1000)
-                } ?? 0
-                let httpCode: Int? = {
-                    guard let error = failure as? PabootError,
-                          case .http(let status, _) = error else { return nil }
-                    return status
-                }()
-
-                let localFailure = failure as? ChatRepositoryError
-                let decision: ReconnectPolicy.Decision
-                if localFailure != nil {
-                    decision = .giveUp
-                } else if !terminal, resumable == nil, resend != nil,
-                   !ReconnectPolicy.isNonRetryable(httpCode: httpCode),
-                   unreachableMs < ReconnectPolicy.unreachableBudgetMs {
-                    decision = .retry(
-                        delayMs: ReconnectPolicy.backoffMs(
-                            attempt: attempt,
-                            jitter: Double.random(in: 0..<1)
-                        )
-                    )
-                } else if !terminal, resumable == nil {
-                    decision = .giveUp
-                } else {
-                    decision = ReconnectPolicy.decide(
-                        terminal: terminal,
-                        httpCode: httpCode,
-                        runActive: probed,
-                        unreachableMs: unreachableMs,
-                        attempt: attempt,
-                        jitter: Double.random(in: 0..<1)
-                    )
-                }
-
-                switch decision {
-                case .finished:
-                    finish()
-                    return
-
-                case .settled:
-                    if failure != nil, let resumable {
-                        if let frames = try? await repository.runEvents(
-                            runId: resumable,
-                            after: lastSeq >= 0 ? lastSeq : nil
-                        ) {
-                            guard !Task.isCancelled, generation == streamGeneration else { return }
-                            let missed = frames.filter { $0.seq > lastSeq }
-                            if let seq = missed.last?.seq { lastSeq = seq }
-                            let missedRunId = missed.last?.runId ?? resumable
-                            for event in ChatEventReducer.coalesced(missed.map(\.event)) {
-                                handle(event, runId: missedRunId)
-                            }
-                        }
-                    }
-                    guard !Task.isCancelled, generation == streamGeneration else { return }
-                    finish()
-                    return
-
-                case .giveUp:
-                    state.error = friendlyMessage(failure, hasRun: resumable != nil)
-                    if let localFailure {
-                        switch localFailure {
-                        case .unauthorized, .notConnected:
-                            state.requiresReconnect = true
-                        case .failed:
-                            break
-                        }
-                    } else if let error = failure as? PabootError,
-                              case .http(let status, _) = error,
-                              status == 401 || status == 403 {
-                        state.requiresReconnect = true
-                    }
-                    finish(clearPermissions: false, markDone: false)
-                    return
-
-                case .retry(let delayMs):
-                    attempt = (frameCount > 0
-                        || streamMs > Double(ReconnectPolicy.healthyAttemptMs))
-                        ? 0
-                        : attempt + 1
-                    state.reconnecting = true
-                    try? await Task.sleep(nanoseconds: UInt64(delayMs) * 1_000_000)
-                    if Task.isCancelled || generation != streamGeneration { return }
-
-                    after = lastSeq >= 0 ? lastSeq : after
-                    if let resumable {
-                        currentRunId = resumable
-                        stream = repository.runStream(runId: resumable, after: after)
-                    } else if let resend {
-                        stream = resend()
-                    } else {
-                        return
-                    }
-                }
-            }
-        }
-    }
-
-    /// Buffer one frame. Text/thinking deltas are sampled at ~8 Hz because they
-    /// arrive faster than the UI can usefully redraw; structural events (tools,
-    /// usage, status, approvals) are applied immediately so cards appear at once.
-    private func enqueue(_ frame: SSEFrame) {
-        pendingFrames.append(frame)
-
-        guard Self.isDelta(frame.event) else {
-            flushPendingFrames()
-            return
-        }
-        guard flushTask == nil else { return }
-        flushTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: Self.streamFlushInterval)
-            guard !Task.isCancelled else { return }
-            self?.flushPendingFrames()
-        }
-    }
-
-    private static func isDelta(_ event: NormalizedEvent) -> Bool {
-        switch event {
-        case .textDelta, .thinkingDelta:
-            return true
-        default:
-            return false
-        }
-    }
-
-    /// Apply buffered frames in order, merging consecutive deltas first. One
-    /// merged append per flush keeps a block from copying its whole accumulated
-    /// string once per token.
-    private func flushPendingFrames() {
-        flushTask?.cancel()
-        flushTask = nil
-        guard !pendingFrames.isEmpty else { return }
-
-        let frames = pendingFrames
-        pendingFrames.removeAll(keepingCapacity: true)
-        let runId = frames.last?.runId ?? state.runId ?? ""
-        for event in ChatEventReducer.coalesced(frames.map(\.event)) {
-            handle(event, runId: runId)
-        }
-    }
-
-    private func handle(_ event: NormalizedEvent, runId: String) {
-        state.runId = runId
-        // This run is ours: remember it. `run_finished` can arrive after `done`
-        // cleared streaming, and at that point `knownRunIds` only holds runs seen
-        // when the detail was fetched — the hint would be treated as another
-        // device's run and the prompt appended twice.
-        if !runId.isEmpty {
-            knownRunIds.insert(runId)
-        }
-
-        if case .permissionRequest(let request) = event {
-            // The run pauses for an approval, so the thinking spinner must stop.
-            if let index = state.messages.lastIndex(where: { $0.role == .assistant }) {
-                var assistant = state.messages[index]
-                ChatEventReducer.endThinking(&assistant)
-                state.messages[index] = assistant
-            }
-            handlePermissionRequest(request, runId: runId)
-            return
-        }
-
-        if case .status(let status) = event {
-            // Only adopt a session id when we started without one. The daemon's
-            // "starting" frame carries the paboot session id, while runtime
-            // drivers report their native id (Claude session / Codex thread) in
-            // the same field; letting that overwrite ours makes the next send
-            // target a session the daemon does not know ("session not found").
-            if let id = status.sessionId, !id.isEmpty, sessionId == nil {
-                sessionId = id
-                state.sessionId = id
-                // A session created by this send never went through
-                // `loadHistory`, which is the only other place that opens the
-                // watch. Without it the daemon's first-turn title update only
-                // reaches the list, not the open chat's header.
-                startSessionWatch(sessionId: id)
-            }
-            if let model = status.model, !model.isEmpty {
-                state.model = model
-            }
-            if let value = status.runtime, !value.isEmpty {
-                runtime = value
-                state.runtime = value
-            }
-            if status.terminal != true, let id = state.sessionId {
-                RunNotifications.shared.watch(runId: runId, sessionId: id, title: state.title)
-                if AppRouter.shared.isViewingSession(id) { RunNotifications.shared.clearSession(id) }
-            }
-        }
-
-        if case .usage(let usage) = event, let tokens = usage.contextTokens {
-            state.contextUsage = ContextUsage(tokens: tokens, window: usage.contextWindow)
-        }
-
-        if case .toolUse(let tool) = event, tool.name == "TodoWrite" {
-            let parsed = parseTodos(tool.input)
-            if !parsed.isEmpty {
-                state.todos = parsed
-            }
-            return
-        }
-
-        if state.messages.last?.role != .assistant {
-            state.messages.append(
-                ChatUiMessage(id: "a-\(UUID().uuidString)", role: .assistant, done: false)
-            )
-        }
-        guard let index = state.messages.lastIndex(where: { $0.role == .assistant }) else {
-            return
-        }
-
-        var assistant = state.messages[index]
-        ChatEventReducer.apply(event, to: &assistant)
-        state.messages[index] = assistant
     }
 
     private func handlePermissionRequest(
@@ -836,32 +1031,6 @@ final class ChatViewModel {
         guard state.permission?.permissionId == id else { return }
         state.permissionError = nil
         state.permission = permissionQueue.isEmpty ? nil : permissionQueue.removeFirst()
-    }
-
-    private func finish(clearPermissions: Bool = true, markDone: Bool = true) {
-        flushPendingFrames()
-        state.streaming = false
-        state.reconnecting = false
-        state.runId = nil
-
-        if clearPermissions {
-            state.permission = nil
-            state.permissionError = nil
-            permissionQueue.removeAll()
-            seenPermissionIds.removeAll()
-        }
-
-        if let index = state.messages.lastIndex(where: { $0.role == .assistant }) {
-            var assistant = state.messages[index]
-            // Never leave the thinking spinner running after the stream is gone,
-            // even when the run is left resumable (markDone: false).
-            if markDone {
-                ChatEventReducer.finalize(&assistant)
-            } else {
-                ChatEventReducer.endThinking(&assistant)
-            }
-            state.messages[index] = assistant
-        }
     }
 
     private func friendlyMessage(_ error: Error?, hasRun: Bool) -> String {

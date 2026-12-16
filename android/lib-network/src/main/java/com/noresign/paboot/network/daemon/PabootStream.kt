@@ -1,6 +1,5 @@
 package com.noresign.paboot.network.daemon
 
-import com.noresign.paboot.network.daemon.dto.ChatRequest
 import com.noresign.paboot.network.daemon.dto.SessionEventDto
 import com.noresign.paboot.network.daemon.dto.SseFrame
 import com.noresign.paboot.network.http.parseApiErrorBody
@@ -13,12 +12,9 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.transform
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 
 private const val AUTH_HEADER = "Authorization"
-private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 private val DEFAULT_JSON = Json { ignoreUnknownKeys = true }
 
 /**
@@ -33,21 +29,21 @@ class PabootStream(
     private val json: Json = DEFAULT_JSON,
 ) {
 
-    /** `POST /api/chat`：发指令，流式接收事件。 */
-    fun chat(baseUrl: String, token: String, body: ChatRequest): Flow<ChatStreamEvent> {
-        val request = Request.Builder()
-            .url(PabootClient.normalizeBaseUrl(baseUrl) + "api/chat")
-            .post(json.encodeToString(ChatRequest.serializer(), body).toRequestBody(JSON_MEDIA_TYPE))
-            .header(AUTH_HEADER, "Bearer $token")
-            .build()
-        return stream(request)
-    }
-
     /** `GET /api/runs/:id/stream`：重连——先回放 `after` 之后的事件，再续直播。 */
     fun streamRun(baseUrl: String, token: String, runId: String, after: Long? = null): Flow<ChatStreamEvent> {
         val query = if (after != null) "?after=$after" else ""
         val request = Request.Builder()
             .url(PabootClient.normalizeBaseUrl(baseUrl) + "api/runs/$runId/stream$query")
+            .header(AUTH_HEADER, "Bearer $token")
+            .build()
+        return stream(request)
+    }
+
+    /** `GET /api/sessions/:id/stream`：房间多路复用流（含所有助手帧与 `user_message`）。 */
+    fun roomStream(baseUrl: String, token: String, sessionId: String, after: Long? = null): Flow<ChatStreamEvent> {
+        val query = if (after != null) "?after=$after" else ""
+        val request = Request.Builder()
+            .url(PabootClient.normalizeBaseUrl(baseUrl) + "api/sessions/$sessionId/stream$query")
             .header(AUTH_HEADER, "Bearer $token")
             .build()
         return stream(request)

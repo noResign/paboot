@@ -98,14 +98,4 @@ class EventDtosTest {
 
         assertEquals("ok", (event as NormalizedEvent.ToolResult).content)
     }
-
-    @Test
-    fun `chat request omits unset optional fields`() {
-        val body = json.encodeToString(ChatRequest.serializer(), ChatRequest(prompt = "hi"))
-
-        assertTrue(body, body.contains("\"prompt\":\"hi\""))
-        // 默认值不参与编码：daemon 侧靠字段缺省来走默认（不传 sessionId = 开新会话）
-        assertFalse(body, body.contains("sessionId"))
-        assertFalse(body, body.contains("runtime"))
-    }
 }

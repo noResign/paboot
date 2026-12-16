@@ -775,6 +775,35 @@ public final class PabootAPI {
         try await get("api/sessions/\(id)", authenticated: true, as: SessionDetailResponse.self)
     }
 
+    public func createSession(_ body: CreateSessionRequest) async throws -> CreateSessionResponse {
+        try await request(
+            "POST",
+            path: "api/sessions",
+            body: try encode(body),
+            authenticated: true,
+            as: CreateSessionResponse.self
+        )
+    }
+
+    public func createTurn(sessionId: String, body: CreateTurnRequest) async throws -> TurnDispatchDto {
+        try await request(
+            "POST",
+            path: "api/sessions/\(sessionId)/turns",
+            body: try encode(body),
+            authenticated: true,
+            as: TurnDispatchDto.self
+        )
+    }
+
+    public func cancelSession(id: String) async throws -> OkResponse {
+        try await request(
+            "POST",
+            path: "api/sessions/\(id)/cancel",
+            authenticated: true,
+            as: OkResponse.self
+        )
+    }
+
     public func renameSession(id: String, title: String) async throws -> RenameResponse {
         try await request(
             "PATCH",

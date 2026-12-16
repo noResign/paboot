@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../src/app/context';
 import { Db } from '../src/db/db';
 import { PermissionManager } from '../src/permissions/permissions';
-import { registerChatRoutes } from '../src/routes/chat';
+import { registerRoomRoutes } from '../src/routes/room';
+import { registerSessionRoutes } from '../src/routes/sessions';
 import { registerWorkspaceRoutes } from '../src/routes/workspaces';
 import { RunNotifier } from '../src/runs/run-notifier';
 import { SessionNotifier } from '../src/runs/session-notifier';
@@ -101,7 +102,8 @@ async function startApi(): Promise<Harness> {
 
   const app = express();
   app.use(express.json());
-  registerChatRoutes(app, ctx);
+  registerSessionRoutes(app, ctx);
+  registerRoomRoutes(app, ctx);
   registerWorkspaceRoutes(app, ctx);
   const server = app.listen(0);
   servers.push(server);
@@ -114,19 +116,39 @@ async function startApi(): Promise<Harness> {
   };
 }
 
-async function chat(base: string, body: Record<string, unknown>): Promise<Response> {
-  return fetch(`${base}/api/chat`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+async function waitForTurn(db: Db, sessionId: string): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    const latest = db.turns.listTurns(sessionId, null, 1)[0];
+    if (latest && latest.status !== 'running') return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+async function chat(db: Db, base: string, body: Record<string, unknown>): Promise<Response> {
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId : null;
+  const res = sessionId
+    ? await fetch(`${base}/api/sessions/${sessionId}/turns`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    : await fetch(`${base}/api/sessions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+  if (res.ok) {
+    const sid = sessionId ?? db.sessions.listSessions()[0]?.id;
+    if (sid) await waitForTurn(db, sid);
+  }
+  return res;
 }
 
 describe('workspace new-session defaults', () => {
   it('inherits the workspace runtime and permission mode', async () => {
     const h = await startApi();
-    const response = await chat(h.base, { prompt: 'hi' });
-    expect(response.status).toBe(200);
+    const response = await chat(h.db, h.base, { prompt: 'hi' });
+    expect(response.status).toBe(201);
     await response.text();
 
     const [session] = h.db.sessions.listSessions();
@@ -137,7 +159,7 @@ describe('workspace new-session defaults', () => {
 
   it('lets an explicit request override the workspace defaults', async () => {
     const h = await startApi();
-    await (await chat(h.base, { prompt: 'hi', runtime: 'claude', permissionMode: 'ask' })).text();
+    await (await chat(h.db, h.base, { prompt: 'hi', runtime: 'claude', permissionMode: 'ask' })).text();
 
     const [session] = h.db.sessions.listSessions();
     expect(session?.runtime).toBe('claude');
@@ -154,7 +176,7 @@ describe('workspace new-session defaults', () => {
       cwd: tempDir('paboot-default-cwd-'),
     });
 
-    await (await chat(h.base, { prompt: 'again', sessionId: created.id })).text();
+    await (await chat(h.db, h.base, { prompt: 'again', sessionId: created.id })).text();
 
     const session = h.db.sessions.getSession(created.id)!;
     expect(session.runtime).toBe('claude');

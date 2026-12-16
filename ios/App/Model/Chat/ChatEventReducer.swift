@@ -92,7 +92,7 @@ enum ChatEventReducer {
                 )
             )
 
-        case .unknown:
+        case .userMessage, .unknown:
             break
         }
     }

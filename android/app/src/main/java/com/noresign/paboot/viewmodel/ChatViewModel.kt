@@ -1,7 +1,6 @@
 package com.noresign.paboot.viewmodel
 
 import android.net.Uri
-import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.noresign.paboot.data.PendingNewSession
@@ -13,13 +12,15 @@ import com.noresign.paboot.data.repository.AgentRepository
 import com.noresign.paboot.data.repository.SessionRepository
 import com.noresign.paboot.data.repository.WorkspaceRepository
 import com.noresign.paboot.ui.identity.clampPermissionMode
+import com.noresign.paboot.network.daemon.dto.CreateSessionRequest
+import com.noresign.paboot.network.daemon.dto.CreateTurnRequest
 import com.noresign.paboot.network.daemon.dto.ModelOptionDto
+import com.noresign.paboot.network.daemon.dto.TurnDroppedAgentDto
 import com.noresign.paboot.network.daemon.dto.AgentProfileDto
 import com.noresign.paboot.network.daemon.dto.RoomCapacityDto
 import com.noresign.paboot.network.daemon.dto.SessionAgentDto
 import com.noresign.paboot.notify.ChatVisibility
 import com.noresign.paboot.notify.RunWatchCenter
-import com.noresign.paboot.util.ReconnectPolicy
 import com.noresign.paboot.util.formatTokens
 import com.noresign.paboot.util.friendlyError
 import com.noresign.paboot.util.friendlyMessage
@@ -43,7 +44,6 @@ import com.noresign.paboot.network.http.NetworkResult
 import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -56,7 +56,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlin.random.Random
 
 sealed class SessionPermissionsUiState {
     object Loading : SessionPermissionsUiState()
@@ -213,23 +212,20 @@ class ChatViewModel(
         set(value) {
             _activeSessionId.value = value
         }
-    private var streamJob: Job? = null
+    /** 房间多路复用流：一个会话一条持久 SSE，接收所有助手帧与跨端 `user_message`。 */
+    private var roomStreamJob: Job? = null
+    private var roomStreamGen = 0
+    private var roomCursor: Long? = null
+    private var turnSending = false
 
-    /** 会话级提示流（别的端开始的 run / 标题变化）；与 run 流相互独立。 */
+    /** 会话级提示流（别的端开始的 run / 标题变化）；与 room 流相互独立。 */
     private var sessionWatchJob: Job? = null
     /** 上次从服务端拿到的 recency，用来发现「离线期间跑完的 run」。 */
     private var lastActiveAt: Long? = null
     /** 已在聊天里渲染过的 run id（外部 run 去重用）。 */
     private var knownRunIds: Set<String> = emptySet()
-
-    /** 已收到的最大 `seq`，重连时作为 `?after=` 游标（-1 = 本轮还没收到任何帧）。 */
-    private var lastSeq = -1L
-
-    /** 流的代数：`cancel()` 存在取消不掉的窗口，靠它让旧循环彻底失效。 */
-    private var streamGen = 0
-
-    /** 用户主动停止 / 切会话 / 发新消息时置位，让在途的重连循环退出。 */
-    private var giveUp = false
+    /** 会话用途（如 `cabinet`），避免把内阁内部提示词当成用户气泡。 */
+    private var sessionPurpose: String? = null
 
     // 新建会话时由 Sheet 传入的 runtime / Workspace / 权限模式
     private var initialRuntime: String? = null
@@ -257,8 +253,10 @@ class ChatViewModel(
 
     fun load(sessionId: String?) {
         loadSecurityPolicy()
-        // 切会话时先掐掉在途的流，否则旧 run 的帧会灌进新会话。
-        cancelStream()
+        // 切会话时先掐掉在途的流，否则旧会话的帧会灌进新会话。
+        closeRoomStream()
+        _streaming.value = false
+        _runId.value = null
         // 上下文占用属于上一个会话，必须先清；打开会话时由历史重建填回。
         _contextUsage.value = null
         // 待办列表同理：先在本地归约完最后一次 TodoWrite，再一次性写回，
@@ -274,6 +272,10 @@ class ChatViewModel(
         modelsRuntime = null
         sessionWatchJob?.cancel()
         sessionWatchJob = null
+        closeRoomStream()
+        roomCursor = null
+        turnSending = false
+        sessionPurpose = null
         lastActiveAt = null
         knownRunIds = emptySet()
         this.sessionId = sessionId
@@ -307,14 +309,14 @@ class ChatViewModel(
                         _sessionMemoryMode.value = session.memoryMode ?: "normal"
                         _sessionModel.value = session.model
                         _sessionModelParameters.value = session.modelParameters ?: emptyMap()
+                        sessionPurpose = session.purpose
                         lastActiveAt = session.lastActiveAt
                         knownRunIds = r.data.runs.map { it.id }.toSet()
-                        // runningRunId 来自另一个 module，无法直接智能转换，先取到局部变量
-                        val runningRunId = session.runningRunId
-                        _messages.value = reconstructHistory(r.data.runs, runningRunId, r.data.messages)
-                        if (session.running && runningRunId != null) {
-                            attach(runningRunId)
-                        }
+                        val rebuilt = reconstructHistory(r.data.runs, r.data.messages)
+                        roomCursor = rebuilt.roomCursor
+                        _messages.value = rebuilt.messages
+                        _streaming.value = rebuilt.messages.any { it is ChatUiMessage.Assistant && !it.done }
+                        openRoomStream(sessionId, after = roomCursor)
                         startSessionWatch(sessionId)
                         loadSessionAgents(sessionId)
                     }
@@ -366,8 +368,8 @@ class ChatViewModel(
             is SessionEventDto.State -> {
                 if (event.session.id != sid) return
                 event.session.title?.let { _sessionTitle.value = it }
-                // 自己正在跑的 run 以 run 流为准，提示流不重复渲染。
-                if (_streaming.value) return
+                // 房间流已经在直播真相，不重复重建。
+                if (roomStreamJob?.isActive == true || _streaming.value) return
                 val stale = lastActiveAt == null || event.session.lastActiveAt > (lastActiveAt ?: 0)
                 if (event.session.runningRunId != null || stale) {
                     syncSessionFromDaemon(sid)
@@ -376,37 +378,76 @@ class ChatViewModel(
             is SessionEventDto.SessionUpdated -> {
                 if (event.sessionId == sid) event.title?.let { _sessionTitle.value = it }
             }
-            is SessionEventDto.RunStarted -> appendExternalRun(sid, event.sessionId, event.run)
-            is SessionEventDto.RunFinished -> appendExternalRun(sid, event.sessionId, event.run)
+            is SessionEventDto.RunStarted -> {
+                if (event.sessionId != sid || _historyLoading.value) return
+                if (
+                    sessionPurpose != "cabinet" &&
+                    event.run.taskSource != "panel" &&
+                    event.run.taskSource != "summon"
+                ) {
+                    reconcileRunStartedUser(event.run)
+                }
+                if (roomStreamJob?.isActive != true) {
+                    openRoomStream(sid, after = roomCursor)
+                }
+            }
+            is SessionEventDto.RunFinished -> {
+                if (event.sessionId != sid || _historyLoading.value) return
+                if (roomStreamJob?.isActive != true) {
+                    syncSessionFromDaemon(sid)
+                }
+            }
             // 内阁会议在移动端没有页面；类型同步即可。
             is SessionEventDto.PanelUpdated -> Unit
-            is SessionEventDto.MembersChanged -> Unit
+            is SessionEventDto.MembersChanged -> {
+                if (event.sessionId == sid) loadSessionAgents(sid)
+            }
         }
     }
 
-    /** 别的端发起的 run：补上用户气泡后 attach 到它的流（已结束也会全量回放）。 */
-    private fun appendExternalRun(sid: String, eventSessionId: String, run: SessionRunBriefDto) {
-        if (eventSessionId != sid || _streaming.value) return
-        // 历史正在加载：消息马上会被重建覆盖，此时按提示补气泡只是猜测；而这期间
-        // knownRunIds 还是空的，正好会让「已知的 run」看起来像未知的。
-        if (_historyLoading.value) return
-        // knownRunIds 在拉详情后会按 runs 重建，重进会话的历史也由此去重。
-        if (run.id in knownRunIds) return
-        knownRunIds = knownRunIds + run.id
-        _messages.update {
-            it + ChatUiMessage.User(run.prompt, run.startedAt, run.attachmentIds) +
-                ChatUiMessage.Assistant()
+    /** 房间流可能滞后于 `run_started`；用提示兜底补齐缺失的用户气泡，避免重复或漏显。 */
+    private fun reconcileRunStartedUser(run: SessionRunBriefDto) {
+        val turnId = run.turnId
+        _messages.update { list ->
+            val exists = list.any { m ->
+                m is ChatUiMessage.User &&
+                    ((turnId != null && m.turnId == turnId) || m.runId == run.id)
+            }
+            if (exists) return@update list
+            val localIdx = list.indexOfLast { m ->
+                m is ChatUiMessage.User &&
+                    m.turnId == null &&
+                    m.serverMessageId == null &&
+                    m.runId == null &&
+                    m.text == run.prompt
+            }
+            if (localIdx >= 0) {
+                list.mapIndexed { idx, m ->
+                    if (idx == localIdx && m is ChatUiMessage.User) {
+                        if (turnId != null) m.copy(turnId = turnId) else m.copy(runId = run.id)
+                    } else {
+                        m
+                    }
+                }
+            } else {
+                list + ChatUiMessage.User(
+                    text = run.prompt,
+                    at = run.startedAt,
+                    attachmentIds = run.attachmentIds,
+                    turnId = turnId,
+                    runId = if (turnId == null) run.id else null,
+                )
+            }
         }
-        attach(run.id)
     }
 
     /** 重连后补偿：离线期间可能有 run 跑完，重新拉详情并重建历史。 */
     private fun syncSessionFromDaemon(sid: String) {
         viewModelScope.launch {
-            if (sessionId != sid || _streaming.value) return@launch
+            if (sessionId != sid || roomStreamJob?.isActive == true || _streaming.value) return@launch
             when (val r = repository.sessionDetail(sid)) {
                 is NetworkResult.Success -> {
-                    if (sessionId != sid || _streaming.value) return@launch
+                    if (sessionId != sid || roomStreamJob?.isActive == true || _streaming.value) return@launch
                     val session = r.data.session
                     _sessionTitle.value = session.title
                     _sessionPermissionMode.value = clampPermissionMode(
@@ -416,87 +457,237 @@ class ChatViewModel(
                     _sessionMemoryMode.value = session.memoryMode ?: "normal"
                     _sessionModel.value = session.model
                     _sessionModelParameters.value = session.modelParameters ?: emptyMap()
+                    sessionPurpose = session.purpose
                     lastActiveAt = session.lastActiveAt
                     knownRunIds = r.data.runs.map { it.id }.toSet()
-                    val runningRunId = session.runningRunId
-                    _messages.value = reconstructHistory(r.data.runs, runningRunId, r.data.messages)
-                    if (session.running && runningRunId != null) {
-                        attach(runningRunId)
-                    }
+                    val rebuilt = reconstructHistory(r.data.runs, r.data.messages)
+                    roomCursor = rebuilt.roomCursor
+                    _messages.value = rebuilt.messages
+                    _streaming.value = rebuilt.messages.any { it is ChatUiMessage.Assistant && !it.done }
+                    openRoomStream(sid, after = roomCursor)
                 }
                 is NetworkResult.Error -> Unit
             }
         }
     }
 
+    private data class RebuiltHistory(
+        val messages: List<ChatUiMessage>,
+        val roomCursor: Long?,
+    )
+
+    private data class TimelineEntry(
+        val at: Long,
+        val items: List<ChatUiMessage>,
+    )
+
     /**
-     * 用「run + 逐 run 回放 events」重建完整历史（含工具卡 / 用量），
-     * 而不是只看聚合后的 messages。正在运行的 run 留空、交给 attach() 续流。
+     * 以已提交的 `messages` 时间线为权威，用逐 run 的持久化事件替换为富卡片；
+     * 同时兼容 `/api/chat` 非 turn run、失败/空文本 run 与无 run 的遗留会话。
      */
     private suspend fun reconstructHistory(
-        runs: List<RunDto>,
-        runningRunId: String?,
-        messages: List<MessageDto>,
-    ): List<ChatUiMessage> {
-        val list = mutableListOf<ChatUiMessage>()
+        inputRuns: List<RunDto>,
+        rawMessages: List<MessageDto>,
+    ): RebuiltHistory {
+        val runs = inputRuns.sortedWith(
+            compareBy<RunDto>({ it.answerCommittedSeq ?: Long.MAX_VALUE }, { it.startedAt }),
+        )
         var latestTodos = emptyList<TodoItem>()
-        // 群聊：同一个 turn 的多个 run 共用一条用户消息，只有第一个 run 负责画它。
-        val seenTurns = mutableSetOf<String>()
+        var cursor: Long? = null
+        val derivedByRunId = mutableMapOf<String, ChatUiMessage.Assistant>()
         for (run in runs) {
-            val turnId = run.turnId
-            if (turnId == null || seenTurns.add(turnId)) {
-                list += ChatUiMessage.User(run.prompt, run.startedAt, run.attachmentIds)
+            val active = run.status == "running"
+            val ev = repository.runEvents(run.id)
+            val assistant = when (ev) {
+                is NetworkResult.Success -> {
+                    for (frame in ev.data.events) {
+                        val rs = frame.roomSeq
+                        if (rs != null) cursor = maxOf(cursor ?: 0L, rs)
+                    }
+                    buildAssistantFromEvents(ev.data.events, finalize = !active) { latestTodos = it }
+                        .copy(runId = run.id, agentId = run.agentId)
+                }
+                is NetworkResult.Error -> ChatUiMessage.Assistant(
+                    done = !active,
+                    runId = run.id,
+                    agentId = run.agentId,
+                )
             }
-            // 群聊的发言人归属挂在 run 上：重建历史时把它带到气泡上，
-            // 名字由会话成员表在渲染层解析。
-            val speaker = run.agentId
-            if (run.id == runningRunId) {
-                // 运行中：attach() 会追加并续流
-                list += ChatUiMessage.Assistant(agentId = speaker)
+            derivedByRunId[run.id] = assistant
+        }
+
+        val committedRows = rawMessages
+            .filter { it.committedSeq != null && (it.role == "user" || it.role == "assistant") }
+            .sortedBy { it.committedSeq }
+
+        val runByTurn = LinkedHashMap<String, RunDto>()
+        val runByTask = HashMap<String, RunDto>()
+        val runByAnswerSeq = HashMap<Long, RunDto>()
+        for (run in runs) {
+            val tid = run.turnId
+            if (tid != null && tid !in runByTurn) runByTurn[tid] = run
+            val taskId = run.taskId
+            if (taskId != null) runByTask[taskId] = run
+            val seq = run.answerCommittedSeq
+            if (seq != null) runByAnswerSeq[seq] = run
+        }
+
+        val committedRunIds = mutableSetOf<String>()
+        val lastCommittedAssistantIndexByTurn = mutableMapOf<String, Int>()
+        committedRows.forEachIndexed { idx, row ->
+            if (row.role != "assistant") return@forEachIndexed
+            val run = row.taskId?.let { runByTask[it] } ?: row.committedSeq?.let { runByAnswerSeq[it] }
+            if (run != null) {
+                committedRunIds += run.id
+                run.turnId?.let { lastCommittedAssistantIndexByTurn[it] = idx }
             } else {
-                when (val ev = repository.runEvents(run.id)) {
-                    is NetworkResult.Success ->
-                        list += buildAssistantFromEvents(ev.data.events) { latestTodos = it }
-                            .copy(agentId = speaker)
-                    is NetworkResult.Error ->
-                        list += ChatUiMessage.Assistant(done = true, agentId = speaker)
+                row.turnId?.let { lastCommittedAssistantIndexByTurn[it] = idx }
+            }
+        }
+
+        val uncommittedRunsByTurn = mutableMapOf<String, MutableList<RunDto>>()
+        for (run in runs) {
+            val tid = run.turnId ?: continue
+            if (run.id in committedRunIds) continue
+            uncommittedRunsByTurn.getOrPut(tid) { mutableListOf() }.add(run)
+        }
+
+        val claimedRuns = mutableSetOf<String>()
+        val renderedTurns = mutableSetOf<String>()
+        val renderedRuns = mutableSetOf<String>()
+        val timeline = mutableListOf<TimelineEntry>()
+
+        fun flushTurnRuns(turnId: String, target: MutableList<ChatUiMessage>) {
+            val extras = uncommittedRunsByTurn[turnId] ?: return
+            for (extra in extras) {
+                if (!renderedRuns.add(extra.id)) continue
+                target += derivedByRunId[extra.id]
+                    ?: ChatUiMessage.Assistant(done = extra.status != "running", runId = extra.id, agentId = extra.agentId)
+            }
+        }
+
+        committedRows.forEachIndexed { idx, row ->
+            if (row.role == "user") {
+                val candidate = row.turnId?.let { runByTurn[it] } ?: runs
+                    .filter { r ->
+                        r.id !in claimedRuns &&
+                            r.turnId != null &&
+                            r.turnId !in renderedTurns &&
+                            r.prompt == row.content
+                    }
+                    .minByOrNull { kotlin.math.abs(it.startedAt - row.createdAt) }
+                val turnId = row.turnId ?: candidate?.turnId
+                if (candidate != null) claimedRuns += candidate.id
+                if (turnId != null) renderedTurns += turnId
+                val items = mutableListOf<ChatUiMessage>(
+                    ChatUiMessage.User(
+                        text = row.content,
+                        at = row.createdAt,
+                        attachmentIds = candidate?.attachmentIds ?: emptyList(),
+                        turnId = turnId,
+                        serverMessageId = row.id.takeIf { it > 0 },
+                    ),
+                )
+                if (turnId != null && turnId !in lastCommittedAssistantIndexByTurn) {
+                    flushTurnRuns(turnId, items)
+                }
+                timeline += TimelineEntry(row.createdAt, items)
+            } else {
+                val run = row.taskId?.let { runByTask[it] } ?: row.committedSeq?.let { runByAnswerSeq[it] }
+                val items = mutableListOf<ChatUiMessage>()
+                if (run != null) {
+                    renderedRuns += run.id
+                    run.turnId?.let { renderedTurns += it }
+                    items += derivedByRunId[run.id] ?: ChatUiMessage.Assistant(
+                        blocks = listOf(ContentBlock.Text(row.content)),
+                        done = true,
+                        runId = run.id,
+                        agentId = row.agentId ?: run.agentId,
+                    )
+                } else {
+                    items += ChatUiMessage.Assistant(
+                        blocks = listOf(ContentBlock.Text(row.content)),
+                        done = true,
+                        agentId = row.agentId,
+                    )
+                }
+                val tid = run?.turnId ?: row.turnId
+                if (tid != null && lastCommittedAssistantIndexByTurn[tid] == idx) {
+                    flushTurnRuns(tid, items)
+                }
+                timeline += TimelineEntry(row.createdAt, items)
+            }
+        }
+
+        // 兼容非 turn run（`/api/chat` / 定时任务 / peer）与不完整快照。
+        for (run in runs) {
+            val tid = run.turnId
+            val items = mutableListOf<ChatUiMessage>()
+            if (tid != null) {
+                if (renderedTurns.add(tid)) {
+                    items += ChatUiMessage.User(
+                        text = run.prompt,
+                        at = run.startedAt,
+                        attachmentIds = run.attachmentIds,
+                        runId = run.id,
+                        turnId = tid,
+                    )
+                }
+            } else if (run.id !in renderedRuns) {
+                items += ChatUiMessage.User(
+                    text = run.prompt,
+                    at = run.startedAt,
+                    attachmentIds = run.attachmentIds,
+                    runId = run.id,
+                )
+            }
+            if (renderedRuns.add(run.id)) {
+                items += derivedByRunId[run.id]
+                    ?: ChatUiMessage.Assistant(done = run.status != "running", runId = run.id, agentId = run.agentId)
+            }
+            if (items.isNotEmpty()) {
+                val insertAt = timeline.indexOfFirst { it.at > run.startedAt }
+                if (insertAt >= 0) timeline.add(insertAt, TimelineEntry(run.startedAt, items))
+                else timeline += TimelineEntry(run.startedAt, items)
+            }
+        }
+
+        val list = timeline.flatMap { it.items }.toMutableList()
+        if (list.isEmpty() && rawMessages.isNotEmpty()) {
+            list += rawMessages.map { m ->
+                if (m.role == "user") {
+                    ChatUiMessage.User(m.content, m.createdAt, serverMessageId = m.id.takeIf { it > 0 })
+                } else {
+                    ChatUiMessage.Assistant(
+                        blocks = listOf(ContentBlock.Text(m.content)),
+                        done = true,
+                        agentId = m.agentId,
+                    )
                 }
             }
         }
-        // 兜底：没有任何 run（历史遗留数据）时，退回聚合 messages
-        if (list.isEmpty() && messages.isNotEmpty()) {
-            list += messages.map { m ->
-                if (m.role == "user") ChatUiMessage.User(m.content, m.createdAt)
-                else ChatUiMessage.Assistant(
-                    blocks = listOf(ContentBlock.Text(m.content)),
-                    done = true,
-                    agentId = m.agentId,
-                )
-            }
-        }
-        // 只在整段历史归约完成后写一次，避免跨 run 的中间态闪现。
         _todos.value = latestTodos
-        return list
+        return RebuiltHistory(messages = list, roomCursor = cursor)
     }
 
     private fun buildAssistantFromEvents(
         events: List<SseFrame>,
+        finalize: Boolean = true,
         onTodos: (List<TodoItem>) -> Unit = {},
     ): ChatUiMessage.Assistant {
         var a = ChatUiMessage.Assistant()
         for (frame in events) {
             val e = frame.event
             if (e is NormalizedEvent.PermissionRequest) continue // 审批请求是瞬态，不进历史
+            if (e is NormalizedEvent.UserMessage) continue
             if (e is NormalizedEvent.ToolUse && e.name == "TodoWrite") {
                 onTodos(parseTodos(e.input))
                 continue
             }
-            // 重建这条路不经过 applyEvent，所以上下文占用要在这里也喂一次，
-            // 否则打开会话时顶栏会一直空着，直到下一次模型调用。
             trackContext(e)
             a = updateAssistant(a, e)
         }
-        return finalizeAssistant(a)
+        return if (finalize) finalizeAssistant(a) else a
     }
 
     fun attachImage(bytes: ByteArray, contentType: String, previewUri: Uri) {
@@ -567,263 +758,329 @@ class ChatViewModel(
         _voiceError.value = null
     }
 
-    fun send(text: String) {
-        if (_attachments.value.any { it.uploading }) return
+    fun send(text: String, mentions: List<String> = emptyList()) {
+        if (_attachments.value.any { it.uploading } || turnSending) return
         val attachmentIds = _attachments.value.mapNotNull { it.remoteId }
         val prompt = text.trim().ifEmpty {
             if (attachmentIds.isNotEmpty()) "请查看这些图片。" else ""
         }
-        if (prompt.isEmpty() || _streaming.value) return
+        if (prompt.isEmpty()) return
+        val resolvedMentions = mentions.ifEmpty { extractMentionedAgentIds(prompt, _sessionAgents.value) }
         if (sessionId == null && _sessionTitle.value == null) {
             _sessionTitle.value = prompt.take(60)
         }
+        val commandId = UUID.randomUUID().toString()
         _messages.update {
-            it + ChatUiMessage.User(prompt, System.currentTimeMillis(), attachmentIds) +
-                ChatUiMessage.Assistant()
+            it + ChatUiMessage.User(
+                text = prompt,
+                at = System.currentTimeMillis(),
+                attachmentIds = attachmentIds,
+                commandId = commandId,
+            )
         }
         _error.value = null
-        // 一次性新会话选项在下面清零；重发要用同样的 body，先捕获到局部量。
+        _streaming.value = true
+        turnSending = true
+
         val sessionIdAtSend = sessionId
         val runtime = initialRuntime
         val workspaceId = initialWorkspaceId
         val permissionMode = initialPermissionMode
         val model = if (sessionIdAtSend == null) _sessionModel.value else null
         val modelParameters = if (sessionIdAtSend == null) _sessionModelParameters.value.ifEmpty { null } else null
-        // 同一次发送（含重发）共用一个 commandId，让「请求刚发出就断、run id 都没拿到」
-        // 能按同一 id 重发，daemon 重连到已起的 run，而不是起第二个。
-        val commandId = UUID.randomUUID().toString()
-        val chatFlow: () -> Flow<ChatStreamEvent> = {
-            repository.chatStream(
-                sessionId = sessionIdAtSend,
-                prompt = prompt,
-                runtime = runtime,
-                workspaceId = workspaceId,
-                permissionMode = permissionMode,
-                model = model,
-                modelParameters = modelParameters,
-                attachmentIds = attachmentIds.ifEmpty { null },
-                commandId = commandId,
-            )
-        }
-        // 新 run：seq 空间是新的，runId 要等首帧 status 才知道
-        startStream(
-            initialFlow = chatFlow(),
-            runId = null,
-            initialAfter = null,
-            resendChat = chatFlow,
-        )
         _attachments.value = emptyList()
         initialRuntime = null
         initialWorkspaceId = null
         initialPermissionMode = null
-    }
 
-    private fun attach(runId: String) {
-        if (_streaming.value) return
-        _messages.update { list ->
-            val last = list.lastOrNull()
-            if (last is ChatUiMessage.Assistant && !last.done) list else list + ChatUiMessage.Assistant()
-        }
-        // 全量回放该 run 的事件（历史重建时运行中的 run 是留空的）
-        startStream(
-            initialFlow = repository.runStream(runId, after = null),
-            runId = runId,
-            initialAfter = null,
-        )
-    }
-
-    /**
-     * 跑一条流，并在断线时自动续接。
-     *
-     * daemon 侧 run 与连接解耦（断开不杀进程），事件按 `(run_id, seq)` 落库，所以「流断了」
-     * 几乎总能靠 `GET /api/runs/:id/stream?after=<lastSeq>` 续上：回放缺口后继续直播，
-     * 不重建消息列表，也就不会闪烁或重复。
-     *
-     * @param initialFlow 首轮用的流：新会话是 `/api/chat`，重连已有 run 是 `/api/runs/:id/stream`
-     * @param runId 已知的 run id；新会话传 null（首帧 `status` 才会带出来）
-     * @param initialAfter 首轮的 `?after=` 游标
-     * @param resendChat 连 run id 都没拿到时按同一 `commandId` 重发的流工厂；只有新会话「发送」提供
-     */
-    private fun startStream(
-        initialFlow: Flow<ChatStreamEvent>,
-        runId: String?,
-        initialAfter: Long?,
-        resendChat: (() -> Flow<ChatStreamEvent>)? = null,
-    ) {
-        streamJob?.cancel()
-        val gen = ++streamGen
-        _streaming.value = true
-        _reconnecting.value = false
-        giveUp = false
-        lastSeq = -1L
-
-        streamJob = viewModelScope.launch {
-            var currentRunId = runId
-            var after = initialAfter
-            var flow = initialFlow
-            var attempt = 0
-            var unreachableSince: Long? = null
-
-            while (isActive && !giveUp && gen == streamGen) {
-                var terminal = false
-                var failure: ChatStreamEvent.Failed? = null
-                var frames = 0
-                val startedAt = SystemClock.elapsedRealtime()
-
-                flow.collect { evt ->
-                    when (evt) {
-                        is ChatStreamEvent.Frame -> {
-                            frames++
-                            // 收到帧说明链路已恢复，横幅撤掉（重连成功但没终局事件时靠这里收尾）
-                            if (_reconnecting.value) _reconnecting.value = false
-                            if (evt.frame.seq > lastSeq) lastSeq = evt.frame.seq
-                            handleFrame(evt)
-                            if (isTerminal(evt.frame.event)) terminal = true
-                        }
-                        is ChatStreamEvent.Failed -> failure = evt
-                        is ChatStreamEvent.Closed -> Unit
-                    }
-                }
-                if (!isActive || giveUp || gen != streamGen) return@launch
-                // 健康判定只看流本身活了多久，不含下面探测的耗时（探测要等连接超时，会误判）
-                val streamMs = SystemClock.elapsedRealtime() - startedAt
-
-                // 新会话的 run id 来自首帧 status；首轮就失败时会拿不到。
-                // 已终局就不必探测了 —— 少一次无谓的请求。
-                val resumable = currentRunId ?: _runId.value
-                val probed = if (terminal || resumable == null) null else repository.isRunActive(resumable)
-                val now = SystemClock.elapsedRealtime()
-                if (probed == null) {
-                    if (unreachableSince == null) unreachableSince = now
-                } else {
-                    unreachableSince = null
-                }
-
-                // 连 run id 都没拿到（请求刚发出就断了）。有 commandId 就能按同一 id 重发，
-                // daemon 会重连到已起的 run（或起一个，若首个请求根本没到）；否则无从续接，
-                // 只能让用户重发。退避预算用完或错误不值得重试（如 400）才放弃。
-                val unreachableMs = unreachableSince?.let { now - it } ?: 0L
-                val decision = when {
-                    !terminal && resumable == null && resendChat != null &&
-                        !ReconnectPolicy.isNonRetryable(failure?.httpCode) &&
-                        unreachableMs < ReconnectPolicy.UNREACHABLE_BUDGET_MS ->
-                        ReconnectPolicy.Decision.Retry(ReconnectPolicy.backoffMs(attempt, Random.nextDouble()))
-                    !terminal && resumable == null -> ReconnectPolicy.Decision.GiveUp
-                    else -> ReconnectPolicy.decide(
-                        terminal = terminal,
-                        httpCode = failure?.httpCode,
-                        runActive = probed,
-                        unreachableMs = unreachableMs,
-                        attempt = attempt,
-                        jitter = Random.nextDouble(),
+        viewModelScope.launch {
+            try {
+                var targetSessionId = sessionIdAtSend
+                if (targetSessionId == null) {
+                    val created = repository.createSession(
+                        CreateSessionRequest(
+                            workspaceId = workspaceId,
+                            runtime = runtime,
+                            permissionMode = permissionMode,
+                            model = model,
+                            modelParameters = modelParameters,
+                            title = prompt,
+                            prompt = prompt,
+                            mentions = resolvedMentions.ifEmpty { null },
+                            commandId = commandId,
+                            attachmentIds = attachmentIds.ifEmpty { null },
+                        ),
                     )
-                }
+                    when (created) {
+                        is NetworkResult.Error -> {
+                            _error.value = friendlyError(created)
+                            _streaming.value = hasActiveAssistant()
+                            return@launch
+                        }
+                        is NetworkResult.Success -> {
+                            val session = created.data.session
+                            targetSessionId = session.id
+                            sessionId = session.id
+                            _sessionTitle.value = session.title ?: _sessionTitle.value
+                            if (session.runtime.isNotBlank()) _sessionRuntime.value = session.runtime
+                            _sessionPermissionMode.value = clampPermissionMode(
+                                session.permissionMode,
+                                _bypassAllowed.value,
+                            )
+                            _sessionMemoryMode.value = session.memoryMode ?: "normal"
+                            _sessionModel.value = session.model
+                            _sessionModelParameters.value = session.modelParameters ?: emptyMap()
+                            sessionPurpose = session.purpose
+                            ChatVisibility.enter(session.id)
+                            RunWatchCenter.clearFor(session.id)
+                            startSessionWatch(session.id)
+                            loadSessionAgents(session.id)
 
-                when (decision) {
-                    ReconnectPolicy.Decision.Finished -> {
-                        finish()
-                        return@launch
-                    }
-                    ReconnectPolicy.Decision.Settled -> {
-                        // run 已经从 daemon 消失（结束 / 重启 / 被看门狗取消）。
-                        // 通常尾部事件在这一轮 connect 时就回放完了；但如果这一轮压根没连上
-                        // （failure != null），缺的尾部得用一次性回放补上，否则消息会截断。
-                        if (failure != null && resumable != null) {
-                            val r = repository.runEvents(resumable, if (lastSeq >= 0) lastSeq else null)
-                            if (r is NetworkResult.Success) {
-                                r.data.events.forEach { handleFrame(ChatStreamEvent.Frame(it)) }
+                            val firstTurn = created.data.turn
+                            if (firstTurn != null) {
+                                stampTurnOnUserBubble(commandId, firstTurn.turnId)
+                                describeDropped(firstTurn.dropped)?.let { _error.value = it }
+                                roomCursor = 0L
+                                openRoomStream(session.id, after = 0L)
+                                return@launch
                             }
                         }
-                        finish()
-                        return@launch
                     }
-                    ReconnectPolicy.Decision.GiveUp -> {
-                        // 走同一张文案表：daemon 的错误码在这里才第一次变成人能看懂的话
-                        // （例如 runtime_unavailable → 「该 Agent 未安装…」）。
-                        _error.value = failure
-                            ?.let { friendlyMessage(it.apiCode, it.httpCode, it.message) }
-                            ?: if (resumable == null) "请求未送达，请重新发送" else "连接已断开"
-                        finish(clearPermissions = false, markDone = false)
-                        return@launch
+                }
+
+                openRoomStream(targetSessionId, after = roomCursor)
+                when (
+                    val sent = repository.createTurn(
+                        targetSessionId,
+                        CreateTurnRequest(
+                            prompt = prompt,
+                            mentions = resolvedMentions.ifEmpty { null },
+                            commandId = commandId,
+                            attachmentIds = attachmentIds.ifEmpty { null },
+                        ),
+                    )
+                ) {
+                    is NetworkResult.Success -> {
+                        stampTurnOnUserBubble(commandId, sent.data.turnId)
+                        describeDropped(sent.data.dropped)?.let { _error.value = it }
                     }
-                    is ReconnectPolicy.Decision.Retry -> {
-                        // 这一轮收到过帧、或流活过了健康阈值，就认为退避该归零；
-                        // 反之（连上就被掐断）才加长退避
-                        attempt = if (frames > 0 || streamMs > ReconnectPolicy.HEALTHY_ATTEMPT_MS) {
-                            0
-                        } else {
-                            attempt + 1
-                        }
-                        _reconnecting.value = true
-                        delay(decision.delayMs)
-                        after = if (lastSeq >= 0) lastSeq else initialAfter
-                        flow = if (resumable != null) {
-                            currentRunId = resumable
-                            repository.runStream(resumable, after)
-                        } else {
-                            // resumable == null 时按同一 commandId 重发（见上面的判定）
-                            resendChat!!()
-                        }
+                    is NetworkResult.Error -> {
+                        _error.value = friendlyError(sent)
+                        _streaming.value = hasActiveAssistant()
                     }
+                }
+            } finally {
+                turnSending = false
+            }
+        }
+    }
+
+    private fun stampTurnOnUserBubble(commandId: String, turnId: String) {
+        if (turnId.isBlank()) return
+        _messages.update { list ->
+            val hasOptimistic = list.any { it is ChatUiMessage.User && it.commandId == commandId }
+            list.mapNotNull { message ->
+                if (message is ChatUiMessage.User && message.commandId == commandId) {
+                    message.copy(turnId = turnId)
+                } else if (
+                    hasOptimistic &&
+                    message is ChatUiMessage.User &&
+                    message.turnId == turnId &&
+                    message.serverMessageId == null &&
+                    message.commandId != commandId
+                ) {
+                    null
+                } else {
+                    message
                 }
             }
         }
     }
 
-    /** 掐断在途的流（含在途的重连循环），不碰 run 本身。 */
-    private fun cancelStream() {
-        giveUp = true
-        streamGen++
-        streamJob?.cancel()
-        streamJob = null
-        _reconnecting.value = false
-        _streaming.value = false
+    private fun hasActiveAssistant(): Boolean =
+        _messages.value.any { it is ChatUiMessage.Assistant && !it.done }
+
+    private fun extractMentionedAgentIds(text: String, agents: List<SessionAgentDto>): List<String> {
+        if (agents.isEmpty() || !text.contains('@')) return emptyList()
+        val ids = mutableListOf<String>()
+        val seen = mutableSetOf<String>()
+        for (agent in agents) {
+            val needle = "@${agent.name}"
+            var from = 0
+            while (true) {
+                val at = text.indexOf(needle, from)
+                if (at < 0) break
+                val end = at + needle.length
+                val prevOk = at == 0 || text[at - 1].isWhitespace() || !text[at - 1].isLetterOrDigit() && text[at - 1] != '_'
+                val nextOk = end >= text.length || (!text[end].isLetterOrDigit() && text[end] != '_')
+                if (prevOk && nextOk) {
+                    if (seen.add(agent.id)) ids += agent.id
+                    break
+                }
+                from = end
+            }
+        }
+        return ids
     }
 
-    private fun handleFrame(evt: ChatStreamEvent.Frame) {
-        val frame = evt.frame
-        _runId.value = frame.runId
-        // 这是本端自己发起的 run，先记下来：run_finished 的会话事件可能在 done 之后才到，
-        // 那时 knownRunIds 只含「拉详情时见过的 run」，会被当成别的端的 run，从而重复追加
-        // 一条用户气泡并全量回放一次。
-        if (frame.runId.isNotBlank() && frame.runId !in knownRunIds) {
-            knownRunIds = knownRunIds + frame.runId
+    private fun describeDropped(dropped: List<TurnDroppedAgentDto>): String? {
+        if (dropped.isEmpty()) return null
+        val details = dropped.joinToString("、") { item ->
+            val reason = when (item.reason) {
+                "room_full" -> "房间已满"
+                "disabled" -> "已停用"
+                "offline" -> "不在线"
+                "writable_limit" -> "已有可写助手"
+                else -> item.reason
+            }
+            if (reason.isBlank()) item.name else "${item.name}（$reason）"
         }
+        return "未发给 $details"
+    }
+
+    /** 建立并维护房间多路复用流，断线时用 `roomCursor` 自动续传。 */
+    private fun openRoomStream(sid: String, after: Long? = roomCursor) {
+        if (roomStreamJob?.isActive == true && sessionId == sid) return
+        val gen = ++roomStreamGen
+        roomStreamJob?.cancel()
+        roomStreamJob = viewModelScope.launch {
+            var attempt = 0
+            var cursor = after
+            while (isActive && sessionId == sid && gen == roomStreamGen) {
+                var reached = false
+                var fatal = false
+                repository.roomStream(sid, cursor).collect { evt ->
+                    when (evt) {
+                        is ChatStreamEvent.Frame -> {
+                            reached = true
+                            if (_reconnecting.value) _reconnecting.value = false
+                            val rs = evt.frame.roomSeq
+                            if (rs != null) {
+                                cursor = maxOf(cursor ?: 0L, rs)
+                                roomCursor = maxOf(roomCursor ?: 0L, rs)
+                            }
+                            handleRoomFrame(sid, evt.frame)
+                        }
+                        is ChatStreamEvent.Failed -> {
+                            if (evt.httpCode == 401 || evt.httpCode == 403 || evt.httpCode == 404) {
+                                fatal = true
+                            }
+                        }
+                        ChatStreamEvent.Closed -> Unit
+                    }
+                }
+                if (!isActive || fatal || sessionId != sid || gen != roomStreamGen) break
+                attempt = if (reached) 0 else attempt + 1
+                if (_streaming.value) _reconnecting.value = true
+                delay(minOf(10_000L, 1_000L shl minOf(attempt, 4)))
+                cursor = roomCursor ?: cursor
+            }
+            if (gen == roomStreamGen) _reconnecting.value = false
+        }
+    }
+
+    private fun closeRoomStream() {
+        roomStreamGen++
+        roomStreamJob?.cancel()
+        roomStreamJob = null
+        _reconnecting.value = false
+    }
+
+    private fun handleRoomFrame(sid: String, frame: SseFrame) {
         val e = frame.event
-        if (e is NormalizedEvent.Status) e.runtime?.let { _sessionRuntime.value = it }
+        if (e is NormalizedEvent.UserMessage) {
+            reconcileUserMessage(e)
+            return
+        }
+        if (e is NormalizedEvent.PermissionRequest) {
+            enqueuePermission(e)
+            return
+        }
         if (e is NormalizedEvent.Status && e.sessionId != null && sessionId == null) {
             sessionId = e.sessionId
-            ChatVisibility.enter(sessionId)
-            sessionId?.let { RunWatchCenter.clearFor(it) }
-            // 新会话是在这里才拿到 id 的，没走过「打开已有会话」那条路径；
-            // 不补上会话提示流，首轮生成的标题只会改动列表，页面标题要重进才同步。
-            sessionId?.let { startSessionWatch(it) }
         }
-        // 登记后台监听：离开会话页（或锁屏后进程被回收）时，审批 / 完成仍能弹通知。
-        // 同一 run 重复登记只更新标题，daemon 允许同一 run 有多个订阅者。
-        // 终局帧不登记：run 即将收口，登记等于立刻又发起一条注定落空的连接。
+        val runId = frame.runId
+        if (runId.isBlank()) return
+        if (runId !in knownRunIds) knownRunIds = knownRunIds + runId
+
         val terminal = isTerminal(e)
         if (!terminal) {
-            sessionId?.let { RunWatchCenter.watch(frame.runId, it, _sessionTitle.value) }
+            _runId.value = runId
+            _streaming.value = true
+            RunWatchCenter.watch(runId, sid, _sessionTitle.value)
         }
-        when (e) {
-            is NormalizedEvent.PermissionRequest -> enqueuePermission(e)
-            else -> applyEvent(e)
+        if (e is NormalizedEvent.ToolUse && e.name == "TodoWrite") {
+            _todos.value = parseTodos(e.input)
+            return
+        }
+        trackContext(e)
+        _messages.update { list ->
+            val idx = list.indexOfLast { it is ChatUiMessage.Assistant && it.runId == runId }
+            val current = if (idx >= 0) {
+                list[idx] as ChatUiMessage.Assistant
+            } else {
+                ChatUiMessage.Assistant(
+                    done = false,
+                    runId = runId,
+                    agentId = frame.agentId,
+                )
+            }
+            var updated = updateAssistant(current, e)
+            if (frame.agentId != null && updated.agentId == null) {
+                updated = updated.copy(agentId = frame.agentId)
+            }
+            if (terminal) {
+                if (e is NormalizedEvent.Status && e.label == "succeeded" && updated.error != null) {
+                    updated = updated.copy(error = null)
+                }
+                updated = finalizeAssistant(updated)
+            }
+            if (idx >= 0) {
+                list.mapIndexed { i, m -> if (i == idx) updated else m }
+            } else {
+                list + updated
+            }
         }
         if (terminal) {
-            // 非终态 error 是"过程中的告警"（如 Codex 偶尔的模型列表刷新失败），运行最终
-            // 成功时不该在一条好回答上留一条红字；失败时那条 error 事件本身就是结论。
-            if (e is NormalizedEvent.Status && e.label == "succeeded") clearLastAssistantError()
-            finish()
+            val stillRunning = hasActiveAssistant()
+            _streaming.value = stillRunning
+            if (!stillRunning) {
+                _runId.value = null
+            }
         }
     }
 
-    private fun clearLastAssistantError() {
+    private fun reconcileUserMessage(e: NormalizedEvent.UserMessage) {
+        fun matches(m: ChatUiMessage): Boolean =
+            m is ChatUiMessage.User && (
+                (e.messageId > 0 && m.serverMessageId == e.messageId) ||
+                    (e.turnId != null && m.turnId == e.turnId) ||
+                    (e.runId != null && m.runId == e.runId) ||
+                    (e.commandId != null && m.commandId == e.commandId)
+                )
+
         _messages.update { list ->
-            val last = list.lastIndex
-            if (last < 0) return@update list
-            list.mapIndexed { i, m ->
-                if (i == last && m is ChatUiMessage.Assistant && m.error != null) m.copy(error = null) else m
+            val idx = list.indexOfFirst(::matches)
+            val existing = if (idx >= 0) list[idx] as ChatUiMessage.User else null
+            val reconciled = ChatUiMessage.User(
+                text = e.text,
+                at = if (e.createdAt > 0) e.createdAt else existing?.at ?: System.currentTimeMillis(),
+                attachmentIds = e.attachmentIds.ifEmpty { existing?.attachmentIds ?: emptyList() },
+                turnId = e.turnId ?: existing?.turnId,
+                runId = e.runId ?: existing?.runId,
+                commandId = e.commandId ?: existing?.commandId,
+                serverMessageId = e.messageId.takeIf { it > 0 } ?: existing?.serverMessageId,
+            )
+            if (idx >= 0) {
+                list.mapIndexedNotNull { i, m ->
+                    when {
+                        i == idx -> reconciled
+                        matches(m) -> null
+                        else -> m
+                    }
+                }
+            } else {
+                list + reconciled
             }
         }
     }
@@ -963,54 +1220,6 @@ class ChatViewModel(
         }
     }
 
-    /**
-     * 结束当前流。[markDone] 为 false 时保留最后一条回复的"未完成"状态——放弃重连时用，
-     * 否则被中断的回复会被标成已完成，用户既看不出区别也无法再续。
-     */
-    private fun finish(clearPermissions: Boolean = true, markDone: Boolean = true) {
-        _streaming.value = false
-        _reconnecting.value = false
-        _runId.value = null
-        if (clearPermissions) {
-            _permission.value = null
-            _permissionInputError.value = null
-            permissionQueue.clear()
-            queuedPermissionIds.clear()
-        }
-        _messages.update { list ->
-            val lastIndex = list.lastIndex
-            list.mapIndexed { i, m ->
-                when {
-                    i != lastIndex || m !is ChatUiMessage.Assistant -> m
-                    markDone -> finalizeAssistant(m)
-                    else -> {
-                        // 流已经结束，卡片不能继续转（即使保留可续接的未完成状态）。
-                        val blocks = endThinking(m.blocks)
-                        if (blocks === m.blocks) m else m.copy(blocks = blocks)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun applyEvent(e: NormalizedEvent) {
-        if (e is NormalizedEvent.ToolUse && e.name == "TodoWrite") {
-            _todos.value = parseTodos(e.input)
-            return
-        }
-        trackContext(e)
-        _messages.update { list ->
-            val idx = list.indexOfLast { it is ChatUiMessage.Assistant }
-            if (idx < 0) {
-                list + ChatUiMessage.Assistant()
-            } else {
-                val mutable = list.toMutableList()
-                mutable[idx] = updateAssistant(mutable[idx] as ChatUiMessage.Assistant, e)
-                mutable
-            }
-        }
-    }
-
     private fun updateAssistant(a: ChatUiMessage.Assistant, e: NormalizedEvent): ChatUiMessage.Assistant = when (e) {
         is NormalizedEvent.Status -> if (e.terminal == true) finalizeAssistant(a) else a
         is NormalizedEvent.TextDelta -> a.copy(blocks = appendText(endThinking(a.blocks), e.delta))
@@ -1053,6 +1262,7 @@ class ChatViewModel(
                 a.copy(error = e.message, blocks = endThinking(a.blocks))
             }
         is NormalizedEvent.PermissionRequest -> a.copy(blocks = endThinking(a.blocks))
+        is NormalizedEvent.UserMessage -> a
         is NormalizedEvent.Question -> a.copy(
             blocks = endThinking(a.blocks) +
                 ContentBlock.Question(
@@ -1362,12 +1572,23 @@ class ChatViewModel(
     }
 
     fun stop() {
-        // 先取 runId：cancelStream() 会把 _runId 清掉
+        val sid = sessionId
         val rid = _runId.value
-        cancelStream()
-        finish()
-        if (rid != null) {
-            viewModelScope.launch { repository.cancelRun(rid) }
+        _messages.update { list ->
+            list.map { m -> if (m is ChatUiMessage.Assistant && !m.done) finalizeAssistant(m) else m }
+        }
+        _streaming.value = false
+        _runId.value = null
+        _permission.value = null
+        _permissionInputError.value = null
+        permissionQueue.clear()
+        queuedPermissionIds.clear()
+        viewModelScope.launch {
+            if (sid != null) {
+                repository.cancelSession(sid)
+            } else if (rid != null) {
+                repository.cancelRun(rid)
+            }
         }
     }
 
@@ -1376,6 +1597,7 @@ class ChatViewModel(
     }
 
     override fun onCleared() {
+        closeRoomStream()
         // 离开聊天页：不再算「用户正看着这个会话」
         ChatVisibility.exit(sessionId)
         super.onCleared()

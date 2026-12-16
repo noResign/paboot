@@ -255,6 +255,7 @@ async function runTaskOnce(
         turnId: task.turn_id,
         taskId: task.id,
         agentTaskId: task.id,
+        taskSource: task.source,
         planId: input.planId ?? null,
         ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
         roomContext: roomContext ?? undefined,

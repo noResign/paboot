@@ -136,6 +136,31 @@ public enum NormalizedEvent: Decodable, Equatable, Sendable {
         }
     }
 
+    public struct UserMessage: Decodable, Equatable, Sendable {
+        public let messageId: Int64
+        public let turnId: String?
+        public let runId: String?
+        public let commandId: String?
+        public let text: String
+        public let attachmentIds: [String]
+        public let createdAt: Int64
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            messageId = try container.decodeIfPresent(Int64.self, forKey: .messageId) ?? 0
+            turnId = try container.decodeIfPresent(String.self, forKey: .turnId)
+            runId = try container.decodeIfPresent(String.self, forKey: .runId)
+            commandId = try container.decodeIfPresent(String.self, forKey: .commandId)
+            text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
+            attachmentIds = try container.decodeIfPresent([String].self, forKey: .attachmentIds) ?? []
+            createdAt = try container.decodeIfPresent(Int64.self, forKey: .createdAt) ?? 0
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case messageId, turnId, runId, commandId, text, attachmentIds, createdAt
+        }
+    }
+
     case status(Status)
     case textDelta(TextDelta)
     case thinkingDelta(ThinkingDelta)
@@ -148,6 +173,7 @@ public enum NormalizedEvent: Decodable, Equatable, Sendable {
     case error(ErrorEvent)
     case permissionRequest(PermissionRequest)
     case question(Question)
+    case userMessage(UserMessage)
     case unknown(type: String)
 
     private enum CodingKeys: String, CodingKey {
@@ -183,6 +209,8 @@ public enum NormalizedEvent: Decodable, Equatable, Sendable {
             self = .permissionRequest(try PermissionRequest(from: decoder))
         case "question":
             self = .question(try Question(from: decoder))
+        case "user_message":
+            self = .userMessage(try UserMessage(from: decoder))
         default:
             self = .unknown(type: type)
         }
@@ -218,11 +246,30 @@ public struct QuestionDto: Decodable, Equatable, Sendable {
     }
 }
 
-/// One SSE frame: `{ runId, seq, event }`. `seq` is the reconnect cursor.
+/// One SSE frame: `{ runId, seq, event }`; room frames also carry `roomSeq`, `taskId`, `agentId`.
 public struct SSEFrame: Decodable, Equatable, Sendable {
     public let runId: String
     public let seq: Int64
     public let event: NormalizedEvent
+    public let roomSeq: Int64?
+    public let taskId: String?
+    public let agentId: String?
+
+    public init(
+        runId: String,
+        seq: Int64,
+        event: NormalizedEvent,
+        roomSeq: Int64? = nil,
+        taskId: String? = nil,
+        agentId: String? = nil
+    ) {
+        self.runId = runId
+        self.seq = seq
+        self.event = event
+        self.roomSeq = roomSeq
+        self.taskId = taskId
+        self.agentId = agentId
+    }
 }
 
 /// `GET /api/runs/:id/events` replay response.
@@ -238,45 +285,6 @@ public struct EventsResponse: Decodable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case runId, events
-    }
-}
-
-/// `POST /api/chat` request body.
-///
-/// `nil` optional fields are omitted by `JSONEncoder`, which is what the daemon expects:
-/// omitting `sessionId` starts a new session, omitting `runtime` uses the default, etc.
-public struct ChatRequest: Encodable, Equatable, Sendable {
-    public let prompt: String
-    public let sessionId: String?
-    public let workspaceId: String?
-    public let model: String?
-    public let modelParameters: [String: String]?
-    public let runtime: String?
-    public let permissionMode: String?
-    public let attachmentIds: [String]?
-    /// Idempotency key: retrying the same send re-attaches to the run it already started.
-    public let commandId: String?
-
-    public init(
-        prompt: String,
-        sessionId: String? = nil,
-        workspaceId: String? = nil,
-        model: String? = nil,
-        modelParameters: [String: String]? = nil,
-        runtime: String? = nil,
-        permissionMode: String? = nil,
-        attachmentIds: [String]? = nil,
-        commandId: String? = nil
-    ) {
-        self.prompt = prompt
-        self.sessionId = sessionId
-        self.workspaceId = workspaceId
-        self.model = model
-        self.modelParameters = modelParameters
-        self.runtime = runtime
-        self.permissionMode = permissionMode
-        self.attachmentIds = attachmentIds
-        self.commandId = commandId
     }
 }
 

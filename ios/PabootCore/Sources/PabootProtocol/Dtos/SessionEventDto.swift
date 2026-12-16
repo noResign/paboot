@@ -12,6 +12,10 @@ public enum SessionEventDto: Decodable, Equatable, Sendable {
         public let attachmentIds: [String]
         public let startedAt: Int64
         public let status: String
+        public let turnId: String?
+        public let agentId: String?
+        public let taskId: String?
+        public let taskSource: String?
 
         public init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -20,10 +24,14 @@ public enum SessionEventDto: Decodable, Equatable, Sendable {
             attachmentIds = try container.decodeIfPresent([String].self, forKey: .attachmentIds) ?? []
             startedAt = try container.decodeIfPresent(Int64.self, forKey: .startedAt) ?? 0
             status = try container.decodeIfPresent(String.self, forKey: .status) ?? ""
+            turnId = try container.decodeIfPresent(String.self, forKey: .turnId)
+            agentId = try container.decodeIfPresent(String.self, forKey: .agentId)
+            taskId = try container.decodeIfPresent(String.self, forKey: .taskId)
+            taskSource = try container.decodeIfPresent(String.self, forKey: .taskSource)
         }
 
         private enum CodingKeys: String, CodingKey {
-            case id, prompt, attachmentIds, startedAt, status
+            case id, prompt, attachmentIds, startedAt, status, turnId, agentId, taskId, taskSource
         }
     }
 

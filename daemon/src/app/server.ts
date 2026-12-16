@@ -8,7 +8,6 @@ import { corsMiddleware } from '../http/cors.js';
 import { registerHealthRoutes } from '../routes/health.js';
 import { registerAgentRoutes } from '../routes/agent.js';
 import { registerAttachmentRoutes } from '../routes/attachments.js';
-import { registerChatRoutes } from '../routes/chat.js';
 import { registerChangesRoutes } from '../routes/changes.js';
 import { registerConfigRoutes } from '../routes/config.js';
 import { registerDebugRoutes } from '../routes/debug.js';
@@ -82,7 +81,6 @@ export function createApp(ctx: AppContext, hooks: ServerHooks = {}): Express {
   registerMcpServerRoutes(app, ctx);
   registerSkillRoutes(app, ctx);
   registerMemoryRoutes(app, ctx);
-  registerChatRoutes(app, ctx);
   registerRunRoutes(app, ctx);
   registerSessionPermissionRoutes(app, ctx);
   registerSessionRoutes(app, ctx);

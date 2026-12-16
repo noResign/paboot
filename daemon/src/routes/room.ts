@@ -19,9 +19,9 @@ import { beginPendingPanel } from '../panels/service.js';
 import { runPanel } from '../panels/orchestrator.js';
 import { PanelError } from '../panels/types.js';
 
-// Re-exported for the routes that tear down a session's streams.
+// Re-exported for the routes that tear down or mirror a session's streams.
 export { closeSessionRoomStreams } from '../rooms/session-events.js';
-export { roomPublisher } from '../rooms/session-events.js';
+export { publishUserMessage, roomPublisher } from '../rooms/session-events.js';
 
 /**
  * Room stream: one SSE connection per session, carrying every agent's frames.
@@ -252,13 +252,13 @@ export function registerRoomRoutes(app: Express, ctx: AppContext): void {
         return;
       }
       try {
-        const { turnId, userMessageId } = beginPendingPanel(ctx, pendingPanel.id, parsed.prompt);
+        const { turnId, userMessageId, text } = beginPendingPanel(ctx, pendingPanel.id, parsed.prompt);
         publishUserMessage(ctx, {
           sessionId: session.id,
           messageId: userMessageId,
           turnId,
           commandId: parsed.commandId,
-          text: parsed.prompt,
+          text,
           attachmentIds: [],
           createdAt: Date.now(),
         });

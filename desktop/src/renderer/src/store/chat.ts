@@ -1186,8 +1186,7 @@ async function startStream(set: SetState, key: string, spec: StreamRequest): Pro
     byKey: patch(state, key, (chat) => ({ ...chat, streamId, phase: 'connecting', error: null })),
   }));
 
-  const request: StreamSpec =
-    spec.kind === 'chat' ? { ...spec, streamId } : { ...spec, streamId };
+  const request: StreamSpec = { ...spec, streamId };
 
   const result = await connectionApi.streamStart(request);
   if (!result.ok) {
@@ -1300,19 +1299,21 @@ export function reduceRoomFrames(chat: ChatSessionState, frames: SseFrame[]): Ch
     const event = frame.event;
 
     if (event.type === 'user_message') {
-      const index = messages.findIndex(
-        (message) =>
-          message.kind === 'user' &&
-          (message.serverMessageId === event.messageId ||
-            message.turnId === event.turnId ||
-            (event.commandId !== null && message.commandId === event.commandId)),
-      );
+      const matches = (message: ChatMessage): boolean =>
+        message.kind === 'user' &&
+        (message.serverMessageId === event.messageId ||
+          (event.turnId !== null && message.turnId === event.turnId) ||
+          (event.runId != null && message.runId === event.runId) ||
+          (event.commandId !== null && message.commandId === event.commandId));
+      const index = messages.findIndex(matches);
+      const existing = index >= 0 && messages[index]!.kind === 'user' ? messages[index] : null;
       const reconciled = {
-        ...(index >= 0 && messages[index]!.kind === 'user' ? messages[index] : null),
+        ...existing,
         kind: 'user' as const,
-        id: index >= 0 ? messages[index]!.id : `server-u-${event.messageId}`,
+        id: existing ? existing.id : `server-u-${event.messageId}`,
         text: event.text,
-        turnId: event.turnId,
+        turnId: event.turnId ?? existing?.turnId ?? null,
+        ...(event.runId ? { runId: event.runId } : {}),
         commandId: event.commandId,
         serverMessageId: event.messageId,
         at: event.createdAt,
@@ -1320,7 +1321,10 @@ export function reduceRoomFrames(chat: ChatSessionState, frames: SseFrame[]): Ch
       };
       messages =
         index >= 0
-          ? messages.map((message, at) => (at === index ? reconciled : message))
+          ? messages.flatMap((message, at) => {
+              if (at === index) return [reconciled];
+              return matches(message) ? [] : [message];
+            })
           : [...messages, reconciled];
       continue;
     }
@@ -1511,13 +1515,13 @@ async function rebuildHistory(
     task_id?: string | null;
     agent_id?: string | null;
   };
-  const rawRows = (rawMessages as RawMessage[])
-    .filter(
-      (row): row is RawMessage & { content: string } =>
-        typeof row?.content === 'string' &&
-        typeof row.committed_seq === 'number' &&
-        (row.role === 'user' || row.role === 'assistant'),
-    )
+  const validRawRows = (rawMessages as RawMessage[]).filter(
+    (row): row is RawMessage & { content: string } =>
+      typeof row?.content === 'string' &&
+      (row.role === 'user' || row.role === 'assistant'),
+  );
+  const rawRows = validRawRows
+    .filter((row) => typeof row.committed_seq === 'number')
     .sort((a, b) => (a.committed_seq ?? 0) - (b.committed_seq ?? 0));
 
   const derivedByRunId = new Map<string, Extract<ChatMessage, { kind: 'assistant' }>>();
@@ -1559,21 +1563,68 @@ async function rebuildHistory(
   const runByTask = new Map<string, RunDto>();
   const runByAnswerSeq = new Map<number, RunDto>();
   for (const run of runs) {
-    if (run.turnId) runByTurn.set(run.turnId, run);
+    if (run.turnId && !runByTurn.has(run.turnId)) runByTurn.set(run.turnId, run);
     if (run.taskId) runByTask.set(run.taskId, run);
     if (typeof run.answerCommittedSeq === 'number') {
       runByAnswerSeq.set(run.answerCommittedSeq, run);
     }
   }
 
+  const committedRunIds = new Set<string>();
+  const lastCommittedAssistantIndexByTurn = new Map<string, number>();
+  for (let rowIndex = 0; rowIndex < rawRows.length; rowIndex += 1) {
+    const row = rawRows[rowIndex]!;
+    if (row.role !== 'assistant') continue;
+    const run =
+      (row.task_id ? runByTask.get(row.task_id) : undefined) ??
+      (typeof row.committed_seq === 'number'
+        ? runByAnswerSeq.get(row.committed_seq)
+        : undefined);
+    if (run) {
+      committedRunIds.add(run.id);
+      if (run.turnId) lastCommittedAssistantIndexByTurn.set(run.turnId, rowIndex);
+    } else if (row.turn_id) {
+      lastCommittedAssistantIndexByTurn.set(row.turn_id, rowIndex);
+    }
+  }
+
+  // Failed / cancelled / empty-text room runs have no committed assistant row;
+  // keep them attached to their own turn instead of dumping them at the bottom.
+  const uncommittedSettledRunsByTurn = new Map<string, RunDto[]>();
+  for (const run of runs) {
+    if (!run.turnId || run.status === 'running' || committedRunIds.has(run.id)) continue;
+    const list = uncommittedSettledRunsByTurn.get(run.turnId) ?? [];
+    list.push(run);
+    uncommittedSettledRunsByTurn.set(run.turnId, list);
+  }
+
   const claimedRuns = new Set<string>();
   const renderedTurns = new Set<string>();
   const renderedRuns = new Set<string>();
+  const timelineEntries: Array<{ at?: number; items: ChatMessage[] }> = [];
+
+  const flushUncommittedRuns = (turnId: string, target: ChatMessage[]): void => {
+    const extras = uncommittedSettledRunsByTurn.get(turnId);
+    if (!extras) return;
+    for (const extra of extras) {
+      if (renderedRuns.has(extra.id)) continue;
+      target.push(
+        derivedByRunId.get(extra.id) ?? {
+          ...newAssistant(nextId('a')),
+          done: true,
+          runId: extra.id,
+          agentId: extra.agentId ?? null,
+        },
+      );
+      renderedRuns.add(extra.id);
+    }
+  };
 
   // Durable messages are the timeline authority. Run events only replace their
   // matching assistant row with a richer card. This preserves a freshly
   // committed question even when its run is not visible yet.
-  for (const row of rawRows) {
+  for (let rowIndex = 0; rowIndex < rawRows.length; rowIndex += 1) {
+    const row = rawRows[rowIndex]!;
     const at = typeof row.created_at === 'number' ? row.created_at : undefined;
     if (row.role === 'user') {
       const candidate =
@@ -1582,8 +1633,9 @@ async function rebuildHistory(
           .filter(
             (run) =>
               !claimedRuns.has(run.id) &&
-              run.prompt === row.content &&
-              typeof run.turnId === 'string',
+              typeof run.turnId === 'string' &&
+              !renderedTurns.has(run.turnId) &&
+              run.prompt === row.content,
           )
           .sort(
             (a, b) =>
@@ -1591,10 +1643,8 @@ async function rebuildHistory(
               Math.abs(b.startedAt - (at ?? b.startedAt)),
           )[0];
       const turnId = row.turn_id ?? candidate?.turnId ?? null;
-      if (candidate) {
-        claimedRuns.add(candidate.id);
-        if (turnId) renderedTurns.add(turnId);
-      }
+      if (candidate) claimedRuns.add(candidate.id);
+      if (turnId) renderedTurns.add(turnId);
       const message = {
         kind: 'user' as const,
         id: typeof row.id === 'number' ? `server-u-${row.id}` : nextId('u'),
@@ -1606,7 +1656,11 @@ async function rebuildHistory(
           ? { attachmentIds: candidate.attachmentIds }
           : {}),
       };
-      messages.push(message);
+      const items: ChatMessage[] = [message];
+      if (turnId && !lastCommittedAssistantIndexByTurn.has(turnId)) {
+        flushUncommittedRuns(turnId, items);
+      }
+      timelineEntries.push({ at, items });
       continue;
     }
 
@@ -1615,45 +1669,71 @@ async function rebuildHistory(
       (typeof row.committed_seq === 'number'
         ? runByAnswerSeq.get(row.committed_seq)
         : undefined);
+    const items: ChatMessage[] = [];
     if (run) {
       renderedRuns.add(run.id);
       if (run.turnId) renderedTurns.add(run.turnId);
       const derived = derivedByRunId.get(run.id);
-      if (derived) {
-        messages.push(derived);
-        continue;
-      }
+      items.push(
+        derived ?? {
+          kind: 'assistant',
+          id: nextId('a'),
+          blocks: [{ kind: 'text', text: row.content }],
+          usage: null,
+          error: null,
+          done: true,
+          agentId: typeof row.agent_id === 'string' ? row.agent_id : null,
+        },
+      );
+    } else {
+      items.push({
+        kind: 'assistant',
+        id: nextId('a'),
+        blocks: [{ kind: 'text', text: row.content }],
+        usage: null,
+        error: null,
+        done: true,
+        agentId: typeof row.agent_id === 'string' ? row.agent_id : null,
+      });
     }
-    messages.push({
-      kind: 'assistant',
-      id: nextId('a'),
-      blocks: [{ kind: 'text', text: row.content }],
-      usage: null,
-      error: null,
-      done: true,
-      agentId: typeof row.agent_id === 'string' ? row.agent_id : null,
-    });
+    const turnId = run?.turnId ?? row.turn_id ?? null;
+    if (turnId && lastCommittedAssistantIndexByTurn.get(turnId) === rowIndex) {
+      flushUncommittedRuns(turnId, items);
+    }
+    timelineEntries.push({ at, items });
   }
 
-  // Compatibility for incomplete history snapshots: runs always carry enough
-  // information to restore a missing question/answer pair.
+  // Non-turn runs (`/api/chat`, scheduled, peer) have no committed_seq on
+  // `messages`, and incomplete room snapshots may also omit rows; restore them
+  // in chronological position without reordering committed rows.
   for (const run of runs) {
     const turnId = run.turnId ?? null;
-    if (turnId && !renderedTurns.has(turnId)) {
-      const message = {
-        kind: 'user' as const,
+    const items: ChatMessage[] = [];
+    if (turnId) {
+      if (!renderedTurns.has(turnId)) {
+        items.push({
+          kind: 'user',
+          id: nextId('u'),
+          text: run.prompt,
+          runId: run.id,
+          turnId,
+          at: run.startedAt,
+          ...(run.attachmentIds?.length ? { attachmentIds: run.attachmentIds } : {}),
+        });
+        renderedTurns.add(turnId);
+      }
+    } else if (!renderedRuns.has(run.id)) {
+      items.push({
+        kind: 'user',
         id: nextId('u'),
         text: run.prompt,
         runId: run.id,
-        turnId,
         at: run.startedAt,
         ...(run.attachmentIds?.length ? { attachmentIds: run.attachmentIds } : {}),
-      };
-      messages.push(message);
-      renderedTurns.add(turnId);
+      });
     }
     if (run.status !== 'running' && !renderedRuns.has(run.id)) {
-      messages.push(
+      items.push(
         derivedByRunId.get(run.id) ?? {
           ...newAssistant(nextId('a')),
           done: true,
@@ -1662,6 +1742,49 @@ async function rebuildHistory(
         },
       );
       renderedRuns.add(run.id);
+    } else if (!turnId) {
+      renderedRuns.add(run.id);
+    }
+    if (items.length > 0) {
+      const insertAt = timelineEntries.findIndex(
+        (entry) => entry.at !== undefined && entry.at > run.startedAt,
+      );
+      if (insertAt >= 0) {
+        timelineEntries.splice(insertAt, 0, { at: run.startedAt, items });
+      } else {
+        timelineEntries.push({ at: run.startedAt, items });
+      }
+    }
+  }
+
+  for (const entry of timelineEntries) {
+    messages.push(...entry.items);
+  }
+
+  // Legacy sessions predate both per-run events and committed_seq; fall back to
+  // raw rows so older history never renders blank.
+  if (messages.length === 0 && pendingAnswers.length === 0 && validRawRows.length > 0) {
+    for (const row of validRawRows) {
+      const at = typeof row.created_at === 'number' ? row.created_at : undefined;
+      if (row.role === 'user') {
+        messages.push({
+          kind: 'user',
+          id: typeof row.id === 'number' ? `server-u-${row.id}` : nextId('u'),
+          ...(typeof row.id === 'number' ? { serverMessageId: row.id } : {}),
+          text: row.content,
+          at,
+        });
+      } else {
+        messages.push({
+          kind: 'assistant',
+          id: nextId('a'),
+          blocks: [{ kind: 'text', text: row.content }],
+          usage: null,
+          error: null,
+          done: true,
+          agentId: typeof row.agent_id === 'string' ? row.agent_id : null,
+        });
+      }
     }
   }
 
@@ -1748,10 +1871,6 @@ function applySessionEvent(
     return;
   }
 
-  if (event.type === 'run_started' && event.run.turnId) {
-    reconcileRunStartedUser(set, key, event.run);
-  }
-
   // run_started / run_finished. The daemon publishes these for *every* run,
   // including the one this client is streaming, so the hint has to be
   // idempotent rather than "usually skipped".
@@ -1766,6 +1885,15 @@ function applySessionEvent(
   // While history is loading there are no messages to check against, and the
   // rebuild that is already in flight contains this run — so stay out of its way.
   if (chat.streamId || chat.historyLoading) return;
+  if (
+    event.type === 'run_started' &&
+    chat.purpose !== 'cabinet' &&
+    event.run.taskSource !== 'panel' &&
+    event.run.taskSource !== 'summon' &&
+    (event.run.turnId || chat.roomStreamId)
+  ) {
+    reconcileRunStartedUser(set, key, event.run);
+  }
   // The rail shows `running`, which just changed on the server.
   void useSessions.getState().refreshCurrent(chat.connectionId, { silent: true });
   // In a room, every run arrives on the multiplexed stream. Attaching a
@@ -1782,39 +1910,40 @@ function applySessionEvent(
 }
 
 /**
- * A room run can outlive its user-message frame (stream reconnect, cursor
- * handoff, or an older room stream). The run hint carries the same turn id and
- * prompt, so use it as an independent fallback without attaching a per-run
- * stream.
+ * A room run (or a `/api/chat` run mirrored into an open room stream) can
+ * outlive its `user_message` frame (stream reconnect, cursor handoff, or an
+ * older daemon). The run hint carries the same turn/run id and prompt, so use
+ * it as an independent fallback without attaching a per-run stream.
  */
 function reconcileRunStartedUser(
   set: SetState,
   key: string,
   run: SessionRunBrief,
 ): void {
-  const turnId = run.turnId;
-  if (!turnId) return;
+  const turnId = run.turnId ?? null;
   set((state) => ({
     byKey: patch(state, key, (chat) => {
-      const byTurn = chat.messages.findIndex(
-        (message) => message.kind === 'user' && message.turnId === turnId,
+      const existing = chat.messages.findIndex(
+        (message) =>
+          message.kind === 'user' &&
+          ((turnId !== null && message.turnId === turnId) || message.runId === run.id),
       );
-      if (byTurn >= 0) return chat;
+      if (existing >= 0) return chat;
 
       const local = chat.messages.findLastIndex(
         (message) =>
           message.kind === 'user' &&
           !message.turnId &&
           !message.serverMessageId &&
-          message.text === run.prompt &&
-          (message.at === undefined || Math.abs(message.at - run.startedAt) < 60_000),
+          !message.runId &&
+          message.text === run.prompt,
       );
       if (local >= 0) {
         return {
           ...chat,
           messages: chat.messages.map((message, index) =>
             index === local && message.kind === 'user'
-              ? { ...message, turnId }
+              ? { ...message, ...(turnId ? { turnId } : { runId: run.id }) }
               : message,
           ),
         };
@@ -1825,9 +1954,9 @@ function reconcileRunStartedUser(
           ...chat.messages,
           {
             kind: 'user',
-            id: `turn-u-${turnId}`,
+            id: turnId ? `turn-u-${turnId}` : `run-u-${run.id}`,
             text: run.prompt,
-            turnId,
+            ...(turnId ? { turnId } : { runId: run.id }),
             at: run.startedAt,
             ...(run.attachmentIds.length > 0 ? { attachmentIds: run.attachmentIds } : {}),
           },
@@ -1974,11 +2103,21 @@ function markTurnSent(
       turnSending: false,
       dispatchedTasks,
       error: droppedNotice,
-      messages: chatState.messages.map((message) =>
-        message.kind === 'user' && message.id === messageId
-          ? { ...message, turnId: turn.turnId }
-          : message,
-      ),
+      messages: chatState.messages.flatMap((message) => {
+        if (message.kind === 'user' && message.id === messageId) {
+          return [{ ...message, turnId: turn.turnId }];
+        }
+        // If `run_started` inserted a fallback bubble before the HTTP ack
+        // landed, drop it now that the optimistic bubble owns this turn.
+        if (
+          message.kind === 'user' &&
+          message.id === `turn-u-${turn.turnId}` &&
+          !message.serverMessageId
+        ) {
+          return [];
+        }
+        return [message];
+      }),
     })),
   }));
   void useSessions.getState().refreshCurrent(connectionId);
