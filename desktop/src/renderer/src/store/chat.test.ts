@@ -863,6 +863,47 @@ describe('room stream reducer', () => {
     });
   });
 
+  it('recovers a missing user bubble from run_started while the room stream is open', () => {
+    const sessionKey = 'host::run-hint-user';
+    useChat.setState({
+      activeKey: sessionKey,
+      streamKeys: { session: sessionKey, room: sessionKey },
+      byKey: {
+        [sessionKey]: {
+          ...emptyChat(sessionKey, 'host'),
+          sessionId: 's-hint',
+          sessionStreamId: 'session',
+          roomStreamId: 'room',
+        },
+      },
+      failedIds: [],
+    });
+
+    useChat.getState().applyStreamEvent({
+      streamId: 'session',
+      kind: 'session',
+      event: {
+        type: 'run_started',
+        sessionId: 's-hint',
+        run: {
+          id: 'run-hint',
+          prompt: '房间流期间发出的问题',
+          turnId: 'turn-hint',
+          startedAt: 3000,
+          attachmentIds: [],
+        },
+      },
+    } as never);
+
+    expect(useChat.getState().byKey[sessionKey]!.messages).toEqual([
+      expect.objectContaining({
+        kind: 'user',
+        text: '房间流期间发出的问题',
+        turnId: 'turn-hint',
+      }),
+    ]);
+  });
+
   it('keeps answers in the pending area until their run commits', () => {
     const base = emptyChat('host::room', 'host');
     const streaming = reduceRoomFrames(base, [

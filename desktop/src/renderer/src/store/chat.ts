@@ -1748,6 +1748,9 @@ function applySessionEvent(
     return;
   }
 
+  if (event.type === 'run_started' && event.run.turnId) {
+    reconcileRunStartedUser(set, key, event.run);
+  }
 
   // run_started / run_finished. The daemon publishes these for *every* run,
   // including the one this client is streaming, so the hint has to be
@@ -1776,6 +1779,62 @@ function applySessionEvent(
   }
   if (isRunRendered(chat, event.run)) return;
   appendExternalRun(set, key, chat.connectionId, event.run);
+}
+
+/**
+ * A room run can outlive its user-message frame (stream reconnect, cursor
+ * handoff, or an older room stream). The run hint carries the same turn id and
+ * prompt, so use it as an independent fallback without attaching a per-run
+ * stream.
+ */
+function reconcileRunStartedUser(
+  set: SetState,
+  key: string,
+  run: SessionRunBrief,
+): void {
+  const turnId = run.turnId;
+  if (!turnId) return;
+  set((state) => ({
+    byKey: patch(state, key, (chat) => {
+      const byTurn = chat.messages.findIndex(
+        (message) => message.kind === 'user' && message.turnId === turnId,
+      );
+      if (byTurn >= 0) return chat;
+
+      const local = chat.messages.findLastIndex(
+        (message) =>
+          message.kind === 'user' &&
+          !message.turnId &&
+          !message.serverMessageId &&
+          message.text === run.prompt &&
+          (message.at === undefined || Math.abs(message.at - run.startedAt) < 60_000),
+      );
+      if (local >= 0) {
+        return {
+          ...chat,
+          messages: chat.messages.map((message, index) =>
+            index === local && message.kind === 'user'
+              ? { ...message, turnId }
+              : message,
+          ),
+        };
+      }
+      return {
+        ...chat,
+        messages: [
+          ...chat.messages,
+          {
+            kind: 'user',
+            id: `turn-u-${turnId}`,
+            text: run.prompt,
+            turnId,
+            at: run.startedAt,
+            ...(run.attachmentIds.length > 0 ? { attachmentIds: run.attachmentIds } : {}),
+          },
+        ],
+      };
+    }),
+  }));
 }
 
 /** Has this run (or its turn) already produced a question bubble? */
