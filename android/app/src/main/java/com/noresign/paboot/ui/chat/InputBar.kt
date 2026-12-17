@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -52,7 +53,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.noresign.paboot.model.chat.AttachmentDraft
-import com.noresign.paboot.network.daemon.dto.SessionAgentDto
+
+internal data class MentionCandidate(val id: String, val name: String)
 
 @Composable
 internal fun InputBar(
@@ -63,7 +65,7 @@ internal fun InputBar(
     attachments: List<AttachmentDraft>,
     uploading: Boolean,
     canAttach: Boolean,
-    mentionAgents: List<SessionAgentDto> = emptyList(),
+    mentionAgents: List<MentionCandidate> = emptyList(),
     onPickImages: () -> Unit,
     onRemoveAttachment: (String) -> Unit,
     onInputChange: (TextFieldValue) -> Unit,
@@ -78,49 +80,7 @@ internal fun InputBar(
     val hasText = input.text.isNotBlank()
     val density = LocalDensity.current
     var preview by remember { mutableStateOf<AttachmentDraft?>(null) }
-    val mentionToken = remember(input) { mentionTokenAt(input.text, input.selection.start) }
-    val mentionCandidates = remember(mentionToken, mentionAgents) {
-        if (mentionToken == null || mentionAgents.isEmpty()) {
-            emptyList()
-        } else {
-            val q = mentionToken.query.trim().lowercase()
-            mentionAgents.filter { agent ->
-                q.isEmpty() || agent.name.lowercase().contains(q)
-            }
-        }
-    }
     Column(modifier = Modifier.fillMaxWidth()) {
-        if (mentionToken != null && mentionCandidates.isNotEmpty()) {
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                items(mentionCandidates, key = { it.id }) { agent ->
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.secondaryContainer)
-                            .clickable {
-                                val before = input.text.substring(0, mentionToken.start)
-                                val after = input.text.substring(input.selection.start.coerceIn(mentionToken.start, input.text.length))
-                                val inserted = "@${agent.name} "
-                                val nextText = before + inserted + after
-                                val nextCursor = before.length + inserted.length
-                                onInputChange(TextFieldValue(nextText, TextRange(nextCursor)))
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            text = "@${agent.name}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
-                }
-            }
-        }
         if (attachments.isNotEmpty()) {
             LazyRow(
                 modifier = Modifier
@@ -341,6 +301,64 @@ private fun AttachmentChip(
 }
 
 private data class MentionToken(val start: Int, val query: String)
+
+@Composable
+internal fun MentionOverlayBar(
+    input: TextFieldValue,
+    candidates: List<MentionCandidate>,
+    onInputChange: (TextFieldValue) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val token = remember(input) { mentionTokenAt(input.text, input.selection.start) } ?: return
+    val matches = remember(token, candidates) {
+        if (candidates.isEmpty()) emptyList()
+        else {
+            val q = token.query.trim().lowercase()
+            candidates.filter { q.isEmpty() || it.name.lowercase().contains(q) }
+        }
+    }
+    if (matches.isEmpty()) return
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp,
+    ) {
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(matches, key = { it.id }) { agent ->
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.secondaryContainer)
+                        .clickable {
+                            val before = input.text.substring(0, token.start)
+                            val after = input.text.substring(input.selection.start.coerceIn(token.start, input.text.length))
+                            val inserted = "@${agent.name} "
+                            val nextText = before + inserted + after
+                            val nextCursor = before.length + inserted.length
+                            onInputChange(TextFieldValue(nextText, TextRange(nextCursor)))
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = "@${agent.name}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            }
+        }
+    }
+}
 
 private fun mentionTokenAt(text: String, caret: Int): MentionToken? {
     val end = caret.coerceIn(0, text.length)

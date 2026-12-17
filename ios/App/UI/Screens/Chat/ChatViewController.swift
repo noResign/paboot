@@ -14,6 +14,7 @@ final class ChatViewController: UIViewController {
 
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let bottomBar = ChatBottomBar()
+    private let mentionOverlay = ChatMentionOverlayView()
     private var inputBar: ChatInputBar { bottomBar.inputBar }
     private let todoPanel = TodoPanelView()
     private let reconnectBanner = UILabel()
@@ -374,6 +375,9 @@ final class ChatViewController: UIViewController {
         inputBar.onMicCancelArmed = { [weak self] armed in
             self?.voiceOverlay.setCancelArmed(armed)
         }
+        inputBar.onMentionCandidatesChanged = { [weak self] candidates, onPick in
+            self?.mentionOverlay.update(candidates: candidates, onPick: onPick)
+        }
         voiceRecorder.onLevel = { [weak self] level in
             self?.voiceOverlay.updateLevel(level)
         }
@@ -392,6 +396,13 @@ final class ChatViewController: UIViewController {
         bottomStack.spacing = 0
         bottomStack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bottomStack)
+
+        view.addSubview(mentionOverlay)
+        NSLayoutConstraint.activate([
+            mentionOverlay.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Spacing.lg),
+            mentionOverlay.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Spacing.lg),
+            mentionOverlay.bottomAnchor.constraint(equalTo: bottomBar.topAnchor, constant: -8),
+        ])
 
         // Owned by the bottom bar so the keyboard-dismiss recognizer already
         // ignores taps inside the composer.
@@ -577,7 +588,12 @@ final class ChatViewController: UIViewController {
         titleLabel.text = state.title
         updateSubtitle(state)
         inputBar.setStreaming(state.streaming)
-        inputBar.setMentionAgents(state.sessionAgents)
+        let memberIds = Set(state.sessionAgents.map(\.id))
+        let mentionCandidates = state.sessionAgents.map { MentionCandidate(id: $0.id, name: $0.name) }
+            + state.workspaceAgents
+                .filter { $0.enabled && !memberIds.contains($0.id) }
+                .map { MentionCandidate(id: $0.id, name: $0.name) }
+        inputBar.setMentionAgents(mentionCandidates)
         inputBar.setAttachments(state.attachments)
         inputBar.setMicEnabled(!state.transcribing)
         inputBar.isUserInteractionEnabled = !state.loadingHistory
@@ -1041,7 +1057,7 @@ extension ChatViewController: UIGestureRecognizerDelegate {
         // Keep typing and composer actions focused; taps elsewhere dismiss the keyboard.
         var touchedView = touch.view
         while let current = touchedView {
-            if current === bottomBar || current is UITextField {
+            if current === bottomBar || current === mentionOverlay || current is UITextField {
                 return false
             }
             if let textView = current as? UITextView, textView.isEditable {

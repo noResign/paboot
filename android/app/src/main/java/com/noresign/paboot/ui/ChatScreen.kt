@@ -101,6 +101,8 @@ import com.noresign.paboot.notify.RunNotifications
 import com.noresign.paboot.notify.ChatVisibility
 import com.noresign.paboot.viewmodel.SessionPermissionsUiState
 import com.noresign.paboot.ui.chat.InputBar
+import com.noresign.paboot.ui.chat.MentionCandidate
+import com.noresign.paboot.ui.chat.MentionOverlayBar
 import com.noresign.paboot.ui.chat.MessageList
 import com.noresign.paboot.ui.chat.VoiceInputOverlay
 import com.noresign.paboot.ui.chat.PermissionDialog
@@ -526,6 +528,22 @@ fun ChatScreen(
                 if (reconnecting) {
                     ReconnectBanner()
                 }
+                val mentionCandidates = remember(sessionAgents, workspaceAgents) {
+                    val memberIds = sessionAgents.mapTo(mutableSetOf()) { it.id }
+                    buildList {
+                        sessionAgents.forEach { add(MentionCandidate(it.id, it.name)) }
+                        workspaceAgents
+                            .filter { it.enabled && it.id !in memberIds }
+                            .forEach { add(MentionCandidate(it.id, it.name)) }
+                    }
+                }
+                if (composerVisible) {
+                    MentionOverlayBar(
+                        input = input,
+                        candidates = mentionCandidates,
+                        onInputChange = { input = it },
+                    )
+                }
                 FloatingBottomBar(
                     selected = MainTab.Sessions,
                     onSelect = { tab ->
@@ -551,7 +569,7 @@ fun ChatScreen(
                                 attachments = attachments,
                                 uploading = attachments.any { it.uploading },
                                 canAttach = true,
-                                mentionAgents = sessionAgents,
+                                mentionAgents = mentionCandidates,
                                 onPickImages = {
                                     imagePicker.launch(
                                         PickVisualMediaRequest(

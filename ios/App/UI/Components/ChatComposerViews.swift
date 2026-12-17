@@ -1,5 +1,9 @@
-import PabootProtocol
 import UIKit
+
+struct MentionCandidate: Equatable {
+    let id: String
+    let name: String
+}
 
 /// Bottom composer: attachments row + text field + add/send buttons.
 final class ChatInputBar: UIView {
@@ -11,6 +15,8 @@ final class ChatInputBar: UIView {
     var onMicRelease: (() -> Void)?
     var onMicCancel: (() -> Void)?
     var onMicCancelArmed: ((Bool) -> Void)?
+    /// Called whenever the `@` mention candidate list under the caret changes.
+    var onMentionCandidatesChanged: (([MentionCandidate], @escaping (String) -> Void) -> Void)?
 
     private let textField = UITextField()
     private let actionButton = UIButton(type: .system)
@@ -22,10 +28,7 @@ final class ChatInputBar: UIView {
     private let attachmentsScroll = UIScrollView()
     private let attachmentsStack = UIStackView()
     private var attachmentsHeight: NSLayoutConstraint!
-    private let mentionsScroll = UIScrollView()
-    private let mentionsStack = UIStackView()
-    private var mentionsHeight: NSLayoutConstraint!
-    private var mentionAgents: [SessionAgentDto] = []
+    private var mentionAgents: [MentionCandidate] = []
     private var hasUploadedAttachment = false
     private var isUploadingAttachment = false
 
@@ -100,14 +103,6 @@ final class ChatInputBar: UIView {
         attachmentsScroll.isHidden = true
         attachmentsScroll.addSubview(attachmentsStack)
 
-        mentionsStack.axis = .horizontal
-        mentionsStack.spacing = 6
-        mentionsStack.translatesAutoresizingMaskIntoConstraints = false
-        mentionsScroll.showsHorizontalScrollIndicator = false
-        mentionsScroll.translatesAutoresizingMaskIntoConstraints = false
-        mentionsScroll.isHidden = true
-        mentionsScroll.addSubview(mentionsStack)
-
         // Field first: attach/mic hug the right edge and give way to send on input.
         let row = UIStackView(arrangedSubviews: [fieldContainer, attachButton, micButton, actionButton])
         row.axis = .horizontal
@@ -115,27 +110,19 @@ final class ChatInputBar: UIView {
         row.spacing = Spacing.xs
         row.translatesAutoresizingMaskIntoConstraints = false
 
-        let contentStack = UIStackView(arrangedSubviews: [mentionsScroll, attachmentsScroll, row])
+        let contentStack = UIStackView(arrangedSubviews: [attachmentsScroll, row])
         contentStack.axis = .vertical
         contentStack.spacing = Spacing.xs
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(contentStack)
 
-        mentionsHeight = mentionsScroll.heightAnchor.constraint(equalToConstant: 0)
         attachmentsHeight = attachmentsScroll.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
-            mentionsHeight,
             attachmentsHeight,
             contentStack.topAnchor.constraint(equalTo: topAnchor),
             contentStack.bottomAnchor.constraint(equalTo: bottomAnchor),
             contentStack.leadingAnchor.constraint(equalTo: leadingAnchor),
             contentStack.trailingAnchor.constraint(equalTo: trailingAnchor),
-
-            mentionsStack.topAnchor.constraint(equalTo: mentionsScroll.contentLayoutGuide.topAnchor),
-            mentionsStack.bottomAnchor.constraint(equalTo: mentionsScroll.contentLayoutGuide.bottomAnchor),
-            mentionsStack.leadingAnchor.constraint(equalTo: mentionsScroll.contentLayoutGuide.leadingAnchor),
-            mentionsStack.trailingAnchor.constraint(equalTo: mentionsScroll.contentLayoutGuide.trailingAnchor),
-            mentionsStack.heightAnchor.constraint(equalTo: mentionsScroll.frameLayoutGuide.heightAnchor),
 
             attachmentsStack.topAnchor.constraint(equalTo: attachmentsScroll.contentLayoutGuide.topAnchor),
             attachmentsStack.bottomAnchor.constraint(equalTo: attachmentsScroll.contentLayoutGuide.bottomAnchor),
@@ -174,7 +161,7 @@ final class ChatInputBar: UIView {
         updateEnabled()
     }
 
-    func setMentionAgents(_ agents: [SessionAgentDto]) {
+    func setMentionAgents(_ agents: [MentionCandidate]) {
         guard agents != mentionAgents else { return }
         mentionAgents = agents
         textField.placeholder = agents.count > 1 ? "输入指令，@ 可指定助手…" : "输入指令…"
@@ -311,37 +298,14 @@ final class ChatInputBar: UIView {
     }
 
     private func updateMentions() {
-        for view in mentionsStack.arrangedSubviews {
-            mentionsStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
         guard let token = currentMentionToken(), !mentionAgents.isEmpty else {
-            mentionsScroll.isHidden = true
-            mentionsHeight.constant = 0
+            onMentionCandidatesChanged?([], { _ in })
             return
         }
         let q = token.query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let matches = mentionAgents.filter { q.isEmpty || $0.name.lowercased().contains(q) }
-        guard !matches.isEmpty else {
-            mentionsScroll.isHidden = true
-            mentionsHeight.constant = 0
-            return
-        }
-        mentionsScroll.isHidden = false
-        mentionsHeight.constant = 34
-        for agent in matches {
-            let button = UIButton(type: .system)
-            button.setTitle("@\(agent.name)", for: .normal)
-            button.titleLabel?.font = Typography.caption
-            button.setTitleColor(Theme.Colors.primaryDeep, for: .normal)
-            button.backgroundColor = Theme.Colors.primarySubtle
-            button.layer.cornerRadius = 14
-            button.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
-            button.addAction(
-                UIAction { [weak self] _ in self?.insertMention(agent.name, token: token) },
-                for: .touchUpInside
-            )
-            mentionsStack.addArrangedSubview(button)
+        onMentionCandidatesChanged?(matches) { [weak self] name in
+            self?.insertMention(name, token: token)
         }
     }
 
@@ -487,6 +451,91 @@ extension ChatInputBar: UITextFieldDelegate {
         textField.resignFirstResponder()
         send()
         return true
+    }
+}
+
+/// Floating `@` mention bar positioned above the bottom composer capsule.
+final class ChatMentionOverlayView: UIView {
+    private let scrollView = UIScrollView()
+    private let stackView = UIStackView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        isHidden = true
+        backgroundColor = .clear
+
+        let card = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.layer.cornerRadius = 16
+        card.layer.cornerCurve = .continuous
+        card.clipsToBounds = true
+        addSubview(card)
+
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.12
+        layer.shadowRadius = 10
+        layer.shadowOffset = CGSize(width: 0, height: 3)
+
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        card.contentView.addSubview(scrollView)
+
+        stackView.axis = .horizontal
+        stackView.spacing = 8
+        stackView.alignment = .center
+        stackView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(stackView)
+
+        NSLayoutConstraint.activate([
+            card.topAnchor.constraint(equalTo: topAnchor),
+            card.bottomAnchor.constraint(equalTo: bottomAnchor),
+            card.leadingAnchor.constraint(equalTo: leadingAnchor),
+            card.trailingAnchor.constraint(equalTo: trailingAnchor),
+
+            scrollView.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: 8),
+            scrollView.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor, constant: -8),
+            scrollView.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor, constant: 10),
+            scrollView.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor, constant: -10),
+            scrollView.heightAnchor.constraint(equalToConstant: 30),
+
+            stackView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            stackView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+            stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            stackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            stackView.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func update(candidates: [MentionCandidate], onPick: @escaping (String) -> Void) {
+        for view in stackView.arrangedSubviews {
+            stackView.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        guard !candidates.isEmpty else {
+            isHidden = true
+            return
+        }
+        isHidden = false
+        for agent in candidates {
+            let button = UIButton(type: .system)
+            button.setTitle("@\(agent.name)", for: .normal)
+            button.titleLabel?.font = Typography.caption
+            button.setTitleColor(Theme.Colors.primaryDeep, for: .normal)
+            button.backgroundColor = Theme.Colors.primarySubtle
+            button.layer.cornerRadius = 14
+            button.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
+            button.addAction(
+                UIAction { _ in onPick(agent.name) },
+                for: .touchUpInside
+            )
+            stackView.addArrangedSubview(button)
+        }
     }
 }
 /// Two modes share one footprint; swapping content never changes transcript height.

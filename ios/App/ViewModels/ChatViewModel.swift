@@ -104,6 +104,7 @@ final class ChatViewModel {
             historyTask = Task { await loadHistory(sessionId: sessionId) }
         } else {
             loadModels()
+            refreshWorkspaceAgents()
         }
     }
 
@@ -149,6 +150,7 @@ final class ChatViewModel {
             // Await the roster: speaker labels are resolved while messages are
             // built, so a fire-and-forget fetch would leave them all unnamed.
             await refreshSessionAgents()
+            loadWorkspaceAgents(workspaceId: session.workspaceId)
 
             let rebuilt = await reconstructHistory(runs: detail.runs, rawMessages: detail.messages)
             guard !Task.isCancelled else { return }
@@ -510,7 +512,20 @@ final class ChatViewModel {
             !state.loadingHistory,
             !state.attachments.contains(where: { $0.uploading })
         else { return }
-        let resolvedMentions = mentions.isEmpty ? extractMentionedAgentIds(in: prompt, agents: state.sessionAgents) : mentions
+        let resolvedMentions: [String]
+        if mentions.isEmpty {
+            var seen = Set<String>()
+            var allAgents: [(id: String, name: String)] = []
+            for agent in state.sessionAgents where seen.insert(agent.id).inserted {
+                allAgents.append((agent.id, agent.name))
+            }
+            for agent in state.workspaceAgents where agent.enabled && seen.insert(agent.id).inserted {
+                allAgents.append((agent.id, agent.name))
+            }
+            resolvedMentions = extractMentionedAgentIds(in: prompt, agents: allAgents)
+        } else {
+            resolvedMentions = mentions
+        }
 
         if state.sessionId == nil, state.title == "新会话" {
             state.title = String(prompt.prefix(60))
@@ -634,7 +649,7 @@ final class ChatViewModel {
         state.messages.contains { $0.role == .assistant && !$0.done }
     }
 
-    private func extractMentionedAgentIds(in text: String, agents: [SessionAgentDto]) -> [String] {
+    private func extractMentionedAgentIds(in text: String, agents: [(id: String, name: String)]) -> [String] {
         guard !agents.isEmpty, text.contains("@") else { return [] }
         var ids: [String] = []
         var seen = Set<String>()
@@ -1333,7 +1348,20 @@ final class ChatViewModel {
                let detail = try? await repository.sessionDetail(id: id) {
                 workspaceId = detail.session.workspaceId
             }
+            if workspaceId == nil {
+                workspaceId = (try? await repository.config())?.defaultWorkspaceId
+            }
             guard let workspaceId else { return }
+            state.workspaceAgents = (try? await agentRepository.listByWorkspace(workspaceId: workspaceId)) ?? []
+        }
+    }
+
+    private func loadWorkspaceAgents(workspaceId: String?) {
+        guard let workspaceId else {
+            refreshWorkspaceAgents()
+            return
+        }
+        Task {
             state.workspaceAgents = (try? await agentRepository.listByWorkspace(workspaceId: workspaceId)) ?? []
         }
     }

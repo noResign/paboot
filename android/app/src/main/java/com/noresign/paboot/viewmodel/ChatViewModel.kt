@@ -292,6 +292,7 @@ class ChatViewModel(
                 }
                 _sessionPermissionMode.value = initialPermissionMode ?: "ask"
             }
+            refreshWorkspaceAgents()
             return
         }
         viewModelScope.launch {
@@ -319,6 +320,7 @@ class ChatViewModel(
                         openRoomStream(sessionId, after = roomCursor)
                         startSessionWatch(sessionId)
                         loadSessionAgents(sessionId)
+                        session.workspaceId?.let { loadWorkspaceAgents(it) } ?: refreshWorkspaceAgents()
                     }
                     is NetworkResult.Error -> _error.value = friendlyError(r)
                 }
@@ -777,7 +779,14 @@ class ChatViewModel(
             if (attachmentIds.isNotEmpty()) "请查看这些图片。" else ""
         }
         if (prompt.isEmpty()) return
-        val resolvedMentions = mentions.ifEmpty { extractMentionedAgentIds(prompt, _sessionAgents.value) }
+        val resolvedMentions = mentions.ifEmpty {
+            val allAgents = buildList {
+                val seen = mutableSetOf<String>()
+                _sessionAgents.value.forEach { if (seen.add(it.id)) add(it.id to it.name) }
+                _workspaceAgents.value.filter { it.enabled }.forEach { if (seen.add(it.id)) add(it.id to it.name) }
+            }
+            extractMentionedAgentIds(prompt, allAgents)
+        }
         if (sessionId == null && _sessionTitle.value == null) {
             _sessionTitle.value = prompt.take(60)
         }
@@ -912,12 +921,12 @@ class ChatViewModel(
     private fun hasActiveAssistant(): Boolean =
         _messages.value.any { it is ChatUiMessage.Assistant && !it.done }
 
-    private fun extractMentionedAgentIds(text: String, agents: List<SessionAgentDto>): List<String> {
+    private fun extractMentionedAgentIds(text: String, agents: List<Pair<String, String>>): List<String> {
         if (agents.isEmpty() || !text.contains('@')) return emptyList()
         val ids = mutableListOf<String>()
         val seen = mutableSetOf<String>()
-        for (agent in agents) {
-            val needle = "@${agent.name}"
+        for ((id, name) in agents) {
+            val needle = "@$name"
             var from = 0
             while (true) {
                 val at = text.indexOf(needle, from)
@@ -926,7 +935,7 @@ class ChatViewModel(
                 val prevOk = at == 0 || text[at - 1].isWhitespace() || !text[at - 1].isLetterOrDigit() && text[at - 1] != '_'
                 val nextOk = end >= text.length || (!text[end].isLetterOrDigit() && text[end] != '_')
                 if (prevOk && nextOk) {
-                    if (seen.add(agent.id)) ids += agent.id
+                    if (seen.add(id)) ids += id
                     break
                 }
                 from = end
