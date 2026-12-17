@@ -58,12 +58,12 @@
 ```mermaid
 flowchart LR
   Clients["📱 iOS / Android<br/>🖥️ macOS / Win / Linux"] <-->|"HTTP + SSE<br/>끊김 없는 실행 · 원격 승인"| Daemon["🏠 내 컴퓨터 (~/.paboot)<br/>장기 메모리 · 검증 지식 베이스 · 룸 & 캐비닛"]
-  Daemon --> Runtimes["⚡ 내장 에이전트 (API 키만 입력)<br/>Claude Code · Codex · DeepSeek"]
+  Daemon --> Runtimes["⚡ 내장 에이전트 (API 키만 입력)<br/>Claude Code · Codex · DeepSeek · Antigravity"]
   Daemon <-->|"초대 링크 직접 연결"| Peer["🤝 친구 또는 다른 머신의<br/>paboot 에이전트"]
 ```
 
 - **100% 로컬 데이터 주권**: 오픈 소스, 계정 가입 불필요, 데이터 수집 제로. SQLite, 메모리, 지식, 토큰 모두 내 디스크를 벗어나지 않습니다.
-- **설치 즉시 사용 &amp; 엔진 독립적**: 프로세스 내 **내장 에이전트**(모델 API 키 하나면 즉시 동작)를 기본 탑재했으며, 로컬에 설치된 **Claude Code**, **Codex**, **DeepSeek Harness**도 그대로 연결해 구동할 수 있습니다.
+- **설치 즉시 사용 &amp; 엔진 독립적**: 프로세스 내 **내장 에이전트**(모델 API 키 하나면 즉시 동작)를 기본 탑재했으며, 로컬에 설치된 **Claude Code**, **Codex**, **DeepSeek Harness**, **Antigravity**도 그대로 연결해 구동할 수 있습니다.
 
 <br/>
 
@@ -119,6 +119,7 @@ flowchart LR
 | **Claude Code** | 로컬 외부 CLI | 로컬 `claude` 로그인 세션 및 고유 도구 체인 그대로 활용 |
 | **Codex** | 로컬 외부 CLI | `codex app-server` JSON-RPC 기반 구동 |
 | **DeepSeek Harness** | 로컬 외부 CLI | `dsh acp` JSON-RPC 기반 구동 |
+| **Antigravity** | 로컬 외부 CLI | `agy acp` JSON-RPC 기반 구동 |
 
 ### 2. 네이티브 Desktop · iOS · Android 클라이언트
 
@@ -143,7 +144,7 @@ flowchart LR
 **[GitHub Releases](https://github.com/noResign/paboot/releases)**에서 운영체제(macOS / Windows / Linux)에 맞는 설치 파일을 내려받아 실행하세요:
 
 1. **Node.js나 외부 CLI 불필요**: 데스크톱 앱에 데몬 런타임이 내장되어 있어 실행 중인 데몬이 없으면 백그라운드에서 자동으로 시작합니다.
-2. **API 키만 입력하면 준비 끝**: 설정에서 원하는 모델 제공자의 API 키를 입력하면 내장 에이전트를 바로 사용할 수 있으며, 로컬에 설치된 Claude Code / Codex / DeepSeek도 자동으로 감지합니다.
+2. **API 키만 입력하면 준비 끝**: 설정에서 원하는 모델 제공자의 API 키를 입력하면 내장 에이전트를 바로 사용할 수 있으며, 로컬에 설치된 Claude Code / Codex / DeepSeek / Antigravity도 자동으로 감지합니다.
 3. **휴대폰 동시 연결**: 같은 LAN에 있는 iOS / Android 앱에서 데스크톱에 표시된 LAN 주소와 `~/.paboot/token`을 입력하면 동일한 에이전트에 접속됩니다.
 
 ### 방법 2: 단독 Daemon 배포 (상시 켜진 PC / 서버 + 모바일 접속)
@@ -166,7 +167,7 @@ paboot --workspace /path/to/your/project
 ---
 
 <details>
-<summary><strong>🔌 선택 사항: 로컬 Claude Code / Codex / DeepSeek Harness 연결</strong></summary>
+<summary><strong>🔌 선택 사항: 로컬 Claude Code / Codex / DeepSeek Harness / Antigravity 연결</strong></summary>
 
 <br/>
 
@@ -175,6 +176,7 @@ paboot --workspace /path/to/your/project
 - **Claude Code**: [공식 문서](https://code.claude.com/docs)에 따라 설치 후 `claude auth login` 실행
 - **Codex CLI**: [공식 문서](https://developers.openai.com/codex/cli)에 따라 설치 후 `codex login` 실행
 - **DeepSeek Harness**: `npm install -g @deepseek-ai/dsh` 실행 후 `DEEPSEEK_API_KEY` 환경 변수 또는 `dsh web`의 **Settings → Models**에서 자격 증명 설정
+- **Antigravity CLI**: [공식 문서](https://antigravity.google/docs/cli/reference)에 따라 설치(`curl -fsSL https://antigravity.google/cli/install.sh | bash` 또는 `brew install --cask antigravity-cli`) 후 `agy`(또는 `agy acp --login`)로 로그인
 
 </details>
 

@@ -22,6 +22,7 @@ const TABLE: Record<string, RuntimeIdentity> = {
   // glyph the selector would be readable only by hue.
   codex: { id: 'codex', displayName: 'Codex', icon: 'terminal', color: '#10A37F' },
   deepseek: { id: 'deepseek', displayName: 'DeepSeek Harness', icon: 'bolt', color: '#4D6BFE' },
+  antigravity: { id: 'antigravity', displayName: 'Antigravity', icon: 'bolt', color: '#4285F4' },
   builtin: { id: 'builtin', displayName: 'Builtin', icon: 'build', color: '#7C3AED' },
   // Sessions led by a remote assistant mirror their leader's backend.
   peer: { id: 'peer', displayName: '远端助手', icon: 'robot', color: NEUTRAL_COLOR },
@@ -88,6 +89,12 @@ function buildPermissionModeOptions(runtime: string | null | undefined): Permiss
         { mode: 'ask', description: '只读沙箱；写文件或提权命令需要审批' },
         { mode: 'acceptEdits', description: '工作区可写；越出工作区的操作需要审批' },
         { mode: 'bypass', description: '关闭沙箱并跳过工具审批（高风险）' },
+      ];
+    case 'antigravity':
+      return [
+        { mode: 'ask', description: '按 ACP 权限请求逐项审批写文件与命令执行' },
+        { mode: 'acceptEdits', description: '编辑类操作自动放行；命令与越权操作仍需审批' },
+        { mode: 'bypass', description: '自动放行全部工具审批（高风险）' },
       ];
     case 'claude':
       return [

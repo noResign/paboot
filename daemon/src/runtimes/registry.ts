@@ -2,6 +2,8 @@ import { claudeAdapter } from './claude/adapter.js';
 import { BUILTIN_RUNTIME_ID, BUILTIN_RUNTIME_NAME, detectBuiltin, listBuiltinModels } from './builtin/detect.js';
 import { detectCodex } from './codex/detect.js';
 import { listCodexModels } from './codex/models.js';
+import { ANTIGRAVITY_BIN, detectAntigravity } from './antigravity/detect.js';
+import { listAntigravityModels } from './antigravity/models.js';
 import { DEEPSEEK_BIN, detectDeepSeek } from './deepseek/detect.js';
 import { listDeepSeekModels } from './deepseek/models.js';
 import { log } from '../platform/log.js';
@@ -70,6 +72,13 @@ const DETECTORS: RuntimeDetector[] = [
     bin: DEEPSEEK_BIN,
     detect: (env) => detectDeepSeek(DEEPSEEK_BIN, env),
     listModels: async (env) => listDeepSeekModels(env),
+  },
+  {
+    id: 'antigravity',
+    name: 'Antigravity',
+    bin: ANTIGRAVITY_BIN,
+    detect: (env) => detectAntigravity(ANTIGRAVITY_BIN, env),
+    listModels: async (env) => listAntigravityModels(env),
   },
 ];
 

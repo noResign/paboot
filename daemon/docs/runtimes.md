@@ -23,13 +23,13 @@ SIGTERM→SIGKILL 取消、退出码分类、**空闲看门狗**。目前只有 
 （detect / stream / adapter）走这条路。
 
 **② RPC 对等进程（`RuntimeDetector`）**——Codex 走 `codex app-server` 的 stdio JSON-RPC，
-DeepSeek Harness 走 `dsh acp`（ACP v1，同样是换行分隔 JSON-RPC）。两者都没有 argv 可拼、
-也没有逐行 stdout 可解析，所以不实现 `RuntimeAdapter`：`registry.ts` 用
-`RuntimeDetector` 登记它们（回答「装没装」「有哪些 model」），运行由
-`runtimes/codex/session.ts` / `runtimes/deepseek/session.ts` 自行驱动。
-Codex 在需要目录时短启 app-server 调 `model/list`；DeepSeek 的默认目录是静态的，由
-Registry 缓存。两种驱动共用 `runtimes/stdio-rpc.ts` 的通用 peer 传输（请求 / 响应 /
-通知 / 服务端反向请求）。
+DeepSeek Harness 走 `dsh acp`（ACP v1），Antigravity 走 `agy acp`（ACP v1，同样是换行分隔
+JSON-RPC）。它们都没有 argv 可拼、也没有逐行 stdout 可解析，所以不实现 `RuntimeAdapter`：
+`registry.ts` 用 `RuntimeDetector` 登记它们（回答「装没装」「有哪些 model」），运行由
+`runtimes/codex/session.ts` / `runtimes/deepseek/session.ts` / `runtimes/antigravity/session.ts`
+自行驱动。Codex 在需要目录时短启 app-server 调 `model/list`；DeepSeek 和 Antigravity 的默认
+目录是静态的，由 Registry 缓存。三者共用 `runtimes/stdio-rpc.ts` 的通用 peer 传输（请求 /
+响应 / 通知 / 服务端反向请求）。
 **③ 进程内 runtime（Builtin）**——`runtimes/builtin/` 不 spawn 外部 CLI：`AgentKernel` 直接调用
 共享 `llm/` provider，执行原生工具、MCP server、skill 与图片输入，transcript 落在主库的
 `native_*` 表。它照样注册 `RuntimeDriver`，并和其他 runtime 消费同一份 per-run
@@ -132,6 +132,30 @@ DSH 默认不会为 MCP 工具发起审批，因此 `ask` 模式下 MCP 调用�
 assistant message / thought，不是 token 级增量，长回复会在模型步骤结束时成块出现（也正因如此，
 空闲看门狗把「有工具在跑」视为活动，避免长命令被误杀）。
 
+## Antigravity（ACP）
+
+**前置**：安装 Antigravity CLI（`agy`）并加入 daemon 的 PATH；首次使用前需完成本地认证
+（运行 `agy` 或 `agy acp --login` 登录，或配置 `GEMINI_API_KEY`）。
+
+**进程与续接**：每次 run 启动一个 `agy acp`。首次 `session/new` 返回的 ACP session id
+存入 `sessions.native_session_id`；后续 run 优先调用 `session/resume`（若服务端仅声明
+`loadSession` 或不支持 `session/resume` 则回退到 `session/load`）。run 结束前尝试调用
+`session/close`。
+
+**权限与模式**：若 `session/new` 返回 `modes.availableModes`，驱动会自动按 paboot 权限模式
+调用 `session/set_mode` 匹配对应模式；同时服务端反向发起的 `session/request_permission`
+统一经由 `PermissionManager` 审批（`acceptEdits` 自动放行编辑类工具，`bypass` 全部放行，
+受污染输入拦截高风险工具）。
+
+**模型与参数**：目录内置 Gemini 4 Neon / Carbon / Hydrogen 与 Orchestrator 及对应的
+`reasoningEffort` 档位；驱动根据 `session/new` 返回的 `configOptions` 自动决定是独立设置
+`reasoning_effort`/`effort` 配置项，还是拼成 `<model>-<effort>` 通过 `session/set_config_option`
+传入。会话不选模型时始终使用 `agy` 当前默认模型。
+
+**MCP**：与 DeepSeek 一样通过 `session/new.mcpServers` 传入 stdio/http/sse 条目。注意
+`agy acp` 对 `session/new` 传入的 MCP server 采用全量 eager 加载，避免一次性注入过多大型
+自定义 server 触及 eager token 上限。
+
 ## 命令任务（内部 runtime）
 
 `runtimes/command.ts` 注册为 id `command` 的 `RuntimeDriver`，标记 `internal: true` /
@@ -171,6 +195,7 @@ daemon 按 run 组装 `ToolServerSpec[]`（内置 `paboot_tasks` / `paboot_todos
 | Claude Code | stream-json user content 的 `{type:'image', source:{type:'base64', media_type, data}}` | `imageInput` = 探测到 `--input-format` |
 | Codex | `turn/start.input` 追加 `{type:'localImage', path}` | app-server ≥ 0.160 |
 | DeepSeek | `session/prompt.prompt` 追加 `{type:'image', data:base64, mimeType}` | initialize 的 `promptCapabilities.image` |
+| Antigravity | `session/prompt.prompt` 追加 `{type:'image', data:base64, mimeType}` | initialize 的 `promptCapabilities.image` |
 
 `runs.attachment_ids` 记录本轮的图片 id（`RunDto.attachmentIds`），历史消息据此回显；附件文件仍在
 `<dataDir>/attachments/`，客户端按 id 鉴权拉取。图片只在第一轮 prompt 发送，steering 消息不带附件。

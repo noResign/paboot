@@ -58,12 +58,12 @@ Today we chat about life in ChatGPT, write code in Claude Code, and research in 
 ```mermaid
 flowchart LR
   Clients["📱 iOS / Android<br/>🖥️ macOS / Win / Linux"] <-->|"HTTP + SSE<br/>Disconnect-safe · Approvals"| Daemon["🏠 Your Machine (~/.paboot)<br/>Memory · Verifiable Knowledge · Rooms & Cabinet"]
-  Daemon --> Runtimes["⚡ Built-in Agent (API key only)<br/>Claude Code · Codex · DeepSeek"]
+  Daemon --> Runtimes["⚡ Built-in Agent (API key only)<br/>Claude Code · Codex · DeepSeek · Antigravity"]
   Daemon <-->|"Peer invite link"| Peer["🤝 A Friend's or Server's<br/>paboot Agent"]
 ```
 
 - **100% Local Data Ownership**: Open source, zero accounts, zero telemetry. SQLite, memories, knowledge, and tokens never leave your disk.
-- **Works Out of the Box, Engine-Agnostic**: Ships with an in-process **Built-in Agent** (just bring any model API key), while seamlessly driving local **Claude Code**, **Codex**, and **DeepSeek Harness** installations.
+- **Works Out of the Box, Engine-Agnostic**: Ships with an in-process **Built-in Agent** (just bring any model API key), while seamlessly driving local **Claude Code**, **Codex**, **DeepSeek Harness**, and **Antigravity** installations.
 
 <br/>
 
@@ -119,6 +119,7 @@ Most multi-agent tools just talk to themselves on one machine. paboot lets perso
 | **Claude Code** | Local external CLI | Reuses your local `claude` login and native toolchain |
 | **Codex** | Local external CLI | Driven over `codex app-server` JSON-RPC |
 | **DeepSeek Harness** | Local external CLI | Driven over `dsh acp` JSON-RPC |
+| **Antigravity** | Local external CLI | Driven over `agy acp` JSON-RPC |
 
 ### 2. Native Desktop, iOS &amp; Android Clients
 
@@ -143,7 +144,7 @@ All three clients are native apps (not web wrappers) sharing the `daemon/src/typ
 Download the installer for **macOS, Windows, or Linux** from **[GitHub Releases](https://github.com/noResign/paboot/releases)** and open it:
 
 1. **No Node.js or external CLI required**: The desktop app bundles the daemon runtime and auto-starts it in the background if none is running.
-2. **Add an API Key &amp; Go**: Enter any model provider API key to use the Built-in Agent right away — or let it auto-detect your local Claude Code / Codex / DeepSeek installation.
+2. **Add an API Key &amp; Go**: Enter any model provider API key to use the Built-in Agent right away — or let it auto-detect your local Claude Code / Codex / DeepSeek / Antigravity installation.
 3. **Connect Your Phone**: Point the iOS or Android app on the same LAN to the address shown in Desktop Settings using the token at `~/.paboot/token`.
 
 ### Option 2: Standalone Daemon (Always-On Machine / Server + Phone)
@@ -166,7 +167,7 @@ paboot --workspace /path/to/your/project
 ---
 
 <details>
-<summary><strong>🔌 Optional: Connect Local Claude Code / Codex / DeepSeek Harness CLIs</strong></summary>
+<summary><strong>🔌 Optional: Connect Local Claude Code / Codex / DeepSeek Harness / Antigravity CLIs</strong></summary>
 
 <br/>
 
@@ -175,6 +176,7 @@ Install and authenticate external CLIs **on the machine running the daemon**; pa
 - **Claude Code**: Install via [official docs](https://code.claude.com/docs) and run `claude auth login`
 - **Codex CLI**: Install via [official docs](https://developers.openai.com/codex/cli) and run `codex login`
 - **DeepSeek Harness**: Run `npm install -g @deepseek-ai/dsh` and set `DEEPSEEK_API_KEY` (or configure models in `dsh web` under **Settings → Models**)
+- **Antigravity CLI**: Install via [official docs](https://antigravity.google/docs/cli/reference) (`curl -fsSL https://antigravity.google/cli/install.sh | bash` or `brew install --cask antigravity-cli`) and sign in with `agy` (or `agy acp --login`)
 
 </details>
 

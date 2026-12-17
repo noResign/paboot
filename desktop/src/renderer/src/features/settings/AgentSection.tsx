@@ -66,6 +66,8 @@ function backendLabel(backend: string): string {
       return 'Codex';
     case 'deepseek':
       return 'DeepSeek';
+    case 'antigravity':
+      return 'Antigravity';
     case 'peer':
       return '远端';
     default:

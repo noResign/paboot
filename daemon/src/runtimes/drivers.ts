@@ -4,6 +4,8 @@ import { toClaudePermissionMode } from '../permissions/permission-mode.js';
 import { startRun } from './engine.js';
 import { createBuiltinDriver } from './builtin/driver.js';
 import { startCodexRun } from './codex/session.js';
+import { ANTIGRAVITY_BIN } from './antigravity/detect.js';
+import { startAntigravityRun } from './antigravity/session.js';
 import { DEEPSEEK_BIN } from './deepseek/detect.js';
 import { startDeepSeekRun } from './deepseek/session.js';
 import { createCommandDriver } from './command.js';
@@ -29,6 +31,7 @@ export function registerRuntimeDrivers(registry: Registry, ctx: AppContext): voi
   registry.registerDriver(createBuiltinDriver(ctx));
   registry.registerDriver(createCodexDriver(ctx));
   registry.registerDriver(createDeepSeekDriver(ctx));
+  registry.registerDriver(createAntigravityDriver(ctx));
   registry.registerDriver(createCommandDriver({ idleTimeoutMs: ctx.config.runIdleTimeoutMs }));
 }
 
@@ -143,6 +146,35 @@ function createDeepSeekDriver(ctx: AppContext): RuntimeDriver {
         isUntrustedInput: req.isUntrustedInput,
         env: req.env ?? process.env,
         bin: DEEPSEEK_BIN,
+        toolServers: req.toolServers ?? [],
+        idleTimeoutMs: ctx.config.runIdleTimeoutMs,
+        deps: { permissions: ctx.permissions, notifier: ctx.notifier, db: ctx.db.sessions },
+        onEvent: req.onEvent,
+      });
+    },
+  };
+}
+
+/** RPC runtime: Antigravity drives `agy acp` (ACP v1) and allocates its own session id. */
+function createAntigravityDriver(ctx: AppContext): RuntimeDriver {
+  return {
+    id: 'antigravity',
+    start(req) {
+      return startAntigravityRun({
+        id: req.runId,
+        sessionId: req.sessionId,
+        prompt: req.prompt,
+        cwd: req.cwd,
+        model: req.model,
+        modelParameters: req.modelParameters,
+        resumeSessionId: req.resumeNativeSessionId,
+        images: req.images,
+        onNativeSessionId: req.onNativeSessionId,
+        permissionMode: req.permissionMode,
+        readOnly: req.readOnly,
+        isUntrustedInput: req.isUntrustedInput,
+        env: req.env ?? process.env,
+        bin: ANTIGRAVITY_BIN,
         toolServers: req.toolServers ?? [],
         idleTimeoutMs: ctx.config.runIdleTimeoutMs,
         deps: { permissions: ctx.permissions, notifier: ctx.notifier, db: ctx.db.sessions },

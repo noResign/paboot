@@ -1,7 +1,7 @@
 # daemon
 
 paboot 的守护进程：驱动编码 agent 并把输出解析成统一的流式事件，通过 HTTP/SSE 推给客户端。
-两条路径——`spawn` 本机已安装的 agent CLI（已接入 Claude Code、Codex 与 DeepSeek Harness），
+两条路径——`spawn` 本机已安装的 agent CLI（已接入 Claude Code、Codex、DeepSeek Harness 与 Antigravity），
 以及跑在 daemon 进程内的 **builtin runtime**（不需要任何外部 CLI，只需一个模型 provider 的
 API Key，自带工具 / MCP / Skill）。
 
@@ -104,8 +104,8 @@ Bearer token（同一来源连续 5 次认证失败会冷却 60 秒，再犯翻�
 ## 安装
 
 需 Node `>=24.9` + 本机已装并配置至少一种 agent：Claude Code（`claude auth login`）、
-Codex（`codex login`），或 DeepSeek Harness（Node `>=24.9`，`npm install -g @deepseek-ai/dsh`，
-`DEEPSEEK_API_KEY` 或 `dsh web` 的模型设置）：
+Codex（`codex login`）、DeepSeek Harness（Node `>=24.9`，`npm install -g @deepseek-ai/dsh`，
+`DEEPSEEK_API_KEY` 或 `dsh web` 的模型设置），或 Antigravity（`agy` / `agy acp --login`）：
 
 ```bash
 npx @noresign/paboot --help           # 免安装试用

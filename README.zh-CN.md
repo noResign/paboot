@@ -58,12 +58,12 @@
 ```mermaid
 flowchart LR
   Clients["📱 iOS / Android<br/>🖥️ macOS / Win / Linux"] <-->|"HTTP + SSE<br/>断线不中断 · 远程审批"| Daemon["🏠 你的电脑 (~/.paboot)<br/>长期记忆 · 可核验知识库 · 房间与内阁"]
-  Daemon --> Runtimes["⚡ 内置 Agent (填 Key 即用)<br/>Claude Code · Codex · DeepSeek"]
+  Daemon --> Runtimes["⚡ 内置 Agent (填 Key 即用)<br/>Claude Code · Codex · DeepSeek · Antigravity"]
   Daemon <-->|"邀请链接直连"| Peer["🤝 朋友或另一台机器的<br/>paboot Agent"]
 ```
 
 - **100% 本地数据主权**：开源、零账号、不收集任何数据，SQLite / 记忆 / 知识库始终留在你自己的硬盘上。
-- **开箱即用，不挑引擎**：自带进程内 **Built-in Agent**（只需一个模型 API Key），也可无缝收编本机已安装的 **Claude Code**、**Codex**、**DeepSeek Harness**。
+- **开箱即用，不挑引擎**：自带进程内 **Built-in Agent**（只需一个模型 API Key），也可无缝收编本机已安装的 **Claude Code**、**Codex**、**DeepSeek Harness**、**Antigravity**。
 
 <br/>
 
@@ -119,6 +119,7 @@ flowchart LR
 | **Claude Code** | 本机外部 CLI | 复用本机 `claude` 登录态与完整工具链 |
 | **Codex** | 本机外部 CLI | 基于 `codex app-server` JSON-RPC 驱动 |
 | **DeepSeek Harness** | 本机外部 CLI | 基于 `dsh acp` 协议驱动 |
+| **Antigravity** | 本机外部 CLI | 基于 `agy acp` 协议驱动 |
 
 ### 2. 原生三端（Desktop / iOS / Android）随时接管
 
@@ -143,7 +144,7 @@ flowchart LR
 直接从 **[GitHub Releases](https://github.com/noResign/paboot/releases)** 下载对应系统（macOS / Windows / Linux）的安装包并打开：
 
 1. **无需安装 Node.js 或任何 CLI**：桌面端内置了 Daemon 运行时，启动时会自动在后台拉起（可在设置中关闭）。
-2. **填 Key 即用**：在设置中填入任意大模型 API Key 即可直接使用内置 Agent；如果本机已安装登录了 Claude Code / Codex / DeepSeek，也会被自动识别。
+2. **填 Key 即用**：在设置中填入任意大模型 API Key 即可直接使用内置 Agent；如果本机已安装登录了 Claude Code / Codex / DeepSeek / Antigravity，也会被自动识别。
 3. **手机扫码/填地址同连**：同一局域网下的 iOS / Android 客户端，填入桌面端显示的局域网地址与 `~/.paboot/token` 即可接入同一个大脑。
 
 ### 方式二：独立部署 Daemon（常驻电脑 / 服务器 + 手机随时连）
@@ -166,7 +167,7 @@ paboot --workspace /path/to/your/project
 ---
 
 <details>
-<summary><strong>🔌 可选：接入本机 Claude Code / Codex / DeepSeek Harness</strong></summary>
+<summary><strong>🔌 可选：接入本机 Claude Code / Codex / DeepSeek Harness / Antigravity</strong></summary>
 
 <br/>
 
@@ -175,6 +176,7 @@ paboot --workspace /path/to/your/project
 - **Claude Code**：参考 [官方文档](https://code.claude.com/docs) 安装并执行 `claude auth login`
 - **Codex CLI**：参考 [官方文档](https://developers.openai.com/codex/cli) 安装并执行 `codex login`
 - **DeepSeek Harness**：执行 `npm install -g @deepseek-ai/dsh`，通过 `DEEPSEEK_API_KEY` 环境变量或在 `dsh web` 的「设置 → 模型」中配置凭据
+- **Antigravity CLI**：参考 [官方文档](https://antigravity.google/docs/cli/reference) 安装（`curl -fsSL https://antigravity.google/cli/install.sh | bash` 或 `brew install --cask antigravity-cli`），再执行 `agy`（或 `agy acp --login`）完成登录
 
 </details>
 

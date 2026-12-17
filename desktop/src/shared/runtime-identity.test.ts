@@ -3,12 +3,19 @@ import { sortRuntimes } from './runtime-identity';
 
 describe('sortRuntimes', () => {
   it('puts builtin first and preserves the registry order for the rest', () => {
-    const items = [{ id: 'claude' }, { id: 'codex' }, { id: 'builtin' }, { id: 'deepseek' }];
+    const items = [
+      { id: 'claude' },
+      { id: 'codex' },
+      { id: 'builtin' },
+      { id: 'deepseek' },
+      { id: 'antigravity' },
+    ];
     expect(sortRuntimes(items).map((item) => item.id)).toEqual([
       'builtin',
       'claude',
       'codex',
       'deepseek',
+      'antigravity',
     ]);
   });
 
