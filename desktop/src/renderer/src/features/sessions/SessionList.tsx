@@ -4,6 +4,8 @@ import { bucketSessions, BUCKET_LABELS, type BucketId } from '../../store/sessio
 import { ContextMenu, useContextMenu, type MenuItem } from '../../ui/ContextMenu';
 import { RuntimeIcon } from '../../ui/RuntimeIcon';
 import { Icon } from '../../ui/Icon';
+import { IS_MAC } from '../../ui/platform';
+import { comboLabel } from '../../shortcuts/shortcuts';
 import { runtimeIdentity } from '../../../../shared/runtime-identity';
 import { SessionListSkeleton } from '../../ui/Skeleton';
 import type { PeerSessionDto, SessionDto } from '../../../../shared/contract';
@@ -335,6 +337,14 @@ export function SessionList({
               <Icon name={isOpen('rest') ? 'chevron-down' : 'chevron-right'} size={12} />
             </span>
             <span className="bucket-label rest">会话</span>
+          </button>
+          <button
+            className="icon-btn bucket-settings"
+            title={`刷新列表 ${comboLabel('refresh', IS_MAC)}`}
+            aria-label="刷新列表"
+            onClick={onRefresh}
+          >
+            <Icon name="refresh" size={13} />
           </button>
           <button
             className="icon-btn bucket-settings"

@@ -961,22 +961,6 @@ export function AppShell() {
             )}
           </div>
 
-          <div className="rail-foot">
-            <div className="rail-foot-utils">
-              <button
-                className="rail-palette"
-                title={`命令面板 ${comboLabel('command-palette', IS_MAC)}`}
-                onClick={() => setPaletteOpen(true)}
-              >
-                <Icon name="search" size={14} />
-                <span>搜索</span>
-                <kbd>{comboLabel('command-palette', IS_MAC)}</kbd>
-              </button>
-              <button className="icon-btn" title={`刷新 ${comboLabel('refresh', IS_MAC)}`} onClick={refresh}>
-                <Icon name="refresh" size={15} />
-              </button>
-            </div>
-          </div>
           <div className="rail-resize" onMouseDown={startResize} title="拖拽调整宽度" />
         </aside>
       )}
