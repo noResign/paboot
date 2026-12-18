@@ -49,6 +49,7 @@ export function Transcript({
   turnSending = false,
   hasSession = true,
   onCancelTask,
+  jumpTarget = null,
 }: {
   messages: ChatMessage[];
   scrollRef: React.RefObject<HTMLDivElement | null>;
@@ -82,6 +83,8 @@ export function Transcript({
   hasSession?: boolean;
   /** Stop one queued or running room task without cancelling siblings. */
   onCancelTask?(taskId: string): void;
+  /** Scroll to a specific user message, expanding history first if needed. */
+  jumpTarget?: { messageId: string; nonce: number } | null;
 }) {
   const [limit, setLimit] = useState(VISIBLE);
   const shown = messages.length > limit ? messages.slice(messages.length - limit) : messages;
@@ -91,17 +94,46 @@ export function Transcript({
   // down, so the row the reader is looking at has to be pinned back to where it
   // was — otherwise loading history yanks the text out from under them.
   const anchor = useRef<{ id: string; top: number } | null>(null);
+  const handledJumpNonceRef = useRef<number>(0);
 
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
+    if (!scroller) return;
+
+    if (jumpTarget && jumpTarget.nonce !== handledJumpNonceRef.current) {
+      const row = scroller.querySelector<HTMLElement>(
+        `[data-msg-id="${CSS.escape(jumpTarget.messageId)}"]`,
+      );
+      if (row) {
+        handledJumpNonceRef.current = jumpTarget.nonce;
+        anchor.current = null;
+        const offset = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+        scroller.scrollTo({
+          top: Math.max(0, scroller.scrollTop + offset - 16),
+          behavior: 'smooth',
+        });
+        return;
+      }
+      const idx = messages.findIndex((msg) => msg.id === jumpTarget.messageId);
+      if (idx >= 0) {
+        const needed = messages.length - idx;
+        if (needed > limit) {
+          anchor.current = null;
+          setLimit(needed);
+          return;
+        }
+      }
+      handledJumpNonceRef.current = jumpTarget.nonce;
+    }
+
     const pinned = anchor.current;
-    if (!scroller || !pinned) return;
+    if (!pinned) return;
     anchor.current = null;
     const row = scroller.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(pinned.id)}"]`);
     if (!row) return;
     const offset = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     scroller.scrollTop += offset - pinned.top;
-  }, [limit, scrollRef]);
+  }, [limit, jumpTarget, messages, scrollRef]);
 
   useEffect(() => {
     const scroller = scrollRef.current;

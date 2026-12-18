@@ -15,6 +15,8 @@ import { Icon } from '../../ui/Icon';
 import { ContextMenu, useContextMenu, type MenuItem } from '../../ui/ContextMenu';
 import { requiresModal } from '../../store/chat/permissions';
 import { Transcript } from './Transcript';
+import { TurnRail } from './TurnRail';
+import { extractTurnRailItems } from './turnRailModel';
 import { agentDisplayName } from './agentLabel';
 import { mentionedAgentIds, type MentionAgent } from './mentions';
 import { findAwaitingAnswer } from './liveAnswers';
@@ -96,6 +98,7 @@ export function ChatView({
   const [dismissedQuestions, setDismissedQuestions] = useState<string[]>([]);
   /** A message the user picked "引用" on; prepended to the next prompt. */
   const [quote, setQuote] = useState<{ author: string | null; text: string } | null>(null);
+  const [jumpTarget, setJumpTarget] = useState<{ messageId: string; nonce: number } | null>(null);
   const [tab, setTab] = useState<ChatTab>('chat');
   /** 名册用来把消息上的 agentId 翻成显示名；只有一个成员时不标注。 */
   const [sessionAgents, setSessionAgents] = useState<SessionAgentDto[]>([]);
@@ -224,6 +227,11 @@ export function ChatView({
     return ids;
   }, [chat]);
 
+  const turnRailItems = useMemo(
+    () => (chat ? extractTurnRailItems(chat.messages, chat.pendingAnswers) : []),
+    [chat?.messages, chat?.pendingAnswers],
+  );
+
   const mentionWorkspaceId = chat?.workspaceId ?? workspaceId;
   /**
    * `@` candidates: session members first (cabinet advisors never appear in the
@@ -343,6 +351,7 @@ export function ChatView({
     setDismissedQuestions([]);
     // A quote points at a message in the session being left.
     setQuote(null);
+    setJumpTarget(null);
   }, [chat?.key]);
 
   const tabsId = useId();
@@ -474,8 +483,10 @@ export function ChatView({
         ])
       : undefined;
 
+  const hasTurnRail = !chat.historyLoading && turnRailItems.length >= 2;
+
   const chatPanel = (
-    <div className="chat-scroll-wrap">
+    <div className={`chat-scroll-wrap${hasTurnRail ? ' has-turn-rail' : ''}`}>
       <div className="chat-scroll" ref={scrollRef} onScroll={onScroll}>
         {chat.historyLoading ? (
           <TranscriptSkeleton />
@@ -495,6 +506,7 @@ export function ChatView({
             dispatchedTasks={chat.dispatchedTasks}
             turnSending={chat.turnSending}
             hasSession={Boolean(chat.sessionId)}
+            jumpTarget={jumpTarget}
             onCancelTask={(taskId) => {
               void cancelTask(taskId).then(() => refreshAgents());
             }}
@@ -504,6 +516,16 @@ export function ChatView({
           />
         )}
       </div>
+
+      {hasTurnRail && (
+        <TurnRail
+          turns={turnRailItems}
+          scrollRef={scrollRef}
+          onJump={(messageId) =>
+            setJumpTarget((prev) => ({ messageId, nonce: (prev?.nonce ?? 0) + 1 }))
+          }
+        />
+      )}
 
       {showJump && (
         <button className="jump-latest" onClick={jumpToBottom} title="有新内容，跳到最新">
