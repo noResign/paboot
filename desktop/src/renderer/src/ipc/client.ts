@@ -122,6 +122,7 @@ import type {
   UpdateSessionModelResponse,
   SseFrame,
   WorkspaceDirsResponse,
+  WorkspaceInstructionsDto,
   WorkspaceResponse,
   WorkspaceShortcutsResponse,
   WorkspacesResponse,
@@ -290,6 +291,14 @@ export const api = {
     request<WorkspaceShortcutsResponse>({ method: 'POST', path: ROUTES.workspaceShortcuts(id), body: { path } }),
   removeWorkspaceShortcut: (id: string, path: string) =>
     request<WorkspaceShortcutsResponse>({ method: 'DELETE', path: ROUTES.workspaceShortcuts(id), body: { path } }),
+  workspaceInstructions: (id: string) =>
+    request<WorkspaceInstructionsDto>({ method: 'GET', path: ROUTES.workspaceInstructions(id) }),
+  saveWorkspaceInstructions: (id: string, content: string) =>
+    request<WorkspaceInstructionsDto>({
+      method: 'PUT',
+      path: ROUTES.workspaceInstructions(id),
+      body: { content },
+    }),
   directories: (path?: string, showHidden?: boolean) =>
     request<DirectoriesResponse>({
       method: 'GET',

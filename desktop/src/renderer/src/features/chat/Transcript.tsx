@@ -234,7 +234,7 @@ export function Transcript({
 
       {showLiveDivider && (
         <div className="transcript-live-divider" role="separator">
-          <span>{liveItemCount > 1 ? `进行中 · ${liveItemCount} 个助手` : '进行中'}</span>
+          <span>{liveItemCount > 1 ? `进行中 · ${liveItemCount} 个 Bot` : '进行中'}</span>
         </div>
       )}
 
@@ -255,7 +255,7 @@ export function Transcript({
 
       {/* Queued tasks acknowledged by the daemon before their first frame arrives. */}
       {dispatchedTasks.map((task) => {
-        const speaker = agentNames?.get(task.agentId) ?? '助手';
+        const speaker = agentNames?.get(task.agentId) ?? 'Bot';
         const avatarText = speaker.trim().slice(0, 1).toUpperCase() || 'AI';
         const avatarColor = agentColor(task.agentId || speaker);
         const alreadyLive =
@@ -283,7 +283,7 @@ export function Transcript({
                   <button
                     type="button"
                     className="btn ghost tiny trace-stop-btn"
-                    title="只取消这个排队中的任务，其他助手继续"
+                    title="只取消这个排队中的任务，其他 Bot 继续"
                     onClick={() => onCancelTask(task.taskId)}
                   >
                     停止
@@ -511,7 +511,7 @@ export function AssistantRow({
                   <button
                     type="button"
                     className="btn ghost tiny trace-stop-btn"
-                    title="只停止这个助手的回答，其他任务继续"
+                    title="只停止这个 Bot 的回答，其他任务继续"
                     onClick={() => onCancelTask(taskId)}
                   >
                     停止
@@ -578,7 +578,7 @@ export function AssistantRow({
                         {
                           id: 'quote',
                           label: '引用',
-                          run: () => onQuote(speaker ?? '助手', split.body),
+                          run: () => onQuote(speaker ?? 'Bot', split.body),
                         },
                       ])
                     }

@@ -223,7 +223,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
     const res = await api.workspaceAgents(selected.id, true);
     if (generation !== loadGeneration.current) return;
     if (!res.ok) {
-      setError(`无法读取助手列表（HTTP ${res.status}）`);
+      setError(`无法读取 Bot 列表（HTTP ${res.status}）`);
       setAgents([]);
       setExposures({});
       return;
@@ -308,7 +308,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
     if (!selected) return;
     const text = idea.trim();
     if (!text) {
-      setError('先描述一下你想要什么样的助手');
+      setError('先描述一下你想要什么样的 Bot');
       return;
     }
     setGenerating(true);
@@ -341,7 +341,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
   async function create(): Promise<void> {
     const name = draft.name.trim();
     if (!selected || !name) {
-      setError('先给助手起个名字');
+      setError('先给 Bot 起个名字');
       return;
     }
     setBusy(true);
@@ -442,7 +442,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
 
   async function remove(agent: AgentProfileDto): Promise<void> {
     const confirmed = window.confirm(
-      `删除「${agent.name}」？\n\n所有会话里的这个助手也会被移除；历史消息会保留，显示为「已移除的助手」。`,
+      `删除「${agent.name}」？\n\n所有会话里的这个 Bot 也会被移除；历史消息会保留，显示为「已移除的 Bot」。`,
     );
     if (!confirmed) return;
     setBusy(true);
@@ -544,7 +544,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
     setRemoteLabel('');
     setRemoteOpen(false);
     setNotice(
-      `已添加远端助手「${res.data.agents[0]?.name ?? res.data.label}」。它现在也在助手列表里，用 @ 点名即可。`,
+      `已添加远端 Bot「${res.data.agents[0]?.name ?? res.data.label}」。它现在也在 Bots 列表里，用 @ 点名即可。`,
     );
     await load();
     setRemoteBusy(false);
@@ -563,7 +563,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
   async function removeRemote(agent: AgentProfileDto): Promise<void> {
     const peerId = details[agent.id]?.peerId;
     if (!peerId) return;
-    if (!window.confirm(`断开远端助手「${agent.name}」？这台机器与对方的连接会被删除。`)) return;
+    if (!window.confirm(`断开远端 Bot「${agent.name}」？这台机器与对方的连接会被删除。`)) return;
     setBusy(true);
     const res = await api.removePeer(peerId);
     if (!res.ok) setError(errorText(res));
@@ -576,13 +576,13 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
     <section className="settings-section agent-section">
       <header className="agent-hero">
         <div className="agent-hero-copy">
-          <span className="agent-kicker">工作区助手</span>
+          <span className="agent-kicker">工作区 Bots</span>
           <div className="agent-hero-title">
-            <h3>助手</h3>
+            <h3>Bots</h3>
             {agents !== null && <span className="agent-total">{agents.length}</span>}
           </div>
           <p className="agent-lead">
-            管理工作区里的本机与远端助手。创建后不会自动进入会话，在会话中用{' '}
+            管理工作区里的本机与远端 Bot。创建后不会自动进入会话，在会话中用{' '}
             <kbd>@</kbd> 点名即可加入房间。
           </p>
         </div>
@@ -628,7 +628,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
             }}
           >
             <Icon name={createOpen ? 'x' : 'plus'} size={13} />
-            {createOpen ? '收起新建' : '新建助手'}
+            {createOpen ? '收起新建' : '新建 Bot'}
           </button>
         </div>
       </header>
@@ -663,7 +663,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
       )}
 
       <div className="agent-filterbar">
-        <div className="agent-filters" role="group" aria-label="筛选助手">
+        <div className="agent-filters" role="group" aria-label="筛选 Bot">
           {(
             [
               ['all', '全部', agents?.length ?? 0],
@@ -684,7 +684,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
           ))}
         </div>
         <span className="agent-filter-summary">
-          {sharedCount > 0 ? `${sharedCount} 个助手正在被远端调用` : '当前没有远端共享'}
+          {sharedCount > 0 ? `${sharedCount} 个 Bot 正在被远端调用` : '当前没有远端共享'}
         </span>
       </div>
 
@@ -692,13 +692,13 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
         <div className="agent-panel agent-remote">
           <div className="agent-panel-head">
             <div className="agent-panel-copy">
-              <b>添加远端助手</b>
-              <span>粘贴另一台机器生成的邀请链接。一个邀请只能加入一个助手。</span>
+              <b>添加远端 Bot</b>
+              <span>粘贴另一台机器生成的邀请链接。一个邀请只能加入一个 Bot。</span>
             </div>
             <button
               className="icon-btn"
               title="关闭"
-              aria-label="关闭添加远端助手"
+              aria-label="关闭添加远端 Bot"
               onClick={() => setRemoteOpen(false)}
             >
               <Icon name="x" size={15} />
@@ -738,7 +738,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
               disabled={remoteBusy || !remoteUrl.trim()}
               onClick={() => void joinRemote()}
             >
-              {remoteBusy ? '正在连接…' : '添加远端助手'}
+              {remoteBusy ? '正在连接…' : '添加远端 Bot'}
             </button>
           </div>
         </div>
@@ -746,18 +746,18 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
 
       <div className="agent-list" role="list">
         {agents === null ? (
-          <div className="agent-loading" aria-label="正在读取助手">
+          <div className="agent-loading" aria-label="正在读取 Bots">
             <span />
             <span />
             <span />
           </div>
         ) : visibleAgents.length === 0 ? (
           <div className="agent-empty">
-            <b>{agents.length === 0 ? '还没有助手' : '没有符合条件的助手'}</b>
+            <b>{agents.length === 0 ? '还没有 Bot' : '没有符合条件的 Bot'}</b>
             <span className="hint">
               {agents.length === 0
-                ? '创建一个本机助手，或添加另一台机器共享的助手。'
-                : '换一个筛选条件查看全部助手。'}
+                ? '创建一个本机 Bot，或添加另一台机器共享的 Bot。'
+                : '换一个筛选条件查看全部 Bot。'}
             </span>
             {agents.length === 0 ? (
               <button
@@ -768,7 +768,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                 }}
               >
                 <Icon name="plus" size={13} />
-                新建第一个助手
+                新建第一个 Bot
               </button>
             ) : (
               <button className="btn ghost" onClick={() => setAgentFilter('all')}>
@@ -799,7 +799,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                     <b>{agent.name}</b>
                     <span className="agent-badges">
                       {detail?.isImplicit && <span className="badge">默认</span>}
-                      {agent.kind === 'peer' && <span className="badge">远程助手</span>}
+                      {agent.kind === 'peer' && <span className="badge">远端 Bot</span>}
                       {agent.kind === 'peer' && agent.peerAccess && (
                         <span className={`badge${agent.peerAccess === 'write' ? ' warn' : ''}`}>
                           {agent.peerAccess === 'read' ? '只读' : '可读写'}
@@ -894,7 +894,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                     !agent.isImplicit &&
                     editDraft.runtime !== agent.backend && (
                       <span className="hint">
-                        切换运行时会重置该助手的模型选择与外部会话绑定（内置记录会保留，直到手动清空上下文）。
+                        切换运行时会重置该 Bot 的模型选择与外部会话绑定（内置记录会保留，直到手动清空上下文）。
                       </span>
                     )}
                   <input
@@ -932,7 +932,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                     <textarea
                       className="agent-instructions"
                       value={editDraft.instructions}
-                      placeholder="告诉它它是谁、该怎么工作。会作为这个助手的系统提示，不进入房间名册。"
+                      placeholder="告诉它它是谁、该怎么工作。会作为这个 Bot 的系统提示，不进入房间名册。"
                       maxLength={20000}
                       rows={6}
                       onChange={(event) =>
@@ -994,7 +994,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                       <div className="agent-share-head">
                         <div className="agent-share-title">
                           <b>启用远端共享</b>
-                          <span>允许另一台 paboot 在会话中用 @ 点名这个助手。</span>
+                          <span>允许另一台 paboot 在会话中用 @ 点名这个 Bot。</span>
                         </div>
                       </div>
                       <div className="agent-share-grid">
@@ -1159,7 +1159,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
         <div className="agent-panel agent-create">
         <div className="agent-panel-head">
           <div className="agent-panel-copy">
-            <b>新建助手</b>
+            <b>新建 Bot</b>
             <span>简介会展示给用户，也会进入其他 agent 的房间名册——写它能做什么。</span>
           </div>
           {selected && (
@@ -1186,7 +1186,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
           <button
             className="icon-btn"
             title="关闭"
-            aria-label="关闭新建助手"
+            aria-label="关闭新建 Bot"
             onClick={cancelCreate}
           >
             <Icon name="x" size={15} />
@@ -1195,7 +1195,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
         <div className="agent-idea">
           <textarea
             value={idea}
-            placeholder="描述你想要的助手：它帮你做什么、关注什么、不要做什么…"
+            placeholder="描述你想要的 Bot：它帮你做什么、关注什么、不要做什么…"
             maxLength={1000}
             rows={2}
             onChange={(event) => setIdea(event.target.value)}
@@ -1283,7 +1283,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                 <textarea
                   className="agent-instructions"
                   value={draft.instructions}
-                  placeholder="告诉它它是谁、该怎么工作。会作为这个助手的系统提示，不进入房间名册。"
+                  placeholder="告诉它它是谁、该怎么工作。会作为这个 Bot 的系统提示，不进入房间名册。"
                   maxLength={20000}
                   rows={6}
                   onChange={(event) =>

@@ -229,6 +229,7 @@ function persist(state: Stored): void {
 export function applyAppearance(state: Stored): void {
   const media = window.matchMedia('(prefers-color-scheme: dark)');
   document.documentElement.dataset['theme'] = resolveTheme(state.theme, media.matches);
+  void window.paboot?.setTheme?.(state.theme);
   // A skin is a palette plus an optional effect — CSS reads it for colour
   // overrides, `ui/SkinFx` reads the same value back through the store.
   document.documentElement.dataset['skin'] = state.skin;

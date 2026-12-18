@@ -1,9 +1,10 @@
-import { app, BrowserWindow, dialog, ipcMain, shell as electronShell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell as electronShell } from 'electron';
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path, { isAbsolute } from 'node:path';
 import { IPC } from '../shared/ipc';
 import { ROUTES } from '../shared/routes';
+import { syncTitleBarOverlay } from './window';
 import type {
   AppPrefs,
   KnowledgeExportInput,
@@ -184,6 +185,14 @@ export function registerIpc(
 
   ipcMain.handle(IPC.setActiveSession, (event, sessionId: unknown) => {
     registry.setSession(BrowserWindow.fromWebContents(event.sender), typeof sessionId === 'string' ? sessionId : null);
+  });
+
+  ipcMain.handle(IPC.setTheme, (_event, theme: unknown) => {
+    if (theme !== 'light' && theme !== 'dark' && theme !== 'system') return;
+    nativeTheme.themeSource = theme;
+    for (const win of BrowserWindow.getAllWindows()) {
+      syncTitleBarOverlay(win);
+    }
   });
 
   // The app menu no longer exists (see main/menu.ts), so this is the only way to

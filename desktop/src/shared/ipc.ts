@@ -25,6 +25,7 @@ export const IPC = {
   notifyClose: 'app:notify:close',
   selectSession: 'app:select-session',
   setActiveSession: 'app:set-active-session',
+  setTheme: 'app:set-theme',
   toggleDevTools: 'app:toggle-devtools',
   daemonStatus: 'daemon:status',
   daemonStart: 'daemon:start',
@@ -508,6 +509,8 @@ export interface PabootBridge {
   onSelectSession(listener: (sessionId: string) => void): () => void;
   /** Tell main which session this window shows — the notification rule needs it (§7.4). */
   setActiveSession(sessionId: string | null): Promise<void>;
+  /** Sync in-app theme preference to Electron main (for nativeTheme / Windows titleBarOverlay). */
+  setTheme(theme: 'light' | 'dark' | 'system'): Promise<void>;
   /** Open/close DevTools for this window. There is no app menu to reach it now. */
   toggleDevTools(): Promise<void>;
   /** Open a second window pinned to this session (§7.3). */

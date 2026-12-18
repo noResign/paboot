@@ -122,7 +122,7 @@ internal fun InputBar(
                             Text(
                                 when {
                                     uploading -> "图片上传中…"
-                                    mentionAgents.size > 1 -> "输入指令，@ 可指定助手…"
+                                    mentionAgents.size > 1 -> "输入指令，@ 可指定 Bot…"
                                     else -> "输入指令…"
                                 },
                                 style = MaterialTheme.typography.bodyMedium,

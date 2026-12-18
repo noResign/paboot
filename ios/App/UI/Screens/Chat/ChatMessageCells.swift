@@ -1086,9 +1086,9 @@ final class ChatQuestionCardView: ChatBlockView {
             // replayed card readable at a glance.
             stack.addArrangedSubview(statusLabel(answeredSummary() ?? "已发送答案"))
         } else if answerStatus == "denied" {
-            stack.addArrangedSubview(statusLabel("已回答拒绝；助手会自行处理。"))
+            stack.addArrangedSubview(statusLabel("已回答拒绝；Bot 会自行处理。"))
         } else if answerStatus == "timed_out" {
-            stack.addArrangedSubview(statusLabel("超时未回答；助手会自行处理。"))
+            stack.addArrangedSubview(statusLabel("超时未回答；Bot 会自行处理。"))
         } else if closed {
             stack.addArrangedSubview(statusLabel("这次提问已结束（运行结束或超时），无法再回答。"))
         } else if streaming && permissionId == nil {

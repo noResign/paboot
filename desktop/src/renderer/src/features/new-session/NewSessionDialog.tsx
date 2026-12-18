@@ -159,12 +159,12 @@ export function NewSessionDialog({
   const inviteBlocked = (assistant: AgentProfileDto): boolean =>
     !memberIds.includes(assistant.id) && isWriterAgent(assistant) && hasWriter;
   const groupHint = !selectedAgent
-    ? '当前运行时充当主答且可写；群成员需为只读助手。'
+    ? '当前运行时充当主答且可写；群成员需为只读 Bot。'
     : selectedAgent.kind === 'peer'
-      ? '主答是远端助手，不占本地写槽；可邀请一位可写本地助手，其余只读。'
+      ? '主答是远端 Bot，不占本地写槽；可邀请一位可写本地 Bot，其余只读。'
       : leaderWritable
-        ? '主答可写，只能邀请只读助手——一个房间只能有一个可写助手。'
-        : '主答只读，可再邀请一位可写助手；其余成员需只读。';
+        ? '主答可写，只能邀请只读 Bot——一个房间只能有一个可写 Bot。'
+        : '主答只读，可再邀请一位可写 Bot；其余成员需只读。';
 
   function submit(): void {
     if (!effectiveRuntime || agentUnavailable) return;
@@ -219,14 +219,14 @@ export function NewSessionDialog({
         </div>
 
         <div className="field">
-          <label>直接和助手对话</label>
+          <label>直接和 Bot 对话</label>
           <div className="agent-picker">
             <button
               className={`agent-option${agentId === null ? ' active' : ''}`}
               onClick={() => setAgentId(null)}
             >
               <Icon name="plus" size={14} />
-              <span>不用助手（直接选运行时）</span>
+              <span>不用 Bot（直接选运行时）</span>
             </button>
             {assistants.map((assistant) => (
               <button
@@ -248,7 +248,7 @@ export function NewSessionDialog({
             ))}
           </div>
           <div className="hint">
-            选中后，这个会话以它为主答，直接提问即可应答；想多人一起聊，可以再邀请其他助手。
+            选中后，这个会话以它为主答，直接提问即可应答；想多人一起聊，可以再邀请其他 Bot。
           </div>
         </div>
 
@@ -315,7 +315,7 @@ export function NewSessionDialog({
               onClick={() => setMembersOpen((open) => !open)}
             >
               <Icon name={membersOpen ? 'chevron-down' : 'chevron-right'} size={14} />
-              <span>邀请其他助手一起聊</span>
+              <span>邀请其他 Bot 一起聊</span>
               <span className="members-disclosure-hint">可选</span>
               {memberIds.length > 0 && <span className="badge">{memberIds.length} 位</span>}
             </button>
@@ -332,7 +332,7 @@ export function NewSessionDialog({
                         disabled={blocked}
                         title={
                           blocked
-                            ? '房间已有一个可写助手，它不能再加入'
+                            ? '房间已有一个可写 Bot，它不能再加入'
                             : assistant.summary || assistant.backend
                         }
                         onClick={() => toggleMember(assistant.id)}

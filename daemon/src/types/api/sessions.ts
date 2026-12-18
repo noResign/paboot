@@ -109,3 +109,23 @@ export interface WorkspaceDto {
   createdAt: number;
   lastUsedAt: number;
 }
+
+export type WorkspaceInstructionFile = 'CLAUDE.md' | 'AGENTS.md';
+
+/** `GET` / `PUT /api/workspaces/:id/instructions` — root `CLAUDE.md` / `AGENTS.md`. */
+export interface WorkspaceInstructionsDto {
+  /** Which canonical instruction files currently exist at the workspace root. */
+  files: WorkspaceInstructionFile[];
+  /** Which file `content` was read from; `null` when neither exists yet. */
+  source: WorkspaceInstructionFile | null;
+  /** Markdown content of `source` (empty string when `source === null`). */
+  content: string;
+  /** Last modification time (ms) of `source`, or `null`. */
+  updatedAt: number | null;
+  /** True when both files exist and their content differs. */
+  diverged: boolean;
+}
+
+export interface SaveWorkspaceInstructionsRequest {
+  content: string;
+}

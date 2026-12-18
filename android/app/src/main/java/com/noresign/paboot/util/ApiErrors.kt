@@ -58,10 +58,10 @@ fun friendlyMessage(
     "bad_decision" -> "无效的审批决定"
 
     // 助手 / 房间
-    "room_full" -> "房间已满，先移出一个助手再加"
+    "room_full" -> "房间已满，先移出一个 Bot 再加"
     "leader_required" -> "他是这个会话的主答者，不能移出；要换主答请新建会话"
-    "writable_agent_exists" -> "这个会话已经有可写助手了；新助手只能以只读身份加入"
-    "cross_workspace" -> "该助手属于另一个工作区"
+    "writable_agent_exists" -> "这个会话已经有可写 Bot 了；新 Bot 只能以只读身份加入"
+    "cross_workspace" -> "该 Bot 属于另一个工作区"
 
     // 定时任务
     "schedule_invalid" -> "定时计划无效：$message"

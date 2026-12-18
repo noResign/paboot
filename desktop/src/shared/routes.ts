@@ -37,6 +37,7 @@ export const ROUTES = {
   workspace: (id: string) => `/api/workspaces/${encodeURIComponent(id)}`,
   workspaceDirs: (id: string) => `/api/workspaces/${encodeURIComponent(id)}/dirs`,
   workspaceShortcuts: (id: string) => `/api/workspaces/${encodeURIComponent(id)}/shortcuts`,
+  workspaceInstructions: (id: string) => `/api/workspaces/${encodeURIComponent(id)}/instructions`,
   knowledge: (id: string) => `/api/workspaces/${encodeURIComponent(id)}/knowledge`,
   knowledgeDoc: (id: string, kid: string) =>
     `/api/workspaces/${encodeURIComponent(id)}/knowledge/${encodeURIComponent(kid)}`,

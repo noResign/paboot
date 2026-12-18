@@ -951,7 +951,7 @@ class ChatViewModel(
                 "room_full" -> "房间已满"
                 "disabled" -> "已停用"
                 "offline" -> "不在线"
-                "writable_limit" -> "已有可写助手"
+                "writable_limit" -> "已有可写 Bot"
                 else -> item.reason
             }
             if (reason.isBlank()) item.name else "${item.name}（$reason）"
@@ -1581,7 +1581,7 @@ class ChatViewModel(
             when (val r = agentRepository.resetContext(id, agentId)) {
                 is NetworkResult.Success -> loadSessionAgents(id)
                 is NetworkResult.Error -> _agentError.value = when (r.apiCode) {
-                    "run_in_progress" -> "该助手正在回答，等它结束后再清空上下文"
+                    "run_in_progress" -> "该 Bot 正在回答，等它结束后再清空上下文"
                     else -> r.message
                 }
             }

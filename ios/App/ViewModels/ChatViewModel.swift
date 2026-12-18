@@ -685,7 +685,7 @@ final class ChatViewModel {
             case "room_full": reason = "房间已满"
             case "disabled": reason = "已停用"
             case "offline": reason = "不在线"
-            case "writable_limit": reason = "已有可写助手"
+            case "writable_limit": reason = "已有可写 Bot"
             default: reason = item.reason
             }
             return reason.isEmpty ? item.name : "\(item.name)（\(reason)）"
@@ -1374,7 +1374,7 @@ final class ChatViewModel {
                 loadSessionAgents()
             } catch let error as PabootError {
                 if case .http(_, let apiError) = error, apiError?.code == "room_full" {
-                    state.error = "房间已满，先移出一个助手再加"
+                    state.error = "房间已满，先移出一个 Bot 再加"
                 } else {
                     state.error = error.localizedDescription
                 }

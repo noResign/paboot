@@ -1,7 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useChat } from '../../store/chat';
 import { api } from '../../ipc/client';
-import { useSessions } from '../../store/sessions';
 import { formatContextUsage, contextPercent } from '../../../../shared/format';
 import {
   PERMISSION_MODE_LABEL,
@@ -51,10 +50,9 @@ const PLAN_COMMANDS: readonly SlashCommand[] = [
 ];
 
 interface Props {
-  workspaceName: string | null;
   workspaceId: string | null;
-  asideVisible: boolean;
-  onToggleAside(): void;
+  /** Focus the topbar's inline session-title rename input. */
+  onRequestRename?(): void;
   /** Collapse the conversation column so the right panel gets the width. */
   onCollapseChat(): void;
   /** Open the Tasks page filtered to this session. */
@@ -62,10 +60,8 @@ interface Props {
 }
 
 export function ChatView({
-  workspaceName,
   workspaceId,
-  asideVisible,
-  onToggleAside,
+  onRequestRename,
   onCollapseChat,
   onOpenTasks,
 }: Props) {
@@ -83,15 +79,11 @@ export function ChatView({
   const stop = useChat((state) => state.stop);
   const cancelTask = useChat((state) => state.cancelTask);
   const decide = useChat((state) => state.decide);
-  const patchSessionTitle = useSessions((state) => state.patchTitle);
-  const patchChatTitle = useChat((state) => state.patchTitle);
   const setPermissionMode = useChat((state) => state.setPermissionMode);
   const clearError = useChat((state) => state.clearError);
   const setMemoryMode = useChat((state) => state.setMemoryMode);
   const setSessionSelection = useChat((state) => state.setSessionSelection);
 
-  const [renaming, setRenaming] = useState(false);
-  const [draft, setDraft] = useState('');
   const [showPerms, setShowPerms] = useState(false);
   const [planPickerOpen, setPlanPickerOpen] = useState(false);
   const [previewPlanId, setPreviewPlanId] = useState<string | null>(null);
@@ -344,12 +336,8 @@ export function ChatView({
   }, [activeRuntime]);
 
   // This component outlives the session switch (it reads the active chat from
-  // the store), so an open rename box would otherwise follow the user to the
-  // next session and put the previous title into an input over the new one —
-  // including a session that has no title to rename yet.
+  // the store), so clear session-scoped ephemeral UI state on switch.
   useEffect(() => {
-    setRenaming(false);
-    setDraft('');
     // Message ids belong to one session; carrying the dismissed set across a
     // switch would silently suppress a dialog in the next session.
     setDismissedQuestions([]);
@@ -401,7 +389,7 @@ export function ChatView({
   // open an answer dialog it is not allowed to submit.
   const awaitingAnswer = readOnly ? null : findAwaitingAnswer(chat);
   const awaitingName = awaitingAnswer
-    ? (askerName(awaitingAnswer, sessionAgents, workspaceAgents) ?? '助手')
+    ? (askerName(awaitingAnswer, sessionAgents, workspaceAgents) ?? 'Bot')
     : null;
 
   /** Secondary session actions, so the header keeps two or three visible controls. */
@@ -409,14 +397,11 @@ export function ChatView({
     const items: MenuItem[] = [];
     // Renaming writes `PATCH /api/sessions/:id`; a session that does not exist
     // yet takes its title from the first prompt instead.
-    if (current.sessionId) {
+    if (current.sessionId && onRequestRename) {
       items.push({
         id: 'rename',
         label: '重命名会话',
-        run: () => {
-          setDraft(current.title ?? '');
-          setRenaming(true);
-        },
+        run: onRequestRename,
       });
     }
     if (current.sessionId) {
@@ -478,17 +463,6 @@ export function ChatView({
         run: () => setPermissionMode(option.mode),
       })),
     );
-  }
-
-  async function commitRename(): Promise<void> {
-    const title = draft.trim();
-    setRenaming(false);
-    if (!chat || !chat.sessionId || !title || title === chat.title) return;
-    const res = await api.renameSession(chat.sessionId, title);
-    if (res.ok) {
-      patchSessionTitle(chat.connectionId, chat.sessionId, title);
-      patchChatTitle(chat.connectionId, chat.sessionId, title);
-    }
   }
 
   const hasTranscriptContent = chat.messages.length > 0 || liveCount > 0;
@@ -565,20 +539,11 @@ export function ChatView({
     </div>
   );
 
-  // Before the first message the session does not exist, but it will have
-  // exactly one agent (the chosen assistant or the runtime's implicit leader).
-  const agentCount = chat.sessionId ? sessionAgents.length : chat.pendingNew ? 1 : 0;
-
   const tabs: TabItem[] = [
     { id: 'chat', label: '对话', content: chatPanel },
     {
       id: 'assistants',
-      label: (
-        <>
-          助手
-          {agentCount > 0 && <span className="tab-count">{agentCount}</span>}
-        </>
-      ),
+      label: 'Bots',
       disabled: !chat.sessionId && !chat.pendingNew,
       content: assistantPanel,
     },
@@ -587,85 +552,37 @@ export function ChatView({
   return (
     <div className="chat">
       <div className="chat-head">
-        <div className="chat-head-main">
-          {/*
-            A session that does not exist yet has no title to edit — the daemon
-            names it after the first prompt. The `sessionId` guard is structural,
-            not just defensive: `renaming` is component-local and must never be
-            able to put a text box where the "新会话" label belongs.
-          */}
-          {renaming && chat.sessionId ? (
-            <input
-              className="title-input"
-              autoFocus
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              onBlur={() => void commitRename()}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') void commitRename();
-                if (event.key === 'Escape') setRenaming(false);
-              }}
-            />
-          ) : (
-            <div
-              className={`chat-title${chat.sessionId ? '' : ' no-rename'}`}
+        <TabBar
+          tabs={tabs}
+          activeId={tab}
+          onChange={(id) => setTab(id as ChatTab)}
+          label="会话与 Bots"
+          idPrefix={tabsId}
+        />
+        <span className="chat-head-sep" aria-hidden="true" />
+        <div className="chat-sub">
+          {/* The header names the room's leader, not whichever member last spoke. */}
+          {(leaderBackend ?? chat.runtime) && (
+            <RuntimeBadge id={(leaderBackend ?? chat.runtime)!} />
+          )}
+          {chat.permissionMode && (
+            <button
+              className="badge-btn"
               title={
                 chat.sessionId
-                  ? `${chat.title ?? '未命名会话'}（点击重命名）`
-                  : '标题由第一条消息生成'
+                  ? '会话权限设置'
+                  : '首条消息之前切换权限模式（随这条消息一起提交）'
               }
-              onClick={() => {
-                // The daemon names a new session after its first prompt; there
-                // is nothing to rename until then.
-                if (!chat.sessionId) return;
-                setDraft(chat.title ?? '');
-                setRenaming(true);
-              }}
+              onClick={(event) => openPermissionControl(event, chat)}
             >
-              {chat.title ?? (chat.pendingNew ? '新会话' : '未命名会话')}
-            </div>
+              {permissionModeLabel(
+                clampPermissionMode(chat.permissionMode as ProductPermissionMode, bypassAllowed),
+              )}
+            </button>
           )}
-          <div className="chat-sub">
-            {/* The header names the room's leader, not whichever member last spoke. */}
-            {(leaderBackend ?? chat.runtime) && (
-              <RuntimeBadge id={(leaderBackend ?? chat.runtime)!} />
-            )}
-            {chat.cwd ? (
-              <span className="mono cwd" title={chat.cwd}>
-                {shortCwd(chat.cwd)}
-              </span>
-            ) : (
-              workspaceName && <span>{workspaceName}</span>
-            )}
-            {chat.permissionMode && (
-              <button
-                className="badge-btn"
-                title={
-                  chat.sessionId
-                    ? '会话权限设置'
-                    : '首条消息之前切换权限模式（随这条消息一起提交）'
-                }
-                onClick={(event) => openPermissionControl(event, chat)}
-              >
-                {permissionModeLabel(
-                  clampPermissionMode(chat.permissionMode as ProductPermissionMode, bypassAllowed),
-                )}
-              </button>
-            )}
-          </div>
         </div>
 
         <div className="chat-head-actions">
-          {(chat.sessionId || chat.pendingNew) && (
-            <button
-              className={`btn ghost${asideVisible ? ' active' : ''}`}
-              title={asideVisible ? '收起文件栏' : '在右侧显示文件改动 / 全部文件'}
-              onClick={onToggleAside}
-            >
-              <Icon name="panel-right" size={15} />
-              文件
-            </button>
-          )}
           {chat.contextUsage ? <ContextRing usage={chat.contextUsage} /> : <ContextRingPlaceholder />}
           <RunStatus chat={chat} />
           <button
@@ -677,14 +594,6 @@ export function ChatView({
           </button>
         </div>
       </div>
-
-      <TabBar
-        tabs={tabs}
-        activeId={tab}
-        onChange={(id) => setTab(id as ChatTab)}
-        label="会话与助手"
-        idPrefix={tabsId}
-      />
 
       {/*
         Keyed by session: the strip's "was this list put away?" answer belongs to
@@ -749,7 +658,7 @@ export function ChatView({
           }}
         >
           <span className="pending-answer-dot" />
-          <span className="chat-live-status-text">{`${awaitingName ?? '助手'} 需要你的回答`}</span>
+          <span className="chat-live-status-text">{`${awaitingName ?? 'Bot'} 需要你的回答`}</span>
           <span className="chat-live-status-link">去回答</span>
         </button>
       )}
@@ -942,11 +851,4 @@ function ContextRingPlaceholder() {
       </svg>
     </span>
   );
-}
-
-/** `…/OpenProject/paboot`: the tail identifies the directory, the prefix does not. */
-function shortCwd(path: string): string {
-  const parts = path.split('/').filter(Boolean);
-  if (parts.length <= 3) return path;
-  return `…/${parts.slice(-3).join('/')}`;
 }

@@ -1,4 +1,4 @@
-import { BrowserWindow, nativeImage, net, protocol, screen, shell, type Session } from 'electron';
+import { BrowserWindow, nativeImage, nativeTheme, net, protocol, screen, shell, type Session } from 'electron';
 import { loadWindowBounds, saveWindowBounds, type WindowBounds } from './settings';
 import { existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, sep } from 'node:path';
@@ -148,6 +148,15 @@ function onSomeDisplay(bounds: WindowBounds): boolean {
   );
 }
 
+export function syncTitleBarOverlay(win: BrowserWindow): void {
+  if (process.platform !== 'win32' || win.isDestroyed()) return;
+  win.setTitleBarOverlay({
+    color: '#00000000',
+    symbolColor: nativeTheme.shouldUseDarkColors ? '#d4d4d8' : '#3f3f46',
+    height: 38,
+  });
+}
+
 export function createWindow(options: WindowOptions): BrowserWindow {
   // Reopen where the user left it, when that spot is still on a connected
   // display. Otherwise fall back to a display-relative size: a fixed box is
@@ -165,7 +174,22 @@ export function createWindow(options: WindowOptions): BrowserWindow {
     show: false,
     icon: windowIcon(),
     backgroundColor: '#111214',
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    titleBarStyle:
+      process.platform === 'darwin'
+        ? 'hiddenInset'
+        : process.platform === 'win32'
+          ? 'hidden'
+          : 'default',
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 12 } } : {}),
+    ...(process.platform === 'win32'
+      ? {
+          titleBarOverlay: {
+            color: '#00000000',
+            symbolColor: nativeTheme.shouldUseDarkColors ? '#d4d4d8' : '#3f3f46',
+            height: 38,
+          },
+        }
+      : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -176,6 +200,12 @@ export function createWindow(options: WindowOptions): BrowserWindow {
   });
 
   if (restore?.maximized) win.maximize();
+
+  if (process.platform === 'win32') {
+    const syncOverlayTheme = (): void => syncTitleBarOverlay(win);
+    nativeTheme.on('updated', syncOverlayTheme);
+    win.on('closed', () => nativeTheme.removeListener('updated', syncOverlayTheme));
+  }
 
   win.on('ready-to-show', () => win.show());
 

@@ -132,13 +132,13 @@ internal fun QuestionCard(
                 )
             } else if (block.answerStatus == "denied") {
                 Text(
-                    text = "已回答拒绝；助手会自行处理。",
+                    text = "已回答拒绝；Bot 会自行处理。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else if (block.answerStatus == "timed_out") {
                 Text(
-                    text = "超时未回答；助手会自行处理。",
+                    text = "超时未回答；Bot 会自行处理。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -25,7 +25,7 @@ const TABLE: Record<string, RuntimeIdentity> = {
   antigravity: { id: 'antigravity', displayName: 'Antigravity', icon: 'bolt', color: '#4285F4' },
   builtin: { id: 'builtin', displayName: 'Builtin', icon: 'build', color: '#7C3AED' },
   // Sessions led by a remote assistant mirror their leader's backend.
-  peer: { id: 'peer', displayName: '远端助手', icon: 'robot', color: NEUTRAL_COLOR },
+  peer: { id: 'peer', displayName: '远端 Bot', icon: 'robot', color: NEUTRAL_COLOR },
 };
 
 export function runtimeIdentity(id: string): RuntimeIdentity {

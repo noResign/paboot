@@ -393,7 +393,7 @@ fun ChatScreen(
                             if (agentsSupported && currentSessionId != null) {
                                 DropdownMenuItem(
                                     text = {
-                                        Text("助手：${sessionAgents.size} 个")
+                                        Text("Bots：${sessionAgents.size} 个")
                                     },
                                     onClick = {
                                         showSessionMenu = false
@@ -488,7 +488,7 @@ fun ChatScreen(
                         val selected = chatTab == tab
                         Text(
                             text = if (tab == ChatTab.Assistants) {
-                                "助手 · ${sessionAgents.size}"
+                                "Bots · ${sessionAgents.size}"
                             } else {
                                 "对话"
                             },
@@ -680,7 +680,7 @@ fun ChatScreen(
     agentError?.let { message ->
         AlertDialog(
             onDismissRequest = viewModel::clearAgentError,
-            title = { Text("助手操作失败") },
+            title = { Text("Bot 操作失败") },
             text = { Text(message) },
             confirmButton = {
                 TextButton(onClick = viewModel::clearAgentError) { Text("知道了") }
@@ -997,7 +997,7 @@ private fun AssistantTabContent(
     LazyColumn(modifier = modifier.padding(horizontal = 16.dp)) {
         item {
             Text(
-                if (capacity != null) "${agents.size}/${capacity.max} 个助手" else "${agents.size} 个助手",
+                if (capacity != null) "${agents.size}/${capacity.max} 个 Bot" else "${agents.size} 个 Bot",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 12.dp),
@@ -1057,7 +1057,7 @@ private fun AssistantTabContent(
             item {
                 if (roomFull) {
                     Text(
-                        "房间已满（${capacity?.max ?: 0} 个助手），先移出一个再加入",
+                        "房间已满（${capacity?.max ?: 0} 个 Bot），先移出一个再加入",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 12.dp),

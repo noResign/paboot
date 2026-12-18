@@ -49,6 +49,7 @@ const api: PabootBridge = {
     return () => ipcRenderer.removeListener(IPC.selectSession, handler);
   },
   setActiveSession: (sessionId: string | null) => ipcRenderer.invoke(IPC.setActiveSession, sessionId),
+  setTheme: (theme: 'light' | 'dark' | 'system') => ipcRenderer.invoke(IPC.setTheme, theme),
   toggleDevTools: () => ipcRenderer.invoke(IPC.toggleDevTools),
   daemonStatus: () => ipcRenderer.invoke(IPC.daemonStatus),
   daemonStart: (input: unknown) => ipcRenderer.invoke(IPC.daemonStart, input),

@@ -3,6 +3,7 @@ import type { Express } from 'express';
 import type { AppContext } from '../app/context.js';
 import { WorkspaceBuiltinLockedError, type WorkspaceRow } from '../db/db.js';
 import { canonicalizeExistingDirectory, existingDirs, WorkspaceValidationError } from '../workspaces/workspace-service.js';
+import { readWorkspaceInstructions, writeWorkspaceInstructions } from '../workspaces/instructions.js';
 import { scaffoldWorkspaceKnowledge } from '../knowledge/scaffold.js';
 import { listActiveRuns } from '../runtimes/active-runs.js';
 import { closeSessionRoomStreams } from './room.js';
@@ -313,6 +314,38 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
     ctx.db.workspaces.removeWorkspaceShortcut(workspace.id, stored);
     ctx.db.misc.audit('remove_workspace_shortcut', JSON.stringify({ workspaceId: workspace.id, path: stored }));
     res.json({ ok: true, shortcutDirs: ctx.db.workspaces.listWorkspaceShortcuts(workspace.id) });
+  });
+
+  app.get('/api/workspaces/:id/instructions', (req, res) => {
+    const workspace = ctx.db.workspaces.getWorkspace(req.params.id);
+    if (!workspace) {
+      res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
+      return;
+    }
+    try {
+      res.json(readWorkspaceInstructions(workspace.path));
+    } catch (err) {
+      sendValidationError(res, err);
+    }
+  });
+
+  app.put('/api/workspaces/:id/instructions', (req, res) => {
+    const workspace = ctx.db.workspaces.getWorkspace(req.params.id);
+    if (!workspace) {
+      res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
+      return;
+    }
+    const body = (req.body ?? {}) as { content?: unknown };
+    try {
+      const result = writeWorkspaceInstructions(workspace.path, body.content);
+      ctx.db.misc.audit(
+        'update_workspace_instructions',
+        JSON.stringify({ workspaceId: workspace.id, files: result.files, bytes: Buffer.byteLength(result.content, 'utf8') }),
+      );
+      res.json(result);
+    } catch (err) {
+      sendValidationError(res, err);
+    }
   });
 
   // 删工作区只删注册信息，磁盘上的目录/文件一律不动。带 `?cascade=1` 时连它的会话一起

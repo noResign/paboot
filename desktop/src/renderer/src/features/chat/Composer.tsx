@@ -380,12 +380,12 @@ export function Composer({
           saying "没有匹配的助手"; drop it and let the draft read normally.
         */}
         {mention && (mentionList.length > 0 || !mention.query) && (
-          <div className="composer-mentions" role="listbox" aria-label="提及助手">
+          <div className="composer-mentions" role="listbox" aria-label="提及 Bot">
             {mentionList.length === 0 && (
               <div className="composer-mention-empty">
                 {mention.query
-                  ? '没有匹配的助手'
-                  : '没有可 @ 的助手；在 设置 → 助手 里创建'}
+                  ? '没有匹配的 Bot'
+                  : '没有可 @ 的 Bot；在 设置 → Bots 里创建'}
               </div>
             )}
             {mentionList.map((agent, index) => (
@@ -562,11 +562,11 @@ export function Composer({
               : busy
                 ? `${comboLabel('stop-run', IS_MAC)} 停止运行`
                 : canStop
-                  ? '助手回答中 · 可继续发言，或停止全部'
+                  ? 'Bot 回答中 · 可继续发言，或停止全部'
                   : hasMentions
                   ? images.length > 0
-                    ? '将点名助手回答 · 图片会一起发送'
-                    : '将点名助手回答'
+                    ? '将点名 Bot 回答 · 图片会一起发送'
+                    : '将点名 Bot 回答'
                   : imagesSupported
                     ? 'Enter 发送 · Shift+Enter 换行 · 可粘贴/拖入图片'
                     : '当前模型不支持图片输入'}

@@ -38,7 +38,7 @@ export type SettingsSection =
 const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
   { id: 'connection', label: '连接' },
   { id: 'workspaces', label: '工作区' },
-  { id: 'agents', label: '助手' },
+  { id: 'agents', label: 'Bots' },
   { id: 'mcpskills', label: 'MCP & 技能' },
   { id: 'providers', label: '模型' },
   { id: 'preferences', label: '默认偏好' },

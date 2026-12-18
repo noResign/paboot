@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../../ipc/client';
 import { useSessions, useScope } from '../../store/sessions';
 import {
@@ -9,6 +9,7 @@ import {
   workspaceDirectories,
   workspaceLabel,
 } from '../../store/workspaceList';
+import { Markdown } from '../chat/Markdown';
 import { DirectoryPickerDialog } from './DirectoryPickerDialog';
 import { EndsPanel } from '../ends/EndsPanel';
 import { KnowledgePanel } from '../knowledge/KnowledgePanel';
@@ -16,8 +17,9 @@ import { MemoryPanel } from '../memory/MemoryPanel';
 import { ContextMenu, useContextMenu, type MenuItem } from '../../ui/ContextMenu';
 import { Icon } from '../../ui/Icon';
 import { RuntimeIcon } from '../../ui/RuntimeIcon';
+import { apiErrorOf, friendlyMessage } from '../../../../shared/errors';
 import { runtimeIdentity } from '../../../../shared/runtime-identity';
-import type { EndDto, SessionDto, WorkspaceDto } from '../../../../shared/contract';
+import type { EndDto, SessionDto, WorkspaceDto, WorkspaceInstructionsDto } from '../../../../shared/contract';
 
 interface Props {
   connectionId: string;
@@ -72,12 +74,72 @@ export function WorkspaceOverview({
    * `null` = not loaded yet.
    */
   const [memoryEnabled, setMemoryEnabled] = useState<boolean | null>(null);
+  const [instructions, setInstructions] = useState<WorkspaceInstructionsDto | null>(null);
+  const [instructionsLoading, setInstructionsLoading] = useState(false);
+  const [instructionsUnsupported, setInstructionsUnsupported] = useState(false);
+  const [instructionsError, setInstructionsError] = useState<string | null>(null);
+  const [editingDoc, setEditingDoc] = useState(false);
+  const [docDraft, setDocDraft] = useState('');
+  const [docSaving, setDocSaving] = useState(false);
+  const [docSaveError, setDocSaveError] = useState<string | null>(null);
+  const [docExpanded, setDocExpanded] = useState(false);
+  const [docOverflows, setDocOverflows] = useState(false);
+  const docBodyRef = useRef<HTMLDivElement>(null);
+  const activeWorkspaceIdRef = useRef<string | null>(workspace?.id ?? null);
+  activeWorkspaceIdRef.current = workspace?.id ?? null;
 
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(null), 2600);
     return () => clearTimeout(timer);
   }, [notice]);
+
+  useEffect(() => {
+    if (!workspace) return;
+    let cancelled = false;
+    setInstructions(null);
+    setInstructionsLoading(true);
+    setInstructionsUnsupported(false);
+    setInstructionsError(null);
+    setEditingDoc(false);
+    setDocDraft('');
+    setDocSaving(false);
+    setDocSaveError(null);
+    setDocExpanded(false);
+    setDocOverflows(false);
+    void api.workspaceInstructions(workspace.id).then((res) => {
+      if (cancelled) return;
+      setInstructionsLoading(false);
+      if (res.ok) {
+        setInstructions(res.data);
+      } else {
+        const err = apiErrorOf(res.data);
+        if (res.status === 404 && err.apiCode !== 'workspace_not_found') {
+          setInstructionsUnsupported(true);
+        } else {
+          setInstructionsError(friendlyMessage(err.apiCode, res.status, err.message, '读取工作区介绍失败'));
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace?.id]);
+
+  useEffect(() => {
+    const el = docBodyRef.current;
+    if (!el || editingDoc) return;
+    const measure = () => {
+      if (!docExpanded) {
+        setDocOverflows(el.scrollHeight > el.clientHeight + 2);
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [instructions?.content, editingDoc, docExpanded]);
 
   useEffect(() => {
     if (!workspace) return;
@@ -135,6 +197,30 @@ export function WorkspaceOverview({
     if (!workspace) return;
     const res = await removeWorkspaceDir(connectionId, workspace.id, dir);
     setNotice(res.ok ? '已移除附加目录' : res.error);
+  }
+
+  function startEditDoc(): void {
+    setDocDraft(instructions?.content ?? '');
+    setDocSaveError(null);
+    setEditingDoc(true);
+  }
+
+  async function saveDoc(): Promise<void> {
+    if (!workspace || docSaving || !docDraft.trim()) return;
+    const targetWorkspaceId = workspace.id;
+    setDocSaving(true);
+    setDocSaveError(null);
+    const res = await api.saveWorkspaceInstructions(targetWorkspaceId, docDraft);
+    if (activeWorkspaceIdRef.current !== targetWorkspaceId) return;
+    setDocSaving(false);
+    if (!res.ok) {
+      const err = apiErrorOf(res.data);
+      setDocSaveError(friendlyMessage(err.apiCode, res.status, err.message, '保存工作区介绍失败'));
+      return;
+    }
+    setInstructions(res.data);
+    setEditingDoc(false);
+    setNotice('已保存到 CLAUDE.md 和 AGENTS.md');
   }
 
   const pickerDialog = picker && (
@@ -213,6 +299,127 @@ export function WorkspaceOverview({
           )}
         </div>
       </header>
+
+      {!instructionsUnsupported && (
+        <section className="settings-section wo-doc-section">
+          <div className="section-head">
+            <div className="wo-doc-head-left">
+              <h3>工作区介绍</h3>
+              {instructions && instructions.files.length > 0 && (
+                <span className="wo-doc-files">
+                  {instructions.files.map((file) => (
+                    <span
+                      key={file}
+                      className={`wo-doc-chip${instructions.source === file ? ' is-source' : ''}`}
+                      title={instructions.source === file ? '当前展示此文件内容' : '工作区根目录存在此文件'}
+                    >
+                      {file}
+                    </span>
+                  ))}
+                  {instructions.diverged && (
+                    <span
+                      className="wo-doc-chip is-warn"
+                      title="CLAUDE.md 与 AGENTS.md 内容不同；编辑并保存后会同步为同一份内容"
+                    >
+                      两份内容不同
+                    </span>
+                  )}
+                </span>
+              )}
+            </div>
+            {!editingDoc && !instructionsLoading && !instructionsError && (
+              instructions?.source ? (
+                <button className="btn ghost" onClick={startEditDoc}>
+                  编辑
+                </button>
+              ) : (
+                <button className="btn" onClick={startEditDoc}>
+                  <Icon name="plus" size={14} />
+                  新建工作区介绍
+                </button>
+              )
+            )}
+          </div>
+
+          {editingDoc ? (
+            <div className="wo-doc-editor">
+              <textarea
+                className="wo-doc-textarea"
+                value={docDraft}
+                onChange={(e) => setDocDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && (e.key === 'Enter' || e.key.toLowerCase() === 's')) {
+                    e.preventDefault();
+                    void saveDoc();
+                  }
+                }}
+                placeholder={'# 工作区介绍\n\n写下这个工作区的用途、目录结构、常用命令或协作约定（支持 Markdown）…'}
+                disabled={docSaving}
+                autoFocus
+              />
+              <div className="wo-doc-editor-foot">
+                <span className="hint">保存后会同时写入工作区根目录的 CLAUDE.md 和 AGENTS.md</span>
+                <div className="wo-doc-editor-actions">
+                  <button
+                    className="btn ghost"
+                    type="button"
+                    disabled={docSaving}
+                    onClick={() => {
+                      setEditingDoc(false);
+                      setDocSaveError(null);
+                    }}
+                  >
+                    取消
+                  </button>
+                  <button
+                    className="btn primary"
+                    type="button"
+                    disabled={docSaving || !docDraft.trim()}
+                    onClick={() => void saveDoc()}
+                  >
+                    {docSaving ? '保存中…' : '保存'}
+                  </button>
+                </div>
+              </div>
+              {docSaveError && <p className="wo-doc-error">{docSaveError}</p>}
+            </div>
+          ) : instructionsLoading ? (
+            <p className="hint">正在读取 CLAUDE.md / AGENTS.md…</p>
+          ) : instructionsError ? (
+            <p className="wo-doc-error">{instructionsError}</p>
+          ) : !instructions?.source ? (
+            <div className="wo-doc-empty">
+              <p className="hint">
+                根目录暂无 <code>CLAUDE.md</code> 或 <code>AGENTS.md</code>。新建后会同时写入这两个文件，作为工作区介绍与 Bot 默认上下文。
+              </p>
+            </div>
+          ) : (
+            <div className="wo-doc-card">
+              <div
+                ref={docBodyRef}
+                className={`wo-doc-body${docExpanded ? ' is-expanded' : ''}${!docExpanded && docOverflows ? ' is-clamped' : ''}`}
+              >
+                {instructions.content.trim() ? (
+                  <Markdown text={instructions.content} />
+                ) : (
+                  <p className="hint">文件内容为空，点击右上角「编辑」补充工作区介绍。</p>
+                )}
+              </div>
+              {(docOverflows || docExpanded) && (
+                <div className="wo-doc-foot">
+                  <button
+                    type="button"
+                    className="wo-doc-toggle"
+                    onClick={() => setDocExpanded((v) => !v)}
+                  >
+                    {docExpanded ? '收起' : '展开查看'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       <section className="settings-section">
         <div className="section-head">

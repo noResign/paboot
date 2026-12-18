@@ -205,9 +205,9 @@ export function QuestionBlock({
           {answeredSummary(questions, selections, others) ?? '已发送答案'}
         </div>
       ) : answerStatus === 'denied' ? (
-        <div className="question-status">已回答拒绝；助手会自行处理。</div>
+        <div className="question-status">已回答拒绝；Bot 会自行处理。</div>
       ) : answerStatus === 'timed_out' ? (
-        <div className="question-status">超时未回答；助手会自行处理。</div>
+        <div className="question-status">超时未回答；Bot 会自行处理。</div>
       ) : readonly ? (
         <div className="question-status">
           {closed

@@ -293,7 +293,7 @@ export function AdvisorBench({ workspaceId }: Props) {
               <div className="hint">外部 runtime 的只读是建议性的；会议中可能弹出审批卡。</div>
             )}
             {selected?.sourceAgentId && (
-              <div className="hint">来源：会议助手。改名不会断开关联。</div>
+              <div className="hint">来源：工作区 Bot。改名不会断开关联。</div>
             )}
             {dirty && <div className="hint">有未保存的修改。</div>}
           </>

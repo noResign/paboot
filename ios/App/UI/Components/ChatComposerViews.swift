@@ -164,7 +164,7 @@ final class ChatInputBar: UIView {
     func setMentionAgents(_ agents: [MentionCandidate]) {
         guard agents != mentionAgents else { return }
         mentionAgents = agents
-        textField.placeholder = agents.count > 1 ? "输入指令，@ 可指定助手…" : "输入指令…"
+        textField.placeholder = agents.count > 1 ? "输入指令，@ 可指定 Bot…" : "输入指令…"
         updateMentions()
     }
 

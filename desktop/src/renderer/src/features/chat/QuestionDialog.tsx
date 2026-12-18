@@ -38,7 +38,7 @@ export function QuestionDialog({ answer, agentName, onClose }: Props) {
           </button>
         </div>
         <p className="question-modal-hint">
-          助手正在等这个答案，回答前它不会继续。
+          Bot 正在等这个答案，回答前它不会继续。
         </p>
         <QuestionBlock
           toolUseId={first.toolUseId}

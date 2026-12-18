@@ -31,7 +31,7 @@ import { ShortcutHelp } from '../palette/ShortcutHelp';
 import { ConnectionSwitcher } from '../connect/ConnectionSwitcher';
 import { useToolGroups } from '../chat/toolGroups';
 import { comboLabel, isEditableTarget, isModifierless, matchShortcut } from '../../shortcuts/shortcuts';
-import { IS_MAC } from '../../ui/platform';
+import { IS_MAC, IS_WINDOWS } from '../../ui/platform';
 import { createWindowFocus } from './windowFocus';
 import { PersonalWelcome } from './PersonalWelcome';
 import { ActivityBar, type ShellPage } from './ActivityBar';
@@ -133,6 +133,8 @@ export function AppShell() {
    */
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
+  const [topbarRenaming, setTopbarRenaming] = useState(false);
+  const [topbarTitleDraft, setTopbarTitleDraft] = useState('');
   const [page, setPage] = useState<Page>('chat');
   /** When set, the Tasks page shows only this session's tasks. */
   const [taskFilter, setTaskFilter] = useState<{ id: string; title: string | null } | null>(null);
@@ -386,8 +388,7 @@ export function AppShell() {
    * windows), and never when the conversation column is collapsed — there is
    * nothing to protect then.
    */
-  const railSpace =
-    ACTIVITY_BAR_WIDTH + (page === 'chat' ? (railVisible ? railWidth : 44) : 0);
+  const railSpace = ACTIVITY_BAR_WIDTH + (page === 'chat' && railVisible ? railWidth : 0);
   const maxAsideWidth = Math.max(ASIDE_MIN, viewportWidth - railSpace - CHAT_FLOOR);
   const effectiveAsideWidth = Math.min(asideWidth, maxAsideWidth);
   const starveIfRailShown =
@@ -727,16 +728,167 @@ export function AppShell() {
     openSettings('workspaces');
   }
 
+  // Switching sessions cancels any in-flight inline title rename in the topbar.
+  useEffect(() => {
+    setTopbarRenaming(false);
+  }, [activeChat?.sessionId, page, mainShowsOverview]);
+
+  async function commitTopbarRename(): Promise<void> {
+    const next = topbarTitleDraft.trim();
+    setTopbarRenaming(false);
+    if (!activeChat?.sessionId || !next || next === activeChat.title) return;
+    await renameSession(activeChat.sessionId, next);
+  }
+
+  function handleTopbarWorkspaceClick(): void {
+    if (!selectedWorkspace) return;
+    if (page !== 'chat') {
+      setPage('chat');
+      showOverview();
+      return;
+    }
+    if (mainShowsOverview) {
+      if (canLeaveOverview) leaveOverview();
+      return;
+    }
+    showOverview();
+  }
+
   if (showPersonalWelcome) {
     return (
-      <div className={`shell personal-welcome-shell${IS_MAC ? ' darwin' : ''}`}>
+      <div className={`shell personal-welcome-shell${IS_MAC ? ' darwin' : ''}${IS_WINDOWS ? ' win32' : ''}`}>
         <PersonalWelcome onEnter={enterPersonalSpace} onAddProject={addProjectFromWelcome} />
       </div>
     );
   }
 
+  const railShown = page === 'chat' && railVisible && !railStarved;
+  const topbarLeftInset = IS_MAC ? 78 : 10;
+  const topbarLeftWidth = railShown
+    ? Math.max(64, ACTIVITY_BAR_WIDTH + railWidth - topbarLeftInset)
+    : undefined;
+
+  const canToggleAside =
+    page === 'chat' &&
+    (mainShowsOverview
+      ? Boolean(selectedWorkspace)
+      : Boolean(activeChat && (activeChat.sessionId || activeChat.pendingNew)));
+
+  const canRenameInTopbar = page === 'chat' && !mainShowsOverview && Boolean(activeChat?.sessionId);
+  const inOverview = page === 'chat' && mainShowsOverview;
+
+  const topbarContext = (() => {
+    if (page === 'chat') {
+      if (mainShowsOverview) {
+        return { prefix: selectedWorkspaceLabel || null, label: '工作区概览' };
+      }
+      if (activeChat) {
+        return {
+          prefix: selectedWorkspaceLabel || null,
+          label: activeChat.title?.trim() || (activeChat.pendingNew ? '新会话' : '未命名会话'),
+        };
+      }
+      return { prefix: selectedWorkspaceLabel || null, label: '会话' };
+    }
+    if (page === 'tasks') return { prefix: selectedWorkspaceLabel || null, label: '定时任务' };
+    if (page === 'todos') return { prefix: null, label: '待办' };
+    if (page === 'cabinet') return { prefix: selectedWorkspaceLabel || null, label: '内阁' };
+    return { prefix: null, label: '设置' };
+  })();
+
   return (
-    <div className={`shell${IS_MAC ? ' darwin' : ''}`}>
+    <div className={`shell${IS_MAC ? ' darwin' : ''}${IS_WINDOWS ? ' win32' : ''}`}>
+      <header className="shell-topbar">
+        <div
+          className="shell-topbar-left"
+          style={topbarLeftWidth !== undefined ? { width: topbarLeftWidth } : undefined}
+        >
+          {page === 'chat' && (
+            <button
+              className={`shell-topbar-btn${railShown ? ' is-active' : ''}`}
+              title={
+                railStarved
+                  ? '关闭文件栏，恢复会话栏'
+                  : railVisible
+                    ? `收起会话栏 ${comboLabel('toggle-rail', IS_MAC)}`
+                    : starveIfRailShown
+                      ? '关闭文件栏并展开会话栏'
+                      : `展开会话栏 ${comboLabel('toggle-rail', IS_MAC)}`
+              }
+              onClick={toggleRailOrMakeRoom}
+            >
+              <Icon name="panel-left" size={16} />
+            </button>
+          )}
+          <button
+            className="shell-topbar-btn"
+            title={`命令面板 / 搜索 ${comboLabel('command-palette', IS_MAC)}`}
+            onClick={() => setPaletteOpen(true)}
+          >
+            <Icon name="search" size={15} />
+          </button>
+        </div>
+
+        <div className={`shell-topbar-center${railShown ? ' is-aligned' : ''}`}>
+          {topbarContext.prefix && (
+            <>
+              <button
+                type="button"
+                className={`shell-topbar-ws${inOverview ? ' is-active' : ''}`}
+                disabled={!selectedWorkspace}
+                title={inOverview ? (canLeaveOverview ? '返回当前会话' : '当前在工作区概览') : '打开工作区概览'}
+                onClick={handleTopbarWorkspaceClick}
+              >
+                <Icon name="folder" size={13} />
+                <span>{topbarContext.prefix}</span>
+              </button>
+              <span className="shell-topbar-sep">/</span>
+            </>
+          )}
+          {canRenameInTopbar && topbarRenaming ? (
+            <input
+              className="shell-topbar-input"
+              autoFocus
+              value={topbarTitleDraft}
+              onChange={(event) => setTopbarTitleDraft(event.target.value)}
+              onBlur={() => void commitTopbarRename()}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') void commitTopbarRename();
+                if (event.key === 'Escape') setTopbarRenaming(false);
+              }}
+            />
+          ) : canRenameInTopbar ? (
+            <button
+              type="button"
+              className="shell-topbar-title-btn"
+              title={`${topbarContext.label}（点击重命名）`}
+              onClick={() => {
+                setTopbarTitleDraft(activeChat?.title ?? '');
+                setTopbarRenaming(true);
+              }}
+            >
+              {topbarContext.label}
+            </button>
+          ) : (
+            <span className="shell-topbar-title">{topbarContext.label}</span>
+          )}
+        </div>
+
+        <div className="shell-topbar-right">
+          <ConnectionSwitcher />
+          {canToggleAside && (
+            <button
+              className={`shell-topbar-btn${asideVisible ? ' is-active' : ''}`}
+              title={asideVisible ? '收起文件栏' : '在右侧显示文件改动 / 全部文件'}
+              onClick={toggleAside}
+            >
+              <Icon name="panel-right" size={16} />
+            </button>
+          )}
+        </div>
+      </header>
+
+      <div className="shell-body">
       <ActivityBar
         page={page}
         onGoChat={() => setPage('chat')}
@@ -748,33 +900,9 @@ export function AppShell() {
         onGoCabinet={() => setPage('cabinet')}
         onGoSettings={() => openSettings()}
       />
-      {page === 'chat' && (!railVisible || railStarved) && (
-        // Collapsed leaves a strip rather than nothing: without it the only way
-        // back is ⌘B or the palette, both invisible (matches the right panel's
-        // collapse-to-44px in the design preview). The same strip covers the
-        // case where the rail is open but starved: its button closes the panel
-        // that is taking the room, because toggling railVisible there would
-        // change nothing on screen.
-        <div className="rail-strip">
-          <button
-            className="icon-btn"
-            title={
-              railStarved
-                ? '关闭文件栏，恢复会话栏'
-                : starveIfRailShown
-                  ? '关闭文件栏并展开会话栏'
-                  : `展开会话栏 ${comboLabel('toggle-rail', IS_MAC)}`
-            }
-            onClick={toggleRailOrMakeRoom}
-          >
-            <Icon name={railStarved || starveIfRailShown ? 'panel-left' : 'chevron-right'} size={16} />
-          </button>
-        </div>
-      )}
-      {page === 'chat' && railVisible && !railStarved && (
+      {railShown && (
         <aside className="rail" style={{ width: railWidth }}>
           <div className="rail-head">
-            <ConnectionSwitcher />
             {(shownWorkspaces.length > 0 || selectedWorkspace) && (
               <div className="rail-ws-row">
                 {showWorkspaceSelect ? (
@@ -790,21 +918,13 @@ export function AppShell() {
                     )}
                     {shownWorkspaces.map((workspace) => (
                       <option key={workspace.id} value={workspace.id}>
-                        {workspaceLabel(workspace)} · {workspace.sessionCount} 个会话
+                        {workspaceLabel(workspace)}
                       </option>
                     ))}
                   </select>
                 ) : (
                   <span className="rail-ws-label">{workspaceLabel(selectedWorkspace)}</span>
                 )}
-                <button
-                  className="icon-btn"
-                  title="工作区概览"
-                  disabled={!selectedWorkspace}
-                  onClick={showOverview}
-                >
-                  <Icon name="folder" size={15} />
-                </button>
               </div>
             )}
             <button
@@ -854,13 +974,6 @@ export function AppShell() {
               </button>
               <button className="icon-btn" title={`刷新 ${comboLabel('refresh', IS_MAC)}`} onClick={refresh}>
                 <Icon name="refresh" size={15} />
-              </button>
-              <button
-                className="icon-btn"
-                title={`收起会话栏 ${comboLabel('toggle-rail', IS_MAC)}`}
-                onClick={toggleRail}
-              >
-                <Icon name="panel-left" size={15} />
               </button>
             </div>
           </div>
@@ -923,10 +1036,12 @@ export function AppShell() {
                 )
               ) : (
                 <ChatView
-                  workspaceName={selectedWorkspaceLabel}
                   workspaceId={workspaceId || null}
-                  asideVisible={asideVisible}
-                  onToggleAside={toggleAside}
+                  onRequestRename={() => {
+                    if (!activeChat?.sessionId) return;
+                    setTopbarTitleDraft(activeChat.title ?? '');
+                    setTopbarRenaming(true);
+                  }}
                   onCollapseChat={toggleChat}
                   onOpenTasks={(sessionId, title) => {
                     setTaskFilter({ id: sessionId, title });
@@ -942,7 +1057,7 @@ export function AppShell() {
                 </button>
               </div>
             )}
-            {asideVisible && activeChat && !mainShowsOverview && (
+            {asideVisible && (mainShowsOverview ? Boolean(selectedWorkspace) : Boolean(activeChat)) && (
               // Remount per connection: the browser's tree, root and open file
               // are all host-specific state that must not survive a host switch.
               <ChatAside
@@ -955,6 +1070,7 @@ export function AppShell() {
           </div>
         )}
       </main>
+      </div>
 
       {newSessionOpen && (
         <NewSessionDialog

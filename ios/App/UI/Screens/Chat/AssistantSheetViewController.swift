@@ -35,7 +35,7 @@ final class AssistantSheetViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        title = "助手"
+        title = "Bots"
         view.backgroundColor = Theme.Colors.background
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             title: "完成",
@@ -59,7 +59,7 @@ final class AssistantSheetViewController: UIViewController {
         membersStack.axis = .vertical
         membersStack.spacing = Spacing.sm
 
-        addButton.setTitle("添加助手", for: .normal)
+        addButton.setTitle("添加 Bot", for: .normal)
         addButton.titleLabel?.font = Typography.body
         addButton.setTitleColor(Theme.Colors.primary, for: .normal)
         addButton.contentHorizontalAlignment = .leading
@@ -106,9 +106,9 @@ final class AssistantSheetViewController: UIViewController {
         // 满员时不再让用户点进菜单再吃一个错误：直接置灰并说明原因。
         let roomFull = capacity.map { $0.max > 0 && $0.used >= $0.max } ?? false
         if let capacity {
-            headerLabel.text = "\(state.sessionAgents.count)/\(capacity.max) 个助手"
+            headerLabel.text = "\(state.sessionAgents.count)/\(capacity.max) 个 Bot"
         } else {
-            headerLabel.text = "\(state.sessionAgents.count) 个助手"
+            headerLabel.text = "\(state.sessionAgents.count) 个 Bot"
         }
 
         membersStack.arrangedSubviews.forEach { view in
@@ -127,12 +127,12 @@ final class AssistantSheetViewController: UIViewController {
         addButton.isEnabled = !roomFull
         addButton.setTitle(
             roomFull
-                ? "房间已满（\(capacity?.max ?? 0) 个助手），先移出一个"
-                : "添加助手（\(addable.count) 个可选）",
+                ? "房间已满（\(capacity?.max ?? 0) 个 Bot），先移出一个"
+                : "添加 Bot（\(addable.count) 个可选）",
             for: .normal
         )
         addButton.menu = UIMenu(
-            title: "添加助手",
+            title: "添加 Bot",
             children: addable.map { candidate in
                 UIAction(
                     title: "\(candidate.name) · \(candidate.summary)",

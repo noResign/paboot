@@ -838,7 +838,7 @@ final class ChatViewController: UIViewController {
         var assistantSection: [UIMenu] = []
         if state.agentsSupported, state.sessionId != nil {
             let assistantsAction = UIAction(
-                title: "助手：\(state.sessionAgents.count) 个"
+                title: "Bots：\(state.sessionAgents.count) 个"
             ) { [weak self] _ in
                 self?.presentAssistants()
             }

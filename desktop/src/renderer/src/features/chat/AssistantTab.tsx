@@ -105,7 +105,7 @@ export function AssistantTab({
     setDetail(null);
     setDetailError(null);
     if (!sessionId) {
-      setDetailError('还没有会话，无法读取助手详情');
+      setDetailError('还没有会话，无法读取 Bot 详情');
       return;
     }
     setDetailLoading(true);
@@ -117,13 +117,13 @@ export function AssistantTab({
       const { apiCode, message } = apiErrorOf(res.data);
       setDetailError(
         apiCode === 'agent_not_in_session'
-          ? '这个助手已经不在会话里了'
+          ? '这个 Bot 已经不在会话里了'
           : apiCode === 'session_not_found'
             ? '会话不存在或已被删除'
             : // A generic 404 is an older daemon: the endpoint does not exist yet.
               res.status === 404
-              ? '这个 daemon 还不支持助手详情（重启 daemon 后可用）'
-              : friendlyMessage(apiCode, res.status, message, '无法读取助手详情'),
+              ? '这个 daemon 还不支持 Bot 详情（重启 daemon 后可用）'
+              : friendlyMessage(apiCode, res.status, message, '无法读取 Bot 详情'),
       );
       return;
     }
@@ -192,7 +192,7 @@ export function AssistantTab({
       <section className="assistant-roster">
         <div className="assistant-section-head">
           <b>房间成员</b>
-          <span>{agents.length + (pendingAgentName ? 1 : 0)} 个助手</span>
+          <span>{agents.length + (pendingAgentName ? 1 : 0)} 个 Bot</span>
         </div>
         {agents.length === 0 && !pendingAgentName && (
           <div className="hint">发送第一条消息后，这里会显示会话成员。</div>
@@ -219,7 +219,7 @@ export function AssistantTab({
               role="button"
               tabIndex={0}
               aria-expanded={expandedId === agent.id}
-              title={expandedId === agent.id ? '收起详情' : '查看这个助手的详情'}
+              title={expandedId === agent.id ? '收起详情' : '查看这个 Bot 的详情'}
               onClick={() => void toggleDetail(agent.id)}
               onKeyDown={(event) => {
                 if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -251,8 +251,8 @@ export function AssistantTab({
                   className="btn ghost"
                   title={
                     agent.taskStatus === 'running'
-                      ? '停止这个助手当前的回答'
-                      : '取消这个助手排队中的任务'
+                      ? '停止这个 Bot 当前的回答'
+                      : '取消这个 Bot 排队中的任务'
                   }
                   disabled={busy}
                   onClick={() => void cancelTask(agent.taskId!)}
@@ -296,7 +296,7 @@ export function AssistantTab({
                   disabled={busy}
                   title={
                     agent.kind === 'peer'
-                      ? '远端助手主答后不能召唤本机助手'
+                      ? '远端 Bot 主答后不能召唤本机 Bot'
                       : '不 @ 任何人时默认由它回答'
                   }
                   onClick={() => {
@@ -319,7 +319,7 @@ export function AssistantTab({
             </div>
             {expandedId === agent.id && (
               <div className="assistant-detail">
-                {detailLoading && <div className="hint">正在读取助手详情…</div>}
+                {detailLoading && <div className="hint">正在读取 Bot 详情…</div>}
                 {detailError && <div className="error-text">{detailError}</div>}
                 {detail && (
                   <>
@@ -380,14 +380,14 @@ export function AssistantTab({
       {sessionId && (
         <section className="assistant-roster">
           <div className="assistant-section-head">
-            <b>拉入已有助手</b>
+            <b>拉入已有 Bot</b>
             <span>
               {capacity ? `${capacity.used}/${capacity.max}` : `${addable.length} 个可选`}
             </span>
           </div>
           {addable.length === 0 ? (
             <div className="hint">
-              这个工作区没有其他可加入的助手。新的助手在 <b>设置 → 助手</b> 里创建。
+              这个工作区没有其他可加入的 Bot。新的 Bot 在 <b>设置 → Bots</b> 里创建。
             </div>
           ) : (
             <div className="agent-picker">
@@ -398,7 +398,7 @@ export function AssistantTab({
                   disabled={!candidate.available || busy || roomFull}
                   title={
                     roomFull
-                      ? '房间已满，先移出一个助手'
+                      ? '房间已满，先移出一个 Bot'
                       : candidate.summary || candidate.backend
                   }
                   onClick={() => void run(() => api.addSessionAgent(sessionId, candidate.id))}
@@ -413,8 +413,8 @@ export function AssistantTab({
           )}
           <div className="hint">
             {roomFull
-              ? `房间已满（${capacity!.max} 个助手），先移出一个再加入。`
-              : '一个房间最多一个可写助手；其他成员以只读身份加入。'}
+              ? `房间已满（${capacity!.max} 个 Bot），先移出一个再加入。`
+              : '一个房间最多一个可写 Bot；其他成员以只读身份加入。'}
           </div>
         </section>
       )}
@@ -433,7 +433,7 @@ export function AssistantTab({
               <span>让「{agentDisplayName(confirmLeader)}」主答？</span>
             </div>
             <p className="reset-context-desc">
-              它是远端助手：之后这个房间的默认回答由它承担，但它不能召唤本机助手；被 @ 的成员仍会回答。
+              它是远端 Bot：之后这个房间的默认回答由它承担，但它不能召唤本机 Bot；被 @ 的成员仍会回答。
             </p>
             <div className="modal-actions">
               <button className="btn" onClick={() => setConfirmLeader(null)}>

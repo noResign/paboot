@@ -75,27 +75,27 @@ export function friendlyMessage(
       return '该会话正在运行，请稍后再发';
     // agents: the room's invariants, said in product language
     case 'writable_agent_exists':
-      return '这个会话已经有可写助手了；新助手只能以只读身份加入';
+      return '这个会话已经有可写 Bot 了；新 Bot 只能以只读身份加入';
     case 'leader_required':
       return '他是这个会话的主答者，不能移出；要换主答请新建会话';
     case 'room_full':
-      return '房间已满，先移出一个助手再加';
+      return '房间已满，先移出一个 Bot 再加';
     case 'name_taken':
-      return '已经有同名助手了，换一个名字';
+      return '已经有同名 Bot 了，换一个名字';
     case 'invalid_name':
-      return '助手名字不能为空';
+      return 'Bot 名字不能为空';
     case 'reserved_name':
       return '「all / 全体」是群聊 @ 的保留名，请换一个名字';
     case 'run_in_progress':
-      return '该助手正在回答，等它结束后再清空上下文';
+      return '该 Bot 正在回答，等它结束后再清空上下文';
     case 'too_many_mentions':
-      return '一条消息最多点名 8 个助手';
+      return '一条消息最多点名 8 个 Bot';
     case 'no_available_agent':
-      return '没有可用的助手能回答这条消息';
+      return '没有可用的 Bot 能回答这条消息';
     case 'agent_disabled':
-      return '该助手已停用，先启用再试';
+      return '该 Bot 已停用，先启用再试';
     case 'attachments_unsupported_agent':
-      return `有被点名的助手不支持图片输入：${message}`;
+      return `有被点名的 Bot 不支持图片输入：${message}`;
     case 'attachments_unsupported_runtime':
       return `当前 Agent 不支持图片输入：${message}`;
     case 'attachment_not_found':
@@ -137,7 +137,7 @@ export function friendlyMessage(
 export function dropReasonLabel(reason: string): string {
   switch (reason) {
     case 'unknown':
-      return '没有这个助手';
+      return '没有这个 Bot';
     case 'disabled':
       return '已停用';
     case 'unavailable':
@@ -145,7 +145,7 @@ export function dropReasonLabel(reason: string): string {
     case 'cross_workspace':
       return '不在这个工作区';
     case 'writable_agent_exists':
-      return '房间已有可写助手，只读之外加不进来';
+      return '房间已有可写 Bot，只读之外加不进来';
     case 'room_full':
       return '房间已满';
     default:
