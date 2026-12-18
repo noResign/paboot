@@ -83,8 +83,8 @@ export function Transcript({
   hasSession?: boolean;
   /** Stop one queued or running room task without cancelling siblings. */
   onCancelTask?(taskId: string): void;
-  /** Scroll to a specific user message, expanding history first if needed. */
-  jumpTarget?: { messageId: string; nonce: number } | null;
+  /** Scroll to a specific navigation anchor (user message or cabinet round), expanding history first if needed. */
+  jumpTarget?: { navId: string; messageId: string; nonce: number } | null;
 }) {
   const [limit, setLimit] = useState(VISIBLE);
   const shown = messages.length > limit ? messages.slice(messages.length - limit) : messages;
@@ -102,7 +102,7 @@ export function Transcript({
 
     if (jumpTarget && jumpTarget.nonce !== handledJumpNonceRef.current) {
       const row = scroller.querySelector<HTMLElement>(
-        `[data-msg-id="${CSS.escape(jumpTarget.messageId)}"]`,
+        `[data-nav-id="${CSS.escape(jumpTarget.navId)}"]`,
       );
       if (row) {
         handledJumpNonceRef.current = jumpTarget.nonce;
@@ -347,7 +347,7 @@ export function Transcript({
 function RoundDivider({ round }: { round: PanelRoundDto }) {
   const title = roundDividerTitle(round);
   return (
-    <div className="cabinet-round-divider" data-round={round.round}>
+    <div className="cabinet-round-divider" data-round={round.round} data-nav-id={`round:${round.round}`}>
       <span className="cabinet-round-divider-title">{title}</span>
       <span className="cabinet-round-divider-meta">
         {round.done}/{round.total} 完成
@@ -407,7 +407,7 @@ function UserRow({
       ? null
       : { label: formatMessageTime(at), iso: new Date(at).toISOString() };
   return (
-    <div className="msg user" data-msg-id={id}>
+    <div className="msg user" data-msg-id={id} data-nav-id={id}>
       <div className="user-stack">
         {attachmentIds && attachmentIds.length > 0 && (
           <AttachmentThumbs ids={attachmentIds} />

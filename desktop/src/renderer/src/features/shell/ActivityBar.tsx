@@ -11,6 +11,7 @@ interface Props {
   onGoTasks(): void;
   onGoTodos(): void;
   onGoCabinet(): void;
+  onOpenSearch(): void;
   onGoSettings(): void;
 }
 
@@ -33,6 +34,7 @@ export function ActivityBar({
   onGoTasks,
   onGoTodos,
   onGoCabinet,
+  onOpenSearch,
   onGoSettings,
 }: Props) {
   const top: Item[] = [
@@ -56,7 +58,7 @@ export function ActivityBar({
     return (
       <button
         key={item.id}
-        className={`activity-btn${item === bottom ? ' activity-btn-bottom' : ''}${active ? ' active' : ''}`}
+        className={`activity-btn${active ? ' active' : ''}`}
         title={`${item.label} ${comboLabel(item.combo, IS_MAC)}`}
         aria-label={item.label}
         aria-current={active ? 'page' : undefined}
@@ -70,6 +72,15 @@ export function ActivityBar({
   return (
     <nav className="activity-bar" aria-label="主导航">
       {top.map(render)}
+      <button
+        type="button"
+        className="activity-btn activity-btn-bottom"
+        title={`命令面板 / 搜索 ${comboLabel('command-palette', IS_MAC)}`}
+        aria-label="搜索"
+        onClick={onOpenSearch}
+      >
+        <Icon name="search" size={18} />
+      </button>
       {render(bottom)}
     </nav>
   );

@@ -765,7 +765,7 @@ export function AppShell() {
   const railShown = page === 'chat' && railVisible && !railStarved;
   const topbarLeftInset = IS_MAC ? 78 : 10;
   const topbarLeftWidth = railShown
-    ? Math.max(64, ACTIVITY_BAR_WIDTH + railWidth - topbarLeftInset)
+    ? Math.max(32, ACTIVITY_BAR_WIDTH + railWidth - topbarLeftInset)
     : undefined;
 
   const canToggleAside =
@@ -778,32 +778,33 @@ export function AppShell() {
   const inOverview = page === 'chat' && mainShowsOverview;
 
   const topbarContext = (() => {
+    const prefix = selectedWorkspaceLabel || null;
     if (page === 'chat') {
       if (mainShowsOverview) {
-        return { prefix: selectedWorkspaceLabel || null, label: '工作区概览' };
+        return { prefix, label: '工作区概览' };
       }
       if (activeChat) {
         return {
-          prefix: selectedWorkspaceLabel || null,
+          prefix,
           label: activeChat.title?.trim() || (activeChat.pendingNew ? '新会话' : '未命名会话'),
         };
       }
-      return { prefix: selectedWorkspaceLabel || null, label: '会话' };
+      return { prefix, label: '会话' };
     }
-    if (page === 'tasks') return { prefix: selectedWorkspaceLabel || null, label: '定时任务' };
-    if (page === 'todos') return { prefix: null, label: '待办' };
-    if (page === 'cabinet') return { prefix: selectedWorkspaceLabel || null, label: '内阁' };
-    return { prefix: null, label: '设置' };
+    if (page === 'tasks') return { prefix, label: '定时任务' };
+    if (page === 'todos') return { prefix, label: '待办' };
+    if (page === 'cabinet') return { prefix, label: '内阁' };
+    return { prefix, label: '设置' };
   })();
 
   return (
     <div className={`shell${IS_MAC ? ' darwin' : ''}${IS_WINDOWS ? ' win32' : ''}`}>
       <header className="shell-topbar">
-        <div
-          className="shell-topbar-left"
-          style={topbarLeftWidth !== undefined ? { width: topbarLeftWidth } : undefined}
-        >
-          {page === 'chat' && (
+        {page === 'chat' && (
+          <div
+            className="shell-topbar-left"
+            style={topbarLeftWidth !== undefined ? { width: topbarLeftWidth } : undefined}
+          >
             <button
               className={`shell-topbar-btn${railShown ? ' is-active' : ''}`}
               title={
@@ -819,15 +820,8 @@ export function AppShell() {
             >
               <Icon name="panel-left" size={16} />
             </button>
-          )}
-          <button
-            className="shell-topbar-btn"
-            title={`命令面板 / 搜索 ${comboLabel('command-palette', IS_MAC)}`}
-            onClick={() => setPaletteOpen(true)}
-          >
-            <Icon name="search" size={15} />
-          </button>
-        </div>
+          </div>
+        )}
 
         <div className={`shell-topbar-center${railShown ? ' is-aligned' : ''}`}>
           {topbarContext.prefix && (
@@ -898,6 +892,7 @@ export function AppShell() {
         }}
         onGoTodos={() => setPage('todos')}
         onGoCabinet={() => setPage('cabinet')}
+        onOpenSearch={() => setPaletteOpen(true)}
         onGoSettings={() => openSettings()}
       />
       {railShown && (

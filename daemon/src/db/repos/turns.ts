@@ -499,6 +499,13 @@ export class TurnRepo extends DbRepo {
       .all(turnId) as unknown as AgentTaskRow[];
   }
 
+  /** All tasks belonging to a cabinet meeting across its initial and continuation turns. */
+  listTasksByPanel(panelId: string): AgentTaskRow[] {
+    return this.db
+      .prepare(`SELECT * FROM agent_tasks WHERE panel_id = ? ORDER BY created_at ASC`)
+      .all(panelId) as unknown as AgentTaskRow[];
+  }
+
   /** Tasks that are queued or running for a session, oldest first. */
   listOpenTasks(sessionId: string): AgentTaskRow[] {
     return this.db

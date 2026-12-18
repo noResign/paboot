@@ -285,6 +285,8 @@ public struct PanelDto: Decodable, Equatable, Sendable {
     public let rounds: [PanelRoundDto]
     public let failures: [PanelFailureDto]
     public let usage: PanelUsageDto?
+    public let extendCap: Int?
+    public let maxTotalRounds: Int?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -305,12 +307,14 @@ public struct PanelDto: Decodable, Equatable, Sendable {
         rounds = try c.decodeIfPresent([PanelRoundDto].self, forKey: .rounds) ?? []
         failures = try c.decodeIfPresent([PanelFailureDto].self, forKey: .failures) ?? []
         usage = try c.decodeIfPresent(PanelUsageDto.self, forKey: .usage)
+        extendCap = try c.decodeIfPresent(Int.self, forKey: .extendCap)
+        maxTotalRounds = try c.decodeIfPresent(Int.self, forKey: .maxTotalRounds)
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, sessionId, title, idea, status, phase, round, maxRounds
         case planDocId, createdAt, updatedAt, workspaceId, error, participants
-        case rounds, failures, usage
+        case rounds, failures, usage, extendCap, maxTotalRounds
     }
 }
 
@@ -334,6 +338,29 @@ public struct PanelDetailResponse: Decodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey { case panel }
+}
+
+public struct ContinuePanelRequest: Encodable, Equatable, Sendable {
+    public let prompt: String
+    public let rounds: Int?
+
+    public init(prompt: String, rounds: Int? = nil) {
+        self.prompt = prompt
+        self.rounds = rounds
+    }
+}
+
+public struct ContinuePanelResponse: Decodable, Equatable, Sendable {
+    public let panel: PanelDto?
+    public let turnId: String
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        panel = try c.decodeIfPresent(PanelDto.self, forKey: .panel)
+        turnId = try c.decodeIfPresent(String.self, forKey: .turnId) ?? ""
+    }
+
+    private enum CodingKeys: String, CodingKey { case panel, turnId }
 }
 
 public struct SessionPanelResponse: Decodable, Equatable, Sendable {

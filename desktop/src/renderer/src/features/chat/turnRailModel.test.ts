@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { PanelRoundDto } from '../../../../shared/contract';
 import type { ChatMessage, PendingAnswer } from '../../store/chat/types';
 import { extractTurnRailItems, findActiveTurnId, stripMarkdownPreview } from './turnRailModel';
 
@@ -6,14 +7,19 @@ function userMsg(id: string, text: string, extra?: Partial<Extract<ChatMessage, 
   return { kind: 'user', id, text, ...extra };
 }
 
-function assistantMsg(id: string, text: string, error: string | null = null): ChatMessage {
+function assistantMsg(
+  id: string,
+  text: string,
+  extra?: Partial<Extract<ChatMessage, { kind: 'assistant' }>>,
+): ChatMessage {
   return {
     kind: 'assistant',
     id,
     blocks: text ? [{ kind: 'text', text }] : [],
     usage: null,
-    error,
+    error: null,
     done: true,
+    ...extra,
   };
 }
 
@@ -30,18 +36,98 @@ describe('extractTurnRailItems', () => {
     expect(turns).toHaveLength(2);
     expect(turns[0]).toEqual({
       id: 'u1',
+      messageId: 'u1',
       index: 1,
       prompt: '第一轮 提问',
       replyPreview: '总结 已修改 AppShell.tsx 的 顶栏',
+      meta: null,
       at: 1_700_000_000_000,
     });
     expect(turns[1]).toEqual({
       id: 'u2',
+      messageId: 'u2',
       index: 2,
       prompt: '[2 张图片]',
       replyPreview: '收到两张截图，马上处理。',
+      meta: null,
       at: 1_700_000_060_000,
     });
+  });
+
+  it('includes cabinet rounds in chronological order alongside user messages', () => {
+    const messages: ChatMessage[] = [
+      userMsg('u1', '评审新版权限架构方案', { at: 1_700_000_000_000 }),
+      assistantMsg('a-scout', '代码基线扫描完成，发现 3 处权限入口。', { runId: 'run-0' }),
+      assistantMsg('a-div-1', '架构师建议统一收口到 PermissionManager。', { runId: 'run-1' }),
+      assistantMsg('a-div-2', '安全官建议增加超时默认拒绝。', { runId: 'run-1b' }),
+      assistantMsg('a-crit-1', '互评阶段达成共识。', { runId: 'run-2' }),
+      userMsg('u2', '再补充一下 Windows 场景', { at: 1_700_000_300_000 }),
+      assistantMsg('a-synth', '最终方案已覆盖三平台。', { runId: 'run-3' }),
+    ];
+    const rounds: PanelRoundDto[] = [
+      {
+        round: 0,
+        phase: 'diverge',
+        firstRunId: 'run-0',
+        summaryRunId: null,
+        summary: null,
+        done: 1,
+        failed: 0,
+        total: 1,
+        startedAt: 1_700_000_010_000,
+        endedAt: 1_700_000_020_000,
+      },
+      {
+        round: 1,
+        phase: 'diverge',
+        firstRunId: 'run-1',
+        summaryRunId: 'run-1-sum',
+        summary: '**核心共识**：收口权限校验并默认拒绝。',
+        done: 2,
+        failed: 0,
+        total: 2,
+        startedAt: 1_700_000_050_000,
+        endedAt: 1_700_000_090_000,
+      },
+      {
+        round: 2,
+        phase: 'critique',
+        firstRunId: 'run-2',
+        summaryRunId: null,
+        summary: null,
+        done: 1,
+        failed: 1,
+        total: 2,
+        startedAt: 1_700_000_120_000,
+        endedAt: 1_700_000_180_000,
+      },
+      {
+        round: 3,
+        phase: 'synth',
+        firstRunId: 'run-3',
+        summaryRunId: null,
+        summary: '最终收敛方案已落地。',
+        done: 1,
+        failed: 0,
+        total: 1,
+        startedAt: 1_700_000_310_000,
+        endedAt: 1_700_000_360_000,
+      },
+    ];
+
+    const items = extractTurnRailItems(messages, [], rounds);
+    expect(items.map((item) => ({ id: item.id, index: item.index, prompt: item.prompt, meta: item.meta }))).toEqual([
+      { id: 'u1', index: 1, prompt: '评审新版权限架构方案', meta: null },
+      { id: 'round:0', index: 2, prompt: '勘察简报', meta: '1/1 完成' },
+      { id: 'round:1', index: 3, prompt: '第 1 轮 · 独立提案', meta: '2/2 完成' },
+      { id: 'round:2', index: 4, prompt: '第 2 轮 · 互评', meta: '1/2 完成 · 1 失败' },
+      { id: 'u2', index: 5, prompt: '再补充一下 Windows 场景', meta: null },
+      { id: 'round:3', index: 6, prompt: '第 3 轮 · 收敛方案', meta: '1/1 完成' },
+    ]);
+    // Round 0 has no digest, falls back to first speech; Round 1 prefers digest.
+    expect(items[1]?.replyPreview).toBe('代码基线扫描完成，发现 3 处权限入口。');
+    expect(items[2]?.replyPreview).toBe('核心共识：收口权限校验并默认拒绝。');
+    expect(items[2]?.messageId).toBe('a-div-1');
   });
 
   it('uses live pendingAnswers preview for the latest turn when no committed reply exists yet', () => {

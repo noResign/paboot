@@ -42,29 +42,35 @@
    - **每轮摘要**：每个 debate 轮结束、至少一位阁员完成后，首辅生成一条 `phase='digest'`
      的轻量任务，用 1–3 句概括分歧 / 失败 / 下一轮关注点。摘要作为 host 消息提交；
      60s 超时或失败只丢摘要，不影响会议。创建时 `digest=false`（快速档）可关闭。
-   - **用户延长**：`extend` op 每次给当前会议加一轮，硬上限 **5 轮**；`converge` op 在当前轮
-     结束后跳过剩余轮直接收敛。两者都在轮间生效，不打断当前轮。
+   - **用户延长**：`extend` op 每次给当前会议加一轮，上限由共享公式
+     `extendRoundCap(round) = min(20, max(5, round + 2))` 决定（初轮最多 5 轮，续议高轮次允许在当前轮上再延 2 轮，总计不超 20 轮；`PanelDto.extendCap` / `maxTotalRounds` 同步下发给客户端）；`converge` op 在当前轮结束后跳过剩余轮直接收敛。两者都在轮间生效，不打断当前轮。
+   - **会后再议（continuation）**：会议进入终态（`done` / `failed` / `cancelled` / `interrupted`）后，
+     可通过 `POST /api/panels/:id/continue`（`{prompt, rounds?}`，`rounds` 为 1–3，默认 1）注入新观点，
+     跳过已完成勘察（若此前无成功勘察则重跑勘察），从 `highestRound + 1` 继续辩论并重新收敛（总轮次硬上限 20 轮）。
+     已有方案为 `draft` 时首辅直接修订，已锁定时只输出修订建议并保留原方案。续议首轮 prompt 分别限制勘察简报（12k）、
+     当前方案（12k）与前序观点（有方案时 16k、无方案时 32k）预算，避免超出小上下文窗口。
    - **用量**：`GET /api/panels/:id` 的每轮带 `usage`（calls / inputTokens / outputTokens /
      costUsd / ms），由各 run 持久化的最终 `usage` 帧聚合；`PanelDto.usage` 是整场汇总。
      runtime 不上报时为缺省值，前端只显示已有字段。
-   - **会议纪要**：方案落库、会议置 `done` 前，best-effort 写入一篇 `kind='note'` 的
-     「会议纪要 · <想法>」知识文档：参与者、方案、每轮摘要、会话链接。写失败只记日志，
-     不影响会议结果。
+   - **会议纪要**：方案落库、会议置 `done` 前，best-effort 写入或原地更新同一篇 `kind='note'` 的
+     「会议纪要 · <想法>」知识文档（按会话 id 复用，续议不重复建档）：参与者、方案、每轮摘要、会话链接。
+     写失败只记日志，不影响会议结果。
    - 每一轮由服务端创建任务、控制顺序；房间上下文让每个成员看到上一轮别人已提交的发言。
    - 收敛上下文由编排器单独组装（勘察简报 + 各方观点汇总 + 房间投影），不依赖通用投影的 6 条上限；
-     观点按最新轮次优先装入 48k 预算，单条 6k，省略时标注条数。
+     观点按最新轮次优先装入 48k 预算（续议且附带当前方案时收紧到 24k），单条 6k，省略时标注条数。
    - 首辅调用 `save_plan` 后，`panels.plan_doc_id` 被写入；编排器据此把会议置 `done`。
    - 会议结束后（`done` / `interrupted`）用户仍可在同一会话里要求首辅修订：再次调用 `save_plan`
      会更新同一份方案文件（id/路径不变），只在方案仍为 `draft` 时允许；`implementing` /
      `done` / `abandoned` 会返回 `plan_locked`，需先把状态改回 `draft`。
-   - 失败语义：勘察失败 → `failed`；某一轮全员失败 → `failed`；收敛失败会重试一次（已保存方案则不重试）。
+   - 失败语义：勘察失败 → `failed`；某一轮全员失败 → `failed`；收敛失败会重试一次
+     （仅当本次收敛尚未新建或更新方案时重试，包括续议与已锁定方案场景）。
    - 会议失败不影响 turn 的结算：`agent_tasks.source='panel'` 的失败不计入 turn failed。
 4. **轮间 ops 队列**（`panels.pending_notes`，最多 20 条；旧版纯字符串按 note 兼容解析）：
    - `note`：可定向到某位参与人（`agentId`），下轮只进该成员的 prompt；无目标时进所有阁员，
      收敛时统一注入。可 `PATCH` 编辑、`DELETE` 撤回。
    - `rerun`：在当前轮结束、进入收敛前，为重跑指定阁员追加一次任务（同一 phase/round）。
    - `converge`：本轮结束后提前收敛（仅 debating 可排队）。
-   - `extend`：会议延长一轮（仅 scouting/debating；受 5 轮上限约束）。
+   - `extend`：会议延长一轮（仅 scouting/debating；受 `extendRoundCap(round)` 上限约束）。
    - 所有 op 只在轮间消费；`synthesizing` 后拒绝新的 ops（409 `panel_not_running`）。
 5. `POST /api/panels/:id/cancel` 取消会议及其运行中的任务。
 
@@ -87,7 +93,8 @@
 | PATCH | `/api/panels/:id/ops/:opId` | 编辑 note 的正文/目标 |
 | DELETE | `/api/panels/:id/ops/:opId` | 撤回任意未消费 op |
 | POST | `/api/panels/:id/converge` | 本轮结束后提前收敛（仅 debating） |
-| POST | `/api/panels/:id/extend` | 再议一轮（仅 scouting/debating，硬上限 5 轮） |
+| POST | `/api/panels/:id/extend` | 再议一轮（仅 scouting/debating，上限 `min(20, max(5, round + 2))`） |
+| POST | `/api/panels/:id/continue` | `{prompt, rounds?}`：终态会议注入新观点再议 1–3 轮并重新收敛（总上限 20 轮） |
 | POST | `/api/panels/:id/advisors/:aid/rerun` | 收敛前重跑某位阁员（仅 debating） |
 
 ## 4. 边界

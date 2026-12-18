@@ -65,6 +65,7 @@ export const ROUTES = {
     `/api/panels/${encodeURIComponent(id)}/ops/${encodeURIComponent(opId)}`,
   panelConverge: (id: string) => `/api/panels/${encodeURIComponent(id)}/converge`,
   panelExtend: (id: string) => `/api/panels/${encodeURIComponent(id)}/extend`,
+  panelContinue: (id: string) => `/api/panels/${encodeURIComponent(id)}/continue`,
   panelAdvisorRerun: (id: string, agentId: string) =>
     `/api/panels/${encodeURIComponent(id)}/advisors/${encodeURIComponent(agentId)}/rerun`,
   plans: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/plans`,

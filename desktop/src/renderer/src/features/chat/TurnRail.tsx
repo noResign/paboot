@@ -22,7 +22,7 @@ export function TurnRail({
 }: {
   turns: readonly TurnRailItem[];
   scrollRef: React.RefObject<HTMLDivElement | null>;
-  onJump(messageId: string): void;
+  onJump(target: { navId: string; messageId: string }): void;
 }) {
   const [activeId, setActiveId] = useState<string | null>(() =>
     turns.length > 0 ? turns[turns.length - 1]!.id : null,
@@ -42,8 +42,8 @@ export function TurnRail({
       raf = 0;
       const base = scroller.getBoundingClientRect().top;
       const anchors: { id: string; top: number }[] = [];
-      for (const row of scroller.querySelectorAll<HTMLElement>('.msg.user[data-msg-id]')) {
-        const id = row.dataset['msgId'];
+      for (const row of scroller.querySelectorAll<HTMLElement>('[data-nav-id]')) {
+        const id = row.dataset['navId'];
         if (!id) continue;
         anchors.push({ id, top: row.getBoundingClientRect().top - base });
       }
@@ -124,7 +124,7 @@ export function TurnRail({
               onMouseEnter={(event) => showPreview(item, event.currentTarget)}
               onFocus={(event) => showPreview(item, event.currentTarget)}
               onBlur={() => setHovered(null)}
-              onClick={() => onJump(item.id)}
+              onClick={() => onJump({ navId: item.id, messageId: item.messageId })}
             >
               <span className="turn-rail-dot" />
             </button>
@@ -147,7 +147,14 @@ export function TurnRail({
             <span>
               {hovered.item.index} / {turns.length}
             </span>
-            {hovered.item.at !== null && <span>{formatMessageTime(hovered.item.at)}</span>}
+            <span>
+              {[
+                hovered.item.meta,
+                hovered.item.at !== null ? formatMessageTime(hovered.item.at) : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
           </div>
         </div>
       )}

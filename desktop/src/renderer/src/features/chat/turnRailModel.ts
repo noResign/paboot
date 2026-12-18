@@ -1,15 +1,21 @@
+import type { PanelRoundDto } from '../../../../shared/contract';
 import type { ChatMessage, PendingAnswer } from '../../store/chat/types';
+import { roundDividerTitle } from './roundDivider';
 
 export interface TurnRailItem {
-  /** User message id, matching `[data-msg-id]` in Transcript. */
+  /** Anchor id matching `[data-nav-id]` in Transcript (user message id or `round:<N>`). */
   id: string;
-  /** 1-based ordinal among all user turns in this session. */
+  /** Backing message id in `messages[]`, used to expand Transcript's window before jumping. */
+  messageId: string;
+  /** 1-based ordinal among all navigation dots in this session. */
   index: number;
-  /** Compact user prompt shown as the preview card heading. */
+  /** Compact heading shown in the hover preview card (user prompt or round title). */
   prompt: string;
-  /** Compact plain-text preview of the Bot reply following this turn. */
+  /** Compact plain-text preview (Bot reply or round digest / first speech). */
   replyPreview: string;
-  /** User message timestamp (epoch ms), or null when unavailable. */
+  /** Optional concise status tag for cabinet rounds (e.g. `4/4 完成`). */
+  meta: string | null;
+  /** Timestamp (epoch ms), or null when unavailable. */
   at: number | null;
 }
 
@@ -48,60 +54,111 @@ function assistantTextOf(message: Extract<ChatMessage, { kind: 'assistant' }>): 
   return '';
 }
 
+function formatRoundMeta(round: PanelRoundDto): string | null {
+  if (round.total <= 0) return null;
+  return `${round.done}/${round.total} 完成${round.failed > 0 ? ` · ${round.failed} 失败` : ''}`;
+}
+
 /**
- * Extract one navigation dot per user turn, paired with a compact preview of
- * the Bot reply that followed it.
+ * Extract chronological navigation dots for the left turn rail:
+ * - Every user message becomes a dot paired with its Bot reply preview.
+ * - In cabinet meetings (`rounds`), each round divider anchored on `firstRunId`
+ *   also becomes a dot with its round title, digest (or first speech), and progress.
  */
 export function extractTurnRailItems(
   messages: readonly ChatMessage[],
   pendingAnswers: readonly PendingAnswer[] = [],
+  rounds?: readonly PanelRoundDto[],
 ): TurnRailItem[] {
+  const roundByFirstRun = new Map<string, PanelRoundDto>();
+  for (const round of rounds ?? []) {
+    if (round.firstRunId) roundByFirstRun.set(round.firstRunId, round);
+  }
+
   const items: TurnRailItem[] = [];
+  let lastUserItem: TurnRailItem | null = null;
 
   for (let i = 0; i < messages.length; i++) {
     const msg = messages[i]!;
-    if (msg.kind !== 'user') continue;
 
-    const rawPrompt = msg.text.replace(/\s+/g, ' ').trim();
-    const attachCount = msg.attachmentIds?.length ?? 0;
-    const prompt = rawPrompt
-      ? truncate(rawPrompt, MAX_PROMPT_CHARS)
-      : attachCount > 1
-        ? `[${attachCount} 张图片]`
-        : attachCount === 1
-          ? '[图片]'
-          : '（空消息）';
+    if (msg.kind === 'user') {
+      const rawPrompt = msg.text.replace(/\s+/g, ' ').trim();
+      const attachCount = msg.attachmentIds?.length ?? 0;
+      const prompt = rawPrompt
+        ? truncate(rawPrompt, MAX_PROMPT_CHARS)
+        : attachCount > 1
+          ? `[${attachCount} 张图片]`
+          : attachCount === 1
+            ? '[图片]'
+            : '（空消息）';
 
-    let replyRaw = '';
-    for (let j = i + 1; j < messages.length; j++) {
-      const next = messages[j]!;
-      if (next.kind === 'user') break;
-      const text = assistantTextOf(next);
-      if (text) {
-        replyRaw = text;
-        break;
+      let replyRaw = '';
+      for (let j = i + 1; j < messages.length; j++) {
+        const next = messages[j]!;
+        if (next.kind === 'user') break;
+        if (next.runId && roundByFirstRun.has(next.runId)) break;
+        const text = assistantTextOf(next);
+        if (text) {
+          replyRaw = text;
+          break;
+        }
+      }
+
+      const at = typeof msg.at === 'number' && Number.isFinite(msg.at) && msg.at > 0 ? msg.at : null;
+      const item: TurnRailItem = {
+        id: msg.id,
+        messageId: msg.id,
+        index: items.length + 1,
+        prompt,
+        replyPreview: replyRaw ? stripMarkdownPreview(replyRaw) : '',
+        meta: null,
+        at,
+      };
+      items.push(item);
+      lastUserItem = item;
+      continue;
+    }
+
+    const round = msg.runId ? roundByFirstRun.get(msg.runId) : undefined;
+    if (!round) continue;
+
+    let previewRaw = round.summary?.trim() ?? '';
+    if (!previewRaw) {
+      for (let j = i; j < messages.length; j++) {
+        const next = messages[j]!;
+        if (next.kind === 'user') break;
+        if (j > i && next.runId && roundByFirstRun.has(next.runId)) break;
+        const text = assistantTextOf(next);
+        if (text) {
+          previewRaw = text;
+          break;
+        }
       }
     }
 
-    const at = typeof msg.at === 'number' && Number.isFinite(msg.at) && msg.at > 0 ? msg.at : null;
+    const at =
+      typeof round.startedAt === 'number' && Number.isFinite(round.startedAt) && round.startedAt > 0
+        ? round.startedAt
+        : null;
     items.push({
-      id: msg.id,
+      id: `round:${round.round}`,
+      messageId: msg.id,
       index: items.length + 1,
-      prompt,
-      replyPreview: replyRaw ? stripMarkdownPreview(replyRaw) : '',
+      prompt: roundDividerTitle(round),
+      replyPreview: previewRaw ? stripMarkdownPreview(previewRaw) : '',
+      meta: formatRoundMeta(round),
       at,
     });
   }
 
-  // If the latest turn is currently streaming in `pendingAnswers` and has no
+  // If the latest user turn is currently streaming in `pendingAnswers` and has no
   // committed reply text yet, borrow the live text for the hover preview.
-  if (items.length > 0 && pendingAnswers.length > 0) {
-    const last = items[items.length - 1]!;
-    if (!last.replyPreview) {
+  if (lastUserItem && lastUserItem === items[items.length - 1] && pendingAnswers.length > 0) {
+    if (!lastUserItem.replyPreview) {
       for (const pending of pendingAnswers) {
         const text = assistantTextOf(pending.message);
         if (text) {
-          last.replyPreview = stripMarkdownPreview(text);
+          lastUserItem.replyPreview = stripMarkdownPreview(text);
           break;
         }
       }
@@ -118,9 +175,9 @@ export interface TurnAnchorPosition {
 }
 
 /**
- * Pick the currently active turn dot based on mounted user-row positions.
- * Chooses the last turn whose top is at or above `thresholdPx`, falling back
- * to the first mounted turn when scrolled above it.
+ * Pick the currently active turn dot based on mounted anchor positions.
+ * Chooses the last anchor whose top is at or above `thresholdPx`, falling back
+ * to the first mounted anchor when scrolled above it.
  */
 export function findActiveTurnId(
   turns: readonly TurnRailItem[],

@@ -51,6 +51,8 @@ import type {
   UpdateKnowledgeDocRequest,
   AdvisorTemplateResponse,
   AdvisorTemplatesResponse,
+  ContinuePanelRequest,
+  ContinuePanelResponse,
   SaveAdvisorTemplateRequest,
   UpdateAdvisorTemplateRequest,
   CreatePanelRequest,
@@ -708,6 +710,8 @@ export const api = {
     request<PanelOpResponse>({ method: 'POST', path: ROUTES.panelConverge(id) }),
   extendPanel: (id: string) =>
     request<PanelOpResponse>({ method: 'POST', path: ROUTES.panelExtend(id) }),
+  continuePanel: (id: string, body: ContinuePanelRequest) =>
+    request<ContinuePanelResponse>({ method: 'POST', path: ROUTES.panelContinue(id), body }),
   rerunAdvisor: (id: string, agentId: string) =>
     request<PanelOpResponse>({ method: 'POST', path: ROUTES.panelAdvisorRerun(id, agentId) }),
   plans: (workspaceId: string) =>

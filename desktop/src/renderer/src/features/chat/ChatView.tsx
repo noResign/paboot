@@ -30,8 +30,9 @@ import { transcriptSignature } from './transcriptSignature';
 import { TodoPanel } from './TodoPanel';
 import { PermissionDialog, InlinePermissionCard } from '../permissions/PermissionDialog';
 import { AssistantTab } from './AssistantTab';
-import { CabinetStatusStrip } from '../cabinet/CabinetStatusStrip';
+import { CabinetHeaderControls } from '../cabinet/CabinetHeaderControls';
 import { useSessionPanel } from '../cabinet/useSessionPanel';
+import { apiErrorOf, friendlyMessage } from '../../../../shared/errors';
 import { subscribeMembersChanged } from '../../store/sessionBus';
 import { SessionPermissionsDialog } from '../permissions/SessionPermissionsDialog';
 import { TranscriptSkeleton } from '../../ui/Skeleton';
@@ -68,7 +69,7 @@ export function ChatView({
   onOpenTasks,
 }: Props) {
   const chat = useChat((state) => (state.activeKey ? state.byKey[state.activeKey] : undefined));
-  const { panel } = useSessionPanel(chat?.sessionId ?? null);
+  const { panel, setPanel } = useSessionPanel(chat?.sessionId ?? null);
   const panelRunning =
     panel?.status === 'scouting' ||
     panel?.status === 'debating' ||
@@ -98,7 +99,13 @@ export function ChatView({
   const [dismissedQuestions, setDismissedQuestions] = useState<string[]>([]);
   /** A message the user picked "引用" on; prepended to the next prompt. */
   const [quote, setQuote] = useState<{ author: string | null; text: string } | null>(null);
-  const [jumpTarget, setJumpTarget] = useState<{ messageId: string; nonce: number } | null>(null);
+  const [jumpTarget, setJumpTarget] = useState<{ navId: string; messageId: string; nonce: number } | null>(null);
+  const [cabinetMode, setCabinetMode] = useState<'chat' | 'continue'>('chat');
+  const [continueRounds, setContinueRounds] = useState(1);
+  const [noteTarget, setNoteTarget] = useState('');
+  const [cabinetBusy, setCabinetBusy] = useState(false);
+  const [cabinetFeedback, setCabinetFeedback] = useState<{ kind: 'notice' | 'error'; text: string } | null>(null);
+  const [cabinetOpsNonce, setCabinetOpsNonce] = useState(0);
   const [tab, setTab] = useState<ChatTab>('chat');
   /** 名册用来把消息上的 agentId 翻成显示名；只有一个成员时不标注。 */
   const [sessionAgents, setSessionAgents] = useState<SessionAgentDto[]>([]);
@@ -228,8 +235,8 @@ export function ChatView({
   }, [chat]);
 
   const turnRailItems = useMemo(
-    () => (chat ? extractTurnRailItems(chat.messages, chat.pendingAnswers) : []),
-    [chat?.messages, chat?.pendingAnswers],
+    () => (chat ? extractTurnRailItems(chat.messages, chat.pendingAnswers, panel?.rounds) : []),
+    [chat?.messages, chat?.pendingAnswers, panel?.rounds],
   );
 
   const mentionWorkspaceId = chat?.workspaceId ?? workspaceId;
@@ -352,7 +359,16 @@ export function ChatView({
     // A quote points at a message in the session being left.
     setQuote(null);
     setJumpTarget(null);
+    setCabinetMode('chat');
+    setContinueRounds(1);
+    setNoteTarget('');
+    setCabinetBusy(false);
+    setCabinetFeedback(null);
   }, [chat?.key]);
+
+  useEffect(() => {
+    if (panelRunning) setCabinetMode('chat');
+  }, [panelRunning]);
 
   const tabsId = useId();
 
@@ -521,8 +537,12 @@ export function ChatView({
         <TurnRail
           turns={turnRailItems}
           scrollRef={scrollRef}
-          onJump={(messageId) =>
-            setJumpTarget((prev) => ({ messageId, nonce: (prev?.nonce ?? 0) + 1 }))
+          onJump={(target) =>
+            setJumpTarget((prev) => ({
+              navId: target.navId,
+              messageId: target.messageId,
+              nonce: (prev?.nonce ?? 0) + 1,
+            }))
           }
         />
       )}
@@ -606,7 +626,15 @@ export function ChatView({
 
         <div className="chat-head-actions">
           {chat.contextUsage ? <ContextRing usage={chat.contextUsage} /> : <ContextRingPlaceholder />}
-          <RunStatus chat={chat} />
+          {panel ? (
+            <CabinetHeaderControls
+              panel={panel}
+              opsNonce={cabinetOpsNonce}
+              onOpenPlan={(planId) => setPreviewPlanId(planId)}
+            />
+          ) : (
+            <RunStatus chat={chat} />
+          )}
           <button
             className="icon-btn"
             title="更多操作"
@@ -641,10 +669,6 @@ export function ChatView({
       {chat.phase === 'reconnecting' && <div className="chat-banner">连接中断，正在重连…</div>}
       {chat.phase === 'settled' && (
         <div className="chat-banner">该运行已结束（daemon 侧已不在运行），以上为已收到的事件。</div>
-      )}
-
-      {panel && (
-        <CabinetStatusStrip panel={panel} onOpenPlan={(planId) => setPreviewPlanId(planId)} />
       )}
 
       {previewPlanId && workspaceId && (
@@ -691,64 +715,252 @@ export function ChatView({
         </div>
       )}
 
-      <Composer
-        disabled={busy || chat.historyLoading || chat.turnSending || readOnly || panelRunning}
-        busy={busy}
-        placeholder={
-          panelPending
-            ? '发送第一条消息开始内阁会议…'
-            : panelRunning
-              ? '内阁会议进行中…'
-              : busy
-              ? '任务正在运行…'
-              : readOnly
-                ? '远端访客发起 · 只读监控'
-                : '给 Agent 发消息'
-        }
-        showModel={Boolean(chat.sessionId || chat.pendingNew)}
-        model={chat.model}
-        models={models}
-        modelsError={modelsError}
-        imagesSupported={models.find((option) => option.id === chat.model)?.supportsImages !== false}
-        parameters={models.find((option) => option.id === chat.model)?.parameters ?? []}
-        modelParameters={chat.modelParameters}
-        onModelChange={(model) => {
-          // Keep only knobs the new model still supports; the rest fall back
-          // to that model's defaults.
-          const supported = models.find((option) => option.id === model)?.parameters ?? [];
-          const next = Object.fromEntries(
-            Object.entries(chat.modelParameters).filter(([key, value]) =>
-              supported.some(
-                (parameter) =>
-                  parameter.id === key && parameter.values.some((option) => option.id === value),
-              ),
-            ),
-          );
-          void setSessionSelection(model, next);
-        }}
-        onParameterChange={(parameterId, valueId) => {
-          const next = { ...chat.modelParameters };
-          if (valueId === null) delete next[parameterId];
-          else next[parameterId] = valueId;
-          void setSessionSelection(chat.model, next);
-        }}
-        onSend={(text, attachmentIds, mentionIds, planId) => {
-          // One interactive path: create the session lazily if needed, open the
-          // room stream, then POST a turn. Single-agent sessions simply route
-          // that turn to the leader.
-          void send(text, attachmentIds, mentionIds, planId).then(() => refreshAgents());
-        }}
-        canStop={!readOnly && !busy && roomRunning}
-        onStop={stop}
-        mentionAgents={mentionAgentList}
-        quote={quote}
-        onClearQuote={() => setQuote(null)}
-        slashCommands={workspaceId ? PLAN_COMMANDS : undefined}
-        onSlashCommand={() => setPlanPickerOpen(true)}
-        planRef={planRef}
-        onClearPlanRef={() => setPlanRef(null)}
-        onClearAgentContext={(agent) => void clearMentionContext(agent)}
-      />
+      {(() => {
+        const panelCanNote =
+          panel !== null && (panel.status === 'scouting' || panel.status === 'debating');
+        const maxTotalRounds = panel?.maxTotalRounds ?? 20;
+        const highestPanelRound = panel
+          ? Math.max(panel.round, ...(panel.rounds ?? []).map((r) => r.round))
+          : 0;
+        const remainingContinueRounds = panel
+          ? Math.max(0, maxTotalRounds - highestPanelRound)
+          : 0;
+        const continueRoundChoices = [1, 2, 3].filter((n) => n <= remainingContinueRounds);
+        const effectiveContinueRounds = Math.min(
+          continueRounds,
+          Math.max(1, remainingContinueRounds),
+        );
+        const panelCanContinue =
+          panel !== null &&
+          (panel.status === 'done' ||
+            panel.status === 'cancelled' ||
+            panel.status === 'failed' ||
+            panel.status === 'interrupted') &&
+          remainingContinueRounds >= 1;
+        const inNoteMode = panelCanNote && !readOnly;
+        const inContinueMode = panelCanContinue && !readOnly && cabinetMode === 'continue';
+
+        const flashCabinet = (kind: 'notice' | 'error', text: string): void => {
+          setCabinetFeedback({ kind, text });
+          if (kind === 'notice') {
+            window.setTimeout(() => {
+              setCabinetFeedback((cur) => (cur?.text === text ? null : cur));
+            }, 2_400);
+          }
+        };
+
+        const headerSlot = inNoteMode && panel ? (
+          <div className="composer-cabinet-bar">
+            <span className="composer-cabinet-tag">
+              <Icon name="cabinet" size={12} />
+              补充到下一轮
+            </span>
+            <select
+              className="composer-cabinet-select"
+              value={noteTarget}
+              disabled={cabinetBusy}
+              onChange={(event) => setNoteTarget(event.target.value)}
+              title="补充要求的对象"
+            >
+              <option value="">所有阁员</option>
+              {panel.participants.map((person) => (
+                <option key={person.agentId} value={person.agentId}>
+                  {person.name}
+                </option>
+              ))}
+            </select>
+            {cabinetFeedback && (
+              <span className={`composer-cabinet-msg is-${cabinetFeedback.kind}`}>
+                {cabinetFeedback.text}
+              </span>
+            )}
+          </div>
+        ) : panelCanContinue && !readOnly ? (
+          <div className="composer-cabinet-bar">
+            <div className="composer-cabinet-seg" role="tablist" aria-label="发送模式">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!inContinueMode}
+                className={`composer-cabinet-seg-btn${!inContinueMode ? ' active' : ''}`}
+                onClick={() => {
+                  setCabinetMode('chat');
+                  setCabinetFeedback(null);
+                }}
+              >
+                单聊 / @Bot
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inContinueMode}
+                className={`composer-cabinet-seg-btn${inContinueMode ? ' active' : ''}`}
+                onClick={() => {
+                  setCabinetMode('continue');
+                  setCabinetFeedback(null);
+                }}
+              >
+                <Icon name="cabinet" size={12} />
+                内阁再议
+              </button>
+            </div>
+            {inContinueMode && (
+              <select
+                className="composer-cabinet-select"
+                value={effectiveContinueRounds}
+                disabled={cabinetBusy}
+                onChange={(event) => setContinueRounds(Number(event.target.value))}
+                title="追加讨论轮数"
+              >
+                {continueRoundChoices.map((n) => (
+                  <option key={n} value={n}>
+                    再议 {n} 轮
+                  </option>
+                ))}
+              </select>
+            )}
+            {cabinetFeedback && (
+              <span className={`composer-cabinet-msg is-${cabinetFeedback.kind}`}>
+                {cabinetFeedback.text}
+              </span>
+            )}
+          </div>
+        ) : undefined;
+
+        const composerDisabled = inNoteMode
+          ? cabinetBusy
+          : inContinueMode
+            ? busy || chat.historyLoading || chat.turnSending || cabinetBusy
+            : busy || chat.historyLoading || chat.turnSending || readOnly || panelRunning;
+
+        const composerPlaceholder = panelPending
+          ? '发送第一条消息开始内阁会议…'
+          : inNoteMode
+            ? '给下一轮补充一句（不会打断当前轮）…'
+            : panel?.status === 'synthesizing'
+              ? '首辅正在收敛方案…'
+              : inContinueMode
+                ? '输入你的新观点、补充约束或调整方向（基于已有讨论与方案再议）…'
+                : busy
+                  ? '任务正在运行…'
+                  : readOnly
+                    ? '远端访客发起 · 只读监控'
+                    : panelCanContinue
+                      ? '直接输入与首辅对话，@ 可指定其他阁员…'
+                      : '给 Agent 发消息';
+
+        return (
+          <Composer
+            disabled={composerDisabled}
+            busy={inNoteMode ? false : busy}
+            placeholder={composerPlaceholder}
+            headerSlot={headerSlot}
+            allowAttachments={!inNoteMode && !inContinueMode && !panelPending}
+            sendLabel={
+              panelPending
+                ? '开始会议'
+                : inNoteMode
+                  ? '补充'
+                  : inContinueMode
+                    ? cabinetBusy
+                      ? '启动中…'
+                      : '开始再议'
+                    : '发送'
+            }
+            hintOverride={
+              panelPending
+                ? 'Enter 开始会议 · 首条消息将作为补充要求'
+                : inNoteMode
+                  ? 'Enter 补充 · 不打断当前轮，下一轮生效'
+                  : inContinueMode
+                    ? 'Enter 开始再议 · 讨论结束后重新收敛方案'
+                    : null
+            }
+            showModel={!inNoteMode && !inContinueMode && Boolean(chat.sessionId || chat.pendingNew)}
+            model={chat.model}
+            models={models}
+            modelsError={modelsError}
+            imagesSupported={models.find((option) => option.id === chat.model)?.supportsImages !== false}
+            parameters={models.find((option) => option.id === chat.model)?.parameters ?? []}
+            modelParameters={chat.modelParameters}
+            onModelChange={(model) => {
+              // Keep only knobs the new model still supports; the rest fall back
+              // to that model's defaults.
+              const supported = models.find((option) => option.id === model)?.parameters ?? [];
+              const next = Object.fromEntries(
+                Object.entries(chat.modelParameters).filter(([key, value]) =>
+                  supported.some(
+                    (parameter) =>
+                      parameter.id === key && parameter.values.some((option) => option.id === value),
+                  ),
+                ),
+              );
+              void setSessionSelection(model, next);
+            }}
+            onParameterChange={(parameterId, valueId) => {
+              const next = { ...chat.modelParameters };
+              if (valueId === null) delete next[parameterId];
+              else next[parameterId] = valueId;
+              void setSessionSelection(chat.model, next);
+            }}
+            onSend={(text, attachmentIds, mentionIds, planId) => {
+              if (inNoteMode && panel) {
+                setCabinetBusy(true);
+                setCabinetFeedback(null);
+                void api.panelNotes(panel.id, text, noteTarget || null).then((res) => {
+                  setCabinetBusy(false);
+                  if (!res.ok) {
+                    flashCabinet('error', '补充失败');
+                    return;
+                  }
+                  setNoteTarget('');
+                  setCabinetOpsNonce((n) => n + 1);
+                  flashCabinet('notice', '已加入下一轮');
+                });
+                return;
+              }
+              if (inContinueMode && panel) {
+                setCabinetBusy(true);
+                setCabinetFeedback(null);
+                void api
+                  .continuePanel(panel.id, { prompt: text, rounds: effectiveContinueRounds })
+                  .then((res) => {
+                    setCabinetBusy(false);
+                    if (!res.ok) {
+                      const err = apiErrorOf(res.data);
+                      flashCabinet(
+                        'error',
+                        res.status === 404
+                          ? '当前 daemon 暂不支持会后继续讨论（重启 daemon 后可用）'
+                          : friendlyMessage(err.apiCode, res.status, err.message, '启动再议失败'),
+                      );
+                      return;
+                    }
+                    setCabinetMode('chat');
+                    setPanel(res.data.panel);
+                    if (chat.sessionId) void ensureRoomStream();
+                    flashCabinet('notice', `已开始再议（${continueRounds} 轮）`);
+                  });
+                return;
+              }
+              // One interactive path: create the session lazily if needed, open the
+              // room stream, then POST a turn. Single-agent sessions simply route
+              // that turn to the leader.
+              void send(text, attachmentIds, mentionIds, planId).then(() => refreshAgents());
+            }}
+            canStop={!inNoteMode && !readOnly && !busy && roomRunning}
+            onStop={stop}
+            mentionAgents={inNoteMode || inContinueMode ? undefined : mentionAgentList}
+            quote={inNoteMode || inContinueMode ? null : quote}
+            onClearQuote={() => setQuote(null)}
+            slashCommands={!inNoteMode && !inContinueMode && workspaceId ? PLAN_COMMANDS : undefined}
+            onSlashCommand={() => setPlanPickerOpen(true)}
+            planRef={inNoteMode || inContinueMode ? null : planRef}
+            onClearPlanRef={() => setPlanRef(null)}
+            onClearAgentContext={(agent) => void clearMentionContext(agent)}
+          />
+        );
+      })()}
 
       {planPickerOpen && workspaceId && (
         <PlanPickerDialog

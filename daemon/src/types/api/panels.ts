@@ -138,6 +138,10 @@ export interface PanelDto extends PanelSummaryDto {
   failures?: PanelFailureDto[];
   /** Sum of the round costs; absent when no runtime reported usage. */
   usage?: PanelUsageDto;
+  /** Max `maxRounds` reachable via `extend` from the current round. */
+  extendCap?: number;
+  /** Safety ceiling on total rounds across all continuations of a meeting. */
+  maxTotalRounds?: number;
 }
 
 export interface PanelsResponse {
@@ -155,6 +159,18 @@ export interface SessionPanelResponse {
 
 export interface PanelNotesRequest {
   text: string;
+}
+
+/** `POST /api/panels/:id/continue` — reopen a finished meeting with a new viewpoint. */
+export interface ContinuePanelRequest {
+  prompt: string;
+  /** Additional debate rounds before re-converging (1..3, default 1). */
+  rounds?: number;
+}
+
+export interface ContinuePanelResponse {
+  panel: PanelDto;
+  turnId: string;
 }
 
 export interface AdvisorTemplateDto {

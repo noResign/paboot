@@ -10,7 +10,7 @@ import {
 import { buildPanelRounds, sumPanelUsage } from '../panels/rounds.js';
 import { toPanelSummary } from '../panels/serialize.js';
 import { asyncRoute } from '../http/async-route.js';
-import { cancelPanel, createPanel } from '../panels/service.js';
+import { cancelPanel, continuePanel, createPanel } from '../panels/service.js';
 import { runPanel } from '../panels/orchestrator.js';
 import {
   addOp,
@@ -20,12 +20,13 @@ import {
   readOps,
   removeOp,
 } from '../panels/ops.js';
-import { MAX_USER_ROUNDS, type AdvisorDraft } from '../panels/types.js';
+import { extendRoundCap, MAX_TOTAL_ROUNDS, type AdvisorDraft } from '../panels/types.js';
 import { PanelError as PanelFailure } from '../panels/types.js';
 import type {
   AdvisorTemplateDto,
   AdvisorTemplateResponse,
   AdvisorTemplatesResponse,
+  ContinuePanelResponse,
   CreatePanelResponse,
   DraftPanelResponse,
   PanelDetailResponse,
@@ -88,7 +89,7 @@ function toDetail(ctx: AppContext, panel: PanelRow): PanelDto {
       role: row.role,
     }),
   );
-  const tasks = panel.turn_id ? ctx.db.turns.listTasksByTurn(panel.turn_id) : [];
+  const tasks = ctx.db.turns.listTasksByPanel(panel.id);
   const usageByRun = ctx.db.runs.usageForRuns(
     tasks.map((task) => task.run_id).filter((id): id is string => Boolean(id)),
   );
@@ -107,6 +108,8 @@ function toDetail(ctx: AppContext, panel: PanelRow): PanelDto {
     rounds,
     failures,
     ...(usage ? { usage } : {}),
+    extendCap: extendRoundCap(panel.round),
+    maxTotalRounds: MAX_TOTAL_ROUNDS,
   };
 }
 
@@ -598,15 +601,50 @@ export function registerPanelRoutes(
       return;
     }
     const pendingExtends = readOps(ctx.db, panel.id).filter((op) => op.kind === 'extend').length;
-    if (panel.max_rounds + pendingExtends >= MAX_USER_ROUNDS) {
+    const cap = extendRoundCap(panel.round);
+    if (panel.max_rounds + pendingExtends >= cap) {
       res.status(409).json({
-        error: `the meeting cannot exceed ${MAX_USER_ROUNDS} rounds`,
+        error: `the meeting cannot exceed ${cap} rounds`,
         code: 'round_limit',
       });
       return;
     }
     const op = addOp(ctx.db, panel.id, { id: newOpId(), kind: 'extend', createdAt: Date.now() });
     res.json({ op } satisfies PanelOpResponse);
+  });
+
+  app.post('/api/panels/:id/continue', (req, res) => {
+    const panel = panelOr404(ctx, req.params.id!, res);
+    if (!panel) return;
+    const body = (req.body ?? {}) as { prompt?: unknown; rounds?: unknown };
+    const prompt = typeof body.prompt === 'string' ? body.prompt : '';
+    const rounds = body.rounds === undefined ? undefined : Number(body.rounds);
+    try {
+      const continued = continuePanel(ctx, panel.id, { prompt, rounds });
+      ctx.db.misc.audit(
+        'continue_panel',
+        JSON.stringify({
+          panelId: panel.id,
+          sessionId: panel.session_id,
+          turnId: continued.turnId,
+          startRound: continued.startRound,
+          endRound: continued.endRound,
+        }),
+      );
+      void runPanel(ctx, panel.id, {}, {
+        prompt: continued.text,
+        startRound: continued.startRound,
+        skipScout: continued.skipScout,
+      });
+      const updated = ctx.db.turns.getPanel(panel.id)!;
+      res.status(202).json({
+        panel: toDetail(ctx, updated),
+        turnId: continued.turnId,
+      } satisfies ContinuePanelResponse);
+    } catch (err) {
+      if (sendPanelError(res, err)) return;
+      throw err;
+    }
   });
 
   app.post('/api/panels/:id/advisors/:aid/rerun', (req, res) => {

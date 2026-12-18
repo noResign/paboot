@@ -4,7 +4,10 @@ import { subscribePanelUpdates } from '../../store/sessionBus';
 import type { PanelDto } from '../../../../shared/contract';
 
 /** The cabinet meeting bound to a room, if any. */
-export function useSessionPanel(sessionId: string | null): { panel: PanelDto | null } {
+export function useSessionPanel(sessionId: string | null): {
+  panel: PanelDto | null;
+  setPanel(panel: PanelDto | null): void;
+} {
   const [panel, setPanel] = useState<PanelDto | null>(null);
 
   useEffect(() => {
@@ -34,5 +37,5 @@ export function useSessionPanel(sessionId: string | null): { panel: PanelDto | n
     };
   }, [sessionId]);
 
-  return { panel };
+  return { panel, setPanel };
 }

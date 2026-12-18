@@ -12,15 +12,26 @@ import {
   consumeReruns,
 } from './ops.js';
 import {
+  CONTINUE_PROMPT,
   CRITIQUE_PROMPT,
   DIGEST_PROMPT,
   DIVERGE_PROMPT,
   SCOUT_PROMPT,
+  SYNTH_LOCKED_NOTE,
   SYNTH_PROMPT,
 } from './prompts.js';
 import { buildPanelRounds } from './rounds.js';
 import { updatePanelWithHint } from './serialize.js';
-import { MAX_USER_ROUNDS, type PanelConfig } from './types.js';
+import { extendRoundCap, type PanelConfig } from './types.js';
+
+export interface PanelContinuation {
+  /** User's new viewpoint / follow-up prompt driving the reopened debate. */
+  prompt: string;
+  /** First debate round number to execute (continues after previous rounds). */
+  startRound: number;
+  /** Reuse the prior completed scout brief when available. */
+  skipScout: boolean;
+}
 
 export interface PanelRunDeps {
   /** Injected by tests; production uses the normal room task runner. */
@@ -82,24 +93,35 @@ function positionsSection(
   return block(title, `${note}${positions.text}`);
 }
 
-/** Budget for positions handed to the host; each member is also capped. */
+/** Prompt budgets; keeps combined scout + plan + positions safe for smaller context windows. */
 const POSITIONS_MAX_CHARS = 48_000;
+const CONTINUE_POSITIONS_WITH_PLAN_CHARS = 16_000;
+const CONTINUE_POSITIONS_NO_PLAN_CHARS = 32_000;
+const CONTINUE_SYNTH_WITH_PLAN_CHARS = 24_000;
 const POSITION_MAX_CHARS = 6_000;
+const EXISTING_PLAN_MAX_CHARS = 12_000;
+const SCOUT_MAX_CHARS = 12_000;
+
+function trimToBudget(text: string, maxChars: number, note = '…（后文已省略）'): string {
+  const value = text.trim();
+  if (value.length <= maxChars) return value;
+  return `${value.slice(0, maxChars)}\n${note}`;
+}
 
 /**
  * The host's synthesis context must not depend on the room projection's
- * newest-six window. Gather panel positions, newest rounds first so the cap
- * drops the oldest drafts instead of the latest revisions.
+ * newest-six window. Gather panel positions across all turns of the panel,
+ * newest rounds first so the cap drops the oldest drafts instead of the latest revisions.
  */
 function positionsText(
   ctx: AppContext,
   panelId: string,
-  turnId: string,
   upToRound?: number,
   fromRound?: number,
+  maxChars = POSITIONS_MAX_CHARS,
 ): { text: string; omitted: number } {
   const tasks = ctx.db
-    .turns.listTasksByTurn(turnId)
+    .turns.listTasksByPanel(panelId)
     .filter(
       (task) =>
         task.panel_id === panelId &&
@@ -118,12 +140,9 @@ function positionsText(
     if (!message) continue;
     const agent = getAgent(ctx.db, task.agent_id);
     const header = `### ${agent?.name ?? task.agent_id}（第 ${task.panel_round ?? '?'} 轮）\n`;
-    const body =
-      message.length > POSITION_MAX_CHARS
-        ? `${message.slice(0, POSITION_MAX_CHARS)}\n…（本条观点过长，后文已省略）`
-        : message;
+    const body = trimToBudget(message, POSITION_MAX_CHARS, '…（本条观点过长，后文已省略）');
     const text = `${header}${body}`;
-    if (used + text.length > POSITIONS_MAX_CHARS) {
+    if (used + text.length > maxChars) {
       omitted += 1;
       continue;
     }
@@ -151,7 +170,7 @@ function writeMeetingMinutes(
   try {
     const rounds = buildPanelRounds({
       panelId: input.panel.id,
-      tasks: ctx.db.turns.listTasksByTurn(input.turnId),
+      tasks: ctx.db.turns.listTasksByPanel(input.panel.id),
       messageFor: (taskId) => ctx.db.turns.getTaskMessage(taskId),
       agentName: (agentId) => getAgent(ctx.db, agentId)?.name ?? agentId,
     }).rounds;
@@ -187,11 +206,27 @@ function writeMeetingMinutes(
       '## 时间线',
       `会话：${input.session.title ?? input.panel.idea}（${input.session.id}）`,
     ].join('\n');
-    ctx.knowledge.createAgentDocument(input.workspace.id, {
-      title: `会议纪要 · ${input.panel.idea.slice(0, 80)}`,
-      body,
-      kind: 'note',
-    });
+    const title = `会议纪要 · ${input.panel.idea.slice(0, 80)}`;
+    const sessionMarker = `（${input.session.id}）`;
+    const existingMinutes = ctx.knowledge
+      .list(input.workspace.id, { kind: 'note' })
+      .find((doc) => {
+        if (!doc.title.startsWith('会议纪要 · ')) return false;
+        try {
+          return ctx.knowledge.get(input.workspace.id, doc.id).body.includes(sessionMarker);
+        } catch {
+          return false;
+        }
+      });
+    if (existingMinutes) {
+      ctx.knowledge.updateAgentDocument(input.workspace.id, existingMinutes.id, { title, body });
+    } else {
+      ctx.knowledge.createAgentDocument(input.workspace.id, {
+        title,
+        body,
+        kind: 'note',
+      });
+    }
     try {
       ctx.knowledgeIndex?.syncWorkspace(input.workspace.id);
     } catch (err) {
@@ -214,6 +249,7 @@ export async function runPanel(
   ctx: AppContext,
   panelId: string,
   deps: PanelRunDeps = {},
+  continuation?: PanelContinuation,
 ): Promise<void> {
   const panel = ctx.db.turns.getPanel(panelId);
   if (!panel) return;
@@ -332,7 +368,8 @@ export async function runPanel(
     const prompt = [
       DIGEST_PROMPT,
       block('想法', panel.idea),
-      positionsSection('本轮观点', positionsText(ctx, panelId, turnId, round, round)),
+      continuation ? block('用户新观点', continuation.prompt) : '',
+      positionsSection('本轮观点', positionsText(ctx, panelId, round, round)),
       failedNames.length ? `## 本轮失败\n${failedNames.join('、')} 未完成` : '',
     ]
       .filter(Boolean)
@@ -351,29 +388,55 @@ export async function runPanel(
   };
 
   try {
-    // Scout: one read-only survey by the host. A meeting without facts would
-    // only converge on the idea itself, so a failed survey fails the meeting.
-    updatePanelWithHint(ctx, panelId, { status: 'scouting', phase: 'scout', round: 0, error: null });
-    const scoutTask = createTask(
-      host.id,
-      'scout',
-      0,
-      [SCOUT_PROMPT, block('想法', panel.idea)].filter(Boolean).join('\n\n'),
-    );
-    const [scoutOutcome] = await runAll([scoutTask]);
-    if (cancelled()) return;
-    log.info(`panel ${panelId}: scout ${scoutOutcome?.status ?? 'failed'}`);
-    if (scoutOutcome?.status !== 'done') {
-      fail(scoutOutcome?.error ?? 'the host failed to survey the workspace');
-      return;
+    // Load the prior plan (if any) when continuing a finished meeting so
+    // advisors can critique it directly against the user's new viewpoint.
+    let existingPlanText = '';
+    let existingPlanLocked = false;
+    if (continuation && panel.plan_doc_id) {
+      try {
+        const doc = ctx.knowledge?.get(workspace.id, panel.plan_doc_id);
+        if (doc) {
+          existingPlanLocked = (doc.planStatus ?? 'draft') !== 'draft';
+          existingPlanText = trimToBudget(doc.body ?? '', EXISTING_PLAN_MAX_CHARS);
+        }
+      } catch {
+        // Plan doc may have been deleted; continue cleanly without it.
+      }
     }
-    const scoutText = ctx.db.turns.getTaskMessage(scoutTask.id)?.content ?? '';
 
-    // Diverge (round 1) then critique/revision (rounds 2..N). The bound is read
-    // from the panel each pass so a user `extend` op can add a round.
+    // Scout: reuse the completed round-0 survey when continuing, otherwise run it.
+    let scoutText = '';
+    if (continuation?.skipScout) {
+      const priorScout = [...ctx.db.turns.listTasksByPanel(panelId)]
+        .reverse()
+        .find((task) => task.panel_phase === 'scout' && task.status === 'done');
+      scoutText = priorScout ? (ctx.db.turns.getTaskMessage(priorScout.id)?.content ?? '') : '';
+    }
+    if (!scoutText) {
+      updatePanelWithHint(ctx, panelId, { status: 'scouting', phase: 'scout', round: 0, error: null });
+      const scoutTask = createTask(
+        host.id,
+        'scout',
+        0,
+        [SCOUT_PROMPT, block('想法', panel.idea)].filter(Boolean).join('\n\n'),
+      );
+      const [scoutOutcome] = await runAll([scoutTask]);
+      if (cancelled()) return;
+      log.info(`panel ${panelId}: scout ${scoutOutcome?.status ?? 'failed'}`);
+      if (scoutOutcome?.status !== 'done') {
+        fail(scoutOutcome?.error ?? 'the host failed to survey the workspace');
+        return;
+      }
+      scoutText = ctx.db.turns.getTaskMessage(scoutTask.id)?.content ?? '';
+    }
+    const boundedScoutText = trimToBudget(scoutText, SCOUT_MAX_CHARS);
+
+    // Diverge (round 1) then critique/revision (rounds 2..N), or continuation
+    // critique rounds starting at `continuation.startRound`.
+    const startRound = continuation?.startRound ?? 1;
     const advisorIds = new Set(advisors.map((advisor) => advisor!.id));
     let lastDebate: { round: number; phase: string; prompt: string } | null = null;
-    for (let round = 1; ; round += 1) {
+    for (let round = startRound; ; round += 1) {
       if (cancelled()) return;
       const currentMax = ctx.db.turns.getPanel(panelId)?.max_rounds ?? config.maxRounds;
       if (round > currentMax) break;
@@ -381,21 +444,36 @@ export async function runPanel(
         log.warn(`panel ${panelId}: wall clock exceeded; converging with current positions`);
         break;
       }
-      const phase = round === 1 ? 'diverge' : 'critique';
+      const isInitialDiverge = !continuation && round === 1;
+      const isFirstContinueRound = Boolean(continuation && round === startRound);
+      const phase = isInitialDiverge ? 'diverge' : 'critique';
       updatePanelWithHint(ctx, panelId, { status: 'debating', phase, round });
       const roundNotes = consumeNotesForAdvisees(ctx.db, panelId, advisorIds);
       const globalNotes = roundNotes.filter((note) => note.agentId === null);
       const notesFor = (agentId: string): string =>
         notesSection([...globalNotes, ...roundNotes.filter((note) => note.agentId === agentId)]);
-      const previous =
-        round > 1
-          ? positionsSection('上一轮观点', positionsText(ctx, panelId, turnId, round - 1))
-          : '';
+      const continuePositionsBudget = existingPlanText
+        ? CONTINUE_POSITIONS_WITH_PLAN_CHARS
+        : CONTINUE_POSITIONS_NO_PLAN_CHARS;
+      const previous = isInitialDiverge
+        ? ''
+        : isFirstContinueRound
+          ? positionsSection(
+              '前序讨论观点',
+              positionsText(ctx, panelId, round - 1, undefined, continuePositionsBudget),
+            )
+          : positionsSection('上一轮观点', positionsText(ctx, panelId, round - 1, round - 1));
       const basePrompt = [
-        round === 1 ? DIVERGE_PROMPT : CRITIQUE_PROMPT,
+        isInitialDiverge
+          ? DIVERGE_PROMPT
+          : isFirstContinueRound
+            ? CONTINUE_PROMPT
+            : CRITIQUE_PROMPT,
         block('想法', panel.idea),
-        block('勘察简报', scoutText),
+        block('勘察简报', boundedScoutText),
+        continuation ? block('当前方案', existingPlanText) : '',
         previous,
+        continuation ? block('用户新观点（本轮再议焦点）', continuation.prompt) : '',
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -421,7 +499,7 @@ export async function runPanel(
       }
       if (control.extendCount > 0) {
         const max = ctx.db.turns.getPanel(panelId)?.max_rounds ?? currentMax;
-        const next = Math.min(MAX_USER_ROUNDS, max + control.extendCount);
+        const next = Math.min(extendRoundCap(round), max + control.extendCount);
         if (next > max) {
           updatePanelWithHint(ctx, panelId, { maxRounds: next });
           log.info(`panel ${panelId}: user extended the meeting to ${next} rounds`);
@@ -433,7 +511,7 @@ export async function runPanel(
       }
     }
 
-    // Synthesize; the host must call save_plan, which links the panel.
+    // Synthesize; the host must call save_plan (unless an existing plan is locked).
     if (cancelled()) return;
     updatePanelWithHint(ctx, panelId, { status: 'synthesizing', phase: 'synth' });
     const reruns = consumeReruns(ctx.db, panelId);
@@ -450,11 +528,16 @@ export async function runPanel(
       log.info(`panel ${panelId}: rerun ${done}/${outcomes.length} done; continuing`);
     }
     const notes = notesSection(consumeRemainingNotes(ctx.db, panelId));
-    const positions = positionsText(ctx, panelId, turnId);
+    const synthPositionsBudget =
+      continuation && existingPlanText ? CONTINUE_SYNTH_WITH_PLAN_CHARS : POSITIONS_MAX_CHARS;
+    const positions = positionsText(ctx, panelId, undefined, undefined, synthPositionsBudget);
     const synthPrompt = [
       SYNTH_PROMPT,
+      existingPlanLocked ? SYNTH_LOCKED_NOTE : '',
       block('想法', panel.idea),
-      block('勘察简报', scoutText),
+      block('勘察简报', boundedScoutText),
+      continuation ? block('当前方案', existingPlanText) : '',
+      continuation ? block('用户新观点（再议焦点）', continuation.prompt) : '',
       positionsSection('各方观点（权威版）', positions),
       notes,
     ]
@@ -466,18 +549,43 @@ export async function runPanel(
       return outcome ?? null;
     };
 
+    const planSnapshot = (
+      planDocId: string | null | undefined,
+    ): { id: string; updatedAt: number | null; body: string } | null => {
+      if (!planDocId) return null;
+      try {
+        const doc = ctx.knowledge?.get(workspace.id, planDocId);
+        if (!doc) return { id: planDocId, updatedAt: null, body: '' };
+        return { id: planDocId, updatedAt: doc.updatedAt ?? null, body: doc.body ?? '' };
+      } catch {
+        return { id: planDocId, updatedAt: null, body: '' };
+      }
+    };
+    const planBefore = planSnapshot(ctx.db.turns.getPanel(panelId)?.plan_doc_id);
     const synthRound = (ctx.db.turns.getPanel(panelId)?.max_rounds ?? config.maxRounds) + 1;
     let synthOutcome = await runSynth(synthRound);
     if (cancelled()) return;
-    // One retry, and only when the failed attempt did not already save a plan.
-    if (synthOutcome?.status !== 'done' && !ctx.db.turns.getPanel(panelId)?.plan_doc_id) {
+    const hasPlanUpdated = (): boolean => {
+      const planAfter = planSnapshot(ctx.db.turns.getPanel(panelId)?.plan_doc_id);
+      if (!planAfter) return false;
+      return (
+        planBefore === null ||
+        planAfter.id !== planBefore.id ||
+        planAfter.updatedAt !== planBefore.updatedAt ||
+        planAfter.body !== planBefore.body
+      );
+    };
+    let planUpdated = hasPlanUpdated();
+    // One retry, and only when the failed attempt did not create or update the plan.
+    if (synthOutcome?.status !== 'done' && !planUpdated) {
       log.warn(`panel ${panelId}: synthesis failed; retrying once`);
       synthOutcome = await runSynth(synthRound + 1);
       if (cancelled()) return;
+      planUpdated = hasPlanUpdated();
     }
 
     const latest = ctx.db.turns.getPanel(panelId);
-    if (latest?.plan_doc_id) {
+    if (latest?.plan_doc_id && (synthOutcome?.status === 'done' || !continuation || planUpdated)) {
       writeMeetingMinutes(ctx, {
         panel,
         session,

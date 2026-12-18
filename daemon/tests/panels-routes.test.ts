@@ -417,6 +417,83 @@ describe('panel routes', () => {
     expect(missing.status).toBe(404);
   });
 
+  it('continues a finished panel over HTTP and rejects active ones', async () => {
+    const h = await setup();
+    const created = (await (
+      await fetch(`${h.base}/api/workspaces/${h.workspace.id}/panels`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idea: '会后再议', advisors, autoStart: false }),
+      })
+    ).json()) as { panelId: string; sessionId: string };
+
+    // Pending panel cannot be continued yet.
+    const whilePending = await fetch(`${h.base}/api/panels/${created.panelId}/continue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '新观点', rounds: 2 }),
+    });
+    expect(whilePending.status).toBe(409);
+
+    // Simulate a finished meeting with a completed scout task so continue skips scout.
+    const hostId = (
+      JSON.parse(h.db.turns.getPanel(created.panelId)!.config_json!) as { hostAgentId: string }
+    ).hostAgentId;
+    const initTurnId = 'turn_init';
+    h.db.turns.createTurn({
+      id: initTurnId,
+      sessionId: created.sessionId,
+      prompt: '会后再议',
+      tokenLimit: 0,
+      now: Date.now(),
+    });
+    const scoutMsgId = h.db.messages.addCommittedMessage({
+      sessionId: created.sessionId,
+      role: 'assistant',
+      content: '已有勘察简报',
+      agentId: hostId,
+      turnId: initTurnId,
+      taskId: 'task_scout',
+    });
+    h.db.turns.createTask({
+      id: 'task_scout',
+      sessionId: created.sessionId,
+      turnId: initTurnId,
+      agentId: hostId,
+      source: 'panel',
+      prompt: 'scout',
+      needsWrite: false,
+      snapshotSeq: 0,
+      now: Date.now(),
+      panelId: created.panelId,
+      panelPhase: 'scout',
+      panelRound: 0,
+    });
+    h.db.turns.updateTask('task_scout', { status: 'done', endedAt: Date.now(), messageId: scoutMsgId });
+    h.db.turns.updatePanel(created.panelId, {
+      status: 'done',
+      phase: 'synth',
+      round: 2,
+      maxRounds: 2,
+      turnId: initTurnId,
+    });
+
+    const continued = await fetch(`${h.base}/api/panels/${created.panelId}/continue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '请从移动端离线场景再讨论一轮', rounds: 2 }),
+    });
+    expect(continued.status).toBe(202);
+    const body = (await continued.json()) as {
+      panel: { status: string; round: number; maxRounds: number };
+      turnId: string;
+    };
+    expect(body.turnId).toMatch(/^turn_/);
+    expect(body.panel.status).toBe('debating');
+    expect(body.panel.round).toBe(3);
+    expect(body.panel.maxRounds).toBe(4);
+  });
+
   it('404s unknown panels', async () => {
     const h = await setup();
     expect((await fetch(`${h.base}/api/panels/panel_missing`)).status).toBe(404);

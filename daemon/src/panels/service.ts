@@ -15,7 +15,11 @@ import { HOST_INSTRUCTIONS } from './prompts.js';
 import { addOp, newOpId } from './ops.js';
 import { updatePanelWithHint } from './serialize.js';
 import {
+  MAX_CONTINUE_ROUNDS,
+  MAX_TOTAL_ROUNDS,
   PanelError,
+  type ContinuedPanel,
+  type ContinuePanelInput,
   type CreatePanelInput,
   type CreatedPanel,
   type PanelConfig,
@@ -288,6 +292,122 @@ export function beginPendingPanel(
     turnId,
   });
   return { turnId, userMessageId, text };
+}
+
+/** Terminal statuses from which a finished/stopped meeting may be continued. */
+const CONTINUABLE_STATUSES = new Set(['done', 'cancelled', 'failed', 'interrupted']);
+
+/**
+ * Reopen a finished (or stopped) cabinet meeting for one or more additional
+ * debate rounds driven by a new user viewpoint. Persists the viewpoint as a
+ * normal user message in the session timeline and advances the panel's round
+ * window synchronously so concurrent clicks cannot double-start it.
+ */
+export function continuePanel(
+  ctx: AppContext,
+  panelId: string,
+  input: ContinuePanelInput,
+): ContinuedPanel {
+  const panel = ctx.db.turns.getPanel(panelId);
+  if (!panel) throw new PanelError('panel_not_found', 404, 'panel not found');
+  if (!CONTINUABLE_STATUSES.has(panel.status)) {
+    throw new PanelError(
+      'panel_already_running',
+      409,
+      'the meeting is still in progress; use notes or extend instead',
+    );
+  }
+  const text = input.prompt.trim();
+  if (!text) throw new PanelError('prompt_required', 400, 'prompt is required');
+  if (text.length > MAX_IDEA_CHARS) {
+    throw new PanelError('idea_too_long', 400, `prompt must be at most ${MAX_IDEA_CHARS} characters`);
+  }
+  const extraRounds = input.rounds ?? 1;
+  if (!Number.isInteger(extraRounds) || extraRounds < 1 || extraRounds > MAX_CONTINUE_ROUNDS) {
+    throw new PanelError(
+      'invalid_rounds',
+      400,
+      `rounds must be an integer between 1 and ${MAX_CONTINUE_ROUNDS}`,
+    );
+  }
+  const session = ctx.db.sessions.getSession(panel.session_id);
+  if (!session) throw new PanelError('panel_not_found', 404, 'panel session not found');
+  if (ctx.db.turns.listOpenTasks(session.id).length > 0) {
+    throw new PanelError('session_busy', 409, 'session has active tasks; wait for them to finish');
+  }
+
+  const existingTasks = ctx.db.turns.listTasksByPanel(panel.id);
+  const hasScout = existingTasks.some(
+    (task) =>
+      task.panel_phase === 'scout' &&
+      task.status === 'done' &&
+      Boolean(ctx.db.turns.getTaskMessage(task.id)?.content?.trim()),
+  );
+  const highestRound = existingTasks.reduce(
+    (max, task) => Math.max(max, task.panel_round ?? 0),
+    panel.round,
+  );
+  // Always advance round numbers past existing tasks so new rounds never merge
+  // with prior rounds; whether round-0 scout needs to run is controlled solely
+  // by `skipScout`.
+  const startRound = Math.max(1, highestRound + 1);
+  const endRound = startRound + extraRounds - 1;
+  if (endRound > MAX_TOTAL_ROUNDS) {
+    throw new PanelError(
+      'round_limit',
+      409,
+      `the meeting cannot exceed ${MAX_TOTAL_ROUNDS} total rounds`,
+    );
+  }
+
+  const now = Date.now();
+  const turnId = `turn_${randomUUID()}`;
+  ctx.db.turns.createTurn({
+    id: turnId,
+    sessionId: session.id,
+    prompt: text,
+    tokenLimit: 0,
+    now,
+    commandId: null,
+    attachmentIds: [],
+  });
+  const userMessageId = ctx.db.messages.addCommittedMessage({
+    sessionId: session.id,
+    role: 'user',
+    content: text,
+    agentId: null,
+    turnId,
+    taskId: null,
+  });
+  publishUserMessage(ctx, {
+    sessionId: session.id,
+    messageId: userMessageId,
+    turnId,
+    commandId: null,
+    text,
+    attachmentIds: [],
+    createdAt: now,
+  });
+
+  // Flip state synchronously and clear any stale ops left over from the prior pass.
+  updatePanelWithHint(ctx, panelId, {
+    status: hasScout ? 'debating' : 'scouting',
+    phase: hasScout ? 'critique' : 'scout',
+    round: hasScout ? startRound : 0,
+    maxRounds: endRound,
+    turnId,
+    error: null,
+    pendingNotes: '[]',
+  });
+
+  return {
+    turnId,
+    userMessageId,
+    text,
+    startRound,
+    endRound,
+    skipScout: hasScout,
+  };
 }
 
 /** Stop a meeting and its in-flight work; the orchestrator checks the status. */

@@ -194,6 +194,8 @@ data class PanelDto(
     val rounds: List<PanelRoundDto> = emptyList(),
     val failures: List<PanelFailureDto> = emptyList(),
     val usage: PanelUsageDto? = null,
+    val extendCap: Int? = null,
+    val maxTotalRounds: Int? = null,
 )
 
 @Serializable
@@ -216,6 +218,18 @@ data class PanelNotesRequest(
     val text: String,
     /** 定向补充；null = 所有阁员。 */
     val agentId: String? = null,
+)
+
+@Serializable
+data class ContinuePanelRequest(
+    val prompt: String,
+    val rounds: Int? = null,
+)
+
+@Serializable
+data class ContinuePanelResponse(
+    val panel: PanelDto? = null,
+    val turnId: String = "",
 )
 
 @Serializable

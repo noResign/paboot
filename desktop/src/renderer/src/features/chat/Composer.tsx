@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { comboLabel } from '../../shortcuts/shortcuts';
 import { IS_MAC } from '../../ui/platform';
 import { Icon } from '../../ui/Icon';
@@ -57,6 +57,14 @@ interface Props {
   onSlashCommand?(id: string): void;
   /** Clear one member's context from its `@` row; never selects the mention. */
   onClearAgentContext?(agent: MentionAgent): void;
+  /** Optional compact bar embedded at the top of the composer card (e.g. cabinet mode switch). */
+  headerSlot?: ReactNode;
+  /** False hides the image attach button and skips drag/paste image uploads. */
+  allowAttachments?: boolean;
+  /** Custom primary button label (defaults to `发送`). */
+  sendLabel?: string;
+  /** Custom footer hint replacing the default Enter/image hint. */
+  hintOverride?: string | null;
 }
 
 interface DraftImage {
@@ -94,6 +102,10 @@ export function Composer({
   slashCommands,
   onSlashCommand,
   onClearAgentContext,
+  headerSlot,
+  allowAttachments = true,
+  sendLabel = '发送',
+  hintOverride = null,
 }: Props) {
   const [text, setText] = useState('');
   const [mention, setMention] = useState<{ start: number; query: string; index: number } | null>(
@@ -303,14 +315,15 @@ export function Composer({
       <div
         className="box"
         onDragOver={(event) => {
-          if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+          if (allowAttachments && event.dataTransfer.types.includes('Files')) event.preventDefault();
         }}
         onDrop={(event) => {
-          if (event.dataTransfer.files.length === 0) return;
+          if (!allowAttachments || event.dataTransfer.files.length === 0) return;
           event.preventDefault();
           void addFiles([...event.dataTransfer.files]);
         }}
       >
+        {headerSlot}
         <input
           ref={fileRef}
           type="file"
@@ -452,6 +465,7 @@ export function Composer({
             syncMention(event.target.value, event.target.selectionStart);
           }}
           onPaste={(event) => {
+            if (!allowAttachments) return;
             const files = [...event.clipboardData.files].filter(isImageFile);
             if (files.length === 0) return;
             event.preventDefault();
@@ -511,17 +525,19 @@ export function Composer({
           }}
         />
         <div className="composer-foot">
-          <button
-            type="button"
-            className="icon-btn composer-attach"
-            title={
-              imagesSupported ? '添加图片（也可以直接粘贴或拖入）' : '当前模型不支持图片输入'
-            }
-            disabled={disabled || uploading || !imagesSupported || images.length >= MAX_IMAGES}
-            onClick={() => fileRef.current?.click()}
-          >
-            <Icon name="plus" size={15} />
-          </button>
+          {allowAttachments && (
+            <button
+              type="button"
+              className="icon-btn composer-attach"
+              title={
+                imagesSupported ? '添加图片（也可以直接粘贴或拖入）' : '当前模型不支持图片输入'
+              }
+              disabled={disabled || uploading || !imagesSupported || images.length >= MAX_IMAGES}
+              onClick={() => fileRef.current?.click()}
+            >
+              <Icon name="plus" size={15} />
+            </button>
+          )}
           {showModel && (
             <select
               className="model-select"
@@ -561,15 +577,17 @@ export function Composer({
               ? '正在上传图片…'
               : busy
                 ? `${comboLabel('stop-run', IS_MAC)} 停止运行`
-                : canStop
-                  ? 'Bot 回答中 · 可继续发言，或停止全部'
-                  : hasMentions
-                  ? images.length > 0
-                    ? '将点名 Bot 回答 · 图片会一起发送'
-                    : '将点名 Bot 回答'
-                  : imagesSupported
-                    ? 'Enter 发送 · Shift+Enter 换行 · 可粘贴/拖入图片'
-                    : '当前模型不支持图片输入'}
+                : hintOverride
+                  ? hintOverride
+                  : canStop
+                    ? 'Bot 回答中 · 可继续发言，或停止全部'
+                    : hasMentions
+                      ? images.length > 0
+                        ? '将点名 Bot 回答 · 图片会一起发送'
+                        : '将点名 Bot 回答'
+                      : imagesSupported
+                        ? 'Enter 发送 · Shift+Enter 换行 · 可粘贴/拖入图片'
+                        : '当前模型不支持图片输入'}
           </span>
           {busy || canStop ? (
             <button
@@ -588,7 +606,7 @@ export function Composer({
               }
               onClick={submit}
             >
-              发送
+              {sendLabel}
             </button>
           )}
         </div>
