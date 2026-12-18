@@ -1145,6 +1145,61 @@ describe('room turns', () => {
     expect(useChat.getState().byKey[roomKey]!.dispatchedTasks).toHaveLength(0);
   });
 
+  it('merges dispatchedTasks across concurrent turns without dropping earlier queued tasks', async () => {
+    vi.mocked(connectionApi.streamStart).mockResolvedValue({ ok: true } as never);
+    vi.mocked(api.sendTurn)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 202,
+        data: { turnId: 't1', tasks: [{ id: 'task-1', agentId: 'a1' }] },
+      } as never)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 202,
+        data: { turnId: 't2', tasks: [{ id: 'task-2', agentId: 'a2' }] },
+      } as never);
+
+    await useChat.getState().sendTurn('first', []);
+    await useChat.getState().sendTurn('@a2 second', ['a2']);
+
+    expect(useChat.getState().byKey[roomKey]!.dispatchedTasks).toEqual([
+      { taskId: 'task-1', agentId: 'a1' },
+      { taskId: 'task-2', agentId: 'a2' },
+    ]);
+  });
+
+  it('preserves a failed room run error when status: failed follows terminal error', async () => {
+    vi.mocked(connectionApi.streamStart).mockResolvedValue({ ok: true } as never);
+    vi.mocked(api.sendTurn).mockResolvedValue({
+      ok: true,
+      status: 202,
+      data: { turnId: 't1', tasks: [{ id: 'task-1', agentId: 'reviewer' }] },
+    } as never);
+
+    await useChat.getState().sendTurn('@审阅 check', ['reviewer']);
+    const streamId = useChat.getState().byKey[roomKey]!.roomStreamId;
+
+    useChat.getState().applyStreamEvent({
+      streamId,
+      kind: 'frames',
+      frames: [
+        { runId: 'r-fail', seq: 1, taskId: 'task-1', agentId: 'reviewer', event: { type: 'status', label: 'starting' } },
+        { runId: 'r-fail', seq: 2, taskId: 'task-1', agentId: 'reviewer', event: { type: 'error', code: 'run_failed', message: 'provider auth failed', terminal: true } },
+        { runId: 'r-fail', seq: 3, taskId: 'task-1', agentId: 'reviewer', event: { type: 'status', label: 'failed', terminal: true } },
+      ],
+    } as never);
+
+    const state = useChat.getState().byKey[roomKey]!;
+    const card =
+      state.messages.find((m) => m.kind === 'assistant' && m.runId === 'r-fail') ??
+      state.displayQueue.find((a) => a.runId === 'r-fail')?.message;
+    expect(card?.kind).toBe('assistant');
+    if (card?.kind === 'assistant') {
+      expect(card.error).toBe('provider auth failed');
+      expect(card.done).toBe(true);
+    }
+  });
+
   it('stamps the turn onto the question so hints cannot duplicate it', async () => {
     vi.mocked(connectionApi.streamStart).mockResolvedValue({ ok: true } as never);
     vi.mocked(api.sendTurn).mockResolvedValue({

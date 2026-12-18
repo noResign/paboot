@@ -2,12 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../../ipc/client';
 import { useChat } from '../../store/chat';
 import { agentDisplayName } from './agentLabel';
-import { hasUnansweredQuestion } from './conversationSegments';
-import { listLiveAnswers } from './liveAnswers';
 import { apiErrorOf, friendlyMessage } from '../../../../shared/errors';
 import { formatMessageTime } from '../../../../shared/format';
 import { RuntimeBadge } from '../../ui/RuntimeIcon';
-import type { ChatMessage, ChatSessionState } from '../../store/chat/types';
+import type { ChatSessionState } from '../../store/chat/types';
 import type {
   AgentProfileDto,
   SessionAgentDetailResponse,
@@ -29,16 +27,13 @@ interface Props {
   capacity?: { used: number; max: number } | null;
   workspaceAgents: AgentProfileDto[];
   chat: ChatSessionState;
-  onOpenTrace(runId: string): void;
   onChanged(): void;
 }
 
 /**
- * The assistant tab: live work first, then room membership.
- *
- * Live answers deliberately live here rather than in the conversation
- * transcript. The conversation is reserved for finalized messages, so a long
- * answer cannot keep growing above messages the user sent after it.
+ * The assistant tab: room membership, per-member configuration/context, and
+ * adding or removing agents. Live answers and run traces live directly inline
+ * in the conversation tab.
  */
 export function AssistantTab({
   sessionId,
@@ -49,7 +44,6 @@ export function AssistantTab({
   capacity = null,
   workspaceAgents,
   chat,
-  onOpenTrace,
   onChanged,
 }: Props) {
   const [busy, setBusy] = useState(false);
@@ -186,149 +180,15 @@ export function AssistantTab({
     }
   }
 
-  function agentName(agentId: string | null | undefined): string {
-    if (!agentId) return '助手';
-    const member = agents.find((agent) => agent.id === agentId);
-    if (member) return agentDisplayName(member);
-    return workspaceAgents.find((agent) => agent.id === agentId)?.name ?? '助手';
-  }
-
-  function messageText(message: Extract<ChatMessage, { kind: 'assistant' }>): string {
-    const text = message.blocks
-      .filter((block) => block.kind === 'text')
-      .map((block) => (block.kind === 'text' ? block.text : ''))
-      .join('\n')
-      .trim();
-    if (text) return text;
-    if (message.blocks.some((block) => block.kind === 'thinking' && block.active)) return '思考中…';
-    return '';
-  }
-
-  function toolCount(message: Extract<ChatMessage, { kind: 'assistant' }>): number {
-    return message.blocks.filter((block) => block.kind === 'tool').length;
-  }
-
   const addable = workspaceAgents.filter(
     (candidate) => !agents.some((member) => member.id === candidate.id),
   );
   // A full room refuses the add anyway; saying so here is the difference between
   // "why did that do nothing" and "move someone out first".
   const roomFull = capacity !== null && capacity.used >= capacity.max;
-  // Room answers live in pendingAnswers, per-run streams in messages; both are
-  // live work the user can see and, for a question, act on.
-  const liveRows = listLiveAnswers(chat).sort(
-    (a, b) =>
-      Number(hasUnansweredQuestion(b.message.blocks)) -
-      Number(hasUnansweredQuestion(a.message.blocks)),
-  );
-  const liveCount =
-    (chat.turnSending ? 1 : 0) +
-    liveRows.length +
-    chat.dispatchedTasks.length +
-    chat.displayQueue.length;
 
   return (
     <div className="assistant-tab">
-      <section className="assistant-live">
-        <div className="assistant-section-head">
-          <b>当前协作</b>
-          <span>{liveCount > 0 ? `${liveCount} 项进行中 / 待显示` : '当前没有进行中的回答'}</span>
-        </div>
-
-        {chat.turnSending && (
-          <div className="live-row">
-            <span className="pending-answer-dot" />
-            <b>消息</b>
-            {/*
-              Nothing has been sent yet at this point: the room stream has to be
-              open first, otherwise the answer's frames would arrive before the
-              client is listening and the run would look idle. Saying 已发出 here
-              was a lie that also hid why the agent took a moment to start.
-            */}
-            <span>{chat.sessionId ? '正在发送…' : '正在创建会话…'}</span>
-          </div>
-        )}
-
-        {chat.dispatchedTasks.map((task) => {
-          const live =
-            chat.pendingAnswers.some((answer) => answer.agentId === task.agentId) ||
-            chat.messages.some(
-              (message) =>
-                message.kind === 'assistant' && message.agentId === task.agentId && !message.done,
-            );
-          return (
-            <div className="live-row" key={task.taskId}>
-              <span className="pending-answer-dot" />
-              <b>{agentName(task.agentId)}</b>
-              <span>{live ? '排队中，等待当前回答结束…' : '已收到任务，准备回答…'}</span>
-              <button
-                className="btn ghost live-row-stop"
-                title="只取消这个排队中的任务，其他助手继续"
-                disabled={busy}
-                onClick={() => void cancelTask(task.taskId)}
-              >
-                停止
-              </button>
-            </div>
-          );
-        })}
-
-        {liveRows.map((answer) => {
-          const text = messageText(answer.message);
-          const tools = toolCount(answer.message);
-          const awaiting = hasUnansweredQuestion(answer.message.blocks);
-          return (
-            <div
-              className={`assistant-live-card${awaiting ? ' awaiting' : ''}`}
-              key={answer.runId}
-              role="button"
-              tabIndex={0}
-              onClick={() => onOpenTrace(answer.runId)}
-              onKeyDown={(event) => {
-                if (event.key !== 'Enter' && event.key !== ' ') return;
-                event.preventDefault();
-                onOpenTrace(answer.runId);
-              }}
-              title={awaiting ? '打开并回答问题' : '查看实时运行轨迹'}
-            >
-              <div className="assistant-live-head">
-                <span className="pending-answer-dot" />
-                <b>{agentName(answer.agentId)}</b>
-                <span>正在回答</span>
-                {awaiting && <span className="badge ask">需要回答</span>}
-                {answer.taskId && (
-                  <button
-                    className="btn ghost"
-                    title="只停止这个助手的回答，其他任务继续"
-                    disabled={busy}
-                    onClick={(event) => {
-                      // The card itself opens the trace; the stop is a local action.
-                      event.stopPropagation();
-                      void cancelTask(answer.taskId!);
-                    }}
-                  >
-                    停止
-                  </button>
-                )}
-                <span className="assistant-live-open">
-                  {awaiting ? '去回答 ›' : '查看轨迹 ›'}
-                </span>
-              </div>
-              {text && <div className="assistant-live-text">{text}</div>}
-              {tools > 0 && <div className="assistant-live-meta">{tools} 个工具调用</div>}
-            </div>
-          );
-        })}
-
-        {chat.displayQueue.map((answer) => (
-          <div className="live-row" key={answer.runId}>
-            <span className="pending-answer-dot ready" />
-            <b>{agentName(answer.agentId)}</b>
-            <span>已就绪，稍后显示…</span>
-          </div>
-        ))}
-      </section>
-
       <section className="assistant-roster">
         <div className="assistant-section-head">
           <b>房间成员</b>

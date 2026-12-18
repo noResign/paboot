@@ -160,13 +160,21 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
   const runtime = thread?.backend ?? session.runtime;
   const runCwd = thread?.cwd ?? session.cwd;
   const resumeNativeSessionId = thread ? thread.nativeSessionId : session.native_session_id;
-  const effectiveModel = model ?? agent?.model ?? session.model ?? null;
-  // Request wins, then the agent's own selection, then the session default.
-  // An explicit `null` still means "no parameters" and stops fallback.
+  // `session.model` and `session.model_parameters` belong to `session.runtime`
+  // (the leader's backend chosen in the composer). A member running on a
+  // different backend must never inherit them — otherwise e.g. an Antigravity
+  // or Claude model id is handed to `builtin` and fails as unconfigured.
+  const sameBackendAsSession = runtime === session.runtime;
+  const effectiveModel =
+    model ?? agent?.model ?? (sameBackendAsSession ? session.model : null) ?? null;
+  // Request wins, then the agent's own selection, then the session default
+  // (only when this run shares the session's backend). An explicit `null`
+  // still means "no parameters" and stops fallback.
   const effectiveModelParameters =
     modelParameters !== undefined
       ? modelParameters
-      : agent?.modelParameters ?? parseStoredModelParameters(session.model_parameters);
+      : agent?.modelParameters ??
+        (sameBackendAsSession ? parseStoredModelParameters(session.model_parameters) : null);
   // Single security boundary for every runtime and every entry point (chat,
   // scheduled runs, run-now). A stored `bypass` is honored only when the
   // daemon-wide policy allows it.

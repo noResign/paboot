@@ -91,7 +91,7 @@ export interface CreateAgentInput {
 }
 
 /** Every field optional: an update names only what changes. */
-export type UpdateAgentInput = Partial<Omit<CreateAgentInput, 'workspaceId' | 'kind'>>;
+export type UpdateAgentInput = Partial<Omit<CreateAgentInput, 'workspaceId'>>;
 
 /**
  * What a caller needs to start one run for an agent in one session. Kept

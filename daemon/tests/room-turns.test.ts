@@ -1644,4 +1644,29 @@ describe('group creation and leader handover', () => {
     expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe('panel_running');
   });
+
+  it('does not leak the session leader model/parameters to a member on a different backend', async () => {
+    const h = await startApi();
+    const leader = makeAgent(h, '主答', false, 'claude');
+    const review = makeAgent(h, '审阅', true, 'codex');
+    const created = (await (await createGroup(h, leader.id, [review.id])).json()) as {
+      session: { id: string };
+    };
+    const sessionId = created.session.id;
+    // Composer chose a Claude model/parameter on the session (leader's backend).
+    h.db.sessions.setSessionModelSelection(sessionId, 'claude-opus-4', { reasoningEffort: 'high' });
+
+    const res = await h.request('POST', `/api/sessions/${sessionId}/turns`, {
+      prompt: '@审阅 帮忙看一下',
+      mentions: [review.id],
+    });
+    expect(res.status).toBe(202);
+    await waitFor(() => h.starts.length === 1);
+
+    const req = h.starts[0]!;
+    expect(req.agentId).toBe(review.id);
+    // Codex member must not inherit Claude's model or parameters.
+    expect(req.model).toBeUndefined();
+    expect(req.modelParameters).toBeUndefined();
+  });
 });

@@ -140,14 +140,69 @@ export function updateAgent(db: Db, workspace: WorkspaceRow, id: string, patch: 
         )
       : { cwd: current.cwd, extraDirs: current.extraDirs };
 
+  const prevBackend =
+    current.kind === 'builtin' ? 'builtin' : current.kind === 'peer' ? 'peer' : (current.runtime ?? 'claude');
+  let nextKind = current.kind;
+  let nextRuntime = current.runtime;
+  if (patch.kind !== undefined || patch.runtime !== undefined) {
+    if (current.kind === 'peer' || patch.kind === 'peer') {
+      throw new AgentValidationError('cannot_change_kind', 'remote peer agents cannot change runtime');
+    }
+    if (current.isImplicit) {
+      throw new AgentValidationError('cannot_change_kind', 'implicit agents cannot change runtime');
+    }
+    if (patch.kind !== undefined) {
+      nextKind = patch.kind;
+    } else if (patch.runtime === null) {
+      nextKind = 'builtin';
+    } else {
+      nextKind = 'runtime';
+    }
+    const candidateRuntime =
+      nextKind === 'builtin' ? null : (patch.runtime !== undefined ? patch.runtime : current.runtime);
+    const wiring = normalizeWiring(nextKind, candidateRuntime, null, null);
+    nextRuntime = wiring.runtime;
+  }
+  const nextBackend =
+    nextKind === 'builtin' ? 'builtin' : nextKind === 'peer' ? 'peer' : (nextRuntime ?? 'claude');
+  const backendChanged = nextBackend !== prevBackend;
+
+  // An in-flight run holds the current backend's thread id and may write a
+  // native session id on completion. Refuse switching runtimes while the agent
+  // has queued/running work so an old backend id can never land on the new one.
+  if (backendChanged) {
+    for (const sessionId of db.agents.listSessionsForAgent(id)) {
+      const busy =
+        db.turns.listOpenTasks(sessionId).some((task) => task.agent_id === id) ||
+        db.runs.listRunningRunsForAgent(sessionId, id).length > 0;
+      if (busy) {
+        throw new AgentValidationError(
+          'run_in_progress',
+          'this agent is still working; wait for it to finish before changing its runtime',
+        );
+      }
+    }
+  }
+
   const next: Agent = {
     ...current,
     name,
     summary: patch.summary !== undefined ? normalizeSummary(patch.summary) : current.summary,
     avatar: patch.avatar !== undefined ? patch.avatar : current.avatar,
-    model: patch.model !== undefined ? patch.model : current.model,
+    kind: nextKind,
+    runtime: nextRuntime,
+    model:
+      patch.model !== undefined
+        ? patch.model
+        : backendChanged
+          ? null
+          : current.model,
     modelParameters:
-      patch.modelParameters !== undefined ? patch.modelParameters : current.modelParameters,
+      patch.modelParameters !== undefined
+        ? patch.modelParameters
+        : backendChanged
+          ? null
+          : current.modelParameters,
     peerAccess: patch.peerAccess !== undefined ? patch.peerAccess : current.peerAccess,
     instructions:
       patch.instructions !== undefined ? normalizeInstructions(patch.instructions) : current.instructions,
@@ -156,7 +211,7 @@ export function updateAgent(db: Db, workspace: WorkspaceRow, id: string, patch: 
     readOnly: patch.readOnly !== undefined ? patch.readOnly : current.readOnly,
     permissionCeiling:
       patch.permissionCeiling !== undefined
-        ? normalizeCeiling(patch.permissionCeiling, current.kind)
+        ? normalizeCeiling(patch.permissionCeiling, nextKind)
         : current.permissionCeiling,
     skills: patch.skills !== undefined ? patch.skills : current.skills,
     budget: patch.budget !== undefined ? patch.budget : current.budget,
@@ -166,6 +221,18 @@ export function updateAgent(db: Db, workspace: WorkspaceRow, id: string, patch: 
     updatedAt: Date.now(),
   };
   db.agents.updateAgentRow(id, toAgentRow(next));
+
+  if (backendChanged) {
+    for (const sessionId of db.agents.listSessionsForAgent(id)) {
+      const thread = db.agents.getAgentThread(sessionId, id);
+      if (thread) db.agents.resetAgentThreadBackend(thread.id, nextBackend);
+      if (getLeader(db, sessionId)?.id === id) {
+        syncSessionRuntime(db, sessionId);
+        // Clear leader model selection even if the leader had not opened a thread yet.
+        db.sessions.setSessionModelSelection(sessionId, null, null);
+      }
+    }
+  }
 
   // A cwd change invalidates every existing thread's working directory; the
   // conversation may still be resumable, but it must run where the agent now

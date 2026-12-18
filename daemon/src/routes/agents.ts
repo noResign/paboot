@@ -130,7 +130,9 @@ function sendAgentError(res: Response, err: unknown): void {
     const status =
       err.code === 'not_found'
         ? 404
-        : err.code === 'leader_required' || err.code === 'room_full'
+        : err.code === 'leader_required' ||
+            err.code === 'room_full' ||
+            err.code === 'run_in_progress'
           ? 409
           : 400;
     res.status(status).json({ error: err.message, code: err.code });
@@ -327,6 +329,10 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
         ...(typeof body.name === 'string' ? { name: body.name } : {}),
         ...(typeof body.summary === 'string' ? { summary: body.summary } : {}),
         ...(body.avatar === null || typeof body.avatar === 'string' ? { avatar: body.avatar } : {}),
+        ...(body.kind === 'builtin' || body.kind === 'runtime' || body.kind === 'peer'
+          ? { kind: body.kind }
+          : {}),
+        ...(body.runtime === null || typeof body.runtime === 'string' ? { runtime: body.runtime } : {}),
         ...(body.model === null || typeof body.model === 'string' ? { model: body.model } : {}),
         ...(typeof body.instructions === 'string' ? { instructions: body.instructions } : {}),
         ...(body.cwd === null || typeof body.cwd === 'string' ? { cwd: body.cwd } : {}),
@@ -349,6 +355,11 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
         ...(typeof body.heavy === 'boolean' ? { heavy: body.heavy } : {}),
         ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
       });
+      // Notify open rooms that hold this agent so their roster badges and
+      // leader model pickers reflect the updated name/runtime right away.
+      for (const sessionId of ctx.db.agents.listSessionsForAgent(updated.id)) {
+        ctx.sessionNotifier?.publish(sessionId, { type: 'members_changed', sessionId });
+      }
       res.json({ agent: agentDetailDto(updated) });
     } catch (err) {
       sendAgentError(res, err);

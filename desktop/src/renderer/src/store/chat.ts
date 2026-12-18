@@ -318,7 +318,6 @@ export const useChat = create<ChatStore>((set, get) => ({
         ...current,
         error: null,
         turnSending: true,
-        dispatchedTasks: [],
         messages: [
           ...current.messages,
           {
@@ -460,7 +459,6 @@ export const useChat = create<ChatStore>((set, get) => ({
         byKey: patch(state, key, (current) => ({
           ...current,
           turnSending: false,
-          dispatchedTasks: [],
           error: friendlyMessage(apiCode, res.status, message, '发送失败'),
         })),
       }));
@@ -472,7 +470,6 @@ export const useChat = create<ChatStore>((set, get) => ({
         byKey: patch(state, key, (current) => ({
           ...current,
           turnSending: false,
-          dispatchedTasks: [],
           error: err instanceof Error ? err.message : '发送失败，请重试',
         })),
       }));
@@ -1164,7 +1161,10 @@ async function attachRun(set: SetState, key: string, connectionId: string, runId
     byKey: patch(state, key, (chat) => {
       const last = chat.messages[chat.messages.length - 1];
       if (last?.kind === 'assistant' && !last.done) return chat;
-      return { ...chat, messages: [...chat.messages, newAssistant(nextId('a'))] };
+      return {
+        ...chat,
+        messages: [...chat.messages, { ...newAssistant(nextId('a')), runId, startedAt: Date.now() }],
+      };
     }),
   }));
   const attach: Omit<AttachStreamSpec, 'streamId'> = { kind: 'attach', connectionId, runId, after: null };
@@ -1363,15 +1363,63 @@ export function reduceRoomFrames(chat: ChatSessionState, frames: SseFrame[]): Ch
     type Assistant = Extract<ChatMessage, { kind: 'assistant' }>;
     let index = pending.findIndex((answer) => answer.runId === runId);
     if (index < 0) {
-      // Legacy/history can already contain a partial card for this run. Move it
-      // into the live area instead of starting over and duplicating it later.
+      // A failing run emits `error (terminal)` followed immediately by
+      // `status: failed (terminal)`. Once the first frame moved the run into
+      // `displayQueue` (or after it drained into `messages`), the trailing
+      // frame must update that existing record in place instead of creating a
+      // blank replacement card that wipes out the error message and trace.
+      const queuedIndex = displayQueue.findIndex((answer) => answer.runId === runId);
+      if (queuedIndex >= 0) {
+        const queued = displayQueue[queuedIndex]!;
+        const next = applyFrame(
+          {
+            messages: [queued.message],
+            todos,
+            contextUsage,
+            terminal: false,
+            terminalSucceeded: false,
+          },
+          frame,
+          () => nextId('a'),
+        );
+        const updated = {
+          ...(finalizeLast([next.messages[next.messages.length - 1] as Assistant])[0] as Assistant),
+          endedAt: queued.message.endedAt ?? Date.now(),
+        };
+        todos = next.todos;
+        contextUsage = next.contextUsage;
+        displayQueue = displayQueue.map((answer, at) =>
+          at === queuedIndex ? { ...answer, message: updated } : answer,
+        );
+        continue;
+      }
+
       const existingIndex = messages.findIndex(
         (message) => message.kind === 'assistant' && message.runId === runId,
       );
       const existing =
-        existingIndex >= 0
-          ? (messages[existingIndex] as Assistant)
-          : null;
+        existingIndex >= 0 ? (messages[existingIndex] as Assistant) : null;
+      if (existing && existing.done) {
+        const next = applyFrame(
+          {
+            messages: [existing],
+            todos,
+            contextUsage,
+            terminal: false,
+            terminalSucceeded: false,
+          },
+          frame,
+          () => nextId('a'),
+        );
+        const updated = {
+          ...(finalizeLast([next.messages[next.messages.length - 1] as Assistant])[0] as Assistant),
+          endedAt: existing.endedAt ?? Date.now(),
+        };
+        todos = next.todos;
+        contextUsage = next.contextUsage;
+        messages = messages.map((message, at) => (at === existingIndex ? updated : message));
+        continue;
+      }
       if (existingIndex >= 0) messages = messages.filter((_, i) => i !== existingIndex);
       pending = [
         ...pending,
@@ -1380,7 +1428,12 @@ export function reduceRoomFrames(chat: ChatSessionState, frames: SseFrame[]): Ch
           agentId: frame.agentId ?? existing?.agentId ?? null,
           taskId: frame.taskId ?? null,
           message:
-            existing ?? { ...newAssistant(nextId('a')), runId, agentId: frame.agentId ?? null },
+            existing ?? {
+              ...newAssistant(nextId('a')),
+              runId,
+              agentId: frame.agentId ?? null,
+              startedAt: Date.now(),
+            },
         },
       ];
       index = pending.length - 1;
@@ -1413,7 +1466,10 @@ export function reduceRoomFrames(chat: ChatSessionState, frames: SseFrame[]): Ch
       // The final message joins the presentation queue. Room answers held back
       // only by *another agent still running* drain immediately; the queue waits
       // only for an answer the transcript itself is still writing.
-      updated = finalizeLast([updated])[0] as Assistant;
+      updated = {
+        ...(finalizeLast([updated])[0] as Assistant),
+        endedAt: updated.endedAt ?? Date.now(),
+      };
       displayQueue = [
         ...displayQueue.filter((answer) => answer.runId !== runId),
         { runId, agentId: updated.agentId ?? frame.agentId ?? null, message: updated },
@@ -1544,6 +1600,9 @@ async function rebuildHistory(
       ...(rebuilt?.assistant ?? fallback),
       runId: run.id,
       agentId: run.agentId ?? null,
+      error: rebuilt?.assistant.error ?? (run.status === 'failed' ? (run.error ?? null) : null),
+      startedAt: run.startedAt,
+      endedAt: run.endedAt,
     };
     if (rebuilt?.contextUsage) contextUsage = rebuilt.contextUsage;
     if (rebuilt?.todos.length) todos = rebuilt.todos;
@@ -1752,6 +1811,9 @@ async function rebuildHistory(
           done: true,
           runId: run.id,
           agentId: run.agentId ?? null,
+          error: run.status === 'failed' ? (run.error ?? null) : null,
+          startedAt: run.startedAt,
+          endedAt: run.endedAt,
         },
       );
       renderedRuns.add(run.id);
@@ -2111,27 +2173,36 @@ function markTurnSent(
   // otherwise a full room or a disabled agent looks like a dead mention.
   const droppedNotice = describeDropped(turn.dropped ?? []);
   set((state) => ({
-    byKey: patch(state, key, (chatState) => ({
-      ...chatState,
-      turnSending: false,
-      dispatchedTasks,
-      error: droppedNotice,
-      messages: chatState.messages.flatMap((message) => {
-        if (message.kind === 'user' && message.id === messageId) {
-          return [{ ...message, turnId: turn.turnId }];
-        }
-        // If `run_started` inserted a fallback bubble before the HTTP ack
-        // landed, drop it now that the optimistic bubble owns this turn.
-        if (
-          message.kind === 'user' &&
-          message.id === `turn-u-${turn.turnId}` &&
-          !message.serverMessageId
-        ) {
-          return [];
-        }
-        return [message];
-      }),
-    })),
+    byKey: patch(state, key, (chatState) => {
+      // Preserve earlier turns' still-queued tasks so sending a second prompt
+      // does not hide an agent that is still waiting for its first frame.
+      const existingIds = new Set(chatState.dispatchedTasks.map((task) => task.taskId));
+      const mergedDispatched = [
+        ...chatState.dispatchedTasks,
+        ...dispatchedTasks.filter((task) => !existingIds.has(task.taskId)),
+      ];
+      return {
+        ...chatState,
+        turnSending: false,
+        dispatchedTasks: mergedDispatched,
+        error: droppedNotice,
+        messages: chatState.messages.flatMap((message) => {
+          if (message.kind === 'user' && message.id === messageId) {
+            return [{ ...message, turnId: turn.turnId }];
+          }
+          // If `run_started` inserted a fallback bubble before the HTTP ack
+          // landed, drop it now that the optimistic bubble owns this turn.
+          if (
+            message.kind === 'user' &&
+            message.id === `turn-u-${turn.turnId}` &&
+            !message.serverMessageId
+          ) {
+            return [];
+          }
+          return [message];
+        }),
+      };
+    }),
   }));
   void useSessions.getState().refreshCurrent(connectionId);
 }

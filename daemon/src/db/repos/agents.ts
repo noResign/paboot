@@ -111,6 +111,7 @@ export class AgentRepo extends DbRepo {
       | 'name'
       | 'summary'
       | 'avatar'
+      | 'kind'
       | 'runtime'
       | 'model'
       | 'model_parameters'
@@ -131,7 +132,7 @@ export class AgentRepo extends DbRepo {
     this.db
       .prepare(
         `UPDATE agents SET
-           name = ?, summary = ?, avatar = ?, runtime = ?, model = ?, model_parameters = ?, peer_access = ?,
+           name = ?, summary = ?, avatar = ?, kind = ?, runtime = ?, model = ?, model_parameters = ?, peer_access = ?,
            instructions = ?, cwd = ?, extra_dirs = ?, read_only = ?, permission_ceiling = ?,
            skills = ?, budget_json = ?, heavy = ?,
            enabled = ?, version = ?, updated_at = ?
@@ -141,6 +142,7 @@ export class AgentRepo extends DbRepo {
         row.name,
         row.summary,
         row.avatar,
+        row.kind,
         row.runtime,
         row.model,
         row.model_parameters,
@@ -301,6 +303,34 @@ export class AgentRepo extends DbRepo {
         Date.now(),
         id,
       );
+  }
+
+  /**
+   * Move an existing thread onto a new backend after its agent's runtime
+   * changed. A provider conversation id from the previous backend cannot be
+   * resumed on the new one, so it is cleared cleanly.
+   */
+  resetAgentThreadBackend(threadId: string, backend: string): void {
+    const row = this.db
+      .prepare(`SELECT session_id AS sessionId, agent_id AS agentId FROM agent_threads WHERE id = ?`)
+      .get(threadId) as unknown as { sessionId: string; agentId: string } | undefined;
+    this.db
+      .prepare(
+        `UPDATE agent_threads
+         SET backend = ?, native_session_id = NULL, native_thread_id = NULL,
+             model_snapshot = NULL, status = 'idle', last_used_at = ?
+         WHERE id = ?`,
+      )
+      .run(backend, Date.now(), threadId);
+    if (!row) return;
+    const leader = this.getSessionLeader(row.sessionId);
+    if (leader?.agent_id === row.agentId) {
+      this.db
+        .prepare(
+          `UPDATE sessions SET native_session_id = NULL, model = NULL, model_parameters = NULL WHERE id = ?`,
+        )
+        .run(row.sessionId);
+    }
   }
 
   deleteAgentThreads(sessionId: string, agentId: string): void {

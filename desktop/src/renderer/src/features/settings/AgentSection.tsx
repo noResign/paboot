@@ -102,16 +102,18 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
   const [idea, setIdea] = useState('');
   /** The manual create fields stay collapsed until wanted (or after AI drafts). */
   const [manualOpen, setManualOpen] = useState(false);
-  /** Inline editor for an existing definition; only name/summary are editable here. */
+  /** Inline editor for an existing definition (name, runtime, summary, instructions). */
   const [editing, setEditing] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<{
     name: string;
     summary: string;
     instructions: string;
+    runtime: string;
   }>({
     name: '',
     summary: '',
     instructions: '',
+    runtime: 'builtin',
   });
   /** Cross-machine sharing: loaded with the list and refreshed after mutations. */
   const [sharing, setSharing] = useState<string | null>(null);
@@ -392,6 +394,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
       name: agent.name,
       summary: agent.summary === agent.name ? '' : agent.summary,
       instructions: instructions ?? '',
+      runtime: agent.backend || 'builtin',
     });
     setError(null);
     setNotice(null);
@@ -409,6 +412,12 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
       name,
       summary: editDraft.summary.trim(),
       instructions: editDraft.instructions.trim(),
+      ...(agent.kind !== 'peer' && !agent.isImplicit && editDraft.runtime
+        ? {
+            kind: editDraft.runtime === 'builtin' ? 'builtin' : 'runtime',
+            runtime: editDraft.runtime === 'builtin' ? null : editDraft.runtime,
+          }
+        : {}),
     };
     const res = await api.updateAgentProfile(agent.id, body);
     if (!res.ok) {
@@ -850,14 +859,44 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
               </header>
               {editing === agent.id ? (
                 <div className="agent-edit-form">
-                  <input
-                    value={editDraft.name}
-                    placeholder="名字，例如：审阅"
-                    maxLength={40}
-                    onChange={(event) =>
-                      setEditDraft((current) => ({ ...current, name: event.target.value }))
-                    }
-                  />
+                  <div className="agent-create-row">
+                    <input
+                      value={editDraft.name}
+                      placeholder="名字，例如：审阅"
+                      maxLength={40}
+                      onChange={(event) =>
+                        setEditDraft((current) => ({ ...current, name: event.target.value }))
+                      }
+                    />
+                    {agent.kind !== 'peer' && !agent.isImplicit && (
+                      <select
+                        className="model-select"
+                        aria-label="运行时"
+                        value={editDraft.runtime}
+                        onChange={(event) =>
+                          setEditDraft((current) => ({ ...current, runtime: event.target.value }))
+                        }
+                      >
+                        {sortRuntimes(
+                          runtimes.filter(
+                            (runtime) => runtime.available || runtime.id === editDraft.runtime,
+                          ),
+                        ).map((runtime) => (
+                          <option key={runtime.id} value={runtime.id} disabled={!runtime.available}>
+                            {runtime.name}
+                            {runtime.available ? '' : '（不可用）'}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                  {agent.kind !== 'peer' &&
+                    !agent.isImplicit &&
+                    editDraft.runtime !== agent.backend && (
+                      <span className="hint">
+                        切换运行时会重置该助手的模型选择与外部会话绑定（内置记录会保留，直到手动清空上下文）。
+                      </span>
+                    )}
                   <input
                     value={editDraft.summary}
                     placeholder="一句话简介"

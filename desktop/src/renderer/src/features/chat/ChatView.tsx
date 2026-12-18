@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useChat } from '../../store/chat';
 import { api } from '../../ipc/client';
 import { useSessions } from '../../store/sessions';
@@ -18,7 +18,7 @@ import { requiresModal } from '../../store/chat/permissions';
 import { Transcript } from './Transcript';
 import { agentDisplayName } from './agentLabel';
 import { mentionedAgentIds, type MentionAgent } from './mentions';
-import { findAwaitingAnswer, leadActivity, traceTargetOnJump, type AgentActivity } from './liveAnswers';
+import { findAwaitingAnswer } from './liveAnswers';
 import { QuestionDialog, askerName } from './QuestionDialog';
 import { Composer, type SlashCommand } from './Composer';
 import { PlanPickerDialog } from '../cabinet/PlanPickerDialog';
@@ -32,7 +32,6 @@ import { AssistantTab } from './AssistantTab';
 import { CabinetStatusStrip } from '../cabinet/CabinetStatusStrip';
 import { useSessionPanel } from '../cabinet/useSessionPanel';
 import { subscribeMembersChanged } from '../../store/sessionBus';
-import { RunTracePane } from './RunTracePane';
 import { SessionPermissionsDialog } from '../permissions/SessionPermissionsDialog';
 import { TranscriptSkeleton } from '../../ui/Skeleton';
 import type { ChatSessionState } from '../../store/chat/types';
@@ -82,6 +81,7 @@ export function ChatView({
   const ensureRoomStream = useChat((state) => state.ensureRoomStream);
   const setLeaderAgentId = useChat((state) => state.setLeaderAgentId);
   const stop = useChat((state) => state.stop);
+  const cancelTask = useChat((state) => state.cancelTask);
   const decide = useChat((state) => state.decide);
   const patchSessionTitle = useSessions((state) => state.patchTitle);
   const patchChatTitle = useChat((state) => state.patchTitle);
@@ -105,10 +105,6 @@ export function ChatView({
   /** A message the user picked "引用" on; prepended to the next prompt. */
   const [quote, setQuote] = useState<{ author: string | null; text: string } | null>(null);
   const [tab, setTab] = useState<ChatTab>('chat');
-  const [traceRunId, setTraceRunId] = useState<string | null>(null);
-  /** Whether the live strip reopens the run trace on jump. Off once the user
-   *  explicitly closes a trace, back on when they open one themselves. */
-  const [traceAutoOpen, setTraceAutoOpen] = useState<boolean>(readTraceAutoOpen);
   /** 名册用来把消息上的 agentId 翻成显示名；只有一个成员时不标注。 */
   const [sessionAgents, setSessionAgents] = useState<SessionAgentDto[]>([]);
   /** Room capacity from the daemon, so "add" can be disabled instead of failing. */
@@ -166,6 +162,41 @@ export function ChatView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat?.sessionId]);
 
+  // Refresh the roster whenever a run settles (or live tasks drain) so
+  // `hasContext` and `taskStatus` stay current without switching sessions.
+  const committedAssistantCount = useMemo(
+    () =>
+      chat?.messages.reduce(
+        (count, message) => (message.kind === 'assistant' && message.done ? count + 1 : count),
+        0,
+      ) ?? 0,
+    [chat?.messages],
+  );
+  const liveTaskCount =
+    (chat?.pendingAnswers.length ?? 0) + (chat?.dispatchedTasks.length ?? 0);
+  const lastRosterSync = useRef<{ sessionId: string | null; committed: number; live: number }>({
+    sessionId: null,
+    committed: 0,
+    live: 0,
+  });
+  useEffect(() => {
+    const sessionId = chat?.sessionId ?? null;
+    const prev = lastRosterSync.current;
+    lastRosterSync.current = {
+      sessionId,
+      committed: committedAssistantCount,
+      live: liveTaskCount,
+    };
+    if (!sessionId || prev.sessionId !== sessionId) return;
+    if (
+      committedAssistantCount > prev.committed ||
+      liveTaskCount < prev.live
+    ) {
+      refreshAgents();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chat?.sessionId, committedAssistantCount, liveTaskCount]);
+
   /** Clear one member's context from its `@` row (the row itself never selects). */
   async function clearMentionContext(agent: MentionAgent): Promise<void> {
     const sessionId = chat?.sessionId;
@@ -183,6 +214,23 @@ export function ChatView({
     }
     refreshAgents();
   }
+
+  const liveBusyAgentIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!chat) return ids;
+    for (const answer of chat.pendingAnswers) {
+      if (answer.agentId) ids.add(answer.agentId);
+    }
+    for (const task of chat.dispatchedTasks) {
+      if (task.agentId) ids.add(task.agentId);
+    }
+    for (const message of chat.messages) {
+      if (message.kind === 'assistant' && !message.done && message.agentId) {
+        ids.add(message.agentId);
+      }
+    }
+    return ids;
+  }, [chat]);
 
   const mentionWorkspaceId = chat?.workspaceId ?? workspaceId;
   /**
@@ -203,6 +251,9 @@ export function ChatView({
         continue;
       }
       seen.add(agent.id);
+      const liveBusy = chat?.roomStreamId
+        ? liveBusyAgentIds.has(agent.id)
+        : agent.taskStatus === 'running' || agent.taskStatus === 'queued';
       list.push({
         id: agent.id,
         name: agent.name,
@@ -211,7 +262,7 @@ export function ChatView({
         heavy: agent.heavy,
         member: true,
         hasContext: agent.hasContext,
-        busy: agent.taskStatus === 'running' || agent.taskStatus === 'queued',
+        busy: liveBusy,
       });
     }
     for (const agent of workspaceAgents) {
@@ -227,7 +278,7 @@ export function ChatView({
       });
     }
     return list;
-  }, [sessionAgents, workspaceAgents]);
+  }, [sessionAgents, workspaceAgents, chat?.roomStreamId, liveBusyAgentIds]);
 
   /**
    * Re-run a user message. The message text is the source of truth: the
@@ -260,12 +311,18 @@ export function ChatView({
     void ensureRoomStream();
   }, [chat?.sessionId, ensureRoomStream]);
 
+  // `sessions.runtime` mirrors the leader; the roster's backend is the same
+  // value once loaded (and updates live on `members_changed`), so both the
+  // header and the composer's model picker follow it immediately.
+  const leaderBackend = sessionAgents.find((agent) => agent.role === 'leader')?.backend ?? null;
+  const activeRuntime = leaderBackend ?? chat?.runtime ?? null;
+
   // The catalogue belongs to the runtime. The daemon caches it, so refetching
   // per session is cheap after the first call. A session that has not been
   // created yet already knows its runtime (`startNew`), so the picker can be
   // populated before the first message.
   useEffect(() => {
-    const runtime = chat?.runtime;
+    const runtime = activeRuntime;
     setModelsError(null);
     if (!runtime) {
       setModels([]);
@@ -284,7 +341,7 @@ export function ChatView({
     return () => {
       live = false;
     };
-  }, [chat?.runtime]);
+  }, [activeRuntime]);
 
   // This component outlives the session switch (it reads the active chat from
   // the store), so an open rename box would otherwise follow the user to the
@@ -304,13 +361,17 @@ export function ChatView({
 
   useEffect(() => {
     setTab('chat');
-    setTraceRunId(null);
   }, [chat?.key]);
 
   // Hooks must run before the early return below.
   const { ref: scrollRef, showJump, jumpToBottom, onScroll } = useStickToBottom({
     resetKey: chat?.key ?? null,
-    signature: transcriptSignature(chat?.messages ?? []),
+    signature: transcriptSignature(chat?.messages ?? [], {
+      pendingAnswers: chat?.pendingAnswers,
+      displayQueue: chat?.displayQueue,
+      dispatchedCount: chat?.dispatchedTasks.length,
+      turnSending: chat?.turnSending,
+    }),
   });
 
   if (!chat) {
@@ -328,56 +389,20 @@ export function ChatView({
       chat.messages.some((message) => message.kind === 'assistant' && !message.done));
   const leaderAgentId =
     sessionAgents.find((agent) => agent.role === 'leader')?.id ?? chat.leaderAgentId;
-  // `sessions.runtime` mirrors the leader; the roster's backend is the same
-  // value once loaded, and it is what the header must show even while a member
-  // on another backend is answering.
-  const leaderBackend = sessionAgents.find((agent) => agent.role === 'leader')?.backend ?? null;
   const liveCount =
     (chat.turnSending ? 1 : 0) +
     chat.dispatchedTasks.length +
     chat.pendingAnswers.length +
     chat.displayQueue.length;
-  const nameOfAgent = (agentId: string | null): string | null => {
-    if (!agentId) return null;
-    const member = sessionAgents.find((agent) => agent.id === agentId);
-    return member
-      ? agentDisplayName(member)
-      : (workspaceAgents.find((agent) => agent.id === agentId)?.name ?? null);
-  };
-  // Show one agent's live activity, not a roster: whichever answer started
-  // first. Several agents' actions competing for one line turns into noise.
-  const activity = leadActivity(chat);
-  const activityName = activity ? nameOfAgent(activity.agentId) : null;
-  const queuedName = chat.dispatchedTasks[0]
-    ? nameOfAgent(chat.dispatchedTasks[0].agentId)
-    : null;
   // Builtin/Codex questions emit no permission_request, so the only hint that
-  // the room is blocked on the user is this badge (and the live-card one). It
-  // also has to see per-run stream answers, which live in `messages`.
+  // the room is blocked on the user is this badge (and the dialog). It also has
+  // to see per-run stream answers, which live in `messages`.
   // The remote visitor answers their own questions; the exposing side must not
   // open an answer dialog it is not allowed to submit.
   const awaitingAnswer = readOnly ? null : findAwaitingAnswer(chat);
   const awaitingName = awaitingAnswer
     ? (askerName(awaitingAnswer, sessionAgents, workspaceAgents) ?? '助手')
     : null;
-  const liveStatusText = awaitingAnswer
-    ? `${awaitingName ?? '助手'} 需要你的回答`
-    : chat.turnSending
-      ? '正在发送消息…'
-      : activity
-        ? `${activityName ?? '助手'} ${activityLabel(activity)}`
-        : chat.dispatchedTasks.length > 0
-          ? `${queuedName ?? '助手'} 正在排队…`
-          : '回答已就绪，稍后显示…';
-
-  /** Open a run trace by hand; doing so re-enables auto-open on the live strip. */
-  function openTrace(runId: string): void {
-    setTraceRunId(runId);
-    if (!traceAutoOpen) {
-      setTraceAutoOpen(true);
-      writeTraceAutoOpen(true);
-    }
-  }
 
   /** Secondary session actions, so the header keeps two or three visible controls. */
   function overflowMenu(current: ChatSessionState): MenuItem[] {
@@ -466,12 +491,21 @@ export function ChatView({
     }
   }
 
+  const hasTranscriptContent = chat.messages.length > 0 || liveCount > 0;
+  const agentNameMap =
+    sessionAgents.length > 0 || workspaceAgents.length > 0
+      ? new Map([
+          ...workspaceAgents.map((agent) => [agent.id, agent.name] as const),
+          ...sessionAgents.map((agent) => [agent.id, agentDisplayName(agent)] as const),
+        ])
+      : undefined;
+
   const chatPanel = (
     <div className="chat-scroll-wrap">
       <div className="chat-scroll" ref={scrollRef} onScroll={onScroll}>
         {chat.historyLoading ? (
           <TranscriptSkeleton />
-        ) : chat.messages.length === 0 ? (
+        ) : !hasTranscriptContent ? (
           <div className="main-body">发送一条消息开始对话</div>
         ) : (
           <Transcript
@@ -480,15 +514,15 @@ export function ChatView({
             interactive={!readOnly}
             runs={chat.runs}
             rounds={panel?.rounds}
-            agentNames={
-              sessionAgents.length > 0
-                ? new Map(sessionAgents.map((agent) => [agent.id, agentDisplayName(agent)]))
-                : undefined
-            }
+            agentNames={agentNameMap}
             leaderAgentId={leaderAgentId}
-            onOpenTrace={(runId) => {
-              openTrace(runId);
-              setTab('assistants');
+            pendingAnswers={chat.pendingAnswers}
+            displayQueue={chat.displayQueue}
+            dispatchedTasks={chat.dispatchedTasks}
+            turnSending={chat.turnSending}
+            hasSession={Boolean(chat.sessionId)}
+            onCancelTask={(taskId) => {
+              void cancelTask(taskId).then(() => refreshAgents());
             }}
             onQuote={(author, text) => setQuote({ author, text })}
             onResend={resend}
@@ -504,10 +538,6 @@ export function ChatView({
       )}
     </div>
   );
-
-  const traceAgentId = traceRunId
-    ? (chat.runs.find((run) => run.id === traceRunId)?.agentId ?? null)
-    : null;
 
   // Before the first message the session has no roster yet, but it already has
   // exactly one agent: the chosen assistant, or the runtime's implicit leader.
@@ -529,30 +559,9 @@ export function ChatView({
           capacity={roomCapacity}
           workspaceAgents={workspaceAgents}
           chat={chat}
-          onOpenTrace={openTrace}
           onChanged={refreshAgents}
         />
       </div>
-      {traceRunId && (
-        <RunTracePane
-          // Keyed by run: everything this pane holds (the fetched snapshot, the
-          // remembered speaker, the scroll position) describes one run. Switching
-          // agents must start from a clean instance, not reconcile the previous
-          // one — the render guard in the pane covers the content, this covers
-          // the state around it.
-          key={traceRunId}
-          runId={traceRunId}
-          chat={chat}
-          agents={sessionAgents}
-          agentId={traceAgentId}
-          active={tab === 'assistants'}
-          onClose={() => {
-            setTraceRunId(null);
-            setTraceAutoOpen(false);
-            writeTraceAutoOpen(false);
-          }}
-        />
-      )}
     </div>
   );
 
@@ -568,8 +577,6 @@ export function ChatView({
         <>
           助手
           {agentCount > 0 && <span className="tab-count">{agentCount}</span>}
-          {awaitingAnswer && <span className="tab-ask">需回答</span>}
-          {liveCount > 0 && <span className="tab-live" title="有回答正在进行或等待显示" />}
         </>
       ),
       disabled: !chat.sessionId && !chat.pendingNew,
@@ -730,39 +737,20 @@ export function ChatView({
 
       <TabPanels tabs={tabs} activeId={tab} idPrefix={tabsId} />
 
-      {tab === 'chat' && (liveCount > 0 || awaitingAnswer !== null) && (
+      {tab === 'chat' && awaitingAnswer !== null && (
         <button
-          className={`chat-live-status${awaitingAnswer ? ' attention' : ''}`}
+          className="chat-live-status attention"
           onClick={() => {
-            // A blocked question opens the answer dialog again (dismissing it
-            // earlier must not be a dead end). Other live work goes to the
-            // assistant tab, where the per-run detail lives.
-            if (awaitingAnswer) {
-              setDismissedQuestions((current) =>
-                current.filter((id) => id !== awaitingAnswer.message.id),
-              );
-              return;
-            }
-            // Default to showing the run the strip is describing. If the user
-            // has explicitly closed a trace before, honor that: keep the pane
-            // closed and let them pick from the tab's live cards instead.
-            if (traceAutoOpen) {
-              setTraceRunId(activity?.runId ?? null);
-            } else {
-              setTraceRunId((open) => traceTargetOnJump(chat, open));
-            }
-            setTab('assistants');
+            // Re-open a dismissed blocking question dialog so waving it away is
+            // never a dead end.
+            setDismissedQuestions((current) =>
+              current.filter((id) => id !== awaitingAnswer.message.id),
+            );
           }}
         >
           <span className="pending-answer-dot" />
-          {/* Keyed so each new activity (thinking → tool → writing) replays the
-              fade-in, giving the strip a rolling feel without faking a cycle. */}
-          <span className="chat-live-status-text" key={liveStatusText}>
-            {liveStatusText}
-          </span>
-          <span className="chat-live-status-link">
-            {awaitingAnswer ? '去回答' : '查看助手'}
-          </span>
+          <span className="chat-live-status-text">{`${awaitingName ?? '助手'} 需要你的回答`}</span>
+          <span className="chat-live-status-link">去回答</span>
         </button>
       )}
 
@@ -961,41 +949,4 @@ function shortCwd(path: string): string {
   const parts = path.split('/').filter(Boolean);
   if (parts.length <= 3) return path;
   return `…/${parts.slice(-3).join('/')}`;
-}
-
-const TRACE_AUTO_OPEN_KEY = 'paboot.trace.auto-open';
-
-/**
- * Whether the live strip should reopen the run trace when the user jumps to
- * the assistant tab. Default on; the user turns it off by explicitly closing a
- * trace pane, and back on by opening one themselves.
- */
-function readTraceAutoOpen(): boolean {
-  try {
-    return localStorage.getItem(TRACE_AUTO_OPEN_KEY) !== 'false';
-  } catch {
-    return true;
-  }
-}
-
-function writeTraceAutoOpen(value: boolean): void {
-  try {
-    localStorage.setItem(TRACE_AUTO_OPEN_KEY, value ? 'true' : 'false');
-  } catch {
-    // Storage unavailable (e.g. privacy mode): keep the in-memory state only.
-  }
-}
-
-/** The status strip's live-activity copy, per agent state. */
-function activityLabel(activity: AgentActivity): string {
-  switch (activity.kind) {
-    case 'thinking':
-      return '正在思考…';
-    case 'tool':
-      return activity.toolName ? `正在调用工具 ${activity.toolName}…` : '正在调用工具…';
-    case 'writing':
-      return '正在输出…';
-    default:
-      return '正在回答…';
-  }
 }

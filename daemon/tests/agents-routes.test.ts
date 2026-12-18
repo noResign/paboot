@@ -523,4 +523,86 @@ describe('room membership API', () => {
     expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe('run_in_progress');
   });
+
+  it('switches an agent runtime via PATCH and resets stale threads and model selection', async () => {
+    const h = await startApi();
+    const sessionId = await seedSession(h);
+    const created = (await (
+      await h.request('POST', `/api/workspaces/${h.workspaceId}/agents`, {
+        name: '审阅',
+        kind: 'builtin',
+        model: 'deepseek-chat',
+        readOnly: true,
+      })
+    ).json()) as { agent: { id: string; kind: string; backend: string; model: string | null } };
+    expect(created.agent).toMatchObject({ kind: 'builtin', backend: 'builtin', model: 'deepseek-chat' });
+
+    await h.request('POST', `/api/sessions/${sessionId}/agents`, { agentId: created.agent.id });
+    const thread = h.db.agents.ensureAgentThread({
+      id: `th_${sessionId}_${created.agent.id}`,
+      sessionId,
+      agentId: created.agent.id,
+      backend: 'builtin',
+      cwd: h.workspacePath,
+      modelSnapshot: 'deepseek-chat',
+      agentVersion: 1,
+      now: Date.now(),
+    });
+    h.db.sessions.setAgentThreadNativeId(thread.id, 'old-native-id');
+
+    const patched = await h.request('PATCH', `/api/agent-profiles/${created.agent.id}`, {
+      kind: 'runtime',
+      runtime: 'codex',
+    });
+    expect(patched.status).toBe(200);
+    const updated = (await patched.json()) as {
+      agent: { kind: string; backend: string; model: string | null };
+    };
+    expect(updated.agent).toMatchObject({ kind: 'runtime', backend: 'codex', model: null });
+
+    const updatedThread = h.db.agents.getAgentThread(sessionId, created.agent.id);
+    expect(updatedThread?.backend).toBe('codex');
+    expect(updatedThread?.native_session_id).toBeNull();
+
+    // Switching back to builtin works too.
+    const back = await h.request('PATCH', `/api/agent-profiles/${created.agent.id}`, {
+      kind: 'builtin',
+      runtime: null,
+    });
+    expect(back.status).toBe(200);
+    expect(((await back.json()) as { agent: { kind: string; backend: string } }).agent).toMatchObject({
+      kind: 'builtin',
+      backend: 'builtin',
+    });
+  });
+
+  it('refuses to switch an agent runtime while it has an active run', async () => {
+    const h = await startApi();
+    const sessionId = await seedSession(h);
+    const created = (await (
+      await h.request('POST', `/api/workspaces/${h.workspaceId}/agents`, {
+        name: '审阅中',
+        kind: 'builtin',
+        readOnly: true,
+      })
+    ).json()) as { agent: { id: string } };
+    const agentId = created.agent.id;
+    await h.request('POST', `/api/sessions/${sessionId}/agents`, { agentId });
+    h.db.runs.createRun({
+      id: 'run-switch-block',
+      sessionId,
+      runtime: 'builtin',
+      model: null,
+      prompt: 'hi',
+      status: 'running',
+      agentId,
+    });
+
+    const res = await h.request('PATCH', `/api/agent-profiles/${agentId}`, {
+      kind: 'runtime',
+      runtime: 'codex',
+    });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { code: string }).code).toBe('run_in_progress');
+  });
 });

@@ -79,6 +79,9 @@ export type ChatMessage =
       agentId?: string | null;
       /** 显示名；由成员名册解析，避免每条消息各带一份。 */
       agentName?: string | null;
+      /** Run timestamps (epoch ms) for elapsed duration in the inline trace header. */
+      startedAt?: number | null;
+      endedAt?: number | null;
     };
 
 /** A room answer that has not committed yet — shown above the composer. */
