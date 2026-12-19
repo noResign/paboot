@@ -11,6 +11,7 @@ import {
 } from '../agents/index.js';
 import type { Agent } from '../agents/index.js';
 import type { AppContext } from '../app/context.js';
+import { destroySession } from '../runs/session-destroy.js';
 import { resolveServerId } from '../db/server-id.js';
 import type { WorkspaceRow } from '../db/db.js';
 import type { PeerConnectionDto } from '../types/api.js';
@@ -139,7 +140,7 @@ export function removePeerConnection(ctx: AppContext, peerId: string): void {
         if (fallback) {
           adoptLeader(ctx.db, { id: sessionId, workspaceId: workspace.id }, fallback);
         } else {
-          ctx.db.sessions.deleteSession(sessionId);
+          void destroySession(ctx, sessionId, 'peer disconnected');
         }
       }
       // One connection owns exactly one assistant; disconnecting removes it.

@@ -5,8 +5,7 @@ import { WorkspaceBuiltinLockedError, type WorkspaceRow } from '../db/db.js';
 import { canonicalizeExistingDirectory, existingDirs, WorkspaceValidationError } from '../workspaces/workspace-service.js';
 import { readWorkspaceInstructions, writeWorkspaceInstructions } from '../workspaces/instructions.js';
 import { scaffoldWorkspaceKnowledge } from '../knowledge/scaffold.js';
-import { listActiveRuns } from '../runtimes/active-runs.js';
-import { closeSessionRoomStreams } from './room.js';
+import { destroySession } from '../runs/session-destroy.js';
 import { isProductPermissionMode } from '../permissions/permission-mode.js';
 import {
   resolveEffectivePermissionMode,
@@ -354,8 +353,8 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
   // 默认工作区可以删，只要还有另一处可落地：daemon 先把默认切给另一个真实工作区，
   // 没有就切给内置「个人空间」。个人空间自己不可删（它是最后的兜底）。
   //
-  // 注意级联也**不会**删 `~/.claude/projects/<cwd>/<id>.jsonl`——那是 Claude Code 自己的
-  // 会话记录，删了会破坏电脑上的续接，所以同一个目录重新加成工作区后，续接列表里还能看到它们。
+  // 级联删会话时，各 runtime 自己的会话记录（Claude transcript / Codex thread / ACP session）
+  // 也会在后台删掉，见 runs/native-session-cleanup.ts；不支持删除的 runtime 版本原样保留。
   app.delete('/api/workspaces/:id', async (req, res) => {
     const workspace = ctx.db.workspaces.getWorkspace(req.params.id);
     if (!workspace) {
@@ -395,16 +394,9 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
     }
     const allSessions = ctx.db.sessions.listAllSessions(workspace.id);
     for (const session of allSessions) {
-      // 先取消在跑的 run：否则子进程会被遗留，且它退出时还会往已删的 run 写事件。
-      for (const active of listActiveRuns()) {
-        const row = ctx.db.runs.getRun(active.id);
-        if (row && row.session_id === session.id) active.cancel('workspace deleted');
-      }
-      await ctx.attachments?.deleteForSession(session.id);
-      closeSessionRoomStreams(session.id);
-      ctx.db.sessions.deleteSession(session.id);
-      ctx.permissions.clearSession(session.id);
-      ctx.spill?.removeSession(session.id);
+      // 统一走 destroySession：先取消在跑的 run（否则子进程遗留、退出时还往已删的 run
+      // 写事件），再关流、拒审批、事务删库、清 spill 与附件。
+      await destroySession(ctx, session.id, 'workspace deleted');
     }
     await ctx.attachments?.deleteForWorkspace(workspace.id);
     // Knowledge belongs to the workspace: deleting the workspace removes its

@@ -66,8 +66,13 @@ export class Db {
     this.db.close();
   }
 
-  /** Run a synchronous unit of work atomically. Nested calls are not supported. */
+  /**
+   * Run a synchronous unit of work atomically. A call made while a transaction
+   * is already open joins it (the outermost caller owns COMMIT/ROLLBACK), so a
+   * repo method can be atomic on its own and still compose into a bigger unit.
+   */
   transaction<T>(work: () => T): T {
+    if (this.db.isTransaction) return work();
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const result = work();

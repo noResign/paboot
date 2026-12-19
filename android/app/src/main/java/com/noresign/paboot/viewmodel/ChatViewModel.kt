@@ -1572,8 +1572,9 @@ class ChatViewModel(
     /**
      * 清空某个 agent 在本会话的上下文。
      *
-     * 只清 paboot 侧的 thread / transcript 绑定。runtime 自己存的记忆（例如
-     * Claude 的项目记忆）清不掉 —— 下次发言是新的 provider 会话，但项目记忆仍会被它加载。
+     * 清 paboot 侧的 thread / transcript 绑定，daemon 随后在后台不可恢复地删除 runtime 侧的会话记录
+     * （UI 已先确认）。runtime 自己存的记忆（例如 Claude 的项目记忆）清不掉 —— 下次发言是新的 provider
+     * 会话，但项目记忆仍会被它加载。
      */
     fun resetAgentContext(agentId: String) {
         val id = sessionId ?: return

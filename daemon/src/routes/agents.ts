@@ -29,6 +29,11 @@ import type {
 } from '../types/api.js';
 import { isProductPermissionMode } from '../permissions/permission-mode.js';
 import { asyncRoute } from '../http/async-route.js';
+import {
+  cleanupNativeSessions,
+  collectAgentNativeSessions,
+  type OwnedNativeSession,
+} from '../runs/native-session-cleanup.js';
 
 /**
  * Agent CRUD, room membership, and per-agent conversation resets.
@@ -324,6 +329,17 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
     const workspace = workspaceOr404(ctx, agent.workspaceId, res);
     if (!workspace) return;
     const body = (req.body ?? {}) as Record<string, unknown>;
+    // A backend switch drops every thread's provider conversation (they cannot
+    // be resumed on another runtime). Read them first; after the update the
+    // cleanup deletes only those no longer referenced, so a patch that keeps
+    // the backend deletes nothing. Only `kind` / `runtime` can change the
+    // backend, so other patches skip the scan entirely.
+    const mayChangeBackend = body.kind !== undefined || body.runtime !== undefined;
+    const ownedBefore: OwnedNativeSession[] = mayChangeBackend
+      ? ctx.db.agents
+          .listSessionsForAgent(agent.id)
+          .flatMap((sessionId) => collectAgentNativeSessions(ctx, sessionId, agent.id))
+      : [];
     try {
       const updated = updateAgent(ctx.db, workspace, agent.id, {
         ...(typeof body.name === 'string' ? { name: body.name } : {}),
@@ -360,6 +376,7 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
       for (const sessionId of ctx.db.agents.listSessionsForAgent(updated.id)) {
         ctx.sessionNotifier?.publish(sessionId, { type: 'members_changed', sessionId });
       }
+      void cleanupNativeSessions(ctx, ownedBefore);
       res.json({ agent: agentDetailDto(updated) });
     } catch (err) {
       sendAgentError(res, err);
@@ -545,9 +562,12 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
       return;
     }
     // Provider-backed runtimes keep a native session id; builtin keeps its own
-    // transcript rows. Resetting must clear whichever one exists.
+    // transcript rows. Resetting must clear whichever one exists, and the
+    // discarded provider conversation is deleted from the runtime too.
+    const discarded = collectAgentNativeSessions(ctx, session.id, agentId);
     ctx.db.agents.clearAgentThreadByOwner(session.id, agentId);
     ctx.db.agents.clearNativeTranscriptByOwner(session.id, agentId);
+    void cleanupNativeSessions(ctx, discarded);
     res.status(204).end();
   });
 }

@@ -1398,7 +1398,8 @@ final class ChatViewModel {
 
     /// 重置某个 agent 在本会话的对话。
     ///
-    /// 只清 paboot 侧的 thread 绑定；runtime 自己存的记忆清不掉 —— 文案要说清。
+    /// 清 paboot 侧的 thread 绑定，daemon 随后不可恢复地删除 runtime 侧的会话记录；
+    /// runtime 自己存的记忆清不掉 —— 两点文案都要说清。
     func resetAgentContext(_ agentId: String) {
         guard let id = state.sessionId else { return }
         Task {

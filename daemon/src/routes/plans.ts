@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Express, Response } from 'express';
 import type { AppContext } from '../app/context.js';
+import { destroySession } from '../runs/session-destroy.js';
 import type { WorkspaceRow } from '../db/db.js';
 import { diffLines } from '../knowledge/diff.js';
 import { parsePlanProgress } from '../knowledge/progress.js';
@@ -201,7 +202,7 @@ export function registerPlanRoutes(app: Express, ctx: AppContext): void {
           turn: turn as unknown as CreateTurnResponse,
         } satisfies ImplementPlanResponse);
       } catch (err) {
-        ctx.db.sessions.deleteSession(session.id);
+        await destroySession(ctx, session.id);
         ctx.knowledge.setPlanStatus(workspace.id, plan.id, previousStatus);
         if (err instanceof TurnHttpError) {
           res.status(err.status).json({ error: err.message, code: err.code });

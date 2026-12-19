@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { AppContext } from '../app/context.js';
+import { destroySession } from '../runs/session-destroy.js';
 import type { ScheduledTaskRow, SessionRow, WorkspaceRow } from '../db/db.js';
 import type { ProductPermissionMode } from '../permissions/permission-mode.js';
 import { isProductPermissionMode } from '../permissions/permission-mode.js';
@@ -341,7 +342,7 @@ function resolveNewSession(ctx: AppContext, task: ScheduledTaskRow, workspace: W
   const winnerId = ctx.db.scheduledTasks.getScheduledTask(task.id)?.session_id;
   const winner = winnerId ? ctx.db.sessions.getSession(winnerId) : undefined;
   if (winner) {
-    ctx.db.sessions.deleteSession(created.id);
+    void destroySession(ctx, created.id);
     return winner;
   }
   // The row vanished or was rewritten without a session; use what we created.

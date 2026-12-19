@@ -25,9 +25,8 @@ import {
 } from '../permissions/permission-mode.js';
 import { resolveEffectivePermissionMode } from '../permissions/security-profile.js';
 import { sseHeaders } from '../http/sse.js';
-import { listActiveRuns } from '../runtimes/active-runs.js';
+import { destroySession } from '../runs/session-destroy.js';
 import { runningRunIdsBySession } from '../runs/session-runs.js';
-import { closeSessionRoomStreams } from './room.js';
 import {
   dispatchTurn,
   parseTurnBody,
@@ -266,7 +265,7 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
           addToSession(ctx.db, { id: session.id, workspaceId: workspace.id }, id);
         }
       } catch (err) {
-        ctx.db.sessions.deleteSession(session.id);
+        await destroySession(ctx, session.id);
         if (err instanceof AgentValidationError) {
           res.status(400).json({ error: err.message, code: err.code });
           return;
@@ -294,7 +293,7 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
         if (err instanceof TurnHttpError) {
           // The session exists only for this request; a rejected first turn
           // must not leave an empty one behind in the client's list.
-          ctx.db.sessions.deleteSession(session.id);
+          await destroySession(ctx, session.id);
           res.status(err.status).json({ error: err.message, code: err.code });
           return;
         }
@@ -576,17 +575,7 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
       res.status(404).json({ error: 'session not found', code: 'session_not_found' });
       return;
     }
-    for (const active of listActiveRuns()) {
-      const row = ctx.db.runs.getRun(active.id);
-      if (row && row.session_id === s.id) {
-        active.cancel('session deleted');
-      }
-    }
-    await ctx.attachments?.deleteForSession(s.id);
-    closeSessionRoomStreams(s.id);
-    ctx.db.sessions.deleteSession(s.id);
-    ctx.permissions.clearSession(s.id);
-    ctx.spill?.removeSession(s.id);
+    await destroySession(ctx, s.id);
     ctx.db.misc.audit('delete_session', s.id);
     res.json({ ok: true, id: s.id });
   });

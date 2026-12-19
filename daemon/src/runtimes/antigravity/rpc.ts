@@ -34,6 +34,8 @@ export interface AntigravityAcpCapabilities {
   loadSession: boolean;
   /** Whether the agent advertises `session/resume`. */
   resumeSession: boolean;
+  /** Whether the agent advertises `session/delete` (`sessionCapabilities.delete`). */
+  deleteSession: boolean;
 }
 
 /**
@@ -63,5 +65,6 @@ export async function initializeAntigravityAcp(
     images: prompt?.['image'] === true,
     loadSession: agentCaps?.['loadSession'] === true,
     resumeSession: sessionCaps?.['resume'] !== undefined && sessionCaps['resume'] !== false,
+    deleteSession: sessionCaps?.['delete'] !== undefined && sessionCaps['delete'] !== false,
   };
 }

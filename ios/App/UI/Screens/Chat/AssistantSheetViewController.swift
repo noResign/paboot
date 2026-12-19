@@ -225,6 +225,7 @@ final class AssistantSheetViewController: UIViewController {
         let alert = UIAlertController(
             title: "清空「\(agent.name)」的上下文？",
             message: "它的历史记录会保留，但下一次发言会从新的上下文开始，相当于新开一段对话。\n\n"
+                + "runtime 侧的会话记录（例如 Claude 的 transcript、Codex 的 thread）会同时删除，无法恢复。\n\n"
                 + "这不会清掉 runtime 自己保存的记忆（例如 Claude 的项目记忆）—— 那部分不归 paboot 管。",
             preferredStyle: .alert
         )

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Express, Response } from 'express';
 import type { AppContext } from '../app/context.js';
+import { destroySession } from '../runs/session-destroy.js';
 import type { ScheduledTaskRow, SessionRow, WorkspaceRow } from '../db/db.js';
 import type {
   CreateScheduledTaskRequest,
@@ -566,7 +567,7 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
       );
       res.status(201).json({ ok: true, task: scheduledTaskDto(ctx, task) });
     } catch (err) {
-      if (hiddenSessionId) ctx.db.sessions.deleteSession(hiddenSessionId);
+      if (hiddenSessionId) void destroySession(ctx, hiddenSessionId);
       sendError(res, 500, 'internal_error', err instanceof Error ? err.message : String(err));
     }
   });
@@ -735,7 +736,7 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
     }
     ctx.db.scheduledTasks.deleteScheduledTask(task.id);
     // Command tasks own a hidden session; AI tasks keep their visible session.
-    if (task.task_type === 'command' && task.session_id) ctx.db.sessions.deleteSession(task.session_id);
+    if (task.task_type === 'command' && task.session_id) void destroySession(ctx, task.session_id, 'task deleted');
     ctx.db.misc.audit('scheduled_task_delete', task.id);
     res.json({ ok: true, id: task.id });
   });

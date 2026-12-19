@@ -164,6 +164,32 @@ assistant message / thought，不是 token 级增量，长回复会在模型步�
 `text_delta` 写入事件流，结束时补 `tool_result`（只带 exit code）。run / events / cancel
 全部复用 `startSessionRun`。
 
+## 删除会话时清理 runtime 自身的会话记录
+
+paboot 删除会话（单删或工作区级联）后，会在**后台**把该会话拥有的 runtime 会话一并删掉
+（`runs/native-session-cleanup.ts`）。要删的 id 来自 `sessions.native_session_id` 和房间各 Bot 的
+`agent_threads.native_session_id / native_thread_id`，在删库前读出。各 runtime 通过可选的
+`RuntimeDriver.deleteNativeSession` 接入，只走官方 / 文档化途径：
+
+| runtime | 方式 | 不支持时 |
+|---|---|---|
+| Claude Code | 删 `<CLAUDE_CONFIG_DIR 或 ~/.claude>` 下以会话 UUID 命名的条目：`projects/*/<id>.jsonl`、`projects/*/<id>/`、`file-history/<id>/`、`session-env/<id>/`、`todos/<id>-*.json`（非 UUID 直接拒绝） | — |
+| Codex | 短启 `codex app-server` 调 `thread/delete` | 老版本无此方法时退回 `thread/archive`（移入 `archived_sessions/`） |
+| DeepSeek / Antigravity | 短启 `dsh acp` / `agy acp`，`initialize` 声明了 `sessionCapabilities.delete` 才调 `session/delete` | 原样保留，记一条 info 日志（agy 1.6.0 尚未声明 delete） |
+| Builtin | transcript 在主库 `native_*` 表，随删库一起清掉 | — |
+| peer / command | 不涉及本机 runtime 会话，跳过 | — |
+
+约束：
+
+- 先等被取消的 run 退出（最多 30s）再删，避免退出中的 CLI 把 transcript 又写回来，或 Codex 因线程仍在用而拒绝。
+- 若该 id 仍被别的会话或 Bot thread 引用，则跳过。
+- 全局串行执行：级联删除大量会话时不会同时拉起一堆 CLI 进程。
+- 尽力而为：失败只记 warn，不影响删除接口的返回，也不会回滚 paboot 侧的删除。
+- 同一套清理也用于按 Bot「清空上下文」（`POST /api/sessions/:id/agents/:agentId/reset-context`）和
+  切换 Bot 的 runtime（`PATCH /api/agent-profiles/:id` 改了 backend，会作用到它所在的每个房间）：被丢弃的
+  runtime 会话随后在后台删除。两者在运行中都已拒绝；只改名称 / cwd 等不换 backend 的修改不会删任何东西。
+- 从房间移除 Bot 或删除 Bot 定义时 thread 有意保留（历史可读），对应的 runtime 会话也保留，直到会话被删除。
+
 ## 通用工具桥（MCP）
 
 daemon 按 run 组装 `ToolServerSpec[]`（内置 `paboot_tasks` / `paboot_todos` / `paboot_memory`，

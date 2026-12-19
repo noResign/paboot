@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ensureThread, getAgent } from '../src/agents';
 import type { AppContext } from '../src/app/context';
 import { Db } from '../src/db/db';
@@ -48,6 +48,8 @@ afterEach(async () => {
 interface Harness {
   db: Db;
   starts: RuntimeDriverRequest[];
+  /** Runtime conversations the routes asked a driver to delete. */
+  deleted: { runtime: string; nativeSessionId: string }[];
   base: string;
   workspaceId: string;
   workspacePath: string;
@@ -61,9 +63,14 @@ async function startApi(): Promise<Harness> {
   const workspace = db.workspaces.createWorkspace({ name: 'demo', path: workspacePath });
 
   const starts: RuntimeDriverRequest[] = [];
+  const deleted: Harness['deleted'] = [];
   const unavailable = new Set<string>();
   const makeDriver = (id: string): RuntimeDriver => ({
     id,
+    async deleteNativeSession(ref) {
+      deleted.push({ runtime: id, nativeSessionId: ref.nativeSessionId });
+      return 'deleted';
+    },
     start(req) {
       starts.push(req);
       return {
@@ -111,6 +118,7 @@ async function startApi(): Promise<Harness> {
   return {
     db,
     starts,
+    deleted,
     base,
     workspaceId: workspace.id,
     workspacePath,
@@ -408,6 +416,10 @@ describe('room membership API', () => {
     expect(after.native_session_id).toBeNull();
     expect(after.status).toBe('broken');
     expect(h.db.sessions.getSession(sessionId)!.native_session_id).toBeNull();
+    // The discarded conversation is deleted from its runtime as well.
+    await vi.waitFor(() =>
+      expect(h.deleted).toEqual([{ runtime: leaderThread.backend, nativeSessionId: 'native-leader' }]),
+    );
     // The other agent's conversation is untouched.
     for (const thread of h.db.agents.listAgentThreads(sessionId)) {
       if (thread.agent_id !== target) expect(thread.status).not.toBe('broken');
@@ -574,6 +586,42 @@ describe('room membership API', () => {
       kind: 'builtin',
       backend: 'builtin',
     });
+  });
+
+  it('deletes the old runtime conversation when an agent switches runtime, and only then', async () => {
+    const h = await startApi();
+    const sessionId = await seedSession(h);
+    const created = (await (
+      await h.request('POST', `/api/workspaces/${h.workspaceId}/agents`, {
+        name: '切换',
+        kind: 'runtime',
+        runtime: 'codex',
+        readOnly: true,
+      })
+    ).json()) as { agent: { id: string } };
+    await h.request('POST', `/api/sessions/${sessionId}/agents`, { agentId: created.agent.id });
+    const thread = h.db.agents.ensureAgentThread({
+      id: `th_${sessionId}_${created.agent.id}`,
+      sessionId,
+      agentId: created.agent.id,
+      backend: 'codex',
+      cwd: h.workspacePath,
+      modelSnapshot: null,
+      agentVersion: 1,
+      now: Date.now(),
+    });
+    h.db.sessions.setAgentThreadNativeId(thread.id, 'codex-thread-1');
+
+    // A patch that keeps the backend keeps the conversation.
+    expect((await h.request('PATCH', `/api/agent-profiles/${created.agent.id}`, { summary: '只读' })).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(h.deleted).toEqual([]);
+    expect(h.db.agents.getAgentThread(sessionId, created.agent.id)?.native_session_id).toBe('codex-thread-1');
+
+    expect(
+      (await h.request('PATCH', `/api/agent-profiles/${created.agent.id}`, { runtime: 'claude' })).status,
+    ).toBe(200);
+    await vi.waitFor(() => expect(h.deleted).toEqual([{ runtime: 'codex', nativeSessionId: 'codex-thread-1' }]));
   });
 
   it('refuses to switch an agent runtime while it has an active run', async () => {

@@ -148,8 +148,10 @@ claude 要执行工具 → hook(dist/permission-hook.js) → POST /api/internal/
   工作区还可能有附加目录（[protocol.md](protocol.md) 的「附加目录」），它们不参与 cwd 校验，只扩大 agent 的可达范围。
 - **删除工作区**：默认只删注册信息（行 + 附加目录 + 浏览书签），磁盘上的目录和文件一律不动；
   有 Session 时 409 `workspace_not_empty`，`?cascade=1` 才会连 Session（含聊天记录、run、事件、
-  会话级授权）一起删。级联会先取消这些 Session 在跑的 run。**级联不删**
-  `~/.claude/projects/<cwd>/<id>.jsonl`——那是 Claude Code 自己的会话记录，删了会破坏电脑上的续接。
+  会话级授权）一起删。级联会先取消这些 Session 在跑的 run，随后在后台**一并删除各 runtime 自己的
+  会话记录**（Claude transcript / file-history / session-env / todos、Codex thread、声明了
+  `session/delete` 的 ACP session），不可恢复；不支持删除的 runtime 版本原样保留。细节见
+  [runtimes.md](runtimes.md)「删除会话时清理 runtime 自身的会话记录」。
 - **默认工作区可以删**：删除时 daemon 先把默认切给另一个启用的真实工作区，没有就切给内置
   「个人空间」工作区；两者都没有才 409 `workspace_is_default`。内置个人空间
   本身不可删；内置空间可通过激活开关隐藏或恢复，但不会删除数据，因此「零工作区」这个状态仍然不可达，

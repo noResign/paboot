@@ -276,8 +276,38 @@ export class SessionRepo extends DbRepo {
     this.db.prepare(`DELETE FROM events WHERE run_id = ?`).run(runId);
   }
 
-  /** Delete a session and all its messages, runs, events and permission grants. */
+  /**
+   * Whether any session or room thread still points at this runtime
+   * conversation id; such a conversation must survive another session's delete.
+   */
+  isNativeSessionReferenced(nativeSessionId: string): boolean {
+    const row = this.db
+      .prepare(
+        `SELECT 1 FROM sessions WHERE native_session_id = ?
+         UNION ALL
+         SELECT 1 FROM agent_threads WHERE native_session_id = ? OR native_thread_id = ?
+         LIMIT 1`,
+      )
+      .get(nativeSessionId, nativeSessionId, nativeSessionId);
+    return row !== undefined;
+  }
+
+  /**
+   * Delete a session and every row whose lifetime is bound to it, atomically.
+   *
+   * DB rows only: in-flight runs, room streams, pending approvals, spill files
+   * and attachment files are owned by `destroySession` (runs/session-destroy.ts), which
+   * every caller outside db/ should use instead of this method.
+   *
+   * Do not wrap this in an outer transaction that may roll back: the call joins
+   * it, so a rollback would restore the rows while `destroySession` has already
+   * scheduled irreversible work (attachment files, runtime-side conversations).
+   */
   deleteSession(id: string): void {
+    this.root.transaction(() => this.deleteSessionRows(id));
+  }
+
+  private deleteSessionRows(id: string): void {
     // A task is meaningless without its bound session: delete it together with
     // the session instead of leaving a broken row in the task list.
     this.root.scheduledTasks.deleteScheduledTasksForSession(id);
@@ -311,6 +341,9 @@ export class SessionRepo extends DbRepo {
       .run(id);
     this.db.prepare(`DELETE FROM native_threads WHERE session_id = ?`).run(id);
     this.db.prepare(`DELETE FROM session_ends WHERE session_id = ?`).run(id);
+    // A peer thread mapped to this hidden session is recreated on the next
+    // remote call (peer/runs.ts), so a dangling mapping has no value.
+    this.db.prepare(`DELETE FROM peer_threads WHERE session_id = ?`).run(id);
     // A cabinet meeting and its ephemeral members die with the room. Bench
     // templates saved from those members keep their content but drop the now
     // dangling source link, so the next save can adopt them by name/legacy.

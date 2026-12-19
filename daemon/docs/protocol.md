@@ -50,7 +50,7 @@
 | `GET /api/workspaces` | 是 | 工作区列表（含 `builtinKey` / `family` / `profileMode` / `lifeReadable` / `defaultRuntime` / `defaultPermissionMode`、sessionCount 与附加目录 `dirs`）。所有工作区都会返回；存在 `builtinKey` 表示受定义管理的内置空间，`family=life` 渲染成「个人空间」入口 |
 | `POST /api/workspaces` | 是 | 新增工作区，`{name?, path}`，校验目录存在且路径未重复（允许嵌套，如根目录工作区下再建子目录工作区）。第一条真实工作区自动成为默认 |
 | `PATCH /api/workspaces/:id` | 是 | 重命名 / 激活状态 / 设为默认 / 设置新建会话默认 `defaultRuntime` / `defaultPermissionMode`（`null` 清除 = 跟随全局）。所有内置空间都可切换 `enabled`，但不可删除；主目录不可修改（`path` → 409 `workspace_path_locked`）；需要扩大访问范围时添加附加目录 |
-| `DELETE /api/workspaces/:id` | 是 | 删除工作区（只删注册信息，磁盘不动；级联清附加目录与书签）。`?cascade=1` 时连它的 Session 一起删，否则有 Session 就 409 `workspace_not_empty`。删除默认工作区时先把默认切给另一个启用的工作区，没有就切给「个人空间」；受定义管理的内置空间不可删（409 `workspace_is_builtin`），因此「零工作区」不可达 |
+| `DELETE /api/workspaces/:id` | 是 | 删除工作区（只删注册信息，磁盘不动；级联清附加目录与书签）。`?cascade=1` 时连它的 Session 一起删（同单删会话：后台一并删除各 runtime 自身的会话记录，见 [runtimes.md](runtimes.md)），否则有 Session 就 409 `workspace_not_empty`。删除默认工作区时先把默认切给另一个启用的工作区，没有就切给「个人空间」；受定义管理的内置空间不可删（409 `workspace_is_builtin`），因此「零工作区」不可达 |
 | `POST /api/workspaces/:id/dirs` | 是 | 添加附加目录，`{path}`；校验存在 + 是目录，拒绝「等于主目录」/「已存在」。dev / life 都适用 |
 | `DELETE /api/workspaces/:id/dirs` | 是 | 移除附加目录，`{path}`（body；Retrofit 用 `@HTTP` 绕过 `@DELETE` 无 body 的限制） |
 | `POST /api/workspaces/:id/shortcuts` | 是 | 加一个浏览书签，`{path}`；去重（主目录/附加目录/已有书签都算重复 → 409 `shortcut_exists`） |
@@ -89,7 +89,7 @@
 | `GET /api/sessions/:id/events` | 是 | SSE：会话级提示流。首帧 `state`（含 `runningRunId`）后推 `run_started` / `run_finished` / `session_updated`（标题变化）/ `panel_updated`（内阁状态）/ `members_changed`（名册变化）。不持久化，重连以 `state` 为准 |
 | `GET /api/sessions/:id` | 是 | 会话 + 消息 + 运行 |
 | `PATCH /api/sessions/:id` | 是 | 重命名（body `{title}`） |
-| `DELETE /api/sessions/:id` | 是 | 删除会话（先取消进行中的 run，级联删） |
+| `DELETE /api/sessions/:id` | 是 | 删除会话（先取消进行中的 run，事务级联删消息 / run / 事件 / 授权 / 房间成员与 turn / 定时任务 / 内阁 / peer 映射，再删附件；后台删除各 runtime 自身的会话记录，见 [runtimes.md](runtimes.md)；不动磁盘工作目录） |
 | `GET /api/sessions/:id/permissions` | 是 | Session 权限模式 + 已授权工具 |
 | `PATCH /api/sessions/:id/permissions` | 是 | 修改 Session 权限模式（仅对后续 Run 生效） |
 | `DELETE /api/sessions/:id/permissions/grants/:toolName` | 是 | 撤销单个工具授权 |
@@ -335,9 +335,10 @@ agent」，可以**移交给已在房间里的成员**（`POST /api/sessions/:id
   - `POST /api/workspaces/:id/agent-draft`：`{idea, includeWorkspace?}` → `{name, summary, instructions}`。
     根据一句描述一次起草**整个助手**；模型返回 JSON，解析失败 → 502 `bad_response`，
     名字/简介超 40 字截断。同样不建会话、不落库；未配置 provider → 409 `no_provider`
-  - `GET|PATCH|DELETE /api/agent-profiles/:id`
+  - `GET|PATCH|DELETE /api/agent-profiles/:id`（PATCH 换了 backend 时，该 Bot 在各房间里的旧 runtime
+    会话会在后台删除）
   - `GET|POST /api/sessions/:id/agents`、`DELETE /api/sessions/:id/agents/:agentId`、
-    `POST /api/sessions/:id/agents/:agentId/reset-context`
+    `POST /api/sessions/:id/agents/:agentId/reset-context`（清空时同时在后台删除被丢弃的 runtime 会话记录，不可恢复）
   - `POST /api/sessions/:id/leader` `{agentId}`：把默认应答角色移交给**已在房间里的**成员，
     同步 `sessions.runtime`；目标不在房间 → 409 `agent_not_member`；内阁会议运行中 →
     409 `panel_running`。删除 leader 仍返回 409 `leader_required`（提示先移交）。

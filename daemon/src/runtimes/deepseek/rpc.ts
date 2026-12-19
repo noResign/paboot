@@ -35,6 +35,8 @@ export function spawnDeepSeekAcp(options: DeepSeekAcpOptions): StdioRpcConnectio
 export interface DeepSeekAcpCapabilities {
   /** The configured model route accepts inline image prompt blocks. */
   images: boolean;
+  /** Whether the agent advertises `session/delete` (`sessionCapabilities.delete`). */
+  deleteSession: boolean;
 }
 
 export async function initializeDeepSeekAcp(
@@ -53,6 +55,11 @@ export async function initializeDeepSeekAcp(
   if (typeof negotiated === 'number' && negotiated !== ACP_PROTOCOL_VERSION) {
     throw new Error(`dsh acp speaks ACP v${negotiated}; paboot supports v${ACP_PROTOCOL_VERSION}`);
   }
-  const prompt = asRecord(asRecord(asRecord(result)?.['agentCapabilities'])?.['promptCapabilities']);
-  return { images: prompt?.['image'] === true };
+  const agentCaps = asRecord(asRecord(result)?.['agentCapabilities']);
+  const prompt = asRecord(agentCaps?.['promptCapabilities']);
+  const sessionCaps = asRecord(agentCaps?.['sessionCapabilities']);
+  return {
+    images: prompt?.['image'] === true,
+    deleteSession: sessionCaps?.['delete'] !== undefined && sessionCaps['delete'] !== false,
+  };
 }

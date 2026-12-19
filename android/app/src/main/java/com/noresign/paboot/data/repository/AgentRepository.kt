@@ -97,8 +97,8 @@ class AgentRepository(
     /**
      * 清空某个 agent 在本会话的上下文。
      *
-     * 只清 paboot 侧的 thread / transcript 绑定。runtime 自己存的记忆（例如
-     * Claude 的项目记忆）不在我们控制范围内，清空后仍会被 runtime 加载。
+     * 清 paboot 侧的 thread / transcript 绑定，daemon 随后在后台不可恢复地删除 runtime 侧的会话记录。
+     * runtime 自己存的记忆（例如 Claude 的项目记忆）不在我们控制范围内，清空后仍会被 runtime 加载。
      */
     suspend fun resetContext(sessionId: String, agentId: String): NetworkResult<Unit> {
         val api = api() ?: return NetworkResult.Error(-2, "未配置连接")

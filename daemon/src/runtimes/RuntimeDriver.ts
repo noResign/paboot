@@ -132,4 +132,25 @@ export interface RuntimeDriver {
    */
   internal?: boolean;
   start(req: RuntimeDriverRequest): ManagedRun<RunOutcome>;
+  /**
+   * Permanently remove the runtime's own record of a conversation (Claude
+   * transcript files, Codex thread, ACP session) after paboot deleted the
+   * session that owned it. Optional: a runtime with no sanctioned way to
+   * delete simply leaves it alone. Must be idempotent (an already-missing
+   * conversation is success) and must only touch the runtime's own store.
+   */
+  deleteNativeSession?(ref: NativeSessionRef): Promise<NativeSessionDeleteResult>;
 }
+
+/** One runtime conversation that belonged to a deleted paboot session. */
+export interface NativeSessionRef {
+  nativeSessionId: string;
+  /** Working directory the conversation ran in; some runtimes key storage by it. */
+  cwd: string;
+}
+
+/**
+ * `deleted`: removed for good. `archived`: the runtime only offers a soft
+ * delete. `unsupported`: this runtime version exposes no delete; left as is.
+ */
+export type NativeSessionDeleteResult = 'deleted' | 'archived' | 'unsupported';

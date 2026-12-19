@@ -1,5 +1,6 @@
 import type { Express, Response } from 'express';
 import type { AppContext } from '../app/context.js';
+import { destroySession } from '../runs/session-destroy.js';
 import type { RunRow, SessionRow, WorkspaceRow } from '../db/db.js';
 import {
   MAX_NAME_CHARS,
@@ -179,7 +180,7 @@ export function registerMcpTaskRoutes(app: Express, ctx: AppContext): void {
       return;
     }
     ctx.db.scheduledTasks.deleteScheduledTask(task.id);
-    if (task.task_type === 'command' && task.session_id) ctx.db.sessions.deleteSession(task.session_id);
+    if (task.task_type === 'command' && task.session_id) void destroySession(ctx, task.session_id, 'task deleted');
     ctx.db.misc.audit('scheduled_task_delete_mcp', JSON.stringify({ id: task.id, runId: scope.run.id }));
     res.json({ ok: true, id: task.id });
   });

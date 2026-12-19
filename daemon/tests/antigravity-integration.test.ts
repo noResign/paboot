@@ -21,6 +21,7 @@ vi.mock('../src/runtimes/antigravity/rpc', () => ({
     images: true,
     loadSession: true,
     resumeSession: true,
+    deleteSession: false,
   })),
   spawnAntigravityAcp: vi.fn((options: { bin: string; cwd: string; env: NodeJS.ProcessEnv }) => {
     rpc.spawnOptions.push(options);
@@ -82,6 +83,7 @@ beforeEach(() => {
     images: true,
     loadSession: true,
     resumeSession: true,
+    deleteSession: false,
   });
 });
 
@@ -181,6 +183,7 @@ describe('startAntigravityRun', () => {
       images: true,
       loadSession: true,
       resumeSession: false,
+      deleteSession: false,
     });
     rpc.request.mockImplementation(async (method: string, params: unknown) => {
       rpc.requests.push({ method, params, timeout: 0 });

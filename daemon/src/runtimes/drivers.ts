@@ -1,13 +1,20 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
 import type { AppContext } from '../app/context.js';
 import { toClaudePermissionMode } from '../permissions/permission-mode.js';
 import { startRun } from './engine.js';
 import { createBuiltinDriver } from './builtin/driver.js';
 import { startCodexRun } from './codex/session.js';
 import { ANTIGRAVITY_BIN } from './antigravity/detect.js';
+import { initializeAntigravityAcp, spawnAntigravityAcp } from './antigravity/rpc.js';
 import { startAntigravityRun } from './antigravity/session.js';
 import { DEEPSEEK_BIN } from './deepseek/detect.js';
+import { initializeDeepSeekAcp, spawnDeepSeekAcp } from './deepseek/rpc.js';
 import { startDeepSeekRun } from './deepseek/session.js';
+import { deleteAcpSession } from './acp-session-delete.js';
+import { deleteClaudeSession } from './claude/sessions.js';
+import { deleteCodexThread } from './codex/thread-delete.js';
 import { createCommandDriver } from './command.js';
 import { codexToolServerArgs } from '../mcp/injection.js';
 import { claudePermissionHookMatcher } from '../permissions/hook-matcher.js';
@@ -45,8 +52,15 @@ function createArgvDriver(adapter: RuntimeAdapter, deps: ArgvDriverDeps): Runtim
   const { config, hookPath } = deps.ctx;
   const daemonHost = ['0.0.0.0', '::'].includes(config.host) ? '127.0.0.1' : config.host;
   const daemonUrl = `${config.tls ? 'https' : 'http'}://${daemonHost}:${config.port}`;
+  // Claude Code is the only argv runtime; its transcripts live under its config
+  // dir and are keyed by the session id paboot generated.
+  const deleteNativeSession: RuntimeDriver['deleteNativeSession'] =
+    adapter.id === 'claude'
+      ? (ref) => deleteClaudeSession(config.runtimeHomes.claude, ref.nativeSessionId)
+      : undefined;
   return {
     id: adapter.id,
+    ...(deleteNativeSession ? { deleteNativeSession } : {}),
     start(req) {
       const capabilities = deps.capabilities(adapter.id);
       // Host-picking runtimes (Claude `--session-id`) name the session up front
@@ -100,6 +114,8 @@ function createArgvDriver(adapter: RuntimeAdapter, deps: ArgvDriverDeps): Runtim
 function createCodexDriver(ctx: AppContext): RuntimeDriver {
   return {
     id: 'codex',
+    deleteNativeSession: (ref) =>
+      deleteCodexThread({ threadId: ref.nativeSessionId, cwd: existingCwd(ref.cwd), env: process.env }),
     start(req) {
       return startCodexRun({
         id: req.runId,
@@ -130,6 +146,13 @@ function createCodexDriver(ctx: AppContext): RuntimeDriver {
 function createDeepSeekDriver(ctx: AppContext): RuntimeDriver {
   return {
     id: 'deepseek',
+    deleteNativeSession: (ref) =>
+      deleteAcpSession({
+        sessionId: ref.nativeSessionId,
+        spawn: () =>
+          spawnDeepSeekAcp({ bin: DEEPSEEK_BIN, cwd: existingCwd(ref.cwd) ?? os.homedir(), env: process.env }),
+        initialize: initializeDeepSeekAcp,
+      }),
     start(req) {
       return startDeepSeekRun({
         id: req.runId,
@@ -159,6 +182,13 @@ function createDeepSeekDriver(ctx: AppContext): RuntimeDriver {
 function createAntigravityDriver(ctx: AppContext): RuntimeDriver {
   return {
     id: 'antigravity',
+    deleteNativeSession: (ref) =>
+      deleteAcpSession({
+        sessionId: ref.nativeSessionId,
+        spawn: () =>
+          spawnAntigravityAcp({ bin: ANTIGRAVITY_BIN, cwd: existingCwd(ref.cwd) ?? os.homedir(), env: process.env }),
+        initialize: initializeAntigravityAcp,
+      }),
     start(req) {
       return startAntigravityRun({
         id: req.runId,
@@ -182,4 +212,18 @@ function createAntigravityDriver(ctx: AppContext): RuntimeDriver {
       });
     },
   };
+}
+
+/**
+ * A deleted session's cwd may itself be gone (workspace removed). Spawning a
+ * runtime there would fail with ENOENT, so fall back to the caller's default
+ * (ACP: the home dir). Known limit: an agent that partitions its session store
+ * by cwd may then not find the session, and the delete becomes a no-op.
+ */
+function existingCwd(cwd: string): string | undefined {
+  try {
+    return fs.statSync(cwd).isDirectory() ? cwd : undefined;
+  } catch {
+    return undefined;
+  }
 }

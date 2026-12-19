@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { AppContext } from '../app/context.js';
+import { destroySession } from '../runs/session-destroy.js';
 import {
   addToSession,
   adoptLeader,
@@ -224,7 +225,7 @@ export function createPanel(ctx: AppContext, input: CreatePanelInput): CreatedPa
     for (const id of createdAgents) {
       ctx.db.agents.deleteAgentRow(id);
     }
-    ctx.db.sessions.deleteSession(sessionId);
+    void destroySession(ctx, sessionId);
     if (err instanceof AgentValidationError) {
       throw new PanelError(err.code, 400, err.message);
     }

@@ -894,7 +894,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                     !agent.isImplicit &&
                     editDraft.runtime !== agent.backend && (
                       <span className="hint">
-                        切换运行时会重置该 Bot 的模型选择与外部会话绑定（内置记录会保留，直到手动清空上下文）。
+                        切换运行时会重置该 Bot 的模型选择，并删除它在各房间里的外部会话记录（无法恢复；内置记录会保留，直到手动清空上下文）。
                       </span>
                     )}
                   <input

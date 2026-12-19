@@ -14,6 +14,8 @@ import type { RuntimeDriver } from '../runtimes/RuntimeDriver.js';
 import { defaultCapabilities } from '../runtimes/types.js';
 import type { RunOutcome } from '../runtimes/engine.js';
 import { log } from '../platform/log.js';
+import { getActiveRun } from '../runtimes/active-runs.js';
+import { cleanupNativeSessions } from './native-session-cleanup.js';
 import { existingDirs, workspaceRoots } from '../workspaces/workspace-service.js';
 import { ensureKnowledgeRoot } from '../knowledge/paths.js';
 import { captureRunMessages } from '../memory/ingest.js';
@@ -528,10 +530,23 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
         // names it up front, a self-allocating one (Codex) when the provider
         // reports it. With a thread it belongs to that thread alone — writing it
         // session-wide would hand one agent's conversation to its room-mates.
-        onNativeSessionId: (nativeId) =>
-          thread
-            ? ctx.db.sessions.setAgentThreadNativeId(thread.id, nativeId)
-            : ctx.db.sessions.setNativeSessionId(sessionId, nativeId),
+        onNativeSessionId: (nativeId) => {
+          // Self-allocating runtimes (Codex, ACP) report the id only after the
+          // run started. If the session was deleted in between, destroySession
+          // could not see this id; hand it to the cleanup queue directly (it
+          // waits for this cancelled run to exit) instead of persisting it.
+          if (!ctx.db.sessions.getSession(sessionId)) {
+            const exiting = getActiveRun(runId)?.promise;
+            void cleanupNativeSessions(
+              ctx,
+              [{ runtime, nativeSessionId: nativeId, cwd: runCwd }],
+              exiting ? [exiting] : [],
+            );
+            return;
+          }
+          if (thread) ctx.db.sessions.setAgentThreadNativeId(thread.id, nativeId);
+          else ctx.db.sessions.setNativeSessionId(sessionId, nativeId);
+        },
         extraDirs,
         denyRoots: input.denyRoots,
         peerToolPolicy: input.peerToolPolicy,

@@ -470,6 +470,9 @@ export function AssistantTab({
               房间里的历史消息会保留；它下一次发言会从空白上下文开始，相当于新开一段对话。
             </p>
             <p className="reset-context-note">
+              runtime 侧的会话记录（例如 Claude 的 transcript、Codex 的 thread）会同时删除，无法恢复。
+            </p>
+            <p className="reset-context-note">
               不会删除 runtime 自己保存的记忆（例如 Claude 的项目记忆、CLAUDE.md），那部分不归
               paboot 管。
             </p>

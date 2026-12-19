@@ -17,7 +17,7 @@ const rpc = vi.hoisted(() => ({
 }));
 
 vi.mock('../src/runtimes/deepseek/rpc', () => ({
-  initializeDeepSeekAcp: vi.fn(async () => ({ images: true })),
+  initializeDeepSeekAcp: vi.fn(async () => ({ images: true, deleteSession: false })),
   spawnDeepSeekAcp: vi.fn((options: { bin: string; cwd: string; env: NodeJS.ProcessEnv }) => {
     rpc.spawnOptions.push(options);
     return {
@@ -213,7 +213,7 @@ describe('startDeepSeekRun', () => {
   });
 
   it('rejects images when the route does not advertise image input', async () => {
-    vi.mocked(initializeDeepSeekAcp).mockResolvedValueOnce({ images: false });
+    vi.mocked(initializeDeepSeekAcp).mockResolvedValueOnce({ images: false, deleteSession: false });
     rpc.request.mockImplementation(async (method: string, params: unknown) => {
       rpc.requests.push({ method, params, timeout: 0 });
       if (method === 'initialize') return { protocolVersion: 1 };

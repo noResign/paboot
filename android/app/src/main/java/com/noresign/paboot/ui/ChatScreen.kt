@@ -994,6 +994,32 @@ private fun AssistantTabContent(
 ) {
     // 满员时只读地拒绝添加：让按钮可见但按下没反应，比先让用户点了再报错好。
     val roomFull = capacity != null && capacity.max > 0 && capacity.used >= capacity.max
+    // 清空会不可恢复地删掉 runtime 侧的会话记录，必须先确认，文案与 Desktop / iOS 一致。
+    var confirmReset by remember { mutableStateOf<SessionAgentDto?>(null) }
+    confirmReset?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmReset = null },
+            title = { Text("清空「${target.name}」的上下文？") },
+            text = {
+                Text(
+                    "它的历史记录会保留，但下一次发言会从新的上下文开始，相当于新开一段对话。\n\n" +
+                        "runtime 侧的会话记录（例如 Claude 的 transcript、Codex 的 thread）会同时删除，无法恢复。\n\n" +
+                        "这不会清掉 runtime 自己保存的记忆（例如 Claude 的项目记忆）—— 那部分不归 paboot 管。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmReset = null
+                        onResetContext(target.id)
+                    },
+                ) { Text("清空上下文", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = null }) { Text("取消") }
+            },
+        )
+    }
     LazyColumn(modifier = modifier.padding(horizontal = 16.dp)) {
         item {
             Text(
@@ -1045,7 +1071,7 @@ private fun AssistantTabContent(
                 }
                 Row(Modifier.padding(start = 20.dp)) {
                     if (agent.hasContext) {
-                        TextButton(onClick = { onResetContext(agent.id) }) { Text("清空上下文") }
+                        TextButton(onClick = { confirmReset = agent }) { Text("清空上下文") }
                     }
                     TextButton(onClick = { onRemoveAgent(agent.id) }) { Text("移出") }
                 }
