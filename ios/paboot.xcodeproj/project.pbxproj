@@ -3,20 +3,11 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 56;
+	objectVersion = 60;
 	objects = {
 
 /* Begin PBXBuildFile section */
-F20000000000000000000001 /* ProviderRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000011 /* ProviderRepository.swift */; };
-F20000000000000000000002 /* ProviderViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000012 /* ProviderViewModel.swift */; };
-F20000000000000000000003 /* ProviderManagementViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000013 /* ProviderManagementViewController.swift */; };
-		F50000000000000000000001 /* McpServerRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F50000000000000000000011 /* McpServerRepository.swift */; };
-		F50000000000000000000002 /* SkillRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F50000000000000000000012 /* SkillRepository.swift */; };
-		F50000000000000000000003 /* McpSkillViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F50000000000000000000013 /* McpSkillViewModel.swift */; };
-		F50000000000000000000004 /* McpSkillViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F50000000000000000000014 /* McpSkillViewController.swift */; };
-		F10000000000000000000012 /* RunNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002; };
-		F10000000000000000000011 /* RunWatchCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001; };
-		D10000000000000000000001 /* UserInputViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000002 /* UserInputViewController.swift */; };
+		AAAA0000000000000000001C /* PabootCore in Frameworks */ = {isa = PBXBuildFile; productRef = AAAA0000000000000000001B /* PabootCore */; };
 		AAAA00000000000000000030 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA00000000000000000020 /* AppDelegate.swift */; };
 		AAAA00000000000000000031 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA00000000000000000021 /* SceneDelegate.swift */; };
 		AAAA00000000000000000032 /* MainTabBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA00000000000000000022 /* MainTabBarController.swift */; };
@@ -41,10 +32,6 @@ F20000000000000000000003 /* ProviderManagementViewController.swift in Sources */
 		AAAA00000000000000000092 /* SessionRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA00000000000000000082 /* SessionRepository.swift */; };
 		AAAA00000000000000000093 /* SessionGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA00000000000000000083 /* SessionGroup.swift */; };
 		AAAA00000000000000000094 /* SessionListViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA00000000000000000084 /* SessionListViewModel.swift */; };
-		E10000000000000000000001 /* ScheduledTaskRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000011 /* ScheduledTaskRepository.swift */; };
-		E10000000000000000000002 /* ScheduledTasksViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000012 /* ScheduledTasksViewModel.swift */; };
-		E10000000000000000000003 /* TasksViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000013 /* TasksViewController.swift */; };
-		E10000000000000000000004 /* TodosViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000014 /* TodosViewController.swift */; };
 		AAAA00000000000000000095 /* AgentBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA00000000000000000085 /* AgentBadgeView.swift */; };
 		AAAA00000000000000000096 /* RunningDotView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA00000000000000000086 /* RunningDotView.swift */; };
 		AAAA00000000000000000097 /* SessionCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA00000000000000000087 /* SessionCell.swift */; };
@@ -66,6 +53,9 @@ F20000000000000000000003 /* ProviderManagementViewController.swift in Sources */
 		C00000000000000000000016 /* SessionPermissionsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000006 /* SessionPermissionsViewModel.swift */; };
 		C00000000000000000000017 /* WorkspaceManagementViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000007 /* WorkspaceManagementViewController.swift */; };
 		C00000000000000000000018 /* DirectoryPickerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000008 /* DirectoryPickerViewController.swift */; };
+		C00000000000000000000019 /* SessionPermissionsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000009 /* SessionPermissionsViewController.swift */; };
+		C0000000000000000000001A /* PermissionModeRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0000000000000000000000A /* PermissionModeRow.swift */; };
+		C0000000000000000000001B /* PermissionModeOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0000000000000000000000B /* PermissionModeOptions.swift */; };
 		C0000000000000000000002B /* KnowledgeRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0000000000000000000002A /* KnowledgeRepository.swift */; };
 		C0000000000000000000002D /* KnowledgeSheetViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0000000000000000000002C /* KnowledgeSheetViewController.swift */; };
 		C0000000000000000000002F /* MemoryRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0000000000000000000002E /* MemoryRepository.swift */; };
@@ -73,9 +63,6 @@ F20000000000000000000003 /* ProviderManagementViewController.swift in Sources */
 		C00000000000000000000033 /* WorkspaceSwitcherViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000032 /* WorkspaceSwitcherViewController.swift */; };
 		C00000000000000000000034 /* AssistantSheetViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000035 /* AssistantSheetViewController.swift */; };
 		C00000000000000000000036 /* AgentRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000037 /* AgentRepository.swift */; };
-		C00000000000000000000019 /* SessionPermissionsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000009 /* SessionPermissionsViewController.swift */; };
-		C0000000000000000000001A /* PermissionModeRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0000000000000000000000A /* PermissionModeRow.swift */; };
-		C0000000000000000000001B /* PermissionModeOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0000000000000000000000B /* PermissionModeOptions.swift */; };
 		D00000000000000000000011 /* FilesRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000001 /* FilesRepository.swift */; };
 		D00000000000000000000012 /* MediaKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000002 /* MediaKind.swift */; };
 		D00000000000000000000013 /* FilePathDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000003 /* FilePathDisplay.swift */; };
@@ -87,26 +74,36 @@ F20000000000000000000003 /* ProviderManagementViewController.swift in Sources */
 		D00000000000000000000019 /* FileRootBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000009 /* FileRootBarView.swift */; };
 		D0000000000000000000001A /* DiffViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000000000A /* DiffViewController.swift */; };
 		D0000000000000000000001B /* FileContentViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000000000B /* FileContentViewController.swift */; };
+		D10000000000000000000001 /* UserInputViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000002 /* UserInputViewController.swift */; };
 		E00000000000000000000011 /* SplitDiffView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E00000000000000000000001 /* SplitDiffView.swift */; };
-		AAAA0000000000000000001C /* PabootCore in Frameworks */ = {isa = PBXBuildFile; productRef = AAAA0000000000000000001B /* PabootCore */; };
+		E10000000000000000000001 /* ScheduledTaskRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000011 /* ScheduledTaskRepository.swift */; };
+		E10000000000000000000002 /* ScheduledTasksViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000012 /* ScheduledTasksViewModel.swift */; };
+		E10000000000000000000003 /* TasksViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000013 /* TasksViewController.swift */; };
+		E10000000000000000000004 /* TodosViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000014 /* TodosViewController.swift */; };
+		F10000000000000000000011 /* RunWatchCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* RunWatchCenter.swift */; };
+		F10000000000000000000012 /* RunNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* RunNotifications.swift */; };
+		F20000000000000000000001 /* ProviderRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000011 /* ProviderRepository.swift */; };
+		F20000000000000000000002 /* ProviderViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000012 /* ProviderViewModel.swift */; };
+		F20000000000000000000003 /* ProviderManagementViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000013 /* ProviderManagementViewController.swift */; };
 		F40000000000000000000001 /* AsrDtos.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000001 /* AsrDtos.swift */; };
 		F40000000000000000000002 /* DeepSeekAsrClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000002 /* DeepSeekAsrClient.swift */; };
 		F40000000000000000000003 /* AsrRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000003 /* AsrRepository.swift */; };
 		F40000000000000000000004 /* VoiceRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000004 /* VoiceRecorder.swift */; };
 		F40000000000000000000005 /* VoiceInputOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000005 /* VoiceInputOverlay.swift */; };
+		F50000000000000000000001 /* McpServerRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F50000000000000000000011 /* McpServerRepository.swift */; };
+		F50000000000000000000002 /* SkillRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F50000000000000000000012 /* SkillRepository.swift */; };
+		F50000000000000000000003 /* McpSkillViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F50000000000000000000013 /* McpSkillViewModel.swift */; };
+		F50000000000000000000004 /* McpSkillViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F50000000000000000000014 /* McpSkillViewController.swift */; };
+		F60000000000000000000001 /* QuickPromptRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000011 /* QuickPromptRepository.swift */; };
+		F60000000000000000000002 /* DirectBotsStripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000012 /* DirectBotsStripView.swift */; };
+		F60000000000000000000003 /* QuickPromptBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000013 /* QuickPromptBarView.swift */; };
+		F60000000000000000000004 /* QuickPromptsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000014 /* QuickPromptsViewController.swift */; };
+		F60000000000000000000005 /* ForwardMessageViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000015 /* ForwardMessageViewController.swift */; };
+		F60000000000000000000006 /* BotManagementViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000016 /* BotManagementViewModel.swift */; };
+		F60000000000000000000007 /* BotManagementViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000017 /* BotManagementViewController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-F20000000000000000000011 /* ProviderRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderRepository.swift; sourceTree = "<group>"; };
-F20000000000000000000012 /* ProviderViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderViewModel.swift; sourceTree = "<group>"; };
-F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderManagementViewController.swift; sourceTree = "<group>"; };
-		F50000000000000000000011 /* McpServerRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpServerRepository.swift; sourceTree = "<group>"; };
-		F50000000000000000000012 /* SkillRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkillRepository.swift; sourceTree = "<group>"; };
-		F50000000000000000000013 /* McpSkillViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpSkillViewModel.swift; sourceTree = "<group>"; };
-		F50000000000000000000014 /* McpSkillViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpSkillViewController.swift; sourceTree = "<group>"; };
-		F10000000000000000000002 /* RunNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunNotifications.swift; sourceTree = "<group>"; };
-		F10000000000000000000001 /* RunWatchCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunWatchCenter.swift; sourceTree = "<group>"; };
-		D10000000000000000000002 /* UserInputViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserInputViewController.swift; sourceTree = "<group>"; };
 		AAAA00000000000000000013 /* paboot.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = paboot.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AAAA00000000000000000020 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		AAAA00000000000000000021 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
@@ -119,6 +116,8 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 		AAAA00000000000000000028 /* Spacing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Spacing.swift; sourceTree = "<group>"; };
 		AAAA00000000000000000029 /* RuntimeIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeIdentity.swift; sourceTree = "<group>"; };
 		AAAA0000000000000000002A /* EmptyStateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmptyStateView.swift; sourceTree = "<group>"; };
+		AAAA0000000000000000002B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		AAAA0000000000000000002C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AAAA00000000000000000060 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
 		AAAA00000000000000000061 /* SavedConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedConnection.swift; sourceTree = "<group>"; };
 		AAAA00000000000000000062 /* ConnectionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionStore.swift; sourceTree = "<group>"; };
@@ -131,10 +130,6 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 		AAAA00000000000000000082 /* SessionRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRepository.swift; sourceTree = "<group>"; };
 		AAAA00000000000000000083 /* SessionGroup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionGroup.swift; sourceTree = "<group>"; };
 		AAAA00000000000000000084 /* SessionListViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionListViewModel.swift; sourceTree = "<group>"; };
-		E10000000000000000000011 /* ScheduledTaskRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduledTaskRepository.swift; sourceTree = "<group>"; };
-		E10000000000000000000012 /* ScheduledTasksViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduledTasksViewModel.swift; sourceTree = "<group>"; };
-		E10000000000000000000013 /* TasksViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksViewController.swift; sourceTree = "<group>"; };
-		E10000000000000000000014 /* TodosViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodosViewController.swift; sourceTree = "<group>"; };
 		AAAA00000000000000000085 /* AgentBadgeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentBadgeView.swift; sourceTree = "<group>"; };
 		AAAA00000000000000000086 /* RunningDotView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunningDotView.swift; sourceTree = "<group>"; };
 		AAAA00000000000000000087 /* SessionCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionCell.swift; sourceTree = "<group>"; };
@@ -156,6 +151,9 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 		C00000000000000000000006 /* SessionPermissionsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionPermissionsViewModel.swift; sourceTree = "<group>"; };
 		C00000000000000000000007 /* WorkspaceManagementViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceManagementViewController.swift; sourceTree = "<group>"; };
 		C00000000000000000000008 /* DirectoryPickerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectoryPickerViewController.swift; sourceTree = "<group>"; };
+		C00000000000000000000009 /* SessionPermissionsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionPermissionsViewController.swift; sourceTree = "<group>"; };
+		C0000000000000000000000A /* PermissionModeRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionModeRow.swift; sourceTree = "<group>"; };
+		C0000000000000000000000B /* PermissionModeOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionModeOptions.swift; sourceTree = "<group>"; };
 		C0000000000000000000002A /* KnowledgeRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KnowledgeRepository.swift; sourceTree = "<group>"; };
 		C0000000000000000000002C /* KnowledgeSheetViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KnowledgeSheetViewController.swift; sourceTree = "<group>"; };
 		C0000000000000000000002E /* MemoryRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryRepository.swift; sourceTree = "<group>"; };
@@ -163,9 +161,6 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 		C00000000000000000000032 /* WorkspaceSwitcherViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceSwitcherViewController.swift; sourceTree = "<group>"; };
 		C00000000000000000000035 /* AssistantSheetViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantSheetViewController.swift; sourceTree = "<group>"; };
 		C00000000000000000000037 /* AgentRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentRepository.swift; sourceTree = "<group>"; };
-		C00000000000000000000009 /* SessionPermissionsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionPermissionsViewController.swift; sourceTree = "<group>"; };
-		C0000000000000000000000A /* PermissionModeRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionModeRow.swift; sourceTree = "<group>"; };
-		C0000000000000000000000B /* PermissionModeOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionModeOptions.swift; sourceTree = "<group>"; };
 		D00000000000000000000001 /* FilesRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesRepository.swift; sourceTree = "<group>"; };
 		D00000000000000000000002 /* MediaKind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaKind.swift; sourceTree = "<group>"; };
 		D00000000000000000000003 /* FilePathDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilePathDisplay.swift; sourceTree = "<group>"; };
@@ -177,14 +172,33 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 		D00000000000000000000009 /* FileRootBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileRootBarView.swift; sourceTree = "<group>"; };
 		D0000000000000000000000A /* DiffViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiffViewController.swift; sourceTree = "<group>"; };
 		D0000000000000000000000B /* FileContentViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileContentViewController.swift; sourceTree = "<group>"; };
+		D10000000000000000000002 /* UserInputViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserInputViewController.swift; sourceTree = "<group>"; };
 		E00000000000000000000001 /* SplitDiffView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitDiffView.swift; sourceTree = "<group>"; };
-		AAAA0000000000000000002B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		AAAA0000000000000000002C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		E10000000000000000000011 /* ScheduledTaskRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduledTaskRepository.swift; sourceTree = "<group>"; };
+		E10000000000000000000012 /* ScheduledTasksViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduledTasksViewModel.swift; sourceTree = "<group>"; };
+		E10000000000000000000013 /* TasksViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksViewController.swift; sourceTree = "<group>"; };
+		E10000000000000000000014 /* TodosViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodosViewController.swift; sourceTree = "<group>"; };
+		F10000000000000000000001 /* RunWatchCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunWatchCenter.swift; sourceTree = "<group>"; };
+		F10000000000000000000002 /* RunNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunNotifications.swift; sourceTree = "<group>"; };
+		F20000000000000000000011 /* ProviderRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderRepository.swift; sourceTree = "<group>"; };
+		F20000000000000000000012 /* ProviderViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderViewModel.swift; sourceTree = "<group>"; };
+		F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderManagementViewController.swift; sourceTree = "<group>"; };
 		F30000000000000000000001 /* AsrDtos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AsrDtos.swift; sourceTree = "<group>"; };
 		F30000000000000000000002 /* DeepSeekAsrClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepSeekAsrClient.swift; sourceTree = "<group>"; };
 		F30000000000000000000003 /* AsrRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AsrRepository.swift; sourceTree = "<group>"; };
 		F30000000000000000000004 /* VoiceRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceRecorder.swift; sourceTree = "<group>"; };
 		F30000000000000000000005 /* VoiceInputOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceInputOverlay.swift; sourceTree = "<group>"; };
+		F50000000000000000000011 /* McpServerRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpServerRepository.swift; sourceTree = "<group>"; };
+		F50000000000000000000012 /* SkillRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkillRepository.swift; sourceTree = "<group>"; };
+		F50000000000000000000013 /* McpSkillViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpSkillViewModel.swift; sourceTree = "<group>"; };
+		F50000000000000000000014 /* McpSkillViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpSkillViewController.swift; sourceTree = "<group>"; };
+		F60000000000000000000011 /* QuickPromptRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickPromptRepository.swift; sourceTree = "<group>"; };
+		F60000000000000000000012 /* DirectBotsStripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectBotsStripView.swift; sourceTree = "<group>"; };
+		F60000000000000000000013 /* QuickPromptBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickPromptBarView.swift; sourceTree = "<group>"; };
+		F60000000000000000000014 /* QuickPromptsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickPromptsViewController.swift; sourceTree = "<group>"; };
+		F60000000000000000000015 /* ForwardMessageViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForwardMessageViewController.swift; sourceTree = "<group>"; };
+		F60000000000000000000016 /* BotManagementViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotManagementViewModel.swift; sourceTree = "<group>"; };
+		F60000000000000000000017 /* BotManagementViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotManagementViewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -287,15 +301,6 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 			path = Sessions;
 			sourceTree = "<group>";
 		};
-		E10000000000000000000021 /* Tasks */ = {
-			isa = PBXGroup;
-			children = (
-				E10000000000000000000013 /* TasksViewController.swift */,
-				E10000000000000000000014 /* TodosViewController.swift */,
-			);
-			path = Tasks;
-			sourceTree = "<group>";
-		};
 		AAAA0000000000000000000A /* Files */ = {
 			isa = PBXGroup;
 			children = (
@@ -318,16 +323,9 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 				C00000000000000000000008 /* DirectoryPickerViewController.swift */,
 				F20000000000000000000013 /* ProviderManagementViewController.swift */,
 				F50000000000000000000014 /* McpSkillViewController.swift */,
+				F60000000000000000000017 /* BotManagementViewController.swift */,
 			);
 			path = Settings;
-			sourceTree = "<group>";
-		};
-		C00000000000000000000020 /* SessionPermissions */ = {
-			isa = PBXGroup;
-			children = (
-				C00000000000000000000009 /* SessionPermissionsViewController.swift */,
-			);
-			path = SessionPermissions;
 			sourceTree = "<group>";
 		};
 		AAAA0000000000000000000C /* DesignSystem */ = {
@@ -353,6 +351,8 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 				F30000000000000000000004 /* VoiceRecorder.swift */,
 				F30000000000000000000005 /* VoiceInputOverlay.swift */,
 				C0000000000000000000000A /* PermissionModeRow.swift */,
+				F60000000000000000000012 /* DirectBotsStripView.swift */,
+				F60000000000000000000013 /* QuickPromptBarView.swift */,
 			);
 			path = Components;
 			sourceTree = "<group>";
@@ -392,6 +392,7 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 				C00000000000000000000037 /* AgentRepository.swift */,
 				F50000000000000000000011 /* McpServerRepository.swift */,
 				F50000000000000000000012 /* SkillRepository.swift */,
+				F60000000000000000000011 /* QuickPromptRepository.swift */,
 			);
 			path = Repositories;
 			sourceTree = "<group>";
@@ -424,6 +425,7 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 				D00000000000000000000006 /* FileContentViewModel.swift */,
 				F20000000000000000000012 /* ProviderViewModel.swift */,
 				F50000000000000000000013 /* McpSkillViewModel.swift */,
+				F60000000000000000000016 /* BotManagementViewModel.swift */,
 			);
 			path = ViewModels;
 			sourceTree = "<group>";
@@ -481,6 +483,8 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 				AAAA000000000000000000A5 /* ChatMessageCells.swift */,
 				D10000000000000000000002 /* UserInputViewController.swift */,
 				C00000000000000000000035 /* AssistantSheetViewController.swift */,
+				F60000000000000000000014 /* QuickPromptsViewController.swift */,
+				F60000000000000000000015 /* ForwardMessageViewController.swift */,
 			);
 			path = Chat;
 			sourceTree = "<group>";
@@ -491,6 +495,23 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 				AAAA000000000000000000A7 /* NewSessionViewController.swift */,
 			);
 			path = NewSession;
+			sourceTree = "<group>";
+		};
+		C00000000000000000000020 /* SessionPermissions */ = {
+			isa = PBXGroup;
+			children = (
+				C00000000000000000000009 /* SessionPermissionsViewController.swift */,
+			);
+			path = SessionPermissions;
+			sourceTree = "<group>";
+		};
+		E10000000000000000000021 /* Tasks */ = {
+			isa = PBXGroup;
+			children = (
+				E10000000000000000000013 /* TasksViewController.swift */,
+				E10000000000000000000014 /* TodosViewController.swift */,
+			);
+			path = Tasks;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -653,6 +674,13 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 				F50000000000000000000002 /* SkillRepository.swift in Sources */,
 				F50000000000000000000003 /* McpSkillViewModel.swift in Sources */,
 				F50000000000000000000004 /* McpSkillViewController.swift in Sources */,
+				F60000000000000000000001 /* QuickPromptRepository.swift in Sources */,
+				F60000000000000000000002 /* DirectBotsStripView.swift in Sources */,
+				F60000000000000000000003 /* QuickPromptBarView.swift in Sources */,
+				F60000000000000000000004 /* QuickPromptsViewController.swift in Sources */,
+				F60000000000000000000005 /* ForwardMessageViewController.swift in Sources */,
+				F60000000000000000000006 /* BotManagementViewModel.swift in Sources */,
+				F60000000000000000000007 /* BotManagementViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -710,6 +738,7 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 2;
+				DEVELOPMENT_TEAM = 922D4GJKT7;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -733,6 +762,7 @@ F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = P
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 2;
+				DEVELOPMENT_TEAM = 922D4GJKT7;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;

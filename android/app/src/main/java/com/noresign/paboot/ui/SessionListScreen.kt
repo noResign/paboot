@@ -32,23 +32,37 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Surface
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import com.noresign.paboot.network.daemon.dto.AgentProfileDto
+import com.noresign.paboot.ui.identity.agentColor
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -81,6 +95,7 @@ import com.noresign.paboot.data.PendingNewSession
 import com.noresign.paboot.data.WorkspaceSelection
 import com.noresign.paboot.network.daemon.dto.SessionDto
 import com.noresign.paboot.model.session.SessionListModel
+import com.noresign.paboot.model.session.SessionSectionPrefs
 import com.noresign.paboot.ui.component.AgentBadge
 import com.noresign.paboot.ui.component.PullToRefreshContainer
 import com.noresign.paboot.ui.component.RunningIndicator
@@ -105,6 +120,10 @@ fun SessionListScreen(
     val renameSubmitting by viewModel.renameSubmitting.collectAsState()
     val renameError by viewModel.renameError.collectAsState()
     val refreshing by viewModel.refreshing.collectAsState()
+    val workspaceBots by viewModel.workspaceBots.collectAsState()
+    val directSessionsByAgent by viewModel.directSessionsByAgent.collectAsState()
+    val openingBotId by viewModel.openingBotId.collectAsState()
+    val sectionPrefs by viewModel.sectionPrefs.collectAsState()
     val selectedWorkspaceId by WorkspaceSelection.selectedId.collectAsState()
     val workspaces by viewModel.workspaces.collectAsState()
     // 设置页保留全部空间用于重新激活；会话页只展示已激活空间。
@@ -197,9 +216,12 @@ fun SessionListScreen(
                     }
                 }
                 is SessionListUiState.Content -> {
-                    if (state.model.rootSessions.isEmpty() && state.model.subGroups.isEmpty() &&
+                    val isSessionsEmpty = state.model.rootSessions.isEmpty() &&
+                        state.model.olderRootSessions.isEmpty() &&
+                        state.model.cabinetSessions.isEmpty() &&
+                        state.model.subGroups.isEmpty() &&
                         state.model.taskSessions.isEmpty()
-                    ) {
+                    if (isSessionsEmpty && workspaceBots.isEmpty()) {
                         Column(
                             modifier = Modifier.align(Alignment.Center),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -211,6 +233,14 @@ fun SessionListScreen(
                     } else {
                         SessionGroupedList(
                             model = state.model,
+                            bots = workspaceBots,
+                            directSessionsByAgent = directSessionsByAgent,
+                            openingBotId = openingBotId,
+                            sectionPrefs = sectionPrefs,
+                            onToggleSection = viewModel::toggleSection,
+                            onOpenBot = { bot -> viewModel.openDirectBot(bot, onOpenSession) },
+                            onNewSessionClick = { showNewSession = true },
+                            isSessionsEmpty = isSessionsEmpty,
                             bottomOverlayPadding = bottomOverlayPadding,
                             onOpenSession = onOpenSession,
                             onRename = { session ->
@@ -315,17 +345,26 @@ fun SessionListScreen(
 @Composable
 private fun SessionGroupedList(
     model: SessionListModel,
+    bots: List<AgentProfileDto>,
+    directSessionsByAgent: Map<String, SessionDto>,
+    openingBotId: String?,
+    sectionPrefs: SessionSectionPrefs,
+    onToggleSection: (String) -> Unit,
+    onOpenBot: (AgentProfileDto) -> Unit,
+    onNewSessionClick: () -> Unit,
+    isSessionsEmpty: Boolean,
     bottomOverlayPadding: Dp,
     onOpenSession: (String) -> Unit,
     onRename: (SessionDto) -> Unit,
     onDelete: (SessionDto) -> Unit,
 ) {
     val collapsed = remember { mutableStateMapOf<String, Boolean>() }
-    // 「更早」默认折叠，展开状态和子目录分组一样只活在本次 composition 里（见 docs）。
+    // 「更早」与「内阁会议」默认折叠，展开状态和子目录分组一样只活在本次 composition 里。
     var olderCollapsed by remember { mutableStateOf(true) }
-    // Task-related sessions stay visible by default; the user explicitly asked
-    // for them to be collected in their own section.
+    var cabinetCollapsed by remember { mutableStateOf(true) }
     var taskCollapsed by remember { mutableStateOf(false) }
+    var botsCollapsed by remember { mutableStateOf(false) }
+    var sectionMenuOpen by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     var revealedId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(listState.isScrollInProgress) {
@@ -333,17 +372,86 @@ private fun SessionGroupedList(
     }
     val reveal: (String?) -> Unit = { revealedId = it }
 
+    // 当根目录近期会话为空时，把分组筛选按钮挂到第一个实际渲染的分组头上，避免出现空的「会话 0」。
+    val filterHostKey: String? = when {
+        model.rootSessions.isNotEmpty() -> "root"
+        model.olderRootSessions.isNotEmpty() -> "older"
+        model.cabinetSessions.isNotEmpty() -> "cabinet"
+        model.subGroups.isNotEmpty() -> "cwd-${model.subGroups.first().cwd}"
+        model.taskSessions.isNotEmpty() -> "tasks"
+        else -> null
+    }
+
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = 16.dp,
-            top = 16.dp,
+            top = 12.dp,
             end = 16.dp,
             bottom = 16.dp + bottomOverlayPadding,
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (bots.isNotEmpty()) {
+            item(key = "direct-bots-strip") {
+                DirectBotsStrip(
+                    bots = bots,
+                    directSessionsByAgent = directSessionsByAgent,
+                    openingBotId = openingBotId,
+                    collapsed = botsCollapsed,
+                    onToggleCollapse = { botsCollapsed = !botsCollapsed },
+                    onOpenBot = onOpenBot,
+                )
+            }
+        }
+        if (model.rootSessions.isNotEmpty()) {
+            item(key = "sessions-section-header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = if (bots.isNotEmpty()) 4.dp else 0.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "会话",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "${model.rootSessions.size}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    SessionSectionFilterButton(
+                        expanded = sectionMenuOpen,
+                        onExpandedChange = { sectionMenuOpen = it },
+                        sectionPrefs = sectionPrefs,
+                        onToggleSection = onToggleSection,
+                    )
+                }
+            }
+        }
+        if (isSessionsEmpty) {
+            item(key = "empty-sessions") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 48.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        "还没有普通会话",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(onClick = onNewSessionClick) { Text("新建会话") }
+                }
+            }
+        }
         sessionCards(model.rootSessions, revealedId, reveal, onOpenSession, onRename, onDelete)
         if (model.olderRootSessions.isNotEmpty()) {
             stickyHeader(key = "older") {
@@ -354,15 +462,55 @@ private fun SessionGroupedList(
                     onToggle = { olderCollapsed = !olderCollapsed },
                     icon = Icons.Rounded.History,
                     labelStyle = MaterialTheme.typography.labelLarge,
+                    trailing = if (filterHostKey == "older") {
+                        {
+                            SessionSectionFilterButton(
+                                expanded = sectionMenuOpen,
+                                onExpandedChange = { sectionMenuOpen = it },
+                                sectionPrefs = sectionPrefs,
+                                onToggleSection = onToggleSection,
+                            )
+                        }
+                    } else {
+                        null
+                    },
                 )
             }
             if (!olderCollapsed) {
                 sessionCards(model.olderRootSessions, revealedId, reveal, onOpenSession, onRename, onDelete)
             }
         }
+        if (model.cabinetSessions.isNotEmpty()) {
+            stickyHeader(key = "cabinet") {
+                CollapsibleHeader(
+                    label = "内阁会议",
+                    count = model.cabinetSessions.size,
+                    collapsed = cabinetCollapsed,
+                    onToggle = { cabinetCollapsed = !cabinetCollapsed },
+                    icon = Icons.Rounded.Groups,
+                    labelStyle = MaterialTheme.typography.labelLarge,
+                    trailing = if (filterHostKey == "cabinet") {
+                        {
+                            SessionSectionFilterButton(
+                                expanded = sectionMenuOpen,
+                                onExpandedChange = { sectionMenuOpen = it },
+                                sectionPrefs = sectionPrefs,
+                                onToggleSection = onToggleSection,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
+            if (!cabinetCollapsed) {
+                sessionCards(model.cabinetSessions, revealedId, reveal, onOpenSession, onRename, onDelete)
+            }
+        }
         model.subGroups.forEach { group ->
+            val groupKey = "cwd-${group.cwd}"
             val isCollapsed = collapsed[group.cwd] ?: true
-            stickyHeader(key = "cwd-${group.cwd}") {
+            stickyHeader(key = groupKey) {
                 CollapsibleHeader(
                     label = group.displayName,
                     count = group.sessions.size,
@@ -371,6 +519,18 @@ private fun SessionGroupedList(
                     icon = Icons.Rounded.Folder,
                     // 目录名是路径，用等宽；「更早」不是路径，所以样式由调用方给。
                     labelStyle = CodeBody.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
+                    trailing = if (filterHostKey == groupKey) {
+                        {
+                            SessionSectionFilterButton(
+                                expanded = sectionMenuOpen,
+                                onExpandedChange = { sectionMenuOpen = it },
+                                sectionPrefs = sectionPrefs,
+                                onToggleSection = onToggleSection,
+                            )
+                        }
+                    } else {
+                        null
+                    },
                 )
             }
             if (!isCollapsed) {
@@ -386,6 +546,18 @@ private fun SessionGroupedList(
                     onToggle = { taskCollapsed = !taskCollapsed },
                     icon = Icons.Rounded.Schedule,
                     labelStyle = MaterialTheme.typography.labelLarge,
+                    trailing = if (filterHostKey == "tasks") {
+                        {
+                            SessionSectionFilterButton(
+                                expanded = sectionMenuOpen,
+                                onExpandedChange = { sectionMenuOpen = it },
+                                sectionPrefs = sectionPrefs,
+                                onToggleSection = onToggleSection,
+                            )
+                        }
+                    } else {
+                        null
+                    },
                 )
             }
             if (!taskCollapsed) {
@@ -427,6 +599,68 @@ private fun LazyListScope.sessionCards(
  * 只有图标与文案样式不同。吸顶时要盖住下面的内容，所以自带不透明背景。
  */
 @Composable
+private fun SessionSectionFilterButton(
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    sectionPrefs: SessionSectionPrefs,
+    onToggleSection: (String) -> Unit,
+) {
+    Box {
+        IconButton(
+            onClick = { onExpandedChange(true) },
+            modifier = Modifier.size(32.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Tune,
+                contentDescription = "会话分组显示",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { onExpandedChange(false) },
+        ) {
+            DropdownMenuItem(
+                text = { Text("会话") },
+                enabled = false,
+                trailingIcon = {
+                    Icon(
+                        Icons.Rounded.Check,
+                        contentDescription = "已选中",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                onClick = {},
+            )
+            listOf(
+                Triple("older", "更早", sectionPrefs.older),
+                Triple("cabinet", "内阁会议", sectionPrefs.cabinet),
+                Triple("tasks", "定时任务", sectionPrefs.tasks),
+            ).forEach { (id, label, checked) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    trailingIcon = if (checked) {
+                        {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = "已选中",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    onClick = { onToggleSection(id) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun CollapsibleHeader(
     label: String,
     count: Int,
@@ -434,6 +668,7 @@ private fun CollapsibleHeader(
     onToggle: () -> Unit,
     icon: ImageVector,
     labelStyle: TextStyle,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -458,6 +693,10 @@ private fun CollapsibleHeader(
             modifier = Modifier.weight(1f),
         )
         Spacer(modifier = Modifier.width(8.dp))
+        if (trailing != null) {
+            trailing()
+            Spacer(modifier = Modifier.width(4.dp))
+        }
         Text(
             text = "$count",
             style = MaterialTheme.typography.labelSmall,
@@ -615,5 +854,124 @@ private fun SwipeSessionCard(
                     },
                 ),
         ) { content() }
+    }
+}
+
+/**
+ * 会话页顶部的横向 Bots 头像条：点击头像直接进入对应 Bot 的 1:1 常驻对话。
+ */
+@Composable
+private fun DirectBotsStrip(
+    bots: List<AgentProfileDto>,
+    directSessionsByAgent: Map<String, SessionDto>,
+    openingBotId: String?,
+    collapsed: Boolean,
+    onToggleCollapse: () -> Unit,
+    onOpenBot: (AgentProfileDto) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onToggleCollapse)
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "Bots",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "${bots.size}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.weight(1f))
+            Icon(
+                imageVector = if (collapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+                contentDescription = if (collapsed) "展开 Bots" else "收起 Bots",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        if (!collapsed) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(bots, key = { it.id }) { bot ->
+                    val directSession = directSessionsByAgent[bot.id]
+                    val isRunning = directSession?.running == true
+                    val isOpening = openingBotId == bot.id
+                    val tint = agentColor(bot.id)
+                    val initial = bot.name.trim().firstOrNull()?.toString() ?: "B"
+                    Column(
+                        modifier = Modifier
+                            .width(66.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = openingBotId == null) { onOpenBot(bot) }
+                            .padding(vertical = 2.dp, horizontal = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Surface(
+                                modifier = Modifier.size(44.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                color = tint.copy(alpha = 0.14f),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isRunning) tint else tint.copy(alpha = 0.30f),
+                                ),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (isOpening) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = tint,
+                                        )
+                                    } else {
+                                        Text(
+                                            text = initial,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = tint,
+                                        )
+                                    }
+                                }
+                            }
+                            if (isRunning && !isOpening) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(11.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .padding(2.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary),
+                                )
+                            }
+                        }
+                        Text(
+                            text = bot.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.widthIn(max = 62.dp),
+                        )
+                    }
+                }
+            }
+        }
     }
 }

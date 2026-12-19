@@ -455,6 +455,52 @@ public final class PabootAPI {
         )
     }
 
+    // MARK: - 快捷输入（按会话或按 Bot）
+
+    public func quickPrompts(scopeType: String, scopeId: String) async throws -> QuickPromptsResponse {
+        try await get(
+            "api/quick-prompts",
+            query: [
+                URLQueryItem(name: "scopeType", value: scopeType),
+                URLQueryItem(name: "scopeId", value: scopeId),
+            ],
+            authenticated: true,
+            as: QuickPromptsResponse.self
+        )
+    }
+
+    public func createQuickPrompt(body: CreateQuickPromptRequest) async throws -> QuickPromptResponse {
+        try await request(
+            "POST",
+            path: "api/quick-prompts",
+            body: try encode(body),
+            authenticated: true,
+            as: QuickPromptResponse.self
+        )
+    }
+
+    public func updateQuickPrompt(id: String, body: UpdateQuickPromptRequest) async throws -> QuickPromptResponse {
+        try await request(
+            "PATCH",
+            path: "api/quick-prompts/\(id)",
+            body: try encode(body),
+            authenticated: true,
+            as: QuickPromptResponse.self
+        )
+    }
+
+    public func deleteQuickPrompt(id: String) async throws {
+        _ = try await http.send(
+            try makeRequest(
+                method: "DELETE",
+                path: "api/quick-prompts/\(id)",
+                query: [],
+                body: nil,
+                authenticated: true
+            )
+        )
+    }
+
     // MARK: - MCP servers（用户自定义，stdio 或远程）
 
     public func mcpServers() async throws -> McpServersResponse {

@@ -34,6 +34,7 @@ fun MainScreen(
     onNewSession: () -> Unit,
     onReconnect: () -> Unit,
     onManageWorkspaces: () -> Unit,
+    onManageBots: (String?) -> Unit,
     onManageProviders: () -> Unit,
     onManageMcpSkills: (String?) -> Unit,
     onOpenWorkspaceOverview: (String) -> Unit,
@@ -67,6 +68,7 @@ fun MainScreen(
                 MainTab.Settings -> SettingsScreen(
                     onReconnect = onReconnect,
                     onManageWorkspaces = onManageWorkspaces,
+                    onManageBots = onManageBots,
                     onManageProviders = onManageProviders,
                     onManageMcpSkills = onManageMcpSkills,
                     bottomOverlayPadding = innerPadding.calculateBottomPadding(),

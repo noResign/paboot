@@ -19,9 +19,16 @@ data class WorkspaceGroup(
  */
 const val SESSION_RECENT_WINDOW_MS: Long = 3L * 24 * 60 * 60 * 1000
 
+/** 会话页可选的独立分组开关（按工作区持久化）；未勾选的并回「会话」列表。 */
+data class SessionSectionPrefs(
+    val older: Boolean = true,
+    val cabinet: Boolean = true,
+    val tasks: Boolean = true,
+)
+
 /**
  * 会话列表的最终展示结构：当前 workspace 根目录的会话平铺（近期的在上、更早的折叠成一段），
- * 子目录会话分组。
+ * 子目录会话分组，及可选的内阁会议 / 定时任务分组。
  */
 data class SessionListModel(
     val rootSessions: List<SessionDto>,
@@ -30,13 +37,15 @@ data class SessionListModel(
     val subGroups: List<WorkspaceGroup>,
     /** 绑定过定时任务、或本身就是任务配置会话的会话，单独成组。 */
     val taskSessions: List<SessionDto> = emptyList(),
+    /** 内阁会议会话（`purpose == "cabinet"`），可选单独成组。 */
+    val cabinetSessions: List<SessionDto> = emptyList(),
 ) {
     /**
      * 平铺后的全部会话（删除 / 重命名做乐观更新时要把列表拼回来）。放在这里而不是让
      * 调用方自己拼 `rootSessions + subGroups`：折叠段每加一处，那种写法就会漏一处。
      */
     val allSessions: List<SessionDto>
-        get() = rootSessions + olderRootSessions + subGroups.flatMap { it.sessions } + taskSessions
+        get() = rootSessions + olderRootSessions + cabinetSessions + subGroups.flatMap { it.sessions } + taskSessions
 }
 
 private fun isTaskRelated(session: SessionDto): Boolean =
@@ -53,29 +62,40 @@ private fun isTaskRelated(session: SessionDto): Boolean =
 fun groupByCwd(
     sessions: List<SessionDto>,
     workspacePath: String?,
+    sections: SessionSectionPrefs = SessionSectionPrefs(),
     now: Long = System.currentTimeMillis(),
 ): SessionListModel {
     val sorted = sessions.sortedByDescending { it.lastActiveAt }
-    // Task-bound sessions (and the per-workspace authoring chat) get their own
-    // section so they do not interleave with normal conversations.
-    val (taskSessions, normalSessions) = sorted.partition(::isTaskRelated)
+    val (taskSessions, afterTasks) = if (sections.tasks) {
+        sorted.partition(::isTaskRelated)
+    } else {
+        emptyList<SessionDto>() to sorted
+    }
+    val (cabinetSessions, normalSessions) = if (sections.cabinet) {
+        afterTasks.partition { it.purpose == "cabinet" }
+    } else {
+        emptyList<SessionDto>() to afterTasks
+    }
     if (workspacePath.isNullOrBlank()) {
         // 未选中 workspace 时兜底：全部按 cwd 分组（保持旧行为）。
         val groups = normalSessions
             .groupBy { it.cwd.ifBlank { "默认工作目录" } }
             .map { (cwd, list) -> WorkspaceGroup(cwd, cwd, list) }
             .sortedByDescending { group -> group.sessions.maxOf { it.lastActiveAt } }
-        return SessionListModel(emptyList(), emptyList(), groups, taskSessions)
+        return SessionListModel(emptyList(), emptyList(), groups, taskSessions, cabinetSessions)
     }
-    val (recent, older) = normalSessions
-        .filter { normalize(it.cwd) == normalize(workspacePath) }
-        .partition { it.lastActiveAt >= now - SESSION_RECENT_WINDOW_MS }
+    val rootAll = normalSessions.filter { normalize(it.cwd) == normalize(workspacePath) }
+    val (recent, older) = if (sections.older) {
+        rootAll.partition { it.running || it.lastActiveAt >= now - SESSION_RECENT_WINDOW_MS }
+    } else {
+        rootAll to emptyList()
+    }
     val subGroups = normalSessions
         .filter { normalize(it.cwd) != normalize(workspacePath) }
         .groupBy { it.cwd.ifBlank { "默认工作目录" } }
         .map { (cwd, list) -> WorkspaceGroup(cwd, relativeTo(cwd, workspacePath), list) }
         .sortedByDescending { group -> group.sessions.maxOf { it.lastActiveAt } }
-    return SessionListModel(recent, older, subGroups, taskSessions)
+    return SessionListModel(recent, older, subGroups, taskSessions, cabinetSessions)
 }
 
 private fun normalize(path: String): String = path.trimEnd('/')

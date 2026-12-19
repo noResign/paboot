@@ -3,7 +3,7 @@ import PabootProtocol
 import UIKit
 import UserNotifications
 
-/// Settings tab: connection, current workspace, new-session defaults, about.
+/// Settings tab: 4 grouped cards (连接 / 工作区与能力 / 偏好 / 关于).
 final class SettingsViewController: UIViewController {
     private lazy var viewModel = SettingsViewModel()
     private var cancellables = Set<AnyCancellable>()
@@ -14,44 +14,76 @@ final class SettingsViewController: UIViewController {
     /// Hidden address: no host or port leaks until the eye is tapped.
     private static let hiddenAddress = "••••••••"
 
+    // Connection
     private let nameEditButton = UIButton(type: .system)
     private let addressToggleButton = UIButton(type: .system)
-    private lazy var nameRow = SettingsInfoRow(title: "名称", accessory: nameEditButton)
-    private lazy var addressRow = SettingsInfoRow(title: "服务器地址", monospaced: true, accessory: addressToggleButton)
-    private let tokenRow = SettingsInfoRow(title: "token")
+    private lazy var nameRow = SettingsKeyValueRow(title: "名称", accessory: nameEditButton)
+    private lazy var addressRow = SettingsKeyValueRow(title: "服务器地址", monospaced: true, accessory: addressToggleButton)
+    private let tokenRow = SettingsKeyValueRow(title: "Token")
     private let reconnectButton = UIButton(type: .system)
-    /// Address is masked by default; the eye reveals it for reading/typing on another device.
     private var showAddress = false
 
-    private let statusStack = UIStackView()
+    // Daemon load status
+    private let statusBanner = UIView()
     private let statusSpinner = UIActivityIndicatorView(style: .medium)
     private let statusLabel = UILabel()
     private let retryButton = UIButton(type: .system)
 
-    private let currentWorkspaceRow = SettingsInfoRow(title: "当前工作区", monospaced: true)
-    private let manageWorkspacesButton = UIButton(type: .system)
-    private let manageProvidersButton = UIButton(type: .system)
-    private let manageMcpSkillsButton = UIButton(type: .system)
+    // Workspace & capabilities navigation rows
+    private let workspaceNavRow = SettingsNavRow(
+        symbol: "folder",
+        title: "工作区",
+        subtitle: "主目录与附加目录",
+        trailingValue: "未选择"
+    )
+    private let botsNavRow = SettingsNavRow(
+        symbol: "sparkles",
+        title: "Bots",
+        subtitle: "1:1 对话、权限与保留天数"
+    )
+    private let providersNavRow = SettingsNavRow(
+        symbol: "cpu",
+        title: "模型与语音",
+        subtitle: "Provider 与 DeepSeek 语音识别 Key"
+    )
+    private let mcpSkillsNavRow = SettingsNavRow(
+        symbol: "puzzlepiece.extension",
+        title: "MCP & 技能",
+        subtitle: "自定义工具与技能"
+    )
 
-    private let permissionErrorLabel = UILabel()
-    private var permissionRows: [PermissionModeRow] = []
+    // Preferences
+    private let permissionNavRow = SettingsNavRow(
+        symbol: "lock.shield",
+        title: "新会话默认权限",
+        subtitle: "新建会话时的默认工具审批策略",
+        trailingValue: "询问"
+    )
+    private let replyStyleNavRow = SettingsNavRow(
+        symbol: "text.bubble",
+        title: "回复风格",
+        subtitle: "约束 agent 的表达风格，不影响执行",
+        trailingValue: "简洁"
+    )
+    private let notificationSwitch = UISwitch()
+    private let notificationDetail = UILabel()
+    private let notificationSettingsRow = SettingsNavRow(
+        symbol: "bell.badge",
+        title: "打开系统通知设置",
+        subtitle: "系统通知权限已关闭，前往开启"
+    )
+    private let preferenceErrorLabel = UILabel()
 
-    /// Global reply style (off/brief/detailed/custom) + its custom-text editor.
+    // About
+    private let appVersionRow = SettingsKeyValueRow(title: "App 版本")
+    private let daemonVersionRow = SettingsKeyValueRow(title: "daemon 版本")
+
     private static let replyStyleOptions: [(mode: String, title: String, detail: String)] = [
         ("brief", "简洁", "省措辞、不省信息，先结论后要点（推荐）"),
         ("detailed", "详细", "讲全讲细，不刻意压缩"),
         ("custom", "自定义", "用自己的风格提示词"),
         ("off", "关闭", "不注入，用 agent 原生风格"),
     ]
-    private let replyStyleErrorLabel = UILabel()
-    private var replyStyleRows: [PermissionModeRow] = []
-
-    private let appVersionRow = SettingsInfoRow(title: "App 版本")
-    private let daemonVersionRow = SettingsInfoRow(title: "daemon 版本")
-
-    private let notificationSwitch = UISwitch()
-    private let notificationDetail = UILabel()
-    private let notificationSettingsButton = UIButton(type: .system)
 
     private var hasLoaded = false
 
@@ -63,6 +95,7 @@ final class SettingsViewController: UIViewController {
 
         configureScrollView()
         configureSections()
+        bind()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -78,7 +111,7 @@ final class SettingsViewController: UIViewController {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
         contentStack.axis = .vertical
-        contentStack.spacing = Spacing.md
+        contentStack.spacing = 18
         contentStack.translatesAutoresizingMaskIntoConstraints = false
 
         view.addSubview(scrollView)
@@ -86,102 +119,27 @@ final class SettingsViewController: UIViewController {
 
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            // Extend beneath the transparent tab bar; automatic safe-area insets keep
-            // the last item reachable above its buttons when scrolling to the bottom.
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
-            contentStack.topAnchor.constraint(
-                equalTo: scrollView.contentLayoutGuide.topAnchor,
-                constant: Spacing.lg
-            ),
-            contentStack.bottomAnchor.constraint(
-                equalTo: scrollView.contentLayoutGuide.bottomAnchor,
-                constant: -Spacing.lg
-            ),
-            contentStack.leadingAnchor.constraint(
-                equalTo: scrollView.contentLayoutGuide.leadingAnchor,
-                constant: Spacing.lg
-            ),
-            contentStack.trailingAnchor.constraint(
-                equalTo: scrollView.contentLayoutGuide.trailingAnchor,
-                constant: -Spacing.lg
-            ),
-            contentStack.widthAnchor.constraint(
-                equalTo: scrollView.frameLayoutGuide.widthAnchor,
-                constant: -Spacing.lg * 2
-            ),
+            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: Spacing.md),
+            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -Spacing.xl),
+            contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: Spacing.lg),
+            contentStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -Spacing.lg),
+            contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -Spacing.lg * 2),
         ])
     }
 
     private func configureSections() {
-        configureConnectionSection()
-        configureStatusSection()
-        configureWorkspaceSection()
-        configureProviderSection()
-        configureMcpSkillSection()
-        configureVoiceSection()
-        configurePermissionSection()
-        configureReplyStyleSection()
-        configureNotificationSection()
-        configureAboutSection()
-        bind()
+        configureConnectionCard()
+        configureStatusBanner()
+        configureWorkspaceAndCapabilitiesCard()
+        configurePreferencesCard()
+        configureAboutCard()
     }
 
-    private func configureNotificationSection() {
-        contentStack.addArrangedSubview(SettingsSectionTitle("通知"))
-        let title = UILabel()
-        title.text = "使用期间任务提醒"
-        title.font = Typography.body
-        title.textColor = Theme.Colors.textPrimary
-        title.numberOfLines = 0
-        notificationSwitch.onTintColor = Theme.Colors.primary
-        notificationSwitch.accessibilityLabel = "使用期间任务提醒"
-        notificationSwitch.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            let enabled = self.notificationSwitch.isOn
-            Task { await RunNotifications.shared.setEnabled(enabled) }
-        }, for: .valueChanged)
-        let row = UIStackView(arrangedSubviews: [title, notificationSwitch])
-        row.axis = .horizontal
-        row.alignment = .center
-        row.spacing = Spacing.md
-        row.heightAnchor.constraint(greaterThanOrEqualToConstant: Layout.minTouchTarget).isActive = true
-        contentStack.addArrangedSubview(row)
-        notificationDetail.font = Typography.caption
-        notificationDetail.textColor = Theme.Colors.textSecondary
-        notificationDetail.numberOfLines = 0
-        contentStack.addArrangedSubview(notificationDetail)
-        configureActionButton(notificationSettingsButton, title: "打开系统通知设置")
-        notificationSettingsButton.addAction(UIAction { _ in
-            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
-                UIApplication.shared.open(url)
-            }
-        }, for: .touchUpInside)
-        contentStack.addArrangedSubview(notificationSettingsButton)
-        RunNotifications.shared.$state.sink { [weak self] state in
-            guard let self else { return }
-            self.notificationSwitch.isOn = state.enabled
-            self.notificationSwitch.isEnabled = !state.requesting
-            self.notificationSettingsButton.isHidden = state.authorization != .denied
-            if let error = state.error {
-                self.notificationDetail.text = error
-            } else if state.authorization == .denied {
-                self.notificationDetail.text = "通知权限已关闭，请在系统设置中允许通知。"
-            } else {
-                self.notificationDetail.text = "离开当前会话后，提醒任务完成或需要审批。仅在 App 使用期间生效，不支持锁屏或后台推送。"
-            }
-        }.store(in: &cancellables)
-    }
-
-    private func configureConnectionSection() {
-        configureOutlinedActionButton(reconnectButton, title: "重新连接")
-        reconnectButton.addAction(
-            UIAction { _ in AppRouter.shared.showConnect() },
-            for: .touchUpInside
-        )
-
+    private func configureConnectionCard() {
         configureSymbolButton(nameEditButton, symbol: "pencil", label: "修改名称") { [weak self] in
             self?.presentRenameConnection()
         }
@@ -191,14 +149,27 @@ final class SettingsViewController: UIViewController {
             self.renderConnection()
         }
 
-        contentStack.addArrangedSubview(SettingsSectionTitle("连接"))
-        contentStack.addArrangedSubview(nameRow)
-        contentStack.addArrangedSubview(addressRow)
-        contentStack.addArrangedSubview(tokenRow)
-        contentStack.addArrangedSubview(reconnectButton)
+        var reconnectConfig = UIButton.Configuration.plain()
+        reconnectConfig.title = "重新连接"
+        reconnectConfig.baseForegroundColor = Theme.Colors.primary
+        reconnectConfig.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)
+        reconnectButton.configuration = reconnectConfig
+        reconnectButton.addAction(
+            UIAction { _ in AppRouter.shared.showConnect() },
+            for: .touchUpInside
+        )
+
+        let card = SettingsGroupCard(rows: [nameRow, addressRow, tokenRow, reconnectButton])
+        contentStack.addArrangedSubview(makeGroup(title: "连接", card: card))
     }
 
-    private func configureStatusSection() {
+    private func configureStatusBanner() {
+        statusBanner.backgroundColor = Theme.Colors.surface
+        statusBanner.layer.cornerRadius = 12
+        statusBanner.layer.borderWidth = 1
+        statusBanner.layer.borderColor = Theme.Colors.border.cgColor
+        statusBanner.isHidden = true
+
         statusSpinner.color = Theme.Colors.textSecondary
         statusSpinner.hidesWhenStopped = true
 
@@ -206,168 +177,225 @@ final class SettingsViewController: UIViewController {
         statusLabel.textColor = Theme.Colors.textSecondary
         statusLabel.numberOfLines = 0
 
-        statusStack.axis = .vertical
-        statusStack.alignment = .leading
-        statusStack.spacing = Spacing.xs
-        statusStack.addArrangedSubview(statusSpinner)
-        statusStack.addArrangedSubview(statusLabel)
-        statusStack.isHidden = true
-
-        configureActionButton(retryButton, title: "重试")
+        retryButton.setTitle("重试", for: .normal)
+        retryButton.setTitleColor(Theme.Colors.primary, for: .normal)
+        retryButton.setContentHuggingPriority(.required, for: .horizontal)
+        retryButton.isHidden = true
         retryButton.addAction(
             UIAction { [weak self] _ in
                 Task { await self?.viewModel.load(showLoading: true) }
             },
             for: .touchUpInside
         )
-        retryButton.isHidden = true
 
-        contentStack.addArrangedSubview(statusStack)
-        contentStack.addArrangedSubview(retryButton)
+        let row = UIStackView(arrangedSubviews: [statusSpinner, statusLabel, retryButton])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = Spacing.sm
+        row.translatesAutoresizingMaskIntoConstraints = false
+        statusBanner.addSubview(row)
+
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: statusBanner.topAnchor, constant: 10),
+            row.bottomAnchor.constraint(equalTo: statusBanner.bottomAnchor, constant: -10),
+            row.leadingAnchor.constraint(equalTo: statusBanner.leadingAnchor, constant: 14),
+            row.trailingAnchor.constraint(equalTo: statusBanner.trailingAnchor, constant: -14),
+        ])
+        contentStack.addArrangedSubview(statusBanner)
     }
 
-    private func configureWorkspaceSection() {
-        configureOutlinedActionButton(manageWorkspacesButton, title: "管理工作区")
-        manageWorkspacesButton.addAction(
-            UIAction { [weak self] _ in self?.openWorkspaceManagement() },
-            for: .touchUpInside
-        )
-
-        contentStack.addArrangedSubview(SettingsSectionTitle("工作区"))
-        contentStack.addArrangedSubview(currentWorkspaceRow)
-
-        let workspaceHintLabel = UILabel()
-        workspaceHintLabel.text = "主目录就是 agent 的工作目录；附加目录由该工作区的所有会话共用。"
-        workspaceHintLabel.font = Typography.caption
-        workspaceHintLabel.textColor = Theme.Colors.textSecondary
-        workspaceHintLabel.numberOfLines = 0
-        contentStack.addArrangedSubview(workspaceHintLabel)
-
-        contentStack.addArrangedSubview(manageWorkspacesButton)
-    }
-
-    private func configureProviderSection() {
-        configureOutlinedActionButton(manageProvidersButton, title: "管理模型 Provider")
-        manageProvidersButton.addAction(
-            UIAction { [weak self] _ in
-                self?.navigationController?.pushViewController(
-                    ProviderManagementViewController(),
-                    animated: true
-                )
-            },
-            for: .touchUpInside
-        )
-
-        contentStack.addArrangedSubview(SettingsSectionTitle("模型 Provider"))
-
-        let hint = UILabel()
-        hint.text = "builtin runtime 与 Memory 共用 provider 目录；API Key 只写入 daemon 本机，不会回传客户端。"
-        hint.font = Typography.caption
-        hint.textColor = Theme.Colors.textSecondary
-        hint.numberOfLines = 0
-        contentStack.addArrangedSubview(hint)
-        contentStack.addArrangedSubview(manageProvidersButton)
-    }
-
-    private func configureMcpSkillSection() {
-        configureOutlinedActionButton(manageMcpSkillsButton, title: "管理 MCP 与技能")
-        manageMcpSkillsButton.addAction(
-            UIAction { [weak self] _ in
-                guard let self else { return }
-                self.navigationController?.pushViewController(
-                    McpSkillViewController(workspaceId: self.viewModel.state.selectedWorkspaceId),
-                    animated: true
-                )
-            },
-            for: .touchUpInside
-        )
-
-        contentStack.addArrangedSubview(SettingsSectionTitle("MCP & 技能"))
-
-        let hint = UILabel()
-        hint.text = "自定义 MCP server（stdio 或远程）与技能；对所有 runtime 自动生效。"
-        hint.font = Typography.caption
-        hint.textColor = Theme.Colors.textSecondary
-        hint.numberOfLines = 0
-        contentStack.addArrangedSubview(hint)
-        contentStack.addArrangedSubview(manageMcpSkillsButton)
-    }
-
-    /// 语音识别的 Key 在「模型 Provider」页填写：配模型时它属于同一件事，
-    /// 两处各配一次只会让用户怀疑哪个生效。
-    private func configureVoiceSection() {
-        contentStack.addArrangedSubview(SettingsSectionTitle("语音识别"))
-
-        let hint = UILabel()
-        hint.text = "语音输入由手机直接调用 DeepSeek 识别，不经过 daemon；"
-            + "Key 在「模型 Provider」页填写，只保存在本机 Keychain。"
-        hint.font = Typography.caption
-        hint.textColor = Theme.Colors.textSecondary
-        hint.numberOfLines = 0
-        contentStack.addArrangedSubview(hint)
-    }
-
-    private func configurePermissionSection() {
-        contentStack.addArrangedSubview(SettingsSectionTitle("新会话默认权限"))
-
-        for option in PermissionModeOptions.options(runtime: nil) {
-            let row = PermissionModeRow(
-                mode: option.mode,
-                title: option.title,
-                detail: option.detail
+    private func configureWorkspaceAndCapabilitiesCard() {
+        workspaceNavRow.onTap = { [weak self] in
+            self?.navigationController?.pushViewController(WorkspaceManagementViewController(), animated: true)
+        }
+        botsNavRow.onTap = { [weak self] in
+            guard let self else { return }
+            self.navigationController?.pushViewController(
+                BotManagementViewController(workspaceId: self.viewModel.state.selectedWorkspaceId),
+                animated: true
             )
-            row.addAction(
-                UIAction { [weak self] _ in
-                    Task { await self?.viewModel.setDefaultPermissionMode(option.mode) }
-                },
-                for: .touchUpInside
+        }
+        providersNavRow.onTap = { [weak self] in
+            self?.navigationController?.pushViewController(ProviderManagementViewController(), animated: true)
+        }
+        mcpSkillsNavRow.onTap = { [weak self] in
+            guard let self else { return }
+            self.navigationController?.pushViewController(
+                McpSkillViewController(workspaceId: self.viewModel.state.selectedWorkspaceId),
+                animated: true
             )
-            permissionRows.append(row)
-            contentStack.addArrangedSubview(row)
         }
 
-        permissionErrorLabel.font = Typography.caption
-        permissionErrorLabel.textColor = Theme.Colors.error
-        permissionErrorLabel.numberOfLines = 0
-        permissionErrorLabel.isHidden = true
-        contentStack.addArrangedSubview(permissionErrorLabel)
+        let card = SettingsGroupCard(rows: [workspaceNavRow, botsNavRow, providersNavRow, mcpSkillsNavRow])
+        contentStack.addArrangedSubview(makeGroup(title: "工作区与能力", card: card))
     }
 
-    private func configureReplyStyleSection() {
-        contentStack.addArrangedSubview(SettingsSectionTitle("回复风格"))
+    private func configurePreferencesCard() {
+        permissionNavRow.onTap = { [weak self] in
+            self?.presentPermissionModePicker()
+        }
+        replyStyleNavRow.onTap = { [weak self] in
+            self?.presentReplyStylePicker()
+        }
 
-        let hint = UILabel()
-        hint.text = "对所有 runtime 与会话生效（计划任务的命令除外）。只约束 agent 怎么跟你说话，不影响执行。"
-        hint.font = Typography.caption
-        hint.textColor = Theme.Colors.textSecondary
-        hint.numberOfLines = 0
-        contentStack.addArrangedSubview(hint)
+        notificationSwitch.onTintColor = Theme.Colors.primary
+        notificationSwitch.accessibilityLabel = "使用期间任务提醒"
+        notificationSwitch.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            let enabled = self.notificationSwitch.isOn
+            Task { await RunNotifications.shared.setEnabled(enabled) }
+        }, for: .valueChanged)
 
+        notificationDetail.font = Typography.caption
+        notificationDetail.textColor = Theme.Colors.textSecondary
+        notificationDetail.numberOfLines = 0
+        notificationDetail.text = "离开当前会话后，提醒任务完成或需要审批。"
+
+        let notificationRow = makeNotificationSwitchRow()
+        notificationSettingsRow.isHidden = true
+        notificationSettingsRow.onTap = {
+            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                UIApplication.shared.open(url)
+            }
+        }
+
+        let card = SettingsGroupCard(rows: [
+            permissionNavRow,
+            replyStyleNavRow,
+            notificationRow,
+            notificationSettingsRow,
+        ])
+
+        preferenceErrorLabel.font = Typography.caption
+        preferenceErrorLabel.textColor = Theme.Colors.error
+        preferenceErrorLabel.numberOfLines = 0
+        preferenceErrorLabel.isHidden = true
+
+        let group = makeGroup(title: "偏好", card: card)
+        group.addArrangedSubview(preferenceErrorLabel)
+        contentStack.addArrangedSubview(group)
+
+        RunNotifications.shared.$state.sink { [weak self] state in
+            guard let self else { return }
+            self.notificationSwitch.isOn = state.enabled
+            self.notificationSwitch.isEnabled = !state.requesting
+            self.notificationSettingsRow.isHidden = state.authorization != .denied
+            if let error = state.error {
+                self.notificationDetail.text = error
+            } else if state.authorization == .denied {
+                self.notificationDetail.text = "通知权限已关闭，请在系统设置中允许通知。"
+            } else {
+                self.notificationDetail.text = "离开当前会话后，提醒任务完成或需要审批（仅使用期间生效）。"
+            }
+        }.store(in: &cancellables)
+    }
+
+    private func makeNotificationSwitchRow() -> UIView {
+        let container = UIView()
+        let iconView = SettingsRowIcon(symbol: "bell")
+        let titleLabel = UILabel()
+        titleLabel.text = "使用期间任务提醒"
+        titleLabel.font = Typography.body
+        titleLabel.textColor = Theme.Colors.textPrimary
+
+        let textStack = UIStackView(arrangedSubviews: [titleLabel, notificationDetail])
+        textStack.axis = .vertical
+        textStack.spacing = 2
+
+        let row = UIStackView(arrangedSubviews: [iconView, textStack, notificationSwitch])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 12
+        row.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(row)
+
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: container.topAnchor, constant: 11),
+            row.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -11),
+            row.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+            row.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+        ])
+        return container
+    }
+
+    private func configureAboutCard() {
+        let card = SettingsGroupCard(rows: [appVersionRow, daemonVersionRow])
+        contentStack.addArrangedSubview(makeGroup(title: "关于", card: card))
+    }
+
+    private func makeGroup(title: String, card: UIView) -> UIStackView {
+        let header = UILabel()
+        header.text = title
+        header.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+        header.textColor = Theme.Colors.textSecondary
+
+        let headerWrap = UIView()
+        header.translatesAutoresizingMaskIntoConstraints = false
+        headerWrap.addSubview(header)
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: headerWrap.topAnchor),
+            header.bottomAnchor.constraint(equalTo: headerWrap.bottomAnchor),
+            header.leadingAnchor.constraint(equalTo: headerWrap.leadingAnchor, constant: 4),
+            header.trailingAnchor.constraint(equalTo: headerWrap.trailingAnchor),
+        ])
+
+        let group = UIStackView(arrangedSubviews: [headerWrap, card])
+        group.axis = .vertical
+        group.spacing = 8
+        return group
+    }
+
+    // MARK: - Pickers & Modals
+
+    private func presentPermissionModePicker() {
+        let state = viewModel.state
+        let options = PermissionModeOptions.options(runtime: nil, bypassAllowed: state.bypassAllowed)
+        let sheet = UIAlertController(
+            title: "新会话默认权限",
+            message: "控制新建会话时工具执行的默认审批策略",
+            preferredStyle: .actionSheet
+        )
+        for option in options {
+            let prefix = option.mode == state.defaultPermissionMode ? "✓ " : ""
+            sheet.addAction(UIAlertAction(title: "\(prefix)\(option.title)", style: .default) { [weak self] _ in
+                Task { await self?.viewModel.setDefaultPermissionMode(option.mode) }
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = permissionNavRow
+            popover.sourceRect = permissionNavRow.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    private func presentReplyStylePicker() {
+        let state = viewModel.state
+        let sheet = UIAlertController(
+            title: "回复风格",
+            message: "对所有 runtime 与会话生效，仅约束表达方式",
+            preferredStyle: .actionSheet
+        )
         for option in Self.replyStyleOptions {
-            let row = PermissionModeRow(mode: option.mode, title: option.title, detail: option.detail)
-            row.addAction(
-                UIAction { [weak self] _ in
-                    guard let self else { return }
-                    if option.mode == "custom" {
-                        self.presentReplyStyleEditor()
-                    } else {
-                        Task { await self.viewModel.setReplyStyleMode(option.mode) }
-                    }
-                },
-                for: .touchUpInside
-            )
-            replyStyleRows.append(row)
-            contentStack.addArrangedSubview(row)
+            let prefix = option.mode == state.replyStyleMode ? "✓ " : ""
+            let suffix = (option.mode == "custom" && !state.replyStyleCustom.isEmpty) ? "（点击编辑）" : ""
+            sheet.addAction(UIAlertAction(title: "\(prefix)\(option.title)\(suffix)", style: .default) { [weak self] _ in
+                guard let self else { return }
+                if option.mode == "custom" {
+                    self.presentReplyStyleEditor()
+                } else {
+                    Task { await self.viewModel.setReplyStyleMode(option.mode) }
+                }
+            })
         }
-
-        replyStyleErrorLabel.font = Typography.caption
-        replyStyleErrorLabel.textColor = Theme.Colors.error
-        replyStyleErrorLabel.numberOfLines = 0
-        replyStyleErrorLabel.isHidden = true
-        contentStack.addArrangedSubview(replyStyleErrorLabel)
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = replyStyleNavRow
+            popover.sourceRect = replyStyleNavRow.bounds
+        }
+        present(sheet, animated: true)
     }
 
-    /// The custom text lives in a presented editor, not an inline field.
     private func presentReplyStyleEditor() {
         let editor = ReplyStyleEditorViewController()
         editor.initialText = viewModel.state.replyStyleCustom
@@ -375,41 +403,14 @@ final class SettingsViewController: UIViewController {
             Task { await self?.viewModel.saveReplyStyleCustom(text) }
         }
         let nav = UINavigationController(rootViewController: editor)
-        nav.modalPresentationStyle = .formSheet
+        nav.modalPresentationStyle = .pageSheet
+        if let sheet = nav.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+        }
         present(nav, animated: true)
     }
 
-    private func configureAboutSection() {
-        contentStack.addArrangedSubview(SettingsSectionTitle("关于"))
-        contentStack.addArrangedSubview(appVersionRow)
-        contentStack.addArrangedSubview(daemonVersionRow)
-    }
-
-    private func configureActionButton(_ button: UIButton, title: String) {
-        var configuration = UIButton.Configuration.tinted()
-        configuration.title = title
-        configuration.baseForegroundColor = Theme.Colors.primary
-        configuration.baseBackgroundColor = Theme.Colors.primary
-        configuration.cornerStyle = .medium
-        button.configuration = configuration
-        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-    }
-
-    /// Neutral outline + primary text, matching Android's `OutlinedButton`
-    /// (`outline` = Border token). A primary-colored stroke reads much heavier.
-    private func configureOutlinedActionButton(_ button: UIButton, title: String) {
-        var configuration = UIButton.Configuration.plain()
-        configuration.title = title
-        configuration.baseForegroundColor = Theme.Colors.primary
-        configuration.background.backgroundColor = .clear
-        configuration.background.strokeColor = Theme.Colors.border
-        configuration.background.strokeWidth = 1
-        configuration.cornerStyle = .medium
-        button.configuration = configuration
-        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-    }
-
-    /// A symbol-only accessory button inside a settings row (rename / reveal).
     private func configureSymbolButton(
         _ button: UIButton,
         symbol: String,
@@ -451,6 +452,8 @@ final class SettingsViewController: UIViewController {
         present(alert, animated: true)
     }
 
+    // MARK: - Binding & Rendering
+
     private func bind() {
         viewModel.$state
             .sink { [weak self] state in
@@ -459,8 +462,6 @@ final class SettingsViewController: UIViewController {
             .store(in: &cancellables)
     }
 
-    /// The connection rows are read from `DaemonSession` rather than `State`, so a
-    /// rename / reveal re-renders them directly without reloading the page.
     private func renderConnection() {
         let connection = DaemonSession.shared.connection
         if let connection {
@@ -481,55 +482,53 @@ final class SettingsViewController: UIViewController {
 
     private func render(_ state: SettingsViewModel.State) {
         renderConnection()
+
         let selectedWorkspace = state.workspaces.first(where: { $0.id == state.selectedWorkspaceId })
-        if selectedWorkspace?.family == "life" {
-            currentWorkspaceRow.setValue(selectedWorkspace?.displayName ?? "个人空间")
-        } else {
-            currentWorkspaceRow.setValue(state.selectedWorkspacePath ?? "未选择")
-        }
-
-        for row in permissionRows {
-            row.isHidden = row.mode == "bypass" && !state.bypassAllowed
-            row.setSelected(row.mode == state.defaultPermissionMode)
-        }
-
-        permissionErrorLabel.text = state.permissionModeError
-        permissionErrorLabel.isHidden = state.permissionModeError == nil
-
-        for row in replyStyleRows {
-            row.setSelected(row.mode == state.replyStyleMode)
-            if row.mode == "custom" {
-                row.setDetail(state.replyStyleCustom.isEmpty ? "用自己的风格提示词" : "已设置，点击编辑")
+        let workspaceName: String
+        if let ws = selectedWorkspace {
+            if ws.family == "life" {
+                workspaceName = ws.displayName.isEmpty ? "个人空间" : ws.displayName
+            } else {
+                workspaceName = ws.name.isEmpty ? URL(fileURLWithPath: ws.path).lastPathComponent : ws.name
             }
+        } else {
+            workspaceName = "未选择"
         }
-        replyStyleErrorLabel.text = state.replyStyleError
-        replyStyleErrorLabel.isHidden = state.replyStyleError == nil
+        workspaceNavRow.setTrailingValue(workspaceName)
+        workspaceNavRow.setEnabled(!state.workspaces.isEmpty)
+
+        let permLabel = PermissionModeOptions.options(runtime: nil, bypassAllowed: true)
+            .first { $0.mode == state.defaultPermissionMode }?.title ?? state.defaultPermissionMode
+        permissionNavRow.setTrailingValue(permLabel)
+
+        let replyLabel = Self.replyStyleOptions.first { $0.mode == state.replyStyleMode }?.title ?? state.replyStyleMode
+        replyStyleNavRow.setTrailingValue(replyLabel)
+
+        let prefError = [state.permissionModeError, state.replyStyleError]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+        preferenceErrorLabel.text = prefError
+        preferenceErrorLabel.isHidden = prefError.isEmpty
 
         appVersionRow.setValue(Self.appVersion)
         daemonVersionRow.setValue(state.daemonVersion ?? "未知")
 
         if state.isLoading && state.workspaces.isEmpty {
-            statusStack.isHidden = false
+            statusBanner.isHidden = false
             statusSpinner.startAnimating()
-            statusLabel.text = "正在加载…"
+            statusLabel.text = "正在加载配置…"
             retryButton.isHidden = true
         } else if let error = state.loadError {
-            statusStack.isHidden = false
+            statusBanner.isHidden = false
             statusSpinner.stopAnimating()
             statusLabel.text = error
             retryButton.isHidden = false
         } else {
-            statusStack.isHidden = true
+            statusBanner.isHidden = true
             statusSpinner.stopAnimating()
             retryButton.isHidden = true
         }
-
-        manageWorkspacesButton.isEnabled = !state.workspaces.isEmpty
-        manageWorkspacesButton.alpha = state.workspaces.isEmpty ? 0.5 : 1
-    }
-
-    private func openWorkspaceManagement() {
-        navigationController?.pushViewController(WorkspaceManagementViewController(), animated: true)
     }
 
     private static var appVersion: String {
@@ -547,13 +546,39 @@ final class SettingsViewController: UIViewController {
     }
 }
 
-private final class SettingsSectionTitle: UILabel {
-    init(_ text: String) {
+// MARK: - Grouped Card Primitives
+
+private final class SettingsGroupCard: UIView {
+    private let stack = UIStackView()
+
+    init(rows: [UIView]) {
         super.init(frame: .zero)
-        self.text = text
-        font = Typography.cardTitle
-        textColor = Theme.Colors.textPrimary
-        numberOfLines = 1
+        backgroundColor = Theme.Colors.surface
+        layer.cornerRadius = 14
+        layer.cornerCurve = .continuous
+        layer.borderWidth = 1
+        layer.borderColor = Theme.Colors.border.cgColor
+        clipsToBounds = true
+
+        stack.axis = .vertical
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+
+        for (index, row) in rows.enumerated() {
+            if index > 0 {
+                let divider = SettingsRowDivider(watching: row)
+                stack.addArrangedSubview(divider)
+            }
+            stack.addArrangedSubview(row)
+        }
     }
 
     @available(*, unavailable)
@@ -562,7 +587,61 @@ private final class SettingsSectionTitle: UILabel {
     }
 }
 
-private final class SettingsInfoRow: UIView {
+/// Hairline divider that mirrors the hidden state of the row directly below it.
+private final class SettingsRowDivider: UIView {
+    private var observation: NSKeyValueObservation?
+
+    init(watching row: UIView) {
+        super.init(frame: .zero)
+        backgroundColor = Theme.Colors.border.withAlphaComponent(0.7)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale).isActive = true
+        isHidden = row.isHidden
+        observation = row.observe(\.isHidden, options: [.new]) { [weak self] _, change in
+            self?.isHidden = change.newValue ?? false
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+private final class SettingsRowIcon: UIView {
+    init(symbol: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = Theme.Colors.primary.withAlphaComponent(0.11)
+        layer.cornerRadius = 8
+        layer.cornerCurve = .continuous
+
+        let imageView = UIImageView(
+            image: UIImage(
+                systemName: symbol,
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+            )
+        )
+        imageView.tintColor = Theme.Colors.primary
+        imageView.contentMode = .scaleAspectFit
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(imageView)
+
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 30),
+            heightAnchor.constraint(equalToConstant: 30),
+            imageView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            imageView.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+private final class SettingsKeyValueRow: UIView {
     private let valueLabel = UILabel()
 
     init(title: String, monospaced: Bool = false, accessory: UIView? = nil) {
@@ -570,7 +649,7 @@ private final class SettingsInfoRow: UIView {
 
         let titleLabel = UILabel()
         titleLabel.text = title
-        titleLabel.font = Typography.caption
+        titleLabel.font = Typography.body
         titleLabel.textColor = Theme.Colors.textSecondary
         titleLabel.setContentHuggingPriority(.required, for: .horizontal)
         titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -587,15 +666,15 @@ private final class SettingsInfoRow: UIView {
         }
         stack.axis = .horizontal
         stack.alignment = .center
-        stack.spacing = Spacing.md
+        stack.spacing = Spacing.sm
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
 
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: Spacing.xxs),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Spacing.xxs),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
         ])
     }
 
@@ -607,6 +686,96 @@ private final class SettingsInfoRow: UIView {
     func setValue(_ value: String) {
         valueLabel.text = value
         valueLabel.accessibilityLabel = value
+    }
+}
+
+private final class SettingsNavRow: UIControl {
+    var onTap: (() -> Void)?
+
+    private let trailingValueLabel = UILabel()
+
+    init(symbol: String, title: String, subtitle: String? = nil, trailingValue: String? = nil) {
+        super.init(frame: .zero)
+
+        let icon = SettingsRowIcon(symbol: symbol)
+        icon.isUserInteractionEnabled = false
+
+        let titleLabel = UILabel()
+        titleLabel.text = title
+        titleLabel.font = Typography.body
+        titleLabel.textColor = Theme.Colors.textPrimary
+
+        let textStack = UIStackView(arrangedSubviews: [titleLabel])
+        textStack.axis = .vertical
+        textStack.spacing = 2
+        textStack.isUserInteractionEnabled = false
+
+        if let subtitle, !subtitle.isEmpty {
+            let subLabel = UILabel()
+            subLabel.text = subtitle
+            subLabel.font = Typography.caption
+            subLabel.textColor = Theme.Colors.textSecondary
+            subLabel.numberOfLines = 1
+            textStack.addArrangedSubview(subLabel)
+        }
+
+        trailingValueLabel.text = trailingValue
+        trailingValueLabel.font = Typography.caption
+        trailingValueLabel.textColor = Theme.Colors.textSecondary
+        trailingValueLabel.textAlignment = .right
+        trailingValueLabel.lineBreakMode = .byTruncatingMiddle
+        trailingValueLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        trailingValueLabel.setContentHuggingPriority(.required, for: .horizontal)
+        trailingValueLabel.isHidden = trailingValue == nil
+        trailingValueLabel.isUserInteractionEnabled = false
+
+        let chevron = UIImageView(
+            image: UIImage(
+                systemName: "chevron.right",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+            )
+        )
+        chevron.tintColor = Theme.Colors.textMuted
+        chevron.setContentHuggingPriority(.required, for: .horizontal)
+        chevron.isUserInteractionEnabled = false
+
+        let row = UIStackView(arrangedSubviews: [icon, textStack, trailingValueLabel, chevron])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 12
+        row.isUserInteractionEnabled = false
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 11),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -11),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+        ])
+
+        addAction(UIAction { [weak self] _ in self?.onTap?() }, for: .touchUpInside)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            backgroundColor = isHighlighted ? Theme.Colors.surface2 : .clear
+        }
+    }
+
+    func setTrailingValue(_ value: String?) {
+        trailingValueLabel.text = value
+        trailingValueLabel.isHidden = value == nil || value?.isEmpty == true
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        isEnabled = enabled
+        alpha = enabled ? 1 : 0.45
     }
 }
 

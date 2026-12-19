@@ -123,10 +123,13 @@ final class AssistantMessageCell: UITableViewCell {
     private let loadingSpinner = UIActivityIndicatorView(style: .medium)
     private let loadingRow = UIStackView()
     private let footerLabel = UILabel()
+    private let forwardButton = UIButton(type: .system)
+    private let forwardRow = UIStackView()
 
     private var itemViews: [ChatBlockView] = []
     private var itemKinds: [String] = []
     private var onAnswer: ((String, String, [String: [String]]) -> Void)?
+    private var onForward: (() -> Void)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -156,6 +159,28 @@ final class AssistantMessageCell: UITableViewCell {
         footerLabel.numberOfLines = 0
         footerLabel.isHidden = true
 
+        var forwardConfig = UIButton.Configuration.plain()
+        forwardConfig.title = "发送到其他会话"
+        forwardConfig.image = UIImage(
+            systemName: "arrowshape.turn.up.right",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+        )
+        forwardConfig.imagePadding = 4
+        forwardConfig.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 6)
+        forwardConfig.baseForegroundColor = Theme.Colors.textSecondary
+        forwardConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = Typography.caption
+            return out
+        }
+        forwardButton.configuration = forwardConfig
+        forwardButton.addAction(UIAction { [weak self] _ in self?.onForward?() }, for: .touchUpInside)
+        forwardRow.axis = .horizontal
+        forwardRow.alignment = .center
+        forwardRow.addArrangedSubview(forwardButton)
+        forwardRow.addArrangedSubview(UIView())
+        forwardRow.isHidden = true
+
         stack.axis = .vertical
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -176,6 +201,7 @@ final class AssistantMessageCell: UITableViewCell {
         stack.addArrangedSubview(blockStack)
         stack.addArrangedSubview(loadingRow)
         stack.addArrangedSubview(footerLabel)
+        stack.addArrangedSubview(forwardRow)
         contentView.addSubview(stack)
 
         NSLayoutConstraint.activate([
@@ -219,9 +245,11 @@ final class AssistantMessageCell: UITableViewCell {
     func configure(
         message: ChatUiMessage,
         streaming: Bool,
+        onForward: (() -> Void)? = nil,
         onAnswer: @escaping (String, String, [String: [String]]) -> Void
     ) {
         self.onAnswer = onAnswer
+        self.onForward = onForward
 
         if let name = message.agentName {
             speakerRow.isHidden = false
@@ -266,12 +294,22 @@ final class AssistantMessageCell: UITableViewCell {
         }
         let footerChanged = wasFooterHidden != footerLabel.isHidden
 
+        let wasForwardHidden = forwardRow.isHidden
+        let hasForwardText = message.blocks.contains { block in
+            if case .text(let t) = block {
+                return !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            return false
+        }
+        forwardRow.isHidden = !(onForward != nil && message.done && hasForwardText)
+        let forwardChanged = wasForwardHidden != forwardRow.isHidden
+
         // Adding a block (or revealing the loading/footer line) changes the
         // cell's intrinsic height. A diffable reconfigure updates the cell in
         // place but does not re-query a self-sizing row, so without this the new
         // cards stay clipped inside the previous row height until the transcript
         // is rebuilt.
-        if structureChanged || loadingChanged || footerChanged {
+        if structureChanged || loadingChanged || footerChanged || forwardChanged {
             notifyEnclosingTableHeightChanged(animated: false)
         }
     }
@@ -1416,5 +1454,61 @@ private extension UIView {
                 current = view.superview
             }
         }
+    }
+}
+
+// MARK: - Context reset divider
+
+final class ContextResetDividerCell: UITableViewCell {
+    static let reuseIdentifier = "ContextResetDividerCell"
+
+    private let leftLine = UIView()
+    private let rightLine = UIView()
+    private let label = UILabel()
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+
+        leftLine.backgroundColor = Theme.Colors.border
+        rightLine.backgroundColor = Theme.Colors.border
+        leftLine.translatesAutoresizingMaskIntoConstraints = false
+        rightLine.translatesAutoresizingMaskIntoConstraints = false
+
+        label.font = Typography.caption
+        label.textColor = Theme.Colors.textMuted
+        label.textAlignment = .center
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let row = UIStackView(arrangedSubviews: [leftLine, label, rightLine])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 10
+        row.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(row)
+
+        let pixel = 1 / UIScreen.main.scale
+        NSLayoutConstraint.activate([
+            leftLine.heightAnchor.constraint(equalToConstant: pixel),
+            rightLine.heightAnchor.constraint(equalToConstant: pixel),
+            leftLine.widthAnchor.constraint(equalTo: rightLine.widthAnchor),
+
+            row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
+            row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
+            row.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Spacing.lg),
+            row.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Spacing.lg),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(text: String) {
+        label.text = text
     }
 }

@@ -23,6 +23,10 @@ object SettingsStore {
     private const val KEY_NOTIFICATION_PROMPT_SHOWN = "notification_prompt_shown"
     /** 前缀 + 会话 id；按会话记，不放在固定 key 上。 */
     private const val KEY_TODO_DISMISSED = "todo_dismissed."
+    /** 前缀 + scopeKey（`agent:<id>` 或 `session:<id>`）；记住快捷输入栏显隐。 */
+    private const val KEY_QUICK_PROMPT_BAR = "quick_prompt_bar."
+    /** 前缀 + `<workspaceId>.<section>`；记住会话页可选独立分组开关。 */
+    private const val KEY_SESSION_SECTION = "session_section."
 
     private const val MAX_SAVED_CONNECTIONS = 5
     private const val ENTRY_SEPARATOR = "\n"
@@ -186,6 +190,24 @@ object SettingsStore {
     }
 
     private fun todoDismissalKey(sessionId: String): String = "$KEY_TODO_DISMISSED$sessionId"
+
+    fun quickPromptBarVisible(scopeKey: String, defaultVisible: Boolean): Boolean {
+        val key = "$KEY_QUICK_PROMPT_BAR$scopeKey"
+        return if (kv.containsKey(key)) kv.decodeBool(key) else defaultVisible
+    }
+
+    fun setQuickPromptBarVisible(scopeKey: String, visible: Boolean) {
+        kv.encode("$KEY_QUICK_PROMPT_BAR$scopeKey", visible)
+    }
+
+    fun sessionSectionEnabled(workspaceId: String?, section: String, defaultEnabled: Boolean = true): Boolean {
+        val key = "$KEY_SESSION_SECTION${workspaceId ?: "default"}.$section"
+        return if (kv.containsKey(key)) kv.decodeBool(key) else defaultEnabled
+    }
+
+    fun setSessionSectionEnabled(workspaceId: String?, section: String, enabled: Boolean) {
+        kv.encode("$KEY_SESSION_SECTION${workspaceId ?: "default"}.$section", enabled)
+    }
 
     fun forgetConnection(baseUrl: String) {
         writeSavedConnections(savedConnections.filterNot { it.baseUrl == baseUrl })

@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import com.noresign.paboot.ui.BotManagementScreen
 import com.noresign.paboot.ui.ChatScreen
 import com.noresign.paboot.ui.KnowledgeScreen
 import com.noresign.paboot.ui.MainScreen
@@ -24,6 +25,7 @@ fun NavGraphBuilder.mainNavGraph(navController: NavController) {
             onNewSession = { navController.navigateToConversation(null) },
             onReconnect = { navController.navigateToConnect() },
             onManageWorkspaces = { navController.navigateToWorkspaces() },
+            onManageBots = { id -> navController.navigateToBots(id) },
             onManageProviders = { navController.navigateToProviders() },
             onManageMcpSkills = { id -> navController.navigateToMcpSkills(id) },
             onOpenWorkspaceOverview = { id -> navController.navigateToWorkspaceOverview(id) },
@@ -42,6 +44,22 @@ fun NavGraphBuilder.mainNavGraph(navController: NavController) {
     ) { entry ->
         McpSkillScreen(
             workspaceId = entry.arguments?.getString("workspaceId"),
+            onBack = { navController.popBackStack() },
+        )
+    }
+
+    composable(
+        route = AppRoutes.BOTS,
+        arguments = listOf(
+            navArgument("workspaceId") {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
+            }
+        ),
+    ) { entry ->
+        BotManagementScreen(
+            initialWorkspaceId = entry.arguments?.getString("workspaceId"),
             onBack = { navController.popBackStack() },
         )
     }
@@ -110,6 +128,7 @@ fun NavGraphBuilder.mainNavGraph(navController: NavController) {
             onBack = { navController.popBackStack() },
             onReconnect = { navController.navigateToConnect() },
             onManageWorkspaces = { navController.navigateToWorkspaces() },
+            onManageBots = { id -> navController.navigateToBots(id) },
             onManageProviders = { navController.navigateToProviders() },
             onManageMcpSkills = { id -> navController.navigateToMcpSkills(id) },
             onOpenSession = { id -> navController.navigateToConversation(id) },

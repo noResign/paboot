@@ -72,10 +72,14 @@ import com.noresign.paboot.network.daemon.dto.WorkspaceDirsRequest
 import com.noresign.paboot.network.daemon.dto.WorkspaceDirsResponse
 import com.noresign.paboot.network.daemon.dto.WorkspaceResponse
 import com.noresign.paboot.network.daemon.dto.WorkspaceShortcutsResponse
+import com.noresign.paboot.network.daemon.dto.CreateQuickPromptRequest
 import com.noresign.paboot.network.daemon.dto.CreateSessionRequest
 import com.noresign.paboot.network.daemon.dto.CreateSessionResponse
 import com.noresign.paboot.network.daemon.dto.CreateTurnRequest
+import com.noresign.paboot.network.daemon.dto.QuickPromptResponse
+import com.noresign.paboot.network.daemon.dto.QuickPromptsResponse
 import com.noresign.paboot.network.daemon.dto.TurnDispatchDto
+import com.noresign.paboot.network.daemon.dto.UpdateQuickPromptRequest
 import com.noresign.paboot.network.daemon.dto.WorkspacesResponse
 import kotlinx.serialization.json.JsonObject
 import okhttp3.RequestBody
@@ -156,6 +160,13 @@ interface PabootApi {
     suspend fun updateAgentProfile(
         @Path("id") id: String,
         @Body body: AgentProfileRequest,
+    ): AgentProfileDetailResponse
+
+    /** 需要显式发送 `null`（例如清空 `historyRetentionDays` 回到永久保留）时用原始 JsonObject。 */
+    @PATCH("api/agent-profiles/{id}")
+    suspend fun updateAgentProfilePatch(
+        @Path("id") id: String,
+        @Body body: JsonObject,
     ): AgentProfileDetailResponse
 
     @DELETE("api/agent-profiles/{id}")
@@ -564,4 +575,24 @@ interface PabootApi {
 
     @GET("api/workspaces/{id}/ends")
     suspend fun workspaceEnds(@Path("id") id: String): EndsResponse
+
+    // ── 快捷输入（按会话或按 Bot）──────────────────────────────────
+
+    @GET("api/quick-prompts")
+    suspend fun quickPrompts(
+        @Query("scopeType") scopeType: String,
+        @Query("scopeId") scopeId: String,
+    ): QuickPromptsResponse
+
+    @POST("api/quick-prompts")
+    suspend fun createQuickPrompt(@Body body: CreateQuickPromptRequest): QuickPromptResponse
+
+    @PATCH("api/quick-prompts/{id}")
+    suspend fun updateQuickPrompt(
+        @Path("id") id: String,
+        @Body body: UpdateQuickPromptRequest,
+    ): QuickPromptResponse
+
+    @DELETE("api/quick-prompts/{id}")
+    suspend fun deleteQuickPrompt(@Path("id") id: String): OkResponse
 }

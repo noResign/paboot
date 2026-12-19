@@ -28,6 +28,7 @@ final class SessionsViewController: UIViewController {
     private var dataSource: UITableViewDiffableDataSource<String, String>!
     private var sections: [SessionSectionModel] = []
     private var currentModel = SessionListModel()
+    private var currentSectionPrefs = SessionSectionPrefs()
     private var sessionsByID: [String: SessionDto] = [:]
     /// The task section starts expanded; directory/older sections start collapsed.
     private var expandedSections: Set<String> = ["tasks"]
@@ -44,6 +45,9 @@ final class SessionsViewController: UIViewController {
     }()
     private var hasLoaded = false
     private var hasRenderedOnce = false
+    private let botsStripView = DirectBotsStripView()
+    private var botsCollapsed = false
+    private var lastBotsSignature = ""
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -90,6 +94,13 @@ final class SessionsViewController: UIViewController {
         let width = min(360, max(100, view.bounds.width - 140))
         if titleWidthConstraint.constant != width {
             titleWidthConstraint.constant = width
+        }
+        // Re-fit the Bots tableHeaderView on rotation / split-screen resize.
+        if tableView.tableHeaderView === botsStripView,
+           view.bounds.width > 0,
+           abs(botsStripView.frame.width - view.bounds.width) > 0.5 {
+            botsStripView.frame.size.width = view.bounds.width
+            tableView.tableHeaderView = botsStripView
         }
     }
 
@@ -157,6 +168,27 @@ final class SessionsViewController: UIViewController {
         tableView.tableHeaderView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: 2))
         tableView.tableFooterView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: 10))
         tableView.alwaysBounceVertical = true
+
+        botsStripView.onToggleCollapse = { [weak self] in
+            guard let self else { return }
+            self.botsCollapsed.toggle()
+            self.updateBotsHeader(self.viewModel.state)
+        }
+        botsStripView.onSelectBot = { [weak self] bot in
+            guard let self else { return }
+            Task {
+                guard let session = await self.viewModel.openDirectBot(bot) else { return }
+                let viewModel = ChatViewModel(
+                    sessionId: session.id,
+                    workspaceId: session.workspaceId,
+                    runtime: session.runtime,
+                    permissionMode: session.permissionMode,
+                    title: bot.name
+                )
+                let chat = ChatViewController(viewModel: viewModel)
+                self.navigationController?.pushViewController(chat, animated: true)
+            }
+        }
 
         view.addSubview(tableView)
         NSLayoutConstraint.activate([
@@ -322,7 +354,9 @@ final class SessionsViewController: UIViewController {
         workspaceButtonItem.accessibilityValue = workspaceTitle
         updateWorkspaceSwitcher(state)
 
-        if state.model.isEmpty {
+        updateBotsHeader(state)
+
+        if state.model.isEmpty && state.bots.isEmpty {
             tableView.isHidden = true
             stateContainer.isHidden = false
 
@@ -356,13 +390,58 @@ final class SessionsViewController: UIViewController {
             loadingSpinner.stopAnimating()
             stateContainer.isHidden = true
             tableView.isHidden = false
+            let prefsChanged = currentSectionPrefs != state.sectionPrefs
+            currentSectionPrefs = state.sectionPrefs
             apply(model: state.model)
+            if prefsChanged {
+                tableView.reloadData()
+            }
+            if state.model.isEmpty {
+                let emptyLabel = UILabel(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 120))
+                emptyLabel.text = "还没有普通会话，点右下角 + 新建"
+                emptyLabel.font = Typography.body
+                emptyLabel.textColor = Theme.Colors.textSecondary
+                emptyLabel.textAlignment = .center
+                tableView.tableFooterView = emptyLabel
+            } else {
+                tableView.tableFooterView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: 10))
+            }
         }
 
         if let actionError = state.actionError {
             viewModel.consumeActionError()
             presentAlert(title: "操作失败", message: actionError)
         }
+    }
+
+    private func updateBotsHeader(_ state: SessionListViewModel.State) {
+        let signature = "\(botsCollapsed ? "1" : "0")|" + state.bots.map { bot in
+            let running = state.directSessionsByAgent[bot.id]?.running == true ? "1" : "0"
+            let opening = state.openingBotId == bot.id ? "1" : "0"
+            return "\(bot.id):\(bot.name):\(running):\(opening)"
+        }.joined(separator: "|")
+
+        guard signature != lastBotsSignature else { return }
+        lastBotsSignature = signature
+
+        if state.bots.isEmpty {
+            tableView.tableHeaderView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: 2))
+            return
+        }
+        botsStripView.configure(
+            bots: state.bots,
+            directSessionsByAgent: state.directSessionsByAgent,
+            openingBotId: state.openingBotId,
+            collapsed: botsCollapsed
+        )
+        let width = max(view.bounds.width, 320)
+        botsStripView.frame = CGRect(
+            x: 0,
+            y: 0,
+            width: width,
+            height: DirectBotsStripView.preferredHeight(collapsed: botsCollapsed)
+        )
+        tableView.tableHeaderView = botsStripView
     }
 
     private func buildSections(_ model: SessionListModel) -> [SessionSectionModel] {
@@ -372,12 +451,13 @@ final class SessionsViewController: UIViewController {
             result.append(
                 SessionSectionModel(
                     id: "root",
-                    title: nil,
+                    title: "会话",
                     count: model.rootSessions.count,
                     sessions: model.rootSessions,
                     collapsible: false,
                     iconName: nil,
-                    isExpanded: true
+                    isExpanded: true,
+                    showsSectionFilter: false
                 )
             )
         }
@@ -392,7 +472,24 @@ final class SessionsViewController: UIViewController {
                     sessions: model.olderRootSessions,
                     collapsible: true,
                     iconName: "clock.arrow.circlepath",
-                    isExpanded: expandedSections.contains(id)
+                    isExpanded: expandedSections.contains(id),
+                    showsSectionFilter: false
+                )
+            )
+        }
+
+        if !model.cabinetSessions.isEmpty {
+            let id = "cabinet"
+            result.append(
+                SessionSectionModel(
+                    id: id,
+                    title: "内阁会议",
+                    count: model.cabinetSessions.count,
+                    sessions: model.cabinetSessions,
+                    collapsible: true,
+                    iconName: "person.3",
+                    isExpanded: expandedSections.contains(id),
+                    showsSectionFilter: false
                 )
             )
         }
@@ -407,7 +504,8 @@ final class SessionsViewController: UIViewController {
                     sessions: group.sessions,
                     collapsible: true,
                     iconName: "folder",
-                    isExpanded: expandedSections.contains(id)
+                    isExpanded: expandedSections.contains(id),
+                    showsSectionFilter: false
                 )
             )
         }
@@ -422,12 +520,47 @@ final class SessionsViewController: UIViewController {
                     sessions: model.taskSessions,
                     collapsible: true,
                     iconName: "calendar.badge.clock",
-                    isExpanded: expandedSections.contains(id)
+                    isExpanded: expandedSections.contains(id),
+                    showsSectionFilter: false
                 )
             )
         }
 
+        // Attach the section filter to the first rendered section header so it
+        // remains reachable even when rootSessions is empty without showing a "会话 0" row.
+        if !result.isEmpty {
+            result[0].showsSectionFilter = true
+        }
+
         return result
+    }
+
+    private func makeSectionFilterMenu() -> UIMenu {
+        let prefs = currentSectionPrefs
+        let sessionsItem = UIAction(
+            title: "会话",
+            attributes: [.disabled],
+            state: .on
+        ) { _ in }
+        let olderItem = UIAction(
+            title: "更早",
+            state: prefs.older ? .on : .off
+        ) { [weak self] _ in
+            self?.viewModel.toggleSection(\.older)
+        }
+        let cabinetItem = UIAction(
+            title: "内阁会议",
+            state: prefs.cabinet ? .on : .off
+        ) { [weak self] _ in
+            self?.viewModel.toggleSection(\.cabinet)
+        }
+        let tasksItem = UIAction(
+            title: "定时任务",
+            state: prefs.tasks ? .on : .off
+        ) { [weak self] _ in
+            self?.viewModel.toggleSection(\.tasks)
+        }
+        return UIMenu(children: [sessionsItem, olderItem, cabinetItem, tasksItem])
     }
 
     private func apply(model: SessionListModel, animated: Bool = true) {
@@ -709,7 +842,8 @@ extension SessionsViewController: UITableViewDelegate {
             count: model.count,
             expanded: model.isExpanded,
             collapsible: model.collapsible,
-            iconName: model.iconName
+            iconName: model.iconName,
+            trailingMenu: model.showsSectionFilter ? makeSectionFilterMenu() : nil
         )
         header.onTap = { [weak self] in
             self?.toggleSection(model.id)
@@ -754,6 +888,7 @@ private struct SessionSectionModel {
     let collapsible: Bool
     let iconName: String?
     let isExpanded: Bool
+    var showsSectionFilter: Bool
 }
 
 private final class SessionSectionHeader: UITableViewHeaderFooterView {
@@ -764,6 +899,8 @@ private final class SessionSectionHeader: UITableViewHeaderFooterView {
     private let countLabel = UILabel()
     private let chevron = UIImageView()
     private let toggleButton = UIButton(type: .custom)
+    private let filterButton = UIButton(type: .system)
+    private var filterTrailingConstraint: NSLayoutConstraint!
     var onTap: (() -> Void)?
 
     override init(reuseIdentifier: String?) {
@@ -812,11 +949,35 @@ private final class SessionSectionHeader: UITableViewHeaderFooterView {
         toggleButton.translatesAutoresizingMaskIntoConstraints = false
         toggleButton.addTarget(self, action: #selector(handleTap), for: .touchUpInside)
         addSubview(toggleButton)
+
+        filterButton.setImage(
+            UIImage(
+                systemName: "slider.horizontal.3",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+            ),
+            for: .normal
+        )
+        filterButton.tintColor = Theme.Colors.textSecondary
+        filterButton.showsMenuAsPrimaryAction = true
+        filterButton.accessibilityLabel = "会话分组显示"
+        filterButton.translatesAutoresizingMaskIntoConstraints = false
+        filterButton.isHidden = true
+        addSubview(filterButton)
+
+        filterTrailingConstraint = filterButton.trailingAnchor.constraint(
+            equalTo: trailingAnchor,
+            constant: -Spacing.lg
+        )
         NSLayoutConstraint.activate([
             toggleButton.topAnchor.constraint(equalTo: topAnchor),
             toggleButton.bottomAnchor.constraint(equalTo: bottomAnchor),
             toggleButton.leadingAnchor.constraint(equalTo: leadingAnchor),
             toggleButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+
+            filterButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            filterTrailingConstraint,
+            filterButton.widthAnchor.constraint(equalToConstant: 32),
+            filterButton.heightAnchor.constraint(equalToConstant: 32),
         ])
         contentView.accessibilityElementsHidden = true
     }
@@ -831,7 +992,8 @@ private final class SessionSectionHeader: UITableViewHeaderFooterView {
         count: Int,
         expanded: Bool,
         collapsible: Bool,
-        iconName: String?
+        iconName: String?,
+        trailingMenu: UIMenu? = nil
     ) {
         iconView.image = iconName.flatMap { UIImage(systemName: $0) }
         iconView.isHidden = iconName == nil
@@ -839,8 +1001,13 @@ private final class SessionSectionHeader: UITableViewHeaderFooterView {
         countLabel.text = "\(count)"
         chevron.image = UIImage(systemName: expanded ? "chevron.down" : "chevron.right")
         chevron.isHidden = !collapsible
-        isUserInteractionEnabled = collapsible
+        filterButton.menu = trailingMenu
+        filterButton.isHidden = trailingMenu == nil
+        // Keep clear of the collapse chevron when both appear on the same header.
+        filterTrailingConstraint.constant = collapsible ? -(Spacing.lg + 22) : -Spacing.lg
+        isUserInteractionEnabled = collapsible || trailingMenu != nil
         toggleButton.isEnabled = collapsible
+        toggleButton.isHidden = !collapsible
         toggleButton.accessibilityLabel = "\(title)，\(count) 个会话"
         toggleButton.accessibilityValue = expanded ? "已展开" : "已收起"
     }

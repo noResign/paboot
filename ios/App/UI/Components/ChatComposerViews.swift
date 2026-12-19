@@ -396,6 +396,15 @@ final class ChatInputBar: UIView {
         updateEnabled()
     }
 
+    /// Replace input text (used when picking a quick prompt) and move cursor to the end.
+    func setText(_ text: String) {
+        textField.text = text
+        let end = textField.endOfDocument
+        textField.selectedTextRange = textField.textRange(from: end, to: end)
+        updateEnabled()
+        textField.becomeFirstResponder()
+    }
+
     private func handleAction() {
         let hasText = !(textField.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let sendable = hasText || hasUploadedAttachment

@@ -60,6 +60,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.noresign.paboot.audio.PcmWavRecorder
 import com.noresign.paboot.ui.chat.ChatImagePrep
+import com.noresign.paboot.ui.chat.ForwardMessageSheet
+import com.noresign.paboot.ui.chat.QuickPromptBar
+import com.noresign.paboot.ui.chat.QuickPromptsSheet
 import com.noresign.paboot.ui.identity.agentColor
 import com.noresign.paboot.ui.identity.permissionModeLabel
 import com.noresign.paboot.ui.identity.permissionModeOptions
@@ -121,6 +124,7 @@ fun ChatScreen(
     onBack: () -> Unit,
     onReconnect: () -> Unit,
     onManageWorkspaces: () -> Unit,
+    onManageBots: (String?) -> Unit,
     onManageProviders: () -> Unit,
     onManageMcpSkills: (String?) -> Unit,
     onOpenSession: (String) -> Unit,
@@ -136,7 +140,17 @@ fun ChatScreen(
     val title by viewModel.sessionTitle.collectAsState()
     val runtime by viewModel.sessionRuntime.collectAsState()
     val directAgentId by viewModel.directAgentId.collectAsState()
+    val directAgentName by viewModel.directAgentName.collectAsState()
     val isDirectBot = directAgentId != null
+    val quickPrompts by viewModel.quickPrompts.collectAsState()
+    val quickPromptsSupported by viewModel.quickPromptsSupported.collectAsState()
+    val quickPromptSaving by viewModel.quickPromptSaving.collectAsState()
+    val quickPromptError by viewModel.quickPromptError.collectAsState()
+    val forwardTargets by viewModel.forwardTargets.collectAsState()
+    val forwardTargetsLoading by viewModel.forwardTargetsLoading.collectAsState()
+    val forwardSubmitting by viewModel.forwardSubmitting.collectAsState()
+    val forwardError by viewModel.forwardError.collectAsState()
+    val deletingSession by viewModel.deletingSession.collectAsState()
     val contextUsage by viewModel.contextUsage.collectAsState()
     val permissionSubmitting by viewModel.permissionSubmitting.collectAsState()
     val permissionInputError by viewModel.permissionInputError.collectAsState()
@@ -191,6 +205,25 @@ fun ChatScreen(
     }
     var showModels by remember { mutableStateOf(false) }
     var showSessionMenu by remember { mutableStateOf(false) }
+    var showQuickPromptsSheet by remember { mutableStateOf(false) }
+    var confirmDirectReset by remember { mutableStateOf(false) }
+    var confirmDirectClearHistory by remember { mutableStateOf(false) }
+    var forwardDraft by remember { mutableStateOf<Pair<String?, String>?>(null) }
+
+    val quickPromptScopeKey = remember(directAgentId, currentSessionId) {
+        directAgentId?.let { "agent:$it" } ?: currentSessionId?.let { "session:$it" }
+    }
+    var quickPromptBarVisible by remember(quickPromptScopeKey, isDirectBot) {
+        mutableStateOf(
+            quickPromptScopeKey?.let { SettingsStore.quickPromptBarVisible(it, defaultVisible = isDirectBot) }
+                ?: isDirectBot,
+        )
+    }
+
+    fun applyQuickPromptText(text: String) {
+        input = TextFieldValue(text = text, selection = TextRange(text.length))
+        composerVisible = true
+    }
 
     // The model label is shown in the session menu, beside the permission settings.
     val selectedModelOption = models.find { it.id == sessionModel }
@@ -396,9 +429,29 @@ fun ChatScreen(
                             expanded = showSessionMenu,
                             onDismissRequest = { showSessionMenu = false },
                         ) {
-                            // 只在 daemon 支持且非 1:1 Bot 会话时出现：1:1 会话禁止加人/扩成群聊，
-                            // 显示入口点击后必报 409。
-                            if (!isDirectBot && agentsSupported && currentSessionId != null) {
+                            if (isDirectBot && currentSessionId != null) {
+                                DropdownMenuItem(
+                                    text = { Text("清空上下文") },
+                                    enabled = !streaming,
+                                    onClick = {
+                                        showSessionMenu = false
+                                        confirmDirectReset = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text("清空聊天记录", color = MaterialTheme.colorScheme.error)
+                                    },
+                                    enabled = !streaming && !deletingSession,
+                                    onClick = {
+                                        showSessionMenu = false
+                                        confirmDirectClearHistory = true
+                                    },
+                                )
+                                HorizontalDivider()
+                            } else if (!isDirectBot && agentsSupported && currentSessionId != null) {
+                                // 只在 daemon 支持且非 1:1 Bot 会话时出现：1:1 会话禁止加人/扩成群聊，
+                                // 显示入口点击后必报 409。
                                 DropdownMenuItem(
                                     text = {
                                         Text("Bots：${sessionAgents.size} 个")
@@ -409,6 +462,17 @@ fun ChatScreen(
                                         // 别处建过新 agent，别让他看到过期的列表。
                                         viewModel.refreshWorkspaceAgents()
                                         chatTab = ChatTab.Assistants
+                                    },
+                                )
+                                HorizontalDivider()
+                            }
+                            if (quickPromptsSupported && currentSessionId != null) {
+                                DropdownMenuItem(
+                                    text = { Text("快捷输入") },
+                                    onClick = {
+                                        showSessionMenu = false
+                                        viewModel.loadQuickPrompts()
+                                        showQuickPromptsSheet = true
                                     },
                                 )
                                 HorizontalDivider()
@@ -555,6 +619,21 @@ fun ChatScreen(
                         candidates = mentionCandidates,
                         onInputChange = { input = it },
                     )
+                    if (
+                        quickPromptsSupported &&
+                        quickPromptScopeKey != null &&
+                        quickPromptBarVisible &&
+                        (quickPrompts.isNotEmpty() || isDirectBot)
+                    ) {
+                        QuickPromptBar(
+                            prompts = quickPrompts,
+                            onPick = { applyQuickPromptText(it.content) },
+                            onManage = {
+                                viewModel.loadQuickPrompts()
+                                showQuickPromptsSheet = true
+                            },
+                        )
+                    }
                 }
                 FloatingBottomBar(
                     selected = MainTab.Sessions,
@@ -631,11 +710,20 @@ fun ChatScreen(
             streaming = streaming,
             loading = historyLoading,
             onAnswer = viewModel::answerQuestion,
+            onForward = if (currentSessionId != null) {
+                { speaker, text ->
+                    viewModel.loadForwardTargets()
+                    forwardDraft = speaker to text
+                }
+            } else {
+                null
+            },
             // 群聊里靠它把 agentId 翻成名字；只有一个助手时不显示标签（那是噪音）。
             agentNames = remember(sessionAgents) {
                 if (sessionAgents.size > 1) sessionAgents.associate { it.id to it.name }
                 else emptyMap<String, String>()
             },
+            defaultSpeakerName = directAgentName,
             bottomOverlayPadding = innerPadding.calculateBottomPadding(),
             listState = messageListState,
             modifier = Modifier
@@ -674,6 +762,7 @@ fun ChatScreen(
                     MainTab.Settings -> SettingsScreen(
                         onReconnect,
                         onManageWorkspaces,
+                        onManageBots,
                         onManageProviders,
                         onManageMcpSkills,
                         bottomOverlayPadding = innerPadding.calculateBottomPadding(),
@@ -696,6 +785,120 @@ fun ChatScreen(
             text = { Text(message) },
             confirmButton = {
                 TextButton(onClick = viewModel::clearAgentError) { Text("知道了") }
+            },
+        )
+    }
+
+    if (confirmDirectReset && directAgentId != null) {
+        val botLabel = directAgentName?.takeIf { it.isNotBlank() } ?: "该 Bot"
+        AlertDialog(
+            onDismissRequest = { confirmDirectReset = false },
+            title = { Text("清空「$botLabel」的上下文？") },
+            text = {
+                Text(
+                    "界面里的聊天记录会保留，但电脑端对应 runtime 的原生会话记录会被不可恢复地删除，" +
+                        "下次发送消息将从全新上下文开始。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val targetId = directAgentId
+                        confirmDirectReset = false
+                        if (targetId != null) viewModel.resetAgentContext(targetId)
+                    },
+                ) { Text("清空上下文", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDirectReset = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (confirmDirectClearHistory) {
+        val botLabel = directAgentName?.takeIf { it.isNotBlank() } ?: "该 Bot"
+        AlertDialog(
+            onDismissRequest = { if (!deletingSession) confirmDirectClearHistory = false },
+            title = { Text("清空与「$botLabel」的聊天记录？") },
+            text = {
+                Text(
+                    "这会永久删除当前 1:1 会话的全部消息、附件以及电脑端对应的 runtime 原生会话记录，" +
+                        "且不可恢复。快捷输入会保留在 Bot 上。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !deletingSession,
+                    onClick = {
+                        viewModel.deleteCurrentSession {
+                            confirmDirectClearHistory = false
+                            onBack()
+                        }
+                    },
+                ) { Text(if (deletingSession) "清空中…" else "清空记录", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !deletingSession,
+                    onClick = { confirmDirectClearHistory = false },
+                ) { Text("取消") }
+            },
+        )
+    }
+
+    if (showQuickPromptsSheet && quickPromptScopeKey != null) {
+        val scopeDesc = if (isDirectBot) {
+            "绑定到「${directAgentName?.takeIf { it.isNotBlank() } ?: "当前 Bot"}」，清空聊天记录后仍会保留。"
+        } else {
+            "绑定到当前会话，仅在本会话内生效。"
+        }
+        QuickPromptsSheet(
+            scopeDescription = scopeDesc,
+            prompts = quickPrompts,
+            barVisible = quickPromptBarVisible,
+            saving = quickPromptSaving,
+            error = quickPromptError,
+            onToggleBarVisible = { visible ->
+                quickPromptBarVisible = visible
+                SettingsStore.setQuickPromptBarVisible(quickPromptScopeKey, visible)
+            },
+            onPick = { applyQuickPromptText(it.content) },
+            onCreate = viewModel::createQuickPrompt,
+            onUpdate = viewModel::updateQuickPrompt,
+            onDelete = viewModel::deleteQuickPrompt,
+            onClearError = viewModel::clearQuickPromptError,
+            onDismiss = {
+                viewModel.clearQuickPromptError()
+                showQuickPromptsSheet = false
+            },
+        )
+    }
+
+    forwardDraft?.let { (speaker, conclusion) ->
+        ForwardMessageSheet(
+            speakerName = speaker,
+            initialConclusion = conclusion,
+            targets = forwardTargets,
+            loadingTargets = forwardTargetsLoading,
+            submitting = forwardSubmitting,
+            error = forwardError,
+            onClearError = viewModel::clearForwardError,
+            onDismiss = {
+                viewModel.clearForwardError()
+                forwardDraft = null
+            },
+            onSend = { target, note, editedConclusion, jump ->
+                viewModel.forwardToSession(target, note, editedConclusion) { sent ->
+                    forwardDraft = null
+                    if (jump) {
+                        onOpenSession(sent.id)
+                    } else {
+                        val targetLabel = sent.directAgentName?.takeIf { it.isNotBlank() }
+                            ?: sent.title?.takeIf { it.isNotBlank() }
+                            ?: "目标会话"
+                        scope.launch { snackbarHostState.showSnackbar("已发送到「$targetLabel」") }
+                    }
+                }
             },
         )
     }

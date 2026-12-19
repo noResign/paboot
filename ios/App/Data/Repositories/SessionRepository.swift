@@ -62,6 +62,19 @@ final class SessionRepository {
         }
     }
 
+    /// 打开或创建某个 Bot 在当前工作区的 1:1 常驻会话；daemon 保证唯一并复用已有记录。
+    func openOrCreateDirectSession(workspaceId: String, directAgentId: String) async throws -> SessionDto {
+        let client = try clientOrThrow()
+        do {
+            let response = try await client.api.createSession(
+                CreateSessionRequest(workspaceId: workspaceId, agentId: directAgentId)
+            )
+            return response.session
+        } catch {
+            throw map(error)
+        }
+    }
+
     func rename(id: String, title: String) async throws {
         let client = try clientOrThrow()
         do {

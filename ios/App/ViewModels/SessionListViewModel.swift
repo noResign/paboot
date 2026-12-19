@@ -9,6 +9,10 @@ final class SessionListViewModel {
         var workspaces: [WorkspaceDto] = []
         var selectedWorkspaceID: String?
         var selectedWorkspacePath: String?
+        var bots: [AgentProfileDto] = []
+        var directSessionsByAgent: [String: SessionDto] = [:]
+        var openingBotId: String?
+        var sectionPrefs = SessionSectionPrefs()
         var model = SessionListModel()
         var isLoading = true
         var loadError: String?
@@ -19,10 +23,17 @@ final class SessionListViewModel {
     @Published private(set) var state = State()
 
     private let repository: SessionRepository
+    private let agentRepository: any AgentRepositoryProtocol
     private var loadGeneration = 0
+    private var rawSessions: [SessionDto] = []
+    private var currentWorkspace: WorkspaceDto?
 
-    init(repository: SessionRepository = SessionRepository()) {
+    init(
+        repository: SessionRepository = SessionRepository(),
+        agentRepository: any AgentRepositoryProtocol = AgentRepository()
+    ) {
         self.repository = repository
+        self.agentRepository = agentRepository
     }
 
     func load(showLoading: Bool) async {
@@ -49,16 +60,22 @@ final class SessionListViewModel {
             state.selectedWorkspaceID = workspace?.id
             state.selectedWorkspacePath = workspace?.path
 
-            let sessions = try await repository.loadSessions(workspaceId: workspace?.id)
+            async let sessionsTask = repository.loadSessions(workspaceId: workspace?.id)
+            async let botsTask: [AgentProfileDto] = {
+                guard let wsId = workspace?.id else { return [] }
+                return ((try? await agentRepository.listByWorkspace(workspaceId: wsId)) ?? [])
+                    .filter { !$0.isImplicit && $0.enabled }
+            }()
+            let (sessions, bots) = try await (sessionsTask, botsTask)
             guard generation == loadGeneration else { return }
 
             for session in sessions {
                 if let runId = session.runningRunId {
                     RunNotifications.shared.watch(runId: runId, sessionId: session.id,
-                                                  title: session.title ?? "会话")
+                                                  title: session.directAgentName ?? session.title ?? "会话")
                 }
             }
-            state.model = SessionGrouping.model(sessions: sessions, workspace: workspace)
+            applySessions(sessions, bots: bots, workspace: workspace)
             state.loadError = nil
             state.requiresReconnect = false
         } catch {
@@ -87,16 +104,19 @@ final class SessionListViewModel {
         }
 
         do {
-            let sessions = try await repository.loadSessions(workspaceId: workspace.id)
+            async let sessionsTask = repository.loadSessions(workspaceId: workspace.id)
+            async let botsTask: [AgentProfileDto] = ((try? await agentRepository.listByWorkspace(workspaceId: workspace.id)) ?? [])
+                .filter { !$0.isImplicit && $0.enabled }
+            let (sessions, bots) = try await (sessionsTask, botsTask)
             guard generation == loadGeneration else { return }
 
             for session in sessions {
                 if let runId = session.runningRunId {
                     RunNotifications.shared.watch(runId: runId, sessionId: session.id,
-                                                  title: session.title ?? "会话")
+                                                  title: session.directAgentName ?? session.title ?? "会话")
                 }
             }
-            state.model = SessionGrouping.model(sessions: sessions, workspace: workspace)
+            applySessions(sessions, bots: bots, workspace: workspace)
             state.loadError = nil
             state.requiresReconnect = false
         } catch {
@@ -129,8 +149,58 @@ final class SessionListViewModel {
         }
     }
 
+    func openDirectBot(_ bot: AgentProfileDto) async -> SessionDto? {
+        if let existing = state.directSessionsByAgent[bot.id] {
+            return existing
+        }
+        guard let workspaceId = state.selectedWorkspaceID else {
+            state.actionError = "请先选择一个工作区"
+            return nil
+        }
+        guard state.openingBotId == nil else { return nil }
+        state.openingBotId = bot.id
+        defer { state.openingBotId = nil }
+        do {
+            let session = try await repository.openOrCreateDirectSession(
+                workspaceId: workspaceId,
+                directAgentId: bot.id
+            )
+            state.directSessionsByAgent[bot.id] = session
+            return session
+        } catch {
+            handleActionError(error)
+            return nil
+        }
+    }
+
+    func toggleSection(_ keyPath: WritableKeyPath<SessionSectionPrefs, Bool>) {
+        state.sectionPrefs[keyPath: keyPath].toggle()
+        state.sectionPrefs.save(workspaceId: state.selectedWorkspaceID)
+        applySessions(rawSessions, bots: state.bots, workspace: currentWorkspace)
+    }
+
     func consumeActionError() {
         state.actionError = nil
+    }
+
+    private func applySessions(_ sessions: [SessionDto], bots: [AgentProfileDto], workspace: WorkspaceDto?) {
+        rawSessions = sessions
+        currentWorkspace = workspace
+        let prefs = SessionSectionPrefs.load(workspaceId: workspace?.id)
+        let enabledBotIds = Set(bots.map(\.id))
+        var primaryByAgent: [String: SessionDto] = [:]
+        for s in sessions.sorted(by: { $0.lastActiveAt > $1.lastActiveAt }) {
+            guard let agentId = s.directAgentId, enabledBotIds.contains(agentId) else { continue }
+            if primaryByAgent[agentId] == nil {
+                primaryByAgent[agentId] = s
+            }
+        }
+        let primaryIds = Set(primaryByAgent.values.map(\.id))
+        let visible = sessions.filter { !primaryIds.contains($0.id) }
+        state.bots = bots
+        state.directSessionsByAgent = primaryByAgent
+        state.sectionPrefs = prefs
+        state.model = SessionGrouping.model(sessions: visible, workspace: workspace, sections: prefs)
     }
 
     private func resolveWorkspace(from snapshot: WorkspaceSnapshot) -> WorkspaceDto? {
@@ -184,6 +254,8 @@ final class SessionListViewModel {
         state.workspaces = []
         state.selectedWorkspaceID = nil
         state.selectedWorkspacePath = nil
+        state.bots = []
+        state.directSessionsByAgent = [:]
         state.model = SessionListModel()
         state.requiresReconnect = true
         state.loadError = error.errorDescription

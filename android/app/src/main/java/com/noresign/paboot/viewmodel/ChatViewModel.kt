@@ -9,12 +9,16 @@ import com.noresign.paboot.data.repository.AttachmentRepository
 import com.noresign.paboot.data.repository.ChatRepository
 import com.noresign.paboot.data.repository.MetaRepository
 import com.noresign.paboot.data.repository.AgentRepository
+import com.noresign.paboot.data.repository.QuickPromptRepository
 import com.noresign.paboot.data.repository.SessionRepository
 import com.noresign.paboot.data.repository.WorkspaceRepository
+import com.noresign.paboot.ui.chat.buildForwardedPrompt
 import com.noresign.paboot.ui.identity.clampPermissionMode
 import com.noresign.paboot.network.daemon.dto.CreateSessionRequest
 import com.noresign.paboot.network.daemon.dto.CreateTurnRequest
 import com.noresign.paboot.network.daemon.dto.ModelOptionDto
+import com.noresign.paboot.network.daemon.dto.QuickPromptDto
+import com.noresign.paboot.network.daemon.dto.SessionDto
 import com.noresign.paboot.network.daemon.dto.TurnDroppedAgentDto
 import com.noresign.paboot.network.daemon.dto.AgentProfileDto
 import com.noresign.paboot.network.daemon.dto.RoomCapacityDto
@@ -70,6 +74,7 @@ class ChatViewModel(
     private val repository: ChatRepository = ChatRepository(),
     private val agentRepository: AgentRepository = AgentRepository(),
     private val sessionRepository: SessionRepository = SessionRepository(),
+    private val quickPromptRepository: QuickPromptRepository = QuickPromptRepository(),
     private val metaRepository: MetaRepository = MetaRepository(),
     private val workspaceRepository: WorkspaceRepository = WorkspaceRepository(),
     private val attachmentRepository: AttachmentRepository = AttachmentRepository(),
@@ -145,6 +150,35 @@ class ChatViewModel(
 
     private val _agentError = MutableStateFlow<String?>(null)
     val agentError = _agentError.asStateFlow()
+
+    /** 快捷输入短语列表（1:1 绑定 Bot，普通会话绑定当前会话）。 */
+    private val _quickPrompts = MutableStateFlow<List<QuickPromptDto>>(emptyList())
+    val quickPrompts = _quickPrompts.asStateFlow()
+
+    private val _quickPromptsSupported = MutableStateFlow(true)
+    val quickPromptsSupported = _quickPromptsSupported.asStateFlow()
+
+    private val _quickPromptError = MutableStateFlow<String?>(null)
+    val quickPromptError = _quickPromptError.asStateFlow()
+
+    private val _quickPromptSaving = MutableStateFlow(false)
+    val quickPromptSaving = _quickPromptSaving.asStateFlow()
+
+    /** 转发结论时的目标会话列表。 */
+    private val _forwardTargets = MutableStateFlow<List<SessionDto>>(emptyList())
+    val forwardTargets = _forwardTargets.asStateFlow()
+
+    private val _forwardTargetsLoading = MutableStateFlow(false)
+    val forwardTargetsLoading = _forwardTargetsLoading.asStateFlow()
+
+    private val _forwardSubmitting = MutableStateFlow(false)
+    val forwardSubmitting = _forwardSubmitting.asStateFlow()
+
+    private val _forwardError = MutableStateFlow<String?>(null)
+    val forwardError = _forwardError.asStateFlow()
+
+    private val _deletingSession = MutableStateFlow(false)
+    val deletingSession = _deletingSession.asStateFlow()
 
     /**
      * 会话级：当前上下文窗口占用（顶栏展示）。
@@ -233,6 +267,7 @@ class ChatViewModel(
     private var knownRunIds: Set<String> = emptySet()
     /** 会话用途（如 `cabinet`），避免把内阁内部提示词当成用户气泡。 */
     private var sessionPurpose: String? = null
+    private var sessionWorkspaceId: String? = null
 
     // 新建会话时由 Sheet 传入的 runtime / Workspace / 权限模式
     private var initialRuntime: String? = null
@@ -274,6 +309,9 @@ class ChatViewModel(
         _sessionModelParameters.value = emptyMap()
         _directAgentId.value = null
         _directAgentName.value = null
+        _quickPrompts.value = emptyList()
+        _quickPromptsSupported.value = true
+        _quickPromptError.value = null
         _sessionPermissionMode.value = "ask"
         _sessionMemoryMode.value = "normal"
         _models.value = emptyList()
@@ -285,6 +323,7 @@ class ChatViewModel(
         roomCursor = null
         turnSending = false
         sessionPurpose = null
+        sessionWorkspaceId = null
         lastActiveAt = null
         knownRunIds = emptySet()
         this.sessionId = sessionId
@@ -328,15 +367,20 @@ class ChatViewModel(
                         _sessionModel.value = session.model
                         _sessionModelParameters.value = session.modelParameters ?: emptyMap()
                         sessionPurpose = session.purpose
+                        sessionWorkspaceId = session.workspaceId
                         lastActiveAt = session.lastActiveAt
                         knownRunIds = r.data.runs.map { it.id }.toSet()
                         val rebuilt = reconstructHistory(r.data.runs, r.data.messages)
-                        roomCursor = rebuilt.roomCursor
+                        // 两者均为房间事件序号（events.room_seq / sessions.room_seq_floor），取较大值防清理后重放。
+                        val detailSeq = r.data.roomSeq
+                        val mergedCursor = maxOf(rebuilt.roomCursor ?: 0L, detailSeq ?: 0L)
+                        roomCursor = mergedCursor.takeIf { it > 0L }
                         _messages.value = rebuilt.messages
                         _streaming.value = rebuilt.messages.any { it is ChatUiMessage.Assistant && !it.done }
                         openRoomStream(sessionId, after = roomCursor)
                         startSessionWatch(sessionId)
                         loadSessionAgents(sessionId)
+                        loadQuickPrompts()
                         session.workspaceId?.let { loadWorkspaceAgents(it) } ?: refreshWorkspaceAgents()
                     }
                     is NetworkResult.Error -> _error.value = friendlyError(r)
@@ -468,7 +512,15 @@ class ChatViewModel(
                 is NetworkResult.Success -> {
                     if (sessionId != sid || roomStreamJob?.isActive == true || _streaming.value) return@launch
                     val session = r.data.session
-                    _sessionTitle.value = session.title
+                    val directId = session.directAgentId
+                    val directName = session.directAgentName
+                    _directAgentId.value = directId
+                    _directAgentName.value = directName
+                    _sessionTitle.value = if (directId != null && !directName.isNullOrBlank()) {
+                        directName
+                    } else {
+                        session.title
+                    }
                     _sessionPermissionMode.value = clampPermissionMode(
                         session.permissionMode,
                         _bypassAllowed.value,
@@ -477,10 +529,14 @@ class ChatViewModel(
                     _sessionModel.value = session.model
                     _sessionModelParameters.value = session.modelParameters ?: emptyMap()
                     sessionPurpose = session.purpose
+                    sessionWorkspaceId = session.workspaceId
                     lastActiveAt = session.lastActiveAt
                     knownRunIds = r.data.runs.map { it.id }.toSet()
                     val rebuilt = reconstructHistory(r.data.runs, r.data.messages)
-                    roomCursor = rebuilt.roomCursor
+                    // 两者均为房间事件序号（events.room_seq / sessions.room_seq_floor），取较大值防清理后重放。
+                    val detailSeq = r.data.roomSeq
+                    val mergedCursor = maxOf(rebuilt.roomCursor ?: 0L, detailSeq ?: 0L)
+                    roomCursor = mergedCursor.takeIf { it > 0L }
                     _messages.value = rebuilt.messages
                     _streaming.value = rebuilt.messages.any { it is ChatUiMessage.Assistant && !it.done }
                     openRoomStream(sid, after = roomCursor)
@@ -536,7 +592,13 @@ class ChatViewModel(
         }
 
         val committedRows = rawMessages
-            .filter { it.committedSeq != null && (it.role == "user" || it.role == "assistant") }
+            .filter {
+                it.committedSeq != null && (
+                    it.role == "user" ||
+                        it.role == "assistant" ||
+                        (it.role == "system" && it.content == CONTEXT_RESET_MARKER)
+                    )
+            }
             .sortedBy { it.committedSeq }
 
         val runByTurn = LinkedHashMap<String, RunDto>()
@@ -598,7 +660,9 @@ class ChatViewModel(
         }
 
         committedRows.forEachIndexed { idx, row ->
-            if (row.role == "user") {
+            if (row.role == "system" && row.content == CONTEXT_RESET_MARKER) {
+                timeline += TimelineEntry(row.createdAt, listOf(ChatUiMessage.Divider("上下文已清空")))
+            } else if (row.role == "user") {
                 val candidate = row.turnId?.let { runByTurn[it] } ?: runs
                     .filter { r ->
                         r.id !in claimedRuns &&
@@ -685,15 +749,22 @@ class ChatViewModel(
 
         val list = timeline.flatMap { it.items }.toMutableList()
         if (list.isEmpty() && rawMessages.isNotEmpty()) {
-            list += rawMessages.map { m ->
-                if (m.role == "user") {
-                    ChatUiMessage.User(m.content, m.createdAt, serverMessageId = m.id.takeIf { it > 0 })
-                } else {
-                    ChatUiMessage.Assistant(
-                        blocks = listOf(ContentBlock.Text(m.content)),
-                        done = true,
-                        agentId = m.agentId,
-                    )
+            rawMessages.forEach { m ->
+                when {
+                    m.role == "system" && m.content == CONTEXT_RESET_MARKER -> {
+                        list += ChatUiMessage.Divider("上下文已清空")
+                    }
+                    m.role == "system" -> Unit
+                    m.role == "user" -> {
+                        list += ChatUiMessage.User(m.content, m.createdAt, serverMessageId = m.id.takeIf { it > 0 })
+                    }
+                    else -> {
+                        list += ChatUiMessage.Assistant(
+                            blocks = listOf(ContentBlock.Text(m.content)),
+                            done = true,
+                            agentId = m.agentId,
+                        )
+                    }
                 }
             }
         }
@@ -1602,13 +1673,189 @@ class ChatViewModel(
         val id = sessionId ?: return
         viewModelScope.launch {
             when (val r = agentRepository.resetContext(id, agentId)) {
-                is NetworkResult.Success -> loadSessionAgents(id)
+                is NetworkResult.Success -> {
+                    if (_directAgentId.value == agentId) {
+                        _contextUsage.value = null
+                        _messages.update { list ->
+                            if (list.lastOrNull() is ChatUiMessage.Divider) list
+                            else list + ChatUiMessage.Divider("上下文已清空")
+                        }
+                    }
+                    loadSessionAgents(id)
+                }
                 is NetworkResult.Error -> _agentError.value = when (r.apiCode) {
                     "run_in_progress" -> "该 Bot 正在回答，等它结束后再清空上下文"
                     else -> r.message
                 }
             }
         }
+    }
+
+    /** 1:1 会话清空聊天记录：永久删除该会话（含消息、附件及 runtime 侧原生记录）。 */
+    fun deleteCurrentSession(onDeleted: () -> Unit) {
+        val id = sessionId ?: return
+        if (_deletingSession.value) return
+        _deletingSession.value = true
+        viewModelScope.launch {
+            try {
+                when (val r = sessionRepository.deleteSession(id)) {
+                    is NetworkResult.Success -> {
+                        closeRoomStream()
+                        sessionWatchJob?.cancel()
+                        onDeleted()
+                    }
+                    is NetworkResult.Error -> _error.value = friendlyError(r)
+                }
+            } finally {
+                _deletingSession.value = false
+            }
+        }
+    }
+
+    // ── 快捷输入（Quick Prompts）──────────────────────────────────────
+
+    private fun currentQuickPromptScope(): Pair<String, String>? {
+        val directId = _directAgentId.value
+        if (!directId.isNullOrBlank()) return "agent" to directId
+        val sid = sessionId
+        if (!sid.isNullOrBlank()) return "session" to sid
+        return null
+    }
+
+    fun loadQuickPrompts() {
+        val (scopeType, scopeId) = currentQuickPromptScope() ?: return
+        viewModelScope.launch {
+            when (val r = quickPromptRepository.list(scopeType, scopeId)) {
+                is NetworkResult.Success -> {
+                    _quickPromptsSupported.value = true
+                    _quickPrompts.value = r.data
+                    _quickPromptError.value = null
+                }
+                is NetworkResult.Error -> {
+                    if (r.code == 404) {
+                        _quickPromptsSupported.value = false
+                        _quickPrompts.value = emptyList()
+                    } else {
+                        _quickPromptError.value = friendlyError(r)
+                    }
+                }
+            }
+        }
+    }
+
+    fun createQuickPrompt(label: String, content: String, onSuccess: () -> Unit) {
+        val (scopeType, scopeId) = currentQuickPromptScope() ?: return
+        val trimmedContent = content.trim()
+        if (trimmedContent.isEmpty() || _quickPromptSaving.value) return
+        _quickPromptSaving.value = true
+        _quickPromptError.value = null
+        viewModelScope.launch {
+            try {
+                when (val r = quickPromptRepository.create(scopeType, scopeId, label.trim(), trimmedContent)) {
+                    is NetworkResult.Success -> {
+                        _quickPrompts.update { it + r.data }
+                        onSuccess()
+                    }
+                    is NetworkResult.Error -> _quickPromptError.value = friendlyError(r)
+                }
+            } finally {
+                _quickPromptSaving.value = false
+            }
+        }
+    }
+
+    fun updateQuickPrompt(id: String, label: String, content: String, onSuccess: () -> Unit) {
+        val trimmedContent = content.trim()
+        if (trimmedContent.isEmpty() || _quickPromptSaving.value) return
+        _quickPromptSaving.value = true
+        _quickPromptError.value = null
+        viewModelScope.launch {
+            try {
+                when (val r = quickPromptRepository.update(id, label.trim(), trimmedContent)) {
+                    is NetworkResult.Success -> {
+                        _quickPrompts.update { list -> list.map { if (it.id == id) r.data else it } }
+                        onSuccess()
+                    }
+                    is NetworkResult.Error -> _quickPromptError.value = friendlyError(r)
+                }
+            } finally {
+                _quickPromptSaving.value = false
+            }
+        }
+    }
+
+    fun deleteQuickPrompt(id: String) {
+        if (_quickPromptSaving.value) return
+        _quickPromptSaving.value = true
+        _quickPromptError.value = null
+        viewModelScope.launch {
+            try {
+                when (val r = quickPromptRepository.delete(id)) {
+                    is NetworkResult.Success -> _quickPrompts.update { list -> list.filterNot { it.id == id } }
+                    is NetworkResult.Error -> _quickPromptError.value = friendlyError(r)
+                }
+            } finally {
+                _quickPromptSaving.value = false
+            }
+        }
+    }
+
+    fun clearQuickPromptError() {
+        _quickPromptError.value = null
+    }
+
+    // ── 转发结论到其他会话 ────────────────────────────────────────────
+
+    fun loadForwardTargets() {
+        _forwardError.value = null
+        _forwardTargetsLoading.value = true
+        viewModelScope.launch {
+            try {
+                val wsId = sessionWorkspaceId ?: initialWorkspaceId
+                when (val r = sessionRepository.listSessions(wsId)) {
+                    is NetworkResult.Success -> {
+                        val currentId = sessionId
+                        _forwardTargets.value = r.data
+                            .filter { it.id != currentId && it.purpose != "task_config" }
+                            .sortedByDescending { it.lastActiveAt }
+                    }
+                    is NetworkResult.Error -> _forwardError.value = friendlyError(r)
+                }
+            } finally {
+                _forwardTargetsLoading.value = false
+            }
+        }
+    }
+
+    fun forwardToSession(
+        target: SessionDto,
+        note: String,
+        conclusion: String,
+        onSuccess: (SessionDto) -> Unit,
+    ) {
+        val prompt = buildForwardedPrompt(note, conclusion)
+        if (prompt.isBlank() || _forwardSubmitting.value) return
+        _forwardSubmitting.value = true
+        _forwardError.value = null
+        viewModelScope.launch {
+            try {
+                val req = CreateTurnRequest(
+                    prompt = prompt,
+                    mentions = emptyList(),
+                    parseMentions = false,
+                )
+                when (val r = repository.createTurn(target.id, req)) {
+                    is NetworkResult.Success -> onSuccess(target)
+                    is NetworkResult.Error -> _forwardError.value = friendlyError(r)
+                }
+            } finally {
+                _forwardSubmitting.value = false
+            }
+        }
+    }
+
+    fun clearForwardError() {
+        _forwardError.value = null
     }
 
     fun clearAgentError() {
@@ -1650,5 +1897,6 @@ class ChatViewModel(
     private companion object {
         /** 约 0.25s 的 16 kHz 16-bit 单声道 PCM；更短的录音直接判为「未识别」。 */
         const val MIN_VOICE_BYTES = 8_000
+        const val CONTEXT_RESET_MARKER = "context_reset"
     }
 }

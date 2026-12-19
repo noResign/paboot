@@ -279,6 +279,7 @@ public struct SetSessionLeaderResponse: Decodable, Equatable, Sendable {
 public struct CreateSessionRequest: Encodable, Equatable, Sendable {
     public let workspaceId: String?
     public let runtime: String?
+    public let agentId: String?
     public let permissionMode: String?
     public let model: String?
     public let modelParameters: [String: String]?
@@ -291,6 +292,7 @@ public struct CreateSessionRequest: Encodable, Equatable, Sendable {
     public init(
         workspaceId: String? = nil,
         runtime: String? = nil,
+        agentId: String? = nil,
         permissionMode: String? = nil,
         model: String? = nil,
         modelParameters: [String: String]? = nil,
@@ -302,6 +304,7 @@ public struct CreateSessionRequest: Encodable, Equatable, Sendable {
     ) {
         self.workspaceId = workspaceId
         self.runtime = runtime
+        self.agentId = agentId
         self.permissionMode = permissionMode
         self.model = model
         self.modelParameters = modelParameters
@@ -330,17 +333,20 @@ public struct CreateSessionResponse: Decodable, Equatable, Sendable {
 public struct CreateTurnRequest: Encodable, Equatable, Sendable {
     public let prompt: String
     public let mentions: [String]?
+    public let parseMentions: Bool?
     public let commandId: String?
     public let attachmentIds: [String]?
 
     public init(
         prompt: String,
         mentions: [String]? = nil,
+        parseMentions: Bool? = nil,
         commandId: String? = nil,
         attachmentIds: [String]? = nil
     ) {
         self.prompt = prompt
         self.mentions = mentions
+        self.parseMentions = parseMentions
         self.commandId = commandId
         self.attachmentIds = attachmentIds
     }

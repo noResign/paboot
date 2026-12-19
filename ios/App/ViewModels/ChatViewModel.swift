@@ -43,14 +43,27 @@ final class ChatViewModel {
         /// 非空表示 1:1 直连某个 Bot 的会话，界面不提供拉人 / @ 加 Bot 入口。
         var directAgentId: String?
         var directAgentName: String?
+        /// 快捷输入（1:1 绑定 Bot，普通会话绑定当前会话）。
+        var quickPrompts: [QuickPromptDto] = []
+        var quickPromptsSupported = true
+        var quickPromptSaving = false
+        var quickPromptError: String?
+        /// 转发结论目标会话。
+        var forwardTargets: [SessionDto] = []
+        var forwardTargetsLoading = false
+        var forwardSubmitting = false
+        var forwardError: String?
+        var deletingSession = false
     }
 
     @Published private(set) var state = State()
 
     private let repository: any ChatRepositoryProtocol
     private let asrRepository: any AsrRepositoryProtocol
+    private let quickPromptRepository: QuickPromptRepository
+    private let sessionRepository: SessionRepository
     private var sessionId: String?
-    private let workspaceId: String?
+    private var workspaceId: String?
     private var runtime: String?
     private let agentRepository: any AgentRepositoryProtocol
 
@@ -78,11 +91,15 @@ final class ChatViewModel {
         title: String? = nil,
         repository: any ChatRepositoryProtocol = ChatRepository(),
         asrRepository: any AsrRepositoryProtocol = AsrRepository(),
-        agentRepository: any AgentRepositoryProtocol = AgentRepository()
+        agentRepository: any AgentRepositoryProtocol = AgentRepository(),
+        quickPromptRepository: QuickPromptRepository = QuickPromptRepository(),
+        sessionRepository: SessionRepository = SessionRepository()
     ) {
         self.repository = repository
         self.asrRepository = asrRepository
         self.agentRepository = agentRepository
+        self.quickPromptRepository = quickPromptRepository
+        self.sessionRepository = sessionRepository
         self.sessionId = sessionId
         self.workspaceId = workspaceId
         self.runtime = runtime
@@ -135,6 +152,7 @@ final class ChatViewModel {
             let session = detail.session
 
             self.sessionId = session.id
+            self.workspaceId = session.workspaceId ?? self.workspaceId
             self.runtime = session.runtime
             state.sessionId = session.id
             state.directAgentId = session.directAgentId
@@ -160,11 +178,15 @@ final class ChatViewModel {
             // built, so a fire-and-forget fetch would leave them all unnamed.
             await refreshSessionAgents()
             loadWorkspaceAgents(workspaceId: session.workspaceId)
+            loadQuickPrompts()
 
             let rebuilt = await reconstructHistory(runs: detail.runs, rawMessages: detail.messages)
             guard !Task.isCancelled else { return }
 
-            roomCursor = rebuilt.roomCursor
+            // Both `rebuilt.roomCursor` and `detail.roomSeq` are room event sequence numbers
+            // (`events.room_seq` / `sessions.room_seq_floor`); taking max prevents replay after pruning.
+            let mergedCursor = max(rebuilt.roomCursor ?? 0, detail.roomSeq ?? 0)
+            roomCursor = mergedCursor > 0 ? mergedCursor : nil
             state.messages = rebuilt.messages
             state.todos = rebuilt.todos
             state.contextUsage = rebuilt.contextUsage
@@ -242,7 +264,13 @@ final class ChatViewModel {
         }
 
         let committedRows = rawMessages
-            .filter { $0.committedSeq != nil && ($0.role == "user" || $0.role == "assistant") }
+            .filter {
+                $0.committedSeq != nil && (
+                    $0.role == "user" ||
+                    $0.role == "assistant" ||
+                    ($0.role == "system" && $0.content == Self.contextResetMarker)
+                )
+            }
             .sorted { ($0.committedSeq ?? 0) < ($1.committedSeq ?? 0) }
 
         var runByTurn: [String: RunDto] = [:]
@@ -309,7 +337,19 @@ final class ChatViewModel {
         }
 
         for (idx, row) in committedRows.enumerated() {
-            if row.role == "user" {
+            if row.role == "system", row.content == Self.contextResetMarker {
+                timeline.append((
+                    row.createdAt,
+                    [
+                        ChatUiMessage(
+                            id: row.id > 0 ? "sys-\(row.id)" : "sys-\(idx)",
+                            role: .divider,
+                            text: "上下文已清空",
+                            serverMessageId: row.id > 0 ? row.id : nil
+                        )
+                    ]
+                ))
+            } else if row.role == "user" {
                 let candidate: RunDto? = row.turnId.flatMap { runByTurn[$0] } ?? runs
                     .filter { r in
                         !claimedRuns.contains(r.id)
@@ -423,7 +463,16 @@ final class ChatViewModel {
 
         var messages = timeline.flatMap(\.items)
         if messages.isEmpty && !rawMessages.isEmpty {
-            messages = rawMessages.enumerated().map { index, message in
+            messages = rawMessages.enumerated().compactMap { index, message in
+                if message.role == "system" {
+                    guard message.content == Self.contextResetMarker else { return nil }
+                    return ChatUiMessage(
+                        id: message.id > 0 ? "sys-\(message.id)" : "m-\(index)",
+                        role: .divider,
+                        text: "上下文已清空",
+                        serverMessageId: message.id > 0 ? message.id : nil
+                    )
+                }
                 if message.role == "user" {
                     return ChatUiMessage(
                         id: message.id > 0 ? "server-u-\(message.id)" : "m-\(index)",
@@ -1417,12 +1466,204 @@ final class ChatViewModel {
         Task {
             do {
                 try await agentRepository.resetContext(sessionId: id, agentId: agentId)
+                if state.directAgentId == agentId {
+                    state.contextUsage = nil
+                    if state.messages.last?.role != .divider {
+                        state.messages.append(
+                            ChatUiMessage(
+                                id: "divider-\(UUID().uuidString)",
+                                role: .divider,
+                                text: "上下文已清空"
+                            )
+                        )
+                    }
+                }
                 loadSessionAgents()
             } catch {
                 state.error = error.localizedDescription
             }
         }
     }
+
+    /// 1:1 会话清空聊天记录：永久删除该会话（含消息、附件及 runtime 侧原生记录）。
+    func deleteCurrentSession() async -> Bool {
+        guard let id = state.sessionId, !state.deletingSession else { return false }
+        state.deletingSession = true
+        defer { state.deletingSession = false }
+        do {
+            try await sessionRepository.delete(id: id)
+            stopStreamingLocally()
+            return true
+        } catch {
+            state.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return false
+        }
+    }
+
+    // MARK: - Quick Prompts
+
+    var quickPromptScopeKey: String? {
+        if let directId = state.directAgentId, !directId.isEmpty {
+            return "agent:\(directId)"
+        }
+        if let sid = state.sessionId, !sid.isEmpty {
+            return "session:\(sid)"
+        }
+        return nil
+    }
+
+    private func currentQuickPromptScope() -> (type: String, id: String)? {
+        if let directId = state.directAgentId, !directId.isEmpty {
+            return ("agent", directId)
+        }
+        if let sid = state.sessionId, !sid.isEmpty {
+            return ("session", sid)
+        }
+        return nil
+    }
+
+    func loadQuickPrompts() {
+        guard let scope = currentQuickPromptScope() else { return }
+        Task {
+            do {
+                let prompts = try await quickPromptRepository.list(scopeType: scope.type, scopeId: scope.id)
+                state.quickPromptsSupported = true
+                state.quickPrompts = prompts
+                state.quickPromptError = nil
+            } catch let error as PabootError {
+                if case .http(let status, _) = error, status == 404 {
+                    state.quickPromptsSupported = false
+                    state.quickPrompts = []
+                } else {
+                    state.quickPromptError = error.localizedDescription
+                }
+            } catch {
+                state.quickPromptError = error.localizedDescription
+            }
+        }
+    }
+
+    func createQuickPrompt(label: String, content: String) async -> Bool {
+        guard let scope = currentQuickPromptScope() else { return false }
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !state.quickPromptSaving else { return false }
+        state.quickPromptSaving = true
+        state.quickPromptError = nil
+        defer { state.quickPromptSaving = false }
+        do {
+            let created = try await quickPromptRepository.create(
+                scopeType: scope.type,
+                scopeId: scope.id,
+                label: label.trimmingCharacters(in: .whitespacesAndNewlines),
+                content: trimmed
+            )
+            state.quickPrompts.append(created)
+            return true
+        } catch {
+            state.quickPromptError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return false
+        }
+    }
+
+    func updateQuickPrompt(id: String, label: String, content: String) async -> Bool {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !state.quickPromptSaving else { return false }
+        state.quickPromptSaving = true
+        state.quickPromptError = nil
+        defer { state.quickPromptSaving = false }
+        do {
+            let updated = try await quickPromptRepository.update(
+                id: id,
+                label: label.trimmingCharacters(in: .whitespacesAndNewlines),
+                content: trimmed
+            )
+            state.quickPrompts = state.quickPrompts.map { $0.id == id ? updated : $0 }
+            return true
+        } catch {
+            state.quickPromptError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return false
+        }
+    }
+
+    func deleteQuickPrompt(id: String) async {
+        guard !state.quickPromptSaving else { return }
+        state.quickPromptSaving = true
+        state.quickPromptError = nil
+        defer { state.quickPromptSaving = false }
+        do {
+            try await quickPromptRepository.delete(id: id)
+            state.quickPrompts.removeAll { $0.id == id }
+        } catch {
+            state.quickPromptError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    func clearQuickPromptError() {
+        state.quickPromptError = nil
+    }
+
+    // MARK: - Forward Conclusion
+
+    static func buildForwardedPrompt(note: String, conclusion: String) -> String {
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedBody = conclusion.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedNote.isEmpty { return trimmedBody }
+        if trimmedBody.isEmpty { return trimmedNote }
+        return "\(trimmedNote)\n\n\(trimmedBody)"
+    }
+
+    func loadForwardTargets() {
+        state.forwardError = nil
+        state.forwardTargetsLoading = true
+        Task {
+            defer { state.forwardTargetsLoading = false }
+            do {
+                let sessions = try await sessionRepository.loadSessions(workspaceId: self.workspaceId)
+                let currentId = self.state.sessionId
+                state.forwardTargets = sessions
+                    .filter { $0.id != currentId && $0.purpose != "task_config" }
+                    .sorted { $0.lastActiveAt > $1.lastActiveAt }
+            } catch {
+                state.forwardError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+        }
+    }
+
+    func forwardToSession(target: SessionDto, note: String, conclusion: String) async -> Bool {
+        let prompt = Self.buildForwardedPrompt(note: note, conclusion: conclusion)
+        guard !prompt.isEmpty, !state.forwardSubmitting else { return false }
+        state.forwardSubmitting = true
+        state.forwardError = nil
+        defer { state.forwardSubmitting = false }
+        do {
+            _ = try await repository.createTurn(
+                sessionId: target.id,
+                request: CreateTurnRequest(
+                    prompt: prompt,
+                    mentions: [],
+                    parseMentions: false
+                )
+            )
+            return true
+        } catch {
+            state.forwardError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return false
+        }
+    }
+
+    func clearForwardError() {
+        state.forwardError = nil
+    }
+
+    private func stopStreamingLocally() {
+        roomStreamGeneration += 1
+        roomStreamTask?.cancel()
+        roomStreamTask = nil
+        sessionWatchTask?.cancel()
+        sessionWatchTask = nil
+    }
+
+    private static let contextResetMarker = "context_reset"
 
     // MARK: - Streaming
 }

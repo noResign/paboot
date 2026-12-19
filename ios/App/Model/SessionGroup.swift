@@ -9,24 +9,56 @@ struct SessionGroup: Equatable {
     let sessions: [SessionDto]
 }
 
+/// 会话页可选的独立分组开关（按工作区持久化）；未勾选的并回「会话」列表。
+struct SessionSectionPrefs: Equatable {
+    var older: Bool = true
+    var cabinet: Bool = true
+    var tasks: Bool = true
+
+    private static let keyPrefix = "session_sections."
+
+    static func load(workspaceId: String?) -> SessionSectionPrefs {
+        let key = keyPrefix + (workspaceId ?? "default")
+        guard let dict = UserDefaults.standard.dictionary(forKey: key) as? [String: Bool] else {
+            return SessionSectionPrefs()
+        }
+        return SessionSectionPrefs(
+            older: dict["older"] ?? true,
+            cabinet: dict["cabinet"] ?? true,
+            tasks: dict["tasks"] ?? true
+        )
+    }
+
+    func save(workspaceId: String?) {
+        let key = Self.keyPrefix + (workspaceId ?? "default")
+        UserDefaults.standard.set(
+            ["older": older, "cabinet": cabinet, "tasks": tasks],
+            forKey: key
+        )
+    }
+}
+
 /// The session screen shows one selected workspace:
-/// - root-cwd sessions flat, with a collapsible "更早" segment;
+/// - root-cwd sessions flat, with optional collapsible "更早" / "内阁会议" / "定时任务" segments;
 /// - subdirectory cwds grouped below, collapsed by default.
 struct SessionListModel: Equatable {
     var rootSessions: [SessionDto] = []
     var olderRootSessions: [SessionDto] = []
+    var cabinetSessions: [SessionDto] = []
     var subGroups: [SessionGroup] = []
     /// Sessions with attached tasks, plus the per-workspace authoring chat.
     var taskSessions: [SessionDto] = []
 
     var isEmpty: Bool {
-        rootSessions.isEmpty && olderRootSessions.isEmpty && subGroups.isEmpty && taskSessions.isEmpty
+        rootSessions.isEmpty && olderRootSessions.isEmpty && cabinetSessions.isEmpty &&
+            subGroups.isEmpty && taskSessions.isEmpty
     }
 
     /// Every session the screen is showing, flattened — used by the workspace
     /// overview to count sessions per directory.
     var allSessions: [SessionDto] {
-        rootSessions + olderRootSessions + subGroups.flatMap { $0.sessions } + taskSessions
+        rootSessions + olderRootSessions + cabinetSessions +
+            subGroups.flatMap { $0.sessions } + taskSessions
     }
 }
 
@@ -52,11 +84,14 @@ enum SessionGrouping {
     static func model(
         sessions: [SessionDto],
         workspace: WorkspaceDto?,
+        sections: SessionSectionPrefs = SessionSectionPrefs(),
         now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
     ) -> SessionListModel {
         let sorted = sessions.sorted { $0.lastActiveAt > $1.lastActiveAt }
-        let taskSessions = sorted.filter(isTaskRelated)
-        let normalSessions = sorted.filter { !isTaskRelated($0) }
+        let taskSessions = sections.tasks ? sorted.filter(isTaskRelated) : []
+        let afterTasks = sections.tasks ? sorted.filter { !isTaskRelated($0) } : sorted
+        let cabinetSessions = sections.cabinet ? afterTasks.filter { $0.purpose == "cabinet" } : []
+        let normalSessions = sections.cabinet ? afterTasks.filter { $0.purpose != "cabinet" } : afterTasks
 
         guard let workspace else {
             // No workspace: fall back to grouping everything by cwd.
@@ -64,6 +99,7 @@ enum SessionGrouping {
             return SessionListModel(
                 rootSessions: [],
                 olderRootSessions: [],
+                cabinetSessions: cabinetSessions,
                 subGroups: groups,
                 taskSessions: taskSessions
             )
@@ -71,8 +107,15 @@ enum SessionGrouping {
 
         let rootPath = normalize(workspace.path)
         let root = normalSessions.filter { normalize($0.cwd) == rootPath }
-        let recent = root.filter { $0.lastActiveAt >= now - recentWindowMs }
-        let older = root.filter { $0.lastActiveAt < now - recentWindowMs }
+        let recent: [SessionDto]
+        let older: [SessionDto]
+        if sections.older {
+            recent = root.filter { $0.running || $0.lastActiveAt >= now - recentWindowMs }
+            older = root.filter { !$0.running && $0.lastActiveAt < now - recentWindowMs }
+        } else {
+            recent = root
+            older = []
+        }
         let subGroups = cwdGroups(
             for: normalSessions.filter { normalize($0.cwd) != rootPath },
             workspacePath: workspace.path
@@ -81,6 +124,7 @@ enum SessionGrouping {
         return SessionListModel(
             rootSessions: recent,
             olderRootSessions: older,
+            cabinetSessions: cabinetSessions,
             subGroups: subGroups,
             taskSessions: taskSessions
         )

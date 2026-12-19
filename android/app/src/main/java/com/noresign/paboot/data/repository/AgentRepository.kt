@@ -31,9 +31,13 @@ class AgentRepository(
         return PabootClient.create(url, token)
     }
 
-    suspend fun listByWorkspace(workspaceId: String): NetworkResult<List<AgentProfileDto>> {
+    suspend fun listByWorkspace(
+        workspaceId: String,
+        includeDisabled: Boolean = false,
+    ): NetworkResult<List<AgentProfileDto>> {
         val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
-        return when (val r = safeApiCall { api.workspaceAgents(workspaceId) }) {
+        val flag = if (includeDisabled) "1" else null
+        return when (val r = safeApiCall { api.workspaceAgents(workspaceId, flag) }) {
             is NetworkResult.Success -> NetworkResult.Success(r.data.agents)
             is NetworkResult.Error -> r
         }
@@ -58,6 +62,15 @@ class AgentRepository(
     suspend fun update(agentId: String, body: AgentProfileRequest): NetworkResult<AgentProfileDetailDto> {
         val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
         return when (val r = safeApiCall { api.updateAgentProfile(agentId, body) }) {
+            is NetworkResult.Success -> NetworkResult.Success(r.data.agent)
+            is NetworkResult.Error -> r
+        }
+    }
+
+    /** 支持显式置空字段（如把 `historyRetentionDays` 设回 `null` 表示永久保留）。 */
+    suspend fun updatePatch(agentId: String, body: JsonObject): NetworkResult<AgentProfileDetailDto> {
+        val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
+        return when (val r = safeApiCall { api.updateAgentProfilePatch(agentId, body) }) {
             is NetworkResult.Success -> NetworkResult.Success(r.data.agent)
             is NetworkResult.Error -> r
         }

@@ -17,6 +17,7 @@ final class ChatViewController: UIViewController {
     private let mentionOverlay = ChatMentionOverlayView()
     private var inputBar: ChatInputBar { bottomBar.inputBar }
     private let todoPanel = TodoPanelView()
+    private let quickPromptBar = QuickPromptBarView()
     private let reconnectBanner = UILabel()
     private let loadingOverlay = UIView()
     private let loadingSpinner = UIActivityIndicatorView(style: .medium)
@@ -44,6 +45,8 @@ final class ChatViewController: UIViewController {
     private var menuSignature: String?
     private var lastPresentedError: String?
     private var presentedError = false
+    private var lastQuickPromptScopeKey: String?
+    private var quickPromptBarVisible = false
 
     init(viewModel: ChatViewModel) {
         self.viewModel = viewModel
@@ -333,6 +336,10 @@ final class ChatViewController: UIViewController {
             AssistantMessageCell.self,
             forCellReuseIdentifier: AssistantMessageCell.reuseIdentifier
         )
+        tableView.register(
+            ContextResetDividerCell.self,
+            forCellReuseIdentifier: ContextResetDividerCell.reuseIdentifier
+        )
         tableView.delegate = self
 
         view.addSubview(tableView)
@@ -353,6 +360,13 @@ final class ChatViewController: UIViewController {
         reconnectBanner.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
 
         todoPanel.isHidden = true
+        quickPromptBar.isHidden = true
+        quickPromptBar.onPick = { [weak self] prompt in
+            self?.inputBar.setText(prompt.content)
+        }
+        quickPromptBar.onManage = { [weak self] in
+            self?.presentQuickPrompts()
+        }
 
         inputBar.onSend = { [weak self] text in
             guard let self else { return }
@@ -391,7 +405,7 @@ final class ChatViewController: UIViewController {
             (self.navigationController?.parent as? MainTabBarController)?.navigateFromChat(to: destination)
         }
 
-        bottomStack = UIStackView(arrangedSubviews: [reconnectBanner, todoPanel, bottomBar])
+        bottomStack = UIStackView(arrangedSubviews: [reconnectBanner, todoPanel, quickPromptBar, bottomBar])
         bottomStack.axis = .vertical
         bottomStack.spacing = 0
         bottomStack.translatesAutoresizingMaskIntoConstraints = false
@@ -554,9 +568,20 @@ final class ChatViewController: UIViewController {
                     withIdentifier: AssistantMessageCell.reuseIdentifier,
                     for: indexPath
                 ) as! AssistantMessageCell
+                let forwardText = message.blocks.compactMap { block -> String? in
+                    guard case .text(let t) = block else { return nil }
+                    let trimmed = t.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return trimmed.isEmpty ? nil : trimmed
+                }.joined(separator: "\n\n")
+                let forwardAction: (() -> Void)? = (self.viewModel.state.sessionId != nil && !forwardText.isEmpty) ? { [weak self] in
+                    guard let self else { return }
+                    let speaker = message.agentName ?? self.viewModel.state.directAgentName
+                    self.presentForwardSheet(speakerName: speaker, conclusion: forwardText)
+                } : nil
                 cell.configure(
                     message: message,
-                    streaming: self.viewModel.state.streaming
+                    streaming: self.viewModel.state.streaming,
+                    onForward: forwardAction
                 ) { [weak self] toolUseId, text, answers in
                     guard let self else { return }
                     self.isFollowingBottom = true
@@ -567,6 +592,14 @@ final class ChatViewController: UIViewController {
                         answers: answers
                     )
                 }
+                return cell
+
+            case .divider:
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: ContextResetDividerCell.reuseIdentifier,
+                    for: indexPath
+                ) as! ContextResetDividerCell
+                cell.configure(text: message.text.isEmpty ? "上下文已清空" : message.text)
                 return cell
             }
         }
@@ -605,6 +638,7 @@ final class ChatViewController: UIViewController {
         inputBar.alpha = state.loadingHistory ? 0.6 : 1
         reconnectBanner.isHidden = !state.reconnecting
         todoPanel.configure(state.todos, sessionId: state.sessionId)
+        updateQuickPromptBar(state)
         updateMenu(state)
         updateLoading(state)
         updatePermissionAlert(state.permission)
@@ -723,6 +757,9 @@ final class ChatViewController: UIViewController {
             state.model ?? "",
             state.sessionId ?? "",
             state.directAgentId ?? "",
+            state.streaming ? "1" : "0",
+            state.deletingSession ? "1" : "0",
+            state.quickPromptsSupported ? "1" : "0",
             state.agentsSupported ? "1" : "0",
             "\(state.sessionAgents.count)",
             state.models.map(\.id).joined(separator: ","),
@@ -841,18 +878,42 @@ final class ChatViewController: UIViewController {
             self?.openSessionTasks()
         }
 
-        // 助手入口只在 daemon 支持且非 1:1 Bot 会话时出现：1:1 会话禁止加人/扩成群聊。
-        var assistantSection: [UIMenu] = []
-        if state.directAgentId == nil, state.agentsSupported, state.sessionId != nil {
+        var topSections: [UIMenu] = []
+        if let directId = state.directAgentId, state.sessionId != nil {
+            let resetAttr: UIAction.Attributes = state.streaming ? .disabled : []
+            let resetAction = UIAction(
+                title: "清空上下文",
+                attributes: resetAttr
+            ) { [weak self] _ in
+                self?.confirmDirectReset(agentId: directId)
+            }
+            var clearAttr: UIAction.Attributes = [.destructive]
+            if state.streaming || state.deletingSession {
+                clearAttr.insert(.disabled)
+            }
+            let clearAction = UIAction(
+                title: "清空聊天记录",
+                attributes: clearAttr
+            ) { [weak self] _ in
+                self?.confirmDirectClearHistory()
+            }
+            topSections.append(UIMenu(options: .displayInline, children: [resetAction, clearAction]))
+        } else if state.directAgentId == nil, state.agentsSupported, state.sessionId != nil {
             let assistantsAction = UIAction(
                 title: "Bots：\(state.sessionAgents.count) 个"
             ) { [weak self] _ in
                 self?.presentAssistants()
             }
-            assistantSection = [UIMenu(options: .displayInline, children: [assistantsAction])]
+            topSections.append(UIMenu(options: .displayInline, children: [assistantsAction]))
+        }
+        if state.quickPromptsSupported, state.sessionId != nil {
+            let quickPromptsAction = UIAction(title: "快捷输入") { [weak self] _ in
+                self?.presentQuickPrompts()
+            }
+            topSections.append(UIMenu(options: .displayInline, children: [quickPromptsAction]))
         }
 
-        let menu = UIMenu(children: assistantSection + [
+        let menu = UIMenu(children: topSections + [
             UIMenu(title: "权限模式", options: .displayInline, children: permissionActions),
             modelMenu,
             UIMenu(title: "记忆", options: .displayInline, children: [memoryMenu]),
@@ -883,6 +944,125 @@ final class ChatViewController: UIViewController {
             presentation.prefersGrabberVisible = true
         }
         present(navigation, animated: true)
+    }
+
+    private func updateQuickPromptBar(_ state: ChatViewModel.State) {
+        let isDirect = state.directAgentId != nil
+        let scopeKey = viewModel.quickPromptScopeKey
+        if scopeKey != lastQuickPromptScopeKey {
+            lastQuickPromptScopeKey = scopeKey
+            quickPromptBarVisible = scopeKey.map {
+                QuickPromptPreferences.isBarVisible(scopeKey: $0, defaultVisible: isDirect)
+            } ?? isDirect
+        }
+        let shouldShow = state.quickPromptsSupported
+            && scopeKey != nil
+            && quickPromptBarVisible
+            && (!state.quickPrompts.isEmpty || isDirect)
+        quickPromptBar.isHidden = !shouldShow
+        if shouldShow {
+            quickPromptBar.configure(prompts: state.quickPrompts)
+        }
+    }
+
+    private func presentQuickPrompts() {
+        guard let scopeKey = viewModel.quickPromptScopeKey else { return }
+        viewModel.loadQuickPrompts()
+        let isDirect = viewModel.state.directAgentId != nil
+        let botName = viewModel.state.directAgentName?.isEmpty == false
+            ? viewModel.state.directAgentName!
+            : "当前 Bot"
+        let desc = isDirect
+            ? "绑定到「\(botName)」，清空聊天记录后仍会保留。"
+            : "绑定到当前会话，仅在本会话内生效。"
+        let sheet = QuickPromptsViewController(
+            viewModel: viewModel,
+            scopeDescription: desc,
+            barVisible: quickPromptBarVisible
+        )
+        sheet.onPick = { [weak self] prompt in
+            self?.inputBar.setText(prompt.content)
+        }
+        sheet.onToggleBarVisible = { [weak self] visible in
+            guard let self else { return }
+            self.quickPromptBarVisible = visible
+            QuickPromptPreferences.setBarVisible(visible, scopeKey: scopeKey)
+            self.updateQuickPromptBar(self.viewModel.state)
+        }
+        let navigation = UINavigationController(rootViewController: sheet)
+        navigation.modalPresentationStyle = .pageSheet
+        if let presentation = navigation.sheetPresentationController {
+            presentation.detents = [.medium(), .large()]
+            presentation.prefersGrabberVisible = true
+        }
+        present(navigation, animated: true)
+    }
+
+    private func presentForwardSheet(speakerName: String?, conclusion: String) {
+        let sheet = ForwardMessageViewController(
+            viewModel: viewModel,
+            speakerName: speakerName,
+            initialConclusion: conclusion
+        )
+        sheet.onForwarded = { [weak self] target, jump in
+            guard let self else { return }
+            if jump {
+                let nextVM = ChatViewModel(
+                    sessionId: target.id,
+                    workspaceId: target.workspaceId,
+                    runtime: target.runtime,
+                    permissionMode: target.permissionMode,
+                    title: target.directAgentName ?? target.title
+                )
+                let nextVC = ChatViewController(viewModel: nextVM)
+                self.navigationController?.pushViewController(nextVC, animated: true)
+            } else {
+                let label = (target.directAgentName?.isEmpty == false ? target.directAgentName : nil)
+                    ?? (target.title?.isEmpty == false ? target.title : nil)
+                    ?? "目标会话"
+                self.showVoiceToast("已发送到「\(label)」")
+            }
+        }
+        let navigation = UINavigationController(rootViewController: sheet)
+        navigation.modalPresentationStyle = .pageSheet
+        if let presentation = navigation.sheetPresentationController {
+            presentation.detents = [.medium(), .large()]
+            presentation.prefersGrabberVisible = true
+        }
+        present(navigation, animated: true)
+    }
+
+    private func confirmDirectReset(agentId: String) {
+        let botName = (viewModel.state.directAgentName?.isEmpty == false ? viewModel.state.directAgentName : nil) ?? "该 Bot"
+        let alert = UIAlertController(
+            title: "清空「\(botName)」的上下文？",
+            message: "界面里的聊天记录会保留，但电脑端对应 runtime 的原生会话记录会被不可恢复地删除，下次发送消息将从全新上下文开始。",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "清空上下文", style: .destructive) { [weak self] _ in
+            self?.viewModel.resetAgentContext(agentId)
+        })
+        present(alert, animated: true)
+    }
+
+    private func confirmDirectClearHistory() {
+        let botName = (viewModel.state.directAgentName?.isEmpty == false ? viewModel.state.directAgentName : nil) ?? "该 Bot"
+        let alert = UIAlertController(
+            title: "清空与「\(botName)」的聊天记录？",
+            message: "这会永久删除当前 1:1 会话的全部消息、附件以及电脑端对应的 runtime 原生会话记录，且不可恢复。快捷输入会保留在 Bot 上。",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "清空记录", style: .destructive) { [weak self] _ in
+            guard let self else { return }
+            Task {
+                if await self.viewModel.deleteCurrentSession() {
+                    self.navigationController?.popViewController(animated: true)
+                }
+            }
+        })
+        present(alert, animated: true)
     }
 
     private func openSessionTasks() {

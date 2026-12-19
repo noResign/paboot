@@ -333,6 +333,8 @@ public struct AgentProfileRequest: Encodable, Sendable {
     public var permissionCeiling: String?
     public var skills: [String]?
     public var historyRetentionDays: Int?
+    /// True 时显式编码 `"historyRetentionDays": null`，用于把保留天数重置为永久保留。
+    public var clearHistoryRetentionDays: Bool
     public var heavy: Bool?
     public var enabled: Bool?
 
@@ -350,6 +352,7 @@ public struct AgentProfileRequest: Encodable, Sendable {
         permissionCeiling: String? = nil,
         skills: [String]? = nil,
         historyRetentionDays: Int? = nil,
+        clearHistoryRetentionDays: Bool = false,
         heavy: Bool? = nil,
         enabled: Bool? = nil
     ) {
@@ -366,7 +369,36 @@ public struct AgentProfileRequest: Encodable, Sendable {
         self.permissionCeiling = permissionCeiling
         self.skills = skills
         self.historyRetentionDays = historyRetentionDays
+        self.clearHistoryRetentionDays = clearHistoryRetentionDays
         self.heavy = heavy
         self.enabled = enabled
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(name, forKey: .name)
+        try c.encodeIfPresent(summary, forKey: .summary)
+        try c.encodeIfPresent(avatar, forKey: .avatar)
+        try c.encodeIfPresent(kind, forKey: .kind)
+        try c.encodeIfPresent(runtime, forKey: .runtime)
+        try c.encodeIfPresent(instructions, forKey: .instructions)
+        try c.encodeIfPresent(model, forKey: .model)
+        try c.encodeIfPresent(cwd, forKey: .cwd)
+        try c.encodeIfPresent(extraDirs, forKey: .extraDirs)
+        try c.encodeIfPresent(readOnly, forKey: .readOnly)
+        try c.encodeIfPresent(permissionCeiling, forKey: .permissionCeiling)
+        try c.encodeIfPresent(skills, forKey: .skills)
+        if clearHistoryRetentionDays {
+            try c.encodeNil(forKey: .historyRetentionDays)
+        } else {
+            try c.encodeIfPresent(historyRetentionDays, forKey: .historyRetentionDays)
+        }
+        try c.encodeIfPresent(heavy, forKey: .heavy)
+        try c.encodeIfPresent(enabled, forKey: .enabled)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, summary, avatar, kind, runtime, instructions, model, cwd, extraDirs
+        case readOnly, permissionCeiling, skills, historyRetentionDays, heavy, enabled
     }
 }

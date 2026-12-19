@@ -192,6 +192,7 @@ data class SessionRunBriefDto(
 data class CreateSessionRequest(
     val workspaceId: String? = null,
     val runtime: String? = null,
+    val agentId: String? = null,
     val permissionMode: String? = null,
     val model: String? = null,
     val modelParameters: Map<String, String>? = null,
@@ -213,6 +214,7 @@ data class CreateSessionResponse(
 data class CreateTurnRequest(
     val prompt: String,
     val mentions: List<String>? = null,
+    val parseMentions: Boolean? = null,
     val commandId: String? = null,
     val attachmentIds: List<String>? = null,
 )

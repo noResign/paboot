@@ -5,6 +5,7 @@ import com.noresign.paboot.network.daemon.PabootClient
 import com.noresign.paboot.data.local.SettingsStore
 import com.noresign.paboot.network.http.NetworkResult
 import com.noresign.paboot.network.http.safeApiCall
+import com.noresign.paboot.network.daemon.dto.CreateSessionRequest
 import com.noresign.paboot.network.daemon.dto.SessionDto
 import com.noresign.paboot.network.daemon.dto.RenameRequest
 import com.noresign.paboot.network.daemon.dto.SessionPermissionsResponse
@@ -25,6 +26,22 @@ class SessionRepository(
         val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
         return when (val r = safeApiCall { api.sessions(workspaceId) }) {
             is NetworkResult.Success -> NetworkResult.Success(r.data.sessions)
+            is NetworkResult.Error -> r
+        }
+    }
+
+    /** 打开或创建某个 Bot 在当前工作区的 1:1 常驻会话；daemon 保证唯一并复用已有记录。 */
+    suspend fun openOrCreateDirectSession(
+        workspaceId: String,
+        directAgentId: String,
+    ): NetworkResult<SessionDto> {
+        val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
+        val body = CreateSessionRequest(
+            workspaceId = workspaceId,
+            agentId = directAgentId,
+        )
+        return when (val r = safeApiCall { api.createSession(body) }) {
+            is NetworkResult.Success -> NetworkResult.Success(r.data.session)
             is NetworkResult.Error -> r
         }
     }

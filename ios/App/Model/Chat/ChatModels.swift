@@ -6,6 +6,7 @@ struct ChatUiMessage: Equatable, Identifiable {
     enum Role: Equatable {
         case user
         case assistant
+        case divider
     }
 
     let id: String
@@ -140,5 +141,36 @@ func parseTodos(_ input: JSONValue?) -> [TodoItem] {
             status = "pending"
         }
         return TodoItem(content: content, status: status)
+    }
+}
+
+/// 快捷输入栏显隐状态本地持久化（按 `agent:<id>` 或 `session:<id>` 分别记录）。
+enum QuickPromptPreferences {
+    private static let keyPrefix = "quick_prompt_bar."
+
+    static func isBarVisible(scopeKey: String, defaultVisible: Bool) -> Bool {
+        let key = keyPrefix + scopeKey
+        if UserDefaults.standard.object(forKey: key) == nil {
+            return defaultVisible
+        }
+        return UserDefaults.standard.bool(forKey: key)
+    }
+
+    static func setBarVisible(_ visible: Bool, scopeKey: String) {
+        UserDefaults.standard.set(visible, forKey: keyPrefix + scopeKey)
+    }
+
+    static func displayTitle(for prompt: QuickPromptDto) -> String {
+        let trimmedLabel = prompt.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedLabel.isEmpty { return trimmedLabel }
+        let firstLine = prompt.content
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true)
+            .first
+            .map(String.init) ?? ""
+        if firstLine.count > 18 {
+            return String(firstLine.prefix(18)) + "…"
+        }
+        return firstLine
     }
 }

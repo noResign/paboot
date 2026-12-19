@@ -1,28 +1,31 @@
 package com.noresign.paboot.ui.chat
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
@@ -57,8 +60,12 @@ internal fun MessageList(
     streaming: Boolean,
     loading: Boolean,
     onAnswer: (String, String, Map<String, List<String>>) -> Unit,
+    /** 转发助手结论到其他会话；传 null 则不显示转发入口。 */
+    onForward: ((speaker: String?, text: String) -> Unit)? = null,
     /** agentId → 显示名；群聊里标注发言人用，单聊可为空。 */
     agentNames: Map<String, String> = emptyMap(),
+    /** 1:1 会话里的默认发言人名，用于转发弹窗标题显示「来自「xxx」的结论」。 */
+    defaultSpeakerName: String? = null,
     bottomOverlayPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
     /**
@@ -150,8 +157,15 @@ internal fun MessageList(
                 ) { index ->
                     when (val message = messages[index]) {
                         is ChatUiMessage.User -> UserBubble(message)
-                        is ChatUiMessage.Assistant ->
-                            AssistantBlock(message, streaming, onAnswer, agentNames)
+                        is ChatUiMessage.Assistant -> AssistantBlock(
+                            message = message,
+                            streaming = streaming,
+                            onAnswer = onAnswer,
+                            onForward = onForward,
+                            agentNames = agentNames,
+                            defaultSpeakerName = defaultSpeakerName,
+                        )
+                        is ChatUiMessage.Divider -> ContextResetDivider(message.text)
                     }
                 }
                 item(key = "bottom-spacer") {
@@ -220,8 +234,10 @@ internal fun AssistantBlock(
     message: ChatUiMessage.Assistant,
     streaming: Boolean,
     onAnswer: (String, String, Map<String, List<String>>) -> Unit,
+    onForward: ((speaker: String?, text: String) -> Unit)? = null,
     /** agentId → 显示名；群聊里用来标注发言人，单聊传空即可。 */
     agentNames: Map<String, String> = emptyMap(),
+    defaultSpeakerName: String? = null,
 ) {
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // 发言人才是群聊里唯一需要的区分：名字 + 稳定色点。单聊没有名字时整行不出现。
@@ -275,6 +291,62 @@ internal fun AssistantBlock(
             )
         }
         message.usage?.let { UsageLine(it) }
+        val forwardText = remember(message.blocks) {
+            message.blocks
+                .filterIsInstance<ContentBlock.Text>()
+                .map { it.text.trim() }
+                .filter { it.isNotEmpty() }
+                .joinToString("\n\n")
+        }
+        if (onForward != null && message.done && forwardText.isNotEmpty()) {
+            val resolvedSpeaker = speaker ?: defaultSpeakerName
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onForward(resolvedSpeaker, forwardText) }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                    contentDescription = "发送到其他会话",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = "发送到其他会话",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContextResetDivider(text: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        HorizontalDivider(
+            modifier = Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        HorizontalDivider(
+            modifier = Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        )
     }
 }
 
