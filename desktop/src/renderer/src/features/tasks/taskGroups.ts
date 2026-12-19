@@ -28,7 +28,7 @@ function taskOrder(a: ScheduledTaskDto, b: ScheduledTaskDto): number {
  */
 export function groupTasksByWorkspace(
   tasks: ScheduledTaskDto[],
-  workspaces: WorkspaceDto[],
+  workspaces: readonly WorkspaceDto[],
   currentWorkspaceId: string | null,
 ): TaskGroup[] {
   const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace]));

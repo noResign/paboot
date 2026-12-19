@@ -15,7 +15,7 @@ import { PlanPane } from './PlanPane';
 interface Props {
   connectionId: string | null;
   currentWorkspaceId: string | null;
-  workspaces: WorkspaceDto[];
+  workspaces: readonly WorkspaceDto[];
   onSwitchWorkspace(id: string): void;
   onOpenSession(sessionId: string): void;
   onDeleteSession(sessionId: string): Promise<void>;

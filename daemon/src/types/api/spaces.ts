@@ -1,8 +1,10 @@
 // Transport contract types: space templates.
 // Re-exported through `types/api.ts`; keep existing imports on that path.
 
-import type { SpaceInstantiationMode, SpaceUiQuickAction } from '../spaces.js';
+import type { SpaceInstantiationMode, SpaceUiNavItem, SpaceUiQuickAction } from '../spaces.js';
 import type { WorkspaceDto } from './sessions.js';
+
+export type SpaceUiNavItemDto = SpaceUiNavItem;
 
 export interface SpaceUiManifestDto {
   icon?: string;
@@ -11,6 +13,7 @@ export interface SpaceUiManifestDto {
   modules?: string[];
   uiProfile?: string;
   quickActions?: SpaceUiQuickAction[];
+  navItems?: SpaceUiNavItemDto[];
 }
 
 export interface SpaceTemplateBotPreviewDto {
@@ -31,6 +34,7 @@ export interface SpaceTemplateDto {
   version: string;
   hasBin: boolean;
   hasSkills: boolean;
+  hasMcp?: boolean;
   skillIds: string[];
   bots: SpaceTemplateBotPreviewDto[];
   ui?: SpaceUiManifestDto;
@@ -45,6 +49,7 @@ export interface WorkspaceTemplateMetaDto {
   version: string;
   hasBin: boolean;
   hasSkills: boolean;
+  hasMcp?: boolean;
   botCount: number;
   ui?: SpaceUiManifestDto;
 }

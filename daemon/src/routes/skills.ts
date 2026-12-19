@@ -23,6 +23,7 @@ import {
   type SkillRuntime,
 } from '../skills/runtime-scan.js';
 import { log } from '../platform/log.js';
+import { workspaceSpaceKey } from '../spaces/identity.js';
 import type {
   RuntimeSkillDto,
   SkillDetailDto,
@@ -83,7 +84,7 @@ function applyToRuntimes(ctx: AppContext, scope: SkillScope, id: string): void {
 }
 
 function hasTemplateSkill(ctx: AppContext, workspace: WorkspaceRow, id: string): boolean {
-  const dir = ctx.spaces?.skillsDirFor(workspace.template_key ?? workspace.builtin_key);
+  const dir = ctx.spaces?.skillsDirFor(workspaceSpaceKey(workspace));
   if (!dir) return false;
   return new SkillRegistry([{ source: 'template', path: dir }]).load(id) !== null;
 }
@@ -300,7 +301,7 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
         skillDto(skill, 'workspace', workspace.id, readSkillRuntimes(scope, skill.id)),
       );
       const seen = new Set(workspaceSkills.map((skill) => skill.id));
-      const templateSkillsDir = ctx.spaces?.skillsDirFor(workspace.template_key ?? workspace.builtin_key);
+      const templateSkillsDir = ctx.spaces?.skillsDirFor(workspaceSpaceKey(workspace));
       const templateRuntimes = templateSkillRuntimes(workspace);
       const templateSkills = templateSkillsDir
         ? new SkillRegistry([{ source: 'template', path: templateSkillsDir }])
@@ -332,7 +333,7 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
         });
         return;
       }
-      const templateSkillsDir = ctx.spaces?.skillsDirFor(workspace.template_key ?? workspace.builtin_key);
+      const templateSkillsDir = ctx.spaces?.skillsDirFor(workspaceSpaceKey(workspace));
       const templateSkill = templateSkillsDir
         ? new SkillRegistry([{ source: 'template', path: templateSkillsDir }]).load(req.params.sid!)
         : null;
@@ -390,7 +391,7 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
       if (workspace.is_managed_cwd === 1) {
         syncTemplateSkills({
           workspacePath: workspace.path,
-          templateSkillsDir: ctx.spaces?.skillsDirFor(workspace.template_key ?? workspace.builtin_key) ?? null,
+          templateSkillsDir: ctx.spaces?.skillsDirFor(workspaceSpaceKey(workspace)) ?? null,
           knownTemplateRoots: ctx.spaces?.allSkillsDirs() ?? [],
           homes: ctx.config.runtimeHomes,
         });

@@ -11,6 +11,24 @@ import { fileURLToPath } from 'node:url';
  */
 export const BUNDLED_SPACES_DIR = path.join(packageRoot(path.dirname(fileURLToPath(import.meta.url))), 'spaces');
 
+/**
+ * Additional space definition directories outside the bundled package:
+ * 1. `PABOOT_EXTRA_SPACES_DIRS` (OS path-delimiter separated, e.g. `:` or `;`),
+ *    for enterprise or locally developed private spaces.
+ * 2. `<dataDir>/custom-spaces`, a drop-in folder under the daemon data root.
+ */
+export function extraSpaceDirs(dataDir: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const dirs: string[] = [];
+  const raw = env['PABOOT_EXTRA_SPACES_DIRS'] ?? '';
+  for (const part of raw.split(path.delimiter)) {
+    const trimmed = part.trim();
+    if (trimmed && !dirs.includes(trimmed)) dirs.push(trimmed);
+  }
+  const customDir = path.join(dataDir, 'custom-spaces');
+  if (!dirs.includes(customDir)) dirs.push(customDir);
+  return dirs;
+}
+
 function packageRoot(start: string): string {
   let current = start;
   for (;;) {

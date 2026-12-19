@@ -116,6 +116,15 @@ data class SpaceUiQuickActionDto(
 )
 
 @Serializable
+data class SpaceUiNavItemDto(
+    val id: String = "",
+    val label: String = "",
+    val icon: String? = null,
+    val order: Int? = null,
+    val viewKey: String = "",
+)
+
+@Serializable
 data class SpaceUiManifestDto(
     val icon: String? = null,
     val accent: String? = null,
@@ -123,6 +132,7 @@ data class SpaceUiManifestDto(
     val modules: List<String> = emptyList(),
     val uiProfile: String? = null,
     val quickActions: List<SpaceUiQuickActionDto> = emptyList(),
+    val navItems: List<SpaceUiNavItemDto> = emptyList(),
 )
 
 @Serializable
@@ -145,6 +155,7 @@ data class SpaceTemplateDto(
     val version: String = "1.0.0",
     val hasBin: Boolean = false,
     val hasSkills: Boolean = false,
+    val hasMcp: Boolean = false,
     val skillIds: List<String> = emptyList(),
     val bots: List<SpaceTemplateBotPreviewDto> = emptyList(),
     val ui: SpaceUiManifestDto? = null,
@@ -159,6 +170,7 @@ data class WorkspaceTemplateMetaDto(
     val version: String = "1.0.0",
     val hasBin: Boolean = false,
     val hasSkills: Boolean = false,
+    val hasMcp: Boolean = false,
     val botCount: Int = 0,
     val ui: SpaceUiManifestDto? = null,
 )

@@ -62,6 +62,7 @@ WORKSPACE.md                    # 工作区说明
 
 - 正文是 `# 工作区说明` + 一句描述；`summary` 自动取这句描述；
 - 由 daemon 提供的模板直接标为 `authority=curated`（已核验），并立即参与指针注入；
+- **与仓库 `CLAUDE.md` / `AGENTS.md` 的唯一总览约定**：若真实代码仓库根目录下已存在非空的 `CLAUDE.md` 或 `AGENTS.md`（非内置/托管空间生成的指针 stub），新建工作区或套用可复用空间模版时跳过自动生成 `WORKSPACE.md`（仍正常 seed `conventions/` 与预设 Bot；已有手工编写的 `WORKSPACE.md` 不会删除）。`GET/PUT /api/workspaces/:id/instructions` 通过 `backing: 'repo' | 'workspace_doc'` 标明底层存储位置，桌面端知识库在 `backing === 'repo'` 时直接置顶展示并在线编辑仓库根目录的 `CLAUDE.md`（保存同步写入 `AGENTS.md`）；
 - 工作区不一定只用于开发，所以规范 / 知识 / 需求不默认创建，而在知识库目录树中按需新建：
   - `conventions/`、`requirements/`、`knowledge/` 均支持多份文档与多级子目录；
   - 桌面端左侧按目录文件树展示（悬停目录行 `+` 可直接在该目录/子目录下新建），右侧支持 Markdown 编辑与预览切换；移动端按目录分组浏览；

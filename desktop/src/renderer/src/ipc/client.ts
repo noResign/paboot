@@ -197,7 +197,7 @@ export function attachmentBytes(id: string): Promise<AttachmentGetResult> {
   return window.paboot.attachmentBytes({ connectionId: activeConnectionId, id });
 }
 
-async function request<T>(
+export async function daemonRequest<T>(
   req: Omit<DaemonRequest, 'connectionId'>,
   connectionId: string | undefined = activeConnectionId ?? undefined,
 ): Promise<DaemonResponse<T>> {
@@ -206,6 +206,8 @@ async function request<T>(
   }
   return (await window.paboot.request({ ...req, connectionId })) as DaemonResponse<T>;
 }
+
+const request = daemonRequest;
 
 export const connectionApi = {
   boot: () => window.paboot.boot(),

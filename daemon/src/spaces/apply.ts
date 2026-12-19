@@ -3,7 +3,7 @@ import type { Db, WorkspaceRow } from '../db/db.js';
 import type { KnowledgeStore } from '../knowledge/store.js';
 import { log } from '../platform/log.js';
 import type { Registry } from '../runtimes/registry.js';
-import { readSpaceMarker, seedSpaceDocuments, writeSpaceMarker } from './seed.js';
+import { hasRealRepoInstructions, readSpaceMarker, seedSpaceDocuments, writeSpaceMarker } from './seed.js';
 import type { SpaceBotTemplate, SpaceDefinition } from './types.js';
 
 export interface ApplyTemplateInput {
@@ -98,6 +98,8 @@ export function applyWorkspaceTemplate(input: ApplyTemplateInput): ApplyTemplate
   let seededDocs: string[] = [];
   if (knowledge && definition.sourceDir && input.seedDocs !== false) {
     const writeRuntimeStubs = Boolean(updated.builtin_key) || updated.is_managed_cwd === 1;
+    const skipWorkspaceDoc =
+      !writeRuntimeStubs && input.overwriteDocs !== true && hasRealRepoInstructions(updated.path);
     seededDocs = seedSpaceDocuments({
       knowledge,
       definition,
@@ -106,6 +108,7 @@ export function applyWorkspaceTemplate(input: ApplyTemplateInput): ApplyTemplate
       seededName: updated.name,
       writeRuntimeStubs,
       overwrite: input.overwriteDocs === true,
+      skipWorkspaceDoc,
       seededBotKeys,
     });
   } else if (root && seededBots.length > 0) {

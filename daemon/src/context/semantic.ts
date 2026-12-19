@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { AppContext } from '../app/context.js';
 import type { SessionRow, WorkspaceRow } from '../db/db.js';
 import { buildKnowledgeSections } from '../knowledge/index.js';
@@ -12,6 +13,8 @@ import { resolveReadPolicy, type MemoryReadPolicy } from '../memory/read-policy.
 import { isMemoryInjectionEnabled } from '../memory/settings.js';
 import type { MemoryStore } from '../memory/store/index.js';
 import { log } from '../platform/log.js';
+import { workspaceSpaceKey } from '../spaces/identity.js';
+import { findRealRepoInstructionFile } from '../spaces/seed.js';
 import type { ContextScope, ContextSection, ContextSectionKind } from './types.js';
 
 /**
@@ -124,6 +127,26 @@ export function buildKnowledgeContextBlocks(input: {
   return { blocks, documents: documents.length };
 }
 
+function buildRepoInstructionsPointerBlock(
+  workspacePath: string,
+): SemanticContextBlock | null {
+  const fileName = findRealRepoInstructionFile(workspacePath);
+  if (!fileName) return null;
+  const absolute = path.join(workspacePath, fileName);
+  return {
+    source: 'workspace:repo-instructions',
+    kind: 'workspace',
+    scope: 'workspace',
+    content: [
+      '## 仓库工作区说明',
+      `- [${fileName}] 工作区根目录项目规范与总览 — ${absolute}（如当前运行时未自动加载，请先 Read 该文件）`,
+    ].join('\n'),
+    stability: 'stable',
+    trust: 'workspace',
+    priority: 12,
+  };
+}
+
 export function collectKnowledgeContextBlocks(
   ctx: AppContext,
   session: SessionRow,
@@ -133,10 +156,33 @@ export function collectKnowledgeContextBlocks(
   // Partial test harnesses omit the store; production always wires it.
   if (!ctx.knowledge) return null;
   try {
-    return buildKnowledgeContextBlocks({
-      knowledge: ctx.knowledge,
-      workspaceId: workspace.id,
-    });
+    const confirmedDocs = ctx.knowledge.confirmed(workspace.id);
+    const nonPlanDocs = confirmedDocs.filter((doc) => doc.kind !== 'plan');
+    const baseSections =
+      nonPlanDocs.length > 0
+        ? buildKnowledgeSections(ctx.knowledge.root(workspace.id), nonPlanDocs)
+        : [];
+    const baseBlocks: SemanticContextBlock[] = baseSections.map((section) => ({
+      source: section.source,
+      kind: section.kind === 'requirements' ? 'requirements' : 'workspace',
+      scope: section.scope,
+      content: section.content,
+      stability: 'dynamic',
+      trust: 'workspace',
+      priority: section.kind === 'requirements' ? 15 : 10,
+    }));
+    // Builtin loads CLAUDE.md / AGENTS.md directly via ProjectDocsContextSource.
+    // For external runtimes (Codex / DeepSeek / Antigravity ACP) on repos that
+    // skip WORKSPACE.md because they ship CLAUDE.md / AGENTS.md, emit a pointer
+    // line (never the body) so runtimes that don't auto-load the file still find it.
+    const hasWorkspaceOverviewDoc = confirmedDocs.some((doc) => doc.path === 'WORKSPACE.md');
+    const repoPointer =
+      session.runtime !== 'builtin' && !hasWorkspaceOverviewDoc
+        ? buildRepoInstructionsPointerBlock(workspace.path)
+        : null;
+    const blocks = [...baseBlocks, ...(repoPointer ? [repoPointer] : [])];
+    if (blocks.length === 0) return null;
+    return { blocks, documents: nonPlanDocs.length + (repoPointer ? 1 : 0) };
   } catch (err) {
     // Injection is an optimisation: a broken knowledge store must never stop
     // the user's run. Surface it in the log and continue without the block.
@@ -320,6 +366,22 @@ export function collectMemoryIndexBlock(
   return collectResolvedMemoryBlock(ctx, session, workspace, options)?.block ?? null;
 }
 
+export function collectSpaceCapabilityBlocks(
+  ctx: AppContext,
+  session: SessionRow,
+  workspace: WorkspaceRow,
+): SemanticContextBlock[] {
+  if (session.runtime === 'command') return [];
+  if (!ctx.spaceCapabilities) return [];
+  const templateKey = workspaceSpaceKey(workspace);
+  return ctx.spaceCapabilities.collectContextBlocks({
+    ctx,
+    session,
+    workspace,
+    templateKey,
+  });
+}
+
 // ---- shared stable blocks for builtin ----
 
 /**
@@ -356,6 +418,8 @@ export function collectSharedRunContextBlocks(
     ...(input.now === undefined ? {} : { now: input.now }),
   });
   if (memory) blocks.push(memory);
+
+  blocks.push(...collectSpaceCapabilityBlocks(ctx, input.session, input.workspace));
 
   return blocks;
 }

@@ -579,6 +579,7 @@ export function WorkspaceOverview({
       {pickerDialog}
       {knowledgeOpen && (
         <KnowledgePanel
+          key={workspace.id}
           workspaceId={workspace.id}
           workspaceName={workspaceLabel(workspace) ?? workspace.name}
           onClose={() => setKnowledgeOpen(false)}
@@ -586,6 +587,7 @@ export function WorkspaceOverview({
       )}
       {memoryOpen && (
         <MemoryPanel
+          key={workspace.id}
           workspaceId={workspace.id}
           workspaceName={workspaceLabel(workspace) ?? workspace.name}
           family={workspace.family === 'life' ? 'life' : 'dev'}

@@ -33,7 +33,10 @@ import { clearRuntimeInfo, startHeartbeat, writeRuntimeInfo } from './app/runtim
 import { startServer } from './app/server.js';
 import { resolveServerId } from './db/server-id.js';
 import { LIFE_DEFINITION, LIFE_SPACE_KEY } from './spaces/definitions.js';
-import { BUNDLED_SPACES_DIR } from './spaces/bundled.js';
+import { workspaceSpaceKey } from './spaces/identity.js';
+import { hasRealRepoInstructions } from './spaces/seed.js';
+import { BUNDLED_SPACES_DIR, extraSpaceDirs } from './spaces/bundled.js';
+import { loadSpaceCapabilities, SpaceCapabilityRegistry } from './spaces/capabilities.js';
 import { ensureBuiltinSpaces } from './spaces/ensure.js';
 import { loadSpaceDefinitions } from './spaces/load.js';
 import { SpaceRegistry } from './spaces/registry.js';
@@ -138,13 +141,18 @@ async function main(): Promise<void> {
   // Built-in spaces are product assets shipped with the daemon. Their
   // definitions/content are read-only package files; their fixed cwd is created
   // below `<dataDir>/spaces/<key>/` so installed packages need no write access.
-  const spaceDefinitions = loadSpaceDefinitions([BUNDLED_SPACES_DIR]);
+  const spaceDefinitions = loadSpaceDefinitions([
+    BUNDLED_SPACES_DIR,
+    ...extraSpaceDirs(config.dataDir),
+  ]);
   const builtinDefinitions = spaceDefinitions.some((definition) => definition.key === LIFE_SPACE_KEY)
     ? spaceDefinitions
     : [LIFE_DEFINITION, ...spaceDefinitions];
   // Keep definitions for the life of the process: runs and routes resolve a
   // workspace's shipped commands (bin PATH) and other assets through it.
   const spaces = new SpaceRegistry(builtinDefinitions);
+  const spaceCapabilities = new SpaceCapabilityRegistry();
+  await loadSpaceCapabilities(builtinDefinitions, spaceCapabilities);
   ensureBuiltinSpaces(db, builtinDefinitions, {
     dataDir: config.dataDir,
     knowledge,
@@ -251,6 +259,7 @@ async function main(): Promise<void> {
     spill,
     registry,
     spaces,
+    spaceCapabilities,
     permissions: new PermissionManager(
       config.permissionTimeoutMs,
       (req) => {
@@ -313,7 +322,8 @@ async function main(): Promise<void> {
     seededWorkspace &&
     !workspacePathsBeforeSeed.has(seededWorkspace.path) &&
     seededWorkspace.is_builtin !== 1 &&
-    seededWorkspace.family === 'dev'
+    seededWorkspace.family === 'dev' &&
+    !hasRealRepoInstructions(seededWorkspace.path)
   ) {
     scaffoldWorkspaceKnowledge(ctx.knowledge, seededWorkspace.id);
   }
@@ -343,7 +353,7 @@ async function main(): Promise<void> {
       if (workspace.is_managed_cwd !== 1) continue;
       syncTemplateSkills({
         workspacePath: workspace.path,
-        templateSkillsDir: ctx.spaces?.skillsDirFor(workspace.template_key ?? workspace.builtin_key) ?? null,
+        templateSkillsDir: ctx.spaces?.skillsDirFor(workspaceSpaceKey(workspace)) ?? null,
         knownTemplateRoots,
         homes: config.runtimeHomes,
       });

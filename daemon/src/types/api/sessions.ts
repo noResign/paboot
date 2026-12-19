@@ -125,6 +125,8 @@ export interface WorkspaceDto {
 
 export type WorkspaceInstructionFile = 'CLAUDE.md' | 'AGENTS.md';
 
+export type WorkspaceInstructionBacking = 'repo' | 'workspace_doc';
+
 /** `GET` / `PUT /api/workspaces/:id/instructions` — root `CLAUDE.md` / `AGENTS.md`. */
 export interface WorkspaceInstructionsDto {
   /** Which canonical instruction files currently exist at the workspace root. */
@@ -137,6 +139,12 @@ export interface WorkspaceInstructionsDto {
   updatedAt: number | null;
   /** True when both files exist and their content differs. */
   diverged: boolean;
+  /**
+   * Where the instruction content is actually stored:
+   * - `'repo'`: `<cwd>/CLAUDE.md` & `<cwd>/AGENTS.md` directly in the workspace root.
+   * - `'workspace_doc'`: `<knowledgeRoot>/WORKSPACE.md` (built-in or managed spaces whose root files are stubs).
+   */
+  backing?: WorkspaceInstructionBacking;
 }
 
 export interface SaveWorkspaceInstructionsRequest {

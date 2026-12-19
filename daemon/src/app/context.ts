@@ -11,6 +11,7 @@ import type { RunNotifier } from '../runs/run-notifier.js';
 import type { SessionNotifier } from '../runs/session-notifier.js';
 import type { Registry } from '../runtimes/registry.js';
 import type { SpaceRegistry } from '../spaces/registry.js';
+import type { SpaceCapabilityRegistry } from '../spaces/capabilities.js';
 import type { BuiltinRuntimeConfig } from '../runtimes/builtin/config.js';
 import type { SpillStore } from '../runtimes/builtin/tools/spill.js';
 import type { DebugRecorder } from '../debug/recorder.js';
@@ -54,6 +55,8 @@ export interface AppContext {
    * contexts can omit it; production always wires it in the composition root.
    */
   spaces?: SpaceRegistry;
+  /** Pluggable backend capabilities (routes, MCP servers, semantic context) per space. */
+  spaceCapabilities?: SpaceCapabilityRegistry;
   permissions: PermissionManager;
   notifier: RunNotifier;
   /** Session-scoped hints (run started/finished elsewhere, title changed). */

@@ -53,6 +53,7 @@
 | `DEEPSEEK_API_KEY` | 无 | 透传给 `dsh acp` 的模型凭据；也可由 `dsh web` 写入 `~/.dsh/.credentials.yaml` |
 | `PABOOT_ALLOW_DEPLOY` | 关闭 | 允许 `POST /api/deploy` 触发部署（`1` / `true` 开启） |
 | `PABOOT_DEPLOY_SCRIPT` | `<cwd>/../.claude/skills/deploy/scripts/deploy.sh` | 部署脚本路径 |
+| `PABOOT_EXTRA_SPACES_DIRS` | 无 | 额外自定义空间目录列表（macOS/Linux 用 `:` 分隔，Windows 用 `;` 分隔），与 `<dataDir>/custom-spaces/` 一并扫描加载 |
 
 ### 内置空间与空间模版
 
@@ -62,9 +63,11 @@
 
 除单例内置空间外，`daemon/spaces/` 还随包分发可复用的**空间模版**（`mode: "reusable"`，如 `fullstack` 全栈开发空间）：
 - 可复用模版不会在启动时自动建行，而是由用户在新建工作区时选用，或对已有工作区随时套用 / 切换 / 解绑 / 重置；
-- 支持 **1 个模版 → N 个工作区**：新建时既可绑定已有代码目录（适合单仓 / Monorepo），也可开启「多仓库模式（`managedCwd: true`）」由 daemon 分配 `<dataDir>/workspaces/<id>/cwd` 作托管主目录并把多个代码仓挂为附加目录；
-- 模版内的 `skills/`（只读优先级 `workspace > template > user`）、`bin/`（per-run 追加到子进程 `PATH`）和 `ui` 清单按 `template_key` 实时挂载，不污染用户代码仓库；
+- 支持 **1 个模版 → N 个工作区**：新建时既可绑定已有代码目录（适合单仓 / Monorepo），也可开启「多仓库模式（`managedCwd: true`）」由 daemon 分配 `<dataDir>/managed/<id>` 作托管主目录并把多个代码仓挂为附加目录；
+- 模版内的 `skills/`（只读优先级 `workspace > template > user`）、`bin/`（per-run 追加到子进程 `PATH`）、空间级 `mcpServers` 和 `ui` 清单按 `template_key` 实时挂载，不污染用户代码仓库；
 - 模版内的 `bots/*.json` 在套用时全部自动创建，允许用户修改或删除（不会在后续重启或升级时复活）；`content/` 文档记录 SHA-256 hash，未修改的模板文档随版本平滑升级，用户改动永不被覆盖；
+- 自定义扩展空间可放在 `~/.paboot/custom-spaces/<key>/` 或 `PABOOT_EXTRA_SPACES_DIRS` 指定的目录中，支持可选 `capability.mjs` 自动加载（HTTP 路由强制限制在 `/api/` 前缀下受 Bearer 鉴权保护）。
+  > **安全与信任边界**：任何拥有 `~/.paboot/custom-spaces` 或 `PABOOT_EXTRA_SPACES_DIRS` 写权限的主体，等价于能在 daemon 进程内执行任意代码（`capability.mjs`）并拉起外部 MCP server（`space.json#mcpServers`）；请按与 `~/.paboot/token` 同等的本机文件权限保护这些目录。
 - 若某历史单例内置空间从新版本 `spaces/` 中移除，启动时自动降级为普通工作区以便清理。
 旧的 `<dataDir>/defaultworkspace`
 fallback 已移除：启动时若发现空的历史行会清理，若该行仍有会话则降级为普通 dev 工作区以保留历史。

@@ -14,11 +14,24 @@ import { deniedPathReason, normalizeToolCall } from '../src/peer/access';
 import { registerSkillRoutes } from '../src/routes/skills';
 import { registerWorkspaceRoutes } from '../src/routes/workspaces';
 import { skillRootsFor } from '../src/skills/roots';
-import { BUNDLED_SPACES_DIR } from '../src/spaces/bundled';
+import { BUNDLED_SPACES_DIR, extraSpaceDirs } from '../src/spaces/bundled';
+import { loadSpaceCapabilities, SpaceCapabilityRegistry } from '../src/spaces/capabilities';
 import { ensureBuiltinSpaces } from '../src/spaces/ensure';
 import { loadSpaceDefinitions } from '../src/spaces/load';
 import { SpaceRegistry } from '../src/spaces/registry';
 import { spaceRunEnv } from '../src/spaces/run-env';
+import {
+  findRealRepoInstructionFile,
+  hasRealRepoInstructions,
+  SPACE_INSTRUCTION_STUB_PREFIX,
+} from '../src/spaces/seed';
+import {
+  collectKnowledgeContextBlocks,
+  collectSharedRunContextBlocks,
+} from '../src/context/semantic';
+import { collectSpaceToolServers, spaceCapabilityContext } from '../src/runs/space-context';
+import { spawnExecutable } from '../src/platform/executable';
+import { perRunToolServers } from '../src/mcp/injection';
 import { hardDenyRoots } from '../src/runtimes/builtin/security/deny-roots';
 import { resolvePathAccess } from '../src/runtimes/builtin/security/path-policy';
 import type { SpaceDefinition } from '../src/types/spaces';
@@ -116,13 +129,15 @@ function writeReusableTemplate(sourceRoot: string, key = 'fullstack', version = 
 async function startApi(input: {
   db: Db;
   dataDir: string;
-  knowledge: KnowledgeStore;
-  spaces: SpaceRegistry;
+  knowledge?: KnowledgeStore;
+  spaces?: SpaceRegistry;
+  spaceCapabilities?: SpaceCapabilityRegistry;
 }): Promise<string> {
   const ctx = {
     db: input.db,
     knowledge: input.knowledge,
     spaces: input.spaces,
+    spaceCapabilities: input.spaceCapabilities,
     config: {
       permissionMode: 'ask',
       host: '0.0.0.0',
@@ -136,6 +151,7 @@ async function startApi(input: {
   app.use(express.json());
   registerWorkspaceRoutes(app, ctx);
   registerSkillRoutes(app, ctx);
+  input.spaceCapabilities?.registerAllRoutes(app, ctx);
   const server = app.listen(0);
   servers.push(server);
   await new Promise<void>((resolve) => server.once('listening', resolve));
@@ -342,7 +358,8 @@ describe('Space Templates engine', () => {
     // Managed cwd workspaces expose WORKSPACE.md via /instructions instead of the stub pointer.
     const instRes = await fetch(`${base}/api/workspaces/${wsRow.id}/instructions`);
     expect(instRes.status).toBe(200);
-    const inst = (await instRes.json()) as { content: string };
+    const inst = (await instRes.json()) as { content: string; backing?: string };
+    expect(inst.backing).toBe('workspace_doc');
     expect(inst.content).toContain('v1 rules');
     expect(inst.content).not.toContain('这个空间的完整规则在');
 
@@ -510,6 +527,65 @@ describe('Space Templates engine', () => {
     expect(
       fs.existsSync(path.join(BUNDLED_SPACES_DIR, 'fullstack', 'content', 'conventions', 'knowledge-usage.md')),
     ).toBe(true);
+
+    // The runnable drop-in example under daemon/examples/custom-space/spaces/ must stay valid too.
+    const exampleSpacesDir = path.resolve(BUNDLED_SPACES_DIR, '..', 'examples', 'custom-space', 'spaces');
+    const exampleDefs = loadSpaceDefinitions([exampleSpacesDir]);
+    expect(exampleDefs.map((d) => d.key)).toEqual(['custom-demo']);
+    const exampleRegistry = new SpaceRegistry(exampleDefs);
+    expect(exampleRegistry.toWorkspaceTemplateMeta('custom-demo')).toMatchObject({
+      key: 'custom-demo',
+      hasSkills: true,
+      hasMcp: true,
+      botCount: 1,
+    });
+    expect(exampleRegistry.toWorkspaceTemplateMeta('custom-demo')?.ui?.navItems).toEqual([
+      expect.objectContaining({ id: 'board', viewKey: 'custom-demo-board' }),
+    ]);
+  });
+
+  it('auto-loads capability.mjs from custom-demo example space and mounts its routes & context', async () => {
+    const exampleSpacesDir = path.resolve(BUNDLED_SPACES_DIR, '..', 'examples', 'custom-space', 'spaces');
+    const exampleDefs = loadSpaceDefinitions([exampleSpacesDir]);
+    const capRegistry = new SpaceCapabilityRegistry();
+    const loadedIds = await loadSpaceCapabilities(exampleDefs, capRegistry);
+    expect(loadedIds).toEqual(['custom-demo-board']);
+
+    const dataDir = tmpRoot('example-cap-data-');
+    const repo = tmpRoot('example-cap-repo-');
+    const db = openDb();
+    const ws = db.workspaces.createWorkspace({ name: 'Demo', path: repo });
+    db.workspaces.setWorkspaceTemplate(ws.id, 'custom-demo', '1.0.0');
+    const wsRow = db.workspaces.getWorkspace(ws.id)!;
+    const session = db.sessions.createSession({
+      id: 'sess-example-cap',
+      runtime: 'builtin',
+      workspaceId: ws.id,
+      permissionMode: 'ask',
+      cwd: repo,
+    });
+
+    const app = express();
+    app.use(express.json());
+    const ctx = {
+      config: { dataDir, host: '127.0.0.1', port: 3000, tls: false, serverToken: 'tok' },
+      db,
+      spaceCapabilities: capRegistry,
+    } as unknown as AppContext;
+    capRegistry.registerAllRoutes(app, ctx);
+
+    const server = app.listen(0);
+    servers.push(server);
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    const listRes = await fetch(`${base}/api/spaces/custom-demo/workspaces/${ws.id}/items`);
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as { items: Array<{ id: string }> };
+    expect(listBody.items.map((item) => item.id)).toEqual(['ITEM-101', 'ITEM-102']);
+
+    const blocks = collectSharedRunContextBlocks(ctx, { session, workspace: wsRow });
+    expect(blocks.map((b) => b.source)).toContain('space:custom-demo-board');
   });
 
   it('allows Builtin local writes to own knowledge root while denying .meta.json and sibling workspaces', () => {
@@ -612,5 +688,467 @@ describe('Space Templates engine', () => {
     // New doc is automatically added, while user-deleted doc stays deleted.
     expect(fs.existsSync(path.join(knRoot, 'conventions', 'knowledge-usage.md'))).toBe(true);
     expect(fs.existsSync(path.join(knRoot, 'conventions', 'api.md'))).toBe(false);
+  });
+
+  it('loads ui.navItems, space mcpServers, custom space dirs, and isolates SpaceCapabilityRegistry by spaceKey', () => {
+    const customRoot = tmpRoot('tpl-ext-custom-');
+    const dataDir = tmpRoot('tpl-ext-data-');
+    const corpDir = path.join(customRoot, 'corp-dev');
+    fs.mkdirSync(path.join(corpDir, 'content'), { recursive: true });
+    fs.mkdirSync(path.join(corpDir, 'mcp'), { recursive: true });
+    fs.writeFileSync(path.join(corpDir, 'content', 'WORKSPACE.md'), '# Corp Dev\n');
+    fs.writeFileSync(path.join(corpDir, 'mcp', 'req-server.js'), '// stub mcp server\n');
+    fs.writeFileSync(
+      path.join(corpDir, 'space.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        key: 'corp-dev',
+        name: '企业研发空间',
+        mode: 'reusable',
+        family: 'dev',
+        version: '1.0.0',
+        mcpServers: [
+          { name: 'corp_reqs', transport: 'stdio', command: 'node', args: ['./mcp/req-server.js'] },
+          { name: 'corp_portal', transport: 'http', url: 'https://internal.example.com/mcp' },
+        ],
+        ui: {
+          navItems: [
+            { id: 'release', label: '发布', icon: 'zap', order: 20, viewKey: 'corp-release' },
+            { id: 'requirements', label: '需求', icon: 'file', order: 10, viewKey: 'corp-requirements' },
+          ],
+        },
+      }),
+    );
+
+    const extra = extraSpaceDirs(dataDir, { PABOOT_EXTRA_SPACES_DIRS: customRoot });
+    expect(extra).toEqual([customRoot, path.join(dataDir, 'custom-spaces')]);
+
+    const defs = loadSpaceDefinitions(extra);
+    expect(defs).toHaveLength(1);
+    const registry = new SpaceRegistry(defs);
+    const meta = registry.toWorkspaceTemplateMeta('corp-dev');
+    expect(meta?.hasMcp).toBe(true);
+    expect(meta?.ui?.navItems?.map((item) => item.id)).toEqual(['requirements', 'release']);
+
+    const mcpSpecs = registry.mcpServersFor('corp-dev', { PABOOT_WORKSPACE_ID: 'ws-1' });
+    expect(mcpSpecs).toHaveLength(2);
+    expect(mcpSpecs[0]).toMatchObject({
+      name: 'corp_reqs',
+      transport: 'stdio',
+      command: 'node',
+      args: [path.join(fs.realpathSync(corpDir), 'mcp', 'req-server.js')],
+    });
+
+    // Reject reserved `paboot_` MCP server name or escaping relative script path.
+    const badRoot = tmpRoot('tpl-ext-bad-');
+    const badDir = path.join(badRoot, 'bad-space');
+    fs.mkdirSync(path.join(badDir, 'content'), { recursive: true });
+    fs.writeFileSync(path.join(badDir, 'content', 'WORKSPACE.md'), '# Bad\n');
+    fs.writeFileSync(
+      path.join(badDir, 'space.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        key: 'bad-space',
+        name: 'Bad',
+        mode: 'reusable',
+        family: 'dev',
+        version: '1.0.0',
+        mcpServers: [{ name: 'paboot_hijack', transport: 'http', url: 'https://example.com' }],
+      }),
+    );
+    expect(loadSpaceDefinitions([badRoot])).toEqual([]);
+
+    // SpaceCapabilityRegistry scopes both MCP tools and semantic context blocks by templateKey.
+    const capabilities = new SpaceCapabilityRegistry();
+    capabilities.register({
+      id: 'corp-requirements',
+      spaceKeys: ['corp-dev'],
+      toolServers: () => [
+        { name: 'corp_cap_tool', transport: 'http', url: 'https://internal.example.com/cap', headers: {} },
+      ],
+      contextBlocks: ({ workspace }) => [
+        {
+          source: 'space:corp-requirements',
+          kind: 'requirements',
+          scope: 'workspace',
+          content: `## 企业需求指针 (${workspace.id})`,
+          stability: 'dynamic',
+          trust: 'workspace',
+          priority: 12,
+        },
+      ],
+    });
+
+    const db = openDb();
+    const repoA = tmpRoot('cap-repo-a-');
+    const repoB = tmpRoot('cap-repo-b-');
+    const wsCorp = db.workspaces.createWorkspace({ name: 'Corp', path: repoA });
+    db.workspaces.setWorkspaceTemplate(wsCorp.id, 'corp-dev', '1.0.0');
+    const wsCorpRow = db.workspaces.getWorkspace(wsCorp.id)!;
+    const wsPlain = db.workspaces.createWorkspace({ name: 'Plain', path: repoB });
+    const session = db.sessions.createSession({
+      id: 'sess-cap-1',
+      runtime: 'builtin',
+      workspaceId: wsCorp.id,
+      permissionMode: 'ask',
+      cwd: repoA,
+    });
+
+    const ctx = {
+      config: { dataDir, host: '127.0.0.1', port: 3000, tls: false, serverToken: 'tok' },
+      db,
+      spaces: registry,
+      spaceCapabilities: capabilities,
+    } as unknown as AppContext;
+
+    const corpBlocks = collectSharedRunContextBlocks(ctx, { session, workspace: wsCorpRow });
+    expect(corpBlocks.map((b) => b.source)).toContain('space:corp-requirements');
+    const plainBlocks = collectSharedRunContextBlocks(ctx, { session, workspace: wsPlain });
+    expect(plainBlocks.map((b) => b.source)).not.toContain('space:corp-requirements');
+
+    const corpTools = perRunToolServers(ctx, 'run-1', 'claude', session.id, {
+      spaceServers: [
+        ...mcpSpecs,
+        ...capabilities.collectToolServers({
+          ctx,
+          runId: 'run-1',
+          runtime: 'claude',
+          sessionId: session.id,
+          workspace: wsCorpRow,
+          templateKey: 'corp-dev',
+        }),
+      ],
+    });
+    expect(corpTools.map((s) => s.name)).toEqual(['corp_reqs', 'corp_portal', 'corp_cap_tool']);
+    expect(
+      capabilities.collectToolServers({
+        ctx,
+        runId: 'run-2',
+        runtime: 'claude',
+        sessionId: session.id,
+        workspace: wsPlain,
+        templateKey: null,
+      }),
+    ).toEqual([]);
+  });
+
+  it('skips redundant WORKSPACE.md when repo already has CLAUDE.md and reports repo backing', async () => {
+    const source = tmpRoot('tpl-claude-src-');
+    const dataDir = tmpRoot('tpl-claude-data-');
+    writeReusableTemplate(source, 'fullstack', '1.0.0', '# Fullstack Template\n\nDefault rules\n');
+
+    const db = openDb();
+    const knowledge = createKnowledgeStore(dataDir, (id) => {
+      const ws = db.workspaces.getWorkspace(id);
+      return ws ? { builtinKey: ws.builtin_key, path: ws.path } : undefined;
+    });
+    const spaces = new SpaceRegistry(loadSpaceDefinitions([path.join(source, 'spaces')]));
+    const base = await startApi({ db, dataDir, knowledge, spaces });
+
+    const repoBlank = tmpRoot('repo-with-claude-blank-');
+    fs.writeFileSync(path.join(repoBlank, 'CLAUDE.md'), '# My Repo\n\nRepo-owned instructions.\n');
+    const blankRes = await fetch(`${base}/api/workspaces`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Blank Repo', path: repoBlank }),
+    });
+    expect(blankRes.status).toBe(201);
+    const blankId = ((await blankRes.json()) as { workspace: { id: string } }).workspace.id;
+    expect(fs.existsSync(path.join(knowledge.root(blankId), 'WORKSPACE.md'))).toBe(false);
+
+    const blankInstRes = await fetch(`${base}/api/workspaces/${blankId}/instructions`);
+    expect(blankInstRes.status).toBe(200);
+    expect(await blankInstRes.json()).toMatchObject({
+      source: 'CLAUDE.md',
+      content: '# My Repo\n\nRepo-owned instructions.\n',
+      backing: 'repo',
+    });
+
+    const repoTemplated = tmpRoot('repo-with-claude-tpl-');
+    fs.writeFileSync(path.join(repoTemplated, 'CLAUDE.md'), '# App Repo\n\nExisting CLAUDE.md.\n');
+    const tplRes = await fetch(`${base}/api/workspaces`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Templated Repo', path: repoTemplated, templateKey: 'fullstack' }),
+    });
+    expect(tplRes.status).toBe(201);
+    const tplBody = (await tplRes.json()) as {
+      workspace: { id: string };
+      seededDocs: string[];
+      seededBots: string[];
+    };
+    expect(tplBody.seededBots).toEqual(['architect', 'reviewer']);
+    expect(tplBody.seededDocs).not.toContain('WORKSPACE.md');
+    expect(tplBody.seededDocs).toContain('conventions/api.md');
+    expect(fs.existsSync(path.join(knowledge.root(tplBody.workspace.id), 'WORKSPACE.md'))).toBe(false);
+    expect(fs.existsSync(path.join(knowledge.root(tplBody.workspace.id), 'conventions', 'api.md'))).toBe(true);
+
+    const tplInstRes = await fetch(`${base}/api/workspaces/${tplBody.workspace.id}/instructions`);
+    expect(tplInstRes.status).toBe(200);
+    expect(await tplInstRes.json()).toMatchObject({
+      source: 'CLAUDE.md',
+      content: '# App Repo\n\nExisting CLAUDE.md.\n',
+      backing: 'repo',
+    });
+
+    // External runtimes get a lightweight repo pointer block when WORKSPACE.md is skipped;
+    // builtin already loads CLAUDE.md/AGENTS.md via ProjectDocsContextSource.
+    const tplWsRow = db.workspaces.getWorkspace(tplBody.workspace.id)!;
+    const fakeCtx = { knowledge } as unknown as AppContext;
+    const extSession = db.sessions.createSession({
+      id: 'sess-repo-ptr-ext',
+      runtime: 'antigravity',
+      workspaceId: tplWsRow.id,
+      permissionMode: 'ask',
+      cwd: repoTemplated,
+    });
+    const extBlocks = collectKnowledgeContextBlocks(fakeCtx, extSession, tplWsRow);
+    expect(extBlocks?.blocks.map((b) => b.source)).toContain('workspace:repo-instructions');
+    expect(
+      extBlocks?.blocks.find((b) => b.source === 'workspace:repo-instructions')?.content,
+    ).toContain(path.join(repoTemplated, 'CLAUDE.md'));
+
+    const builtinSession = db.sessions.createSession({
+      id: 'sess-repo-ptr-builtin',
+      runtime: 'builtin',
+      workspaceId: tplWsRow.id,
+      permissionMode: 'ask',
+      cwd: repoTemplated,
+    });
+    const builtinBlocks = collectKnowledgeContextBlocks(fakeCtx, builtinSession, tplWsRow);
+    expect(builtinBlocks?.blocks.map((b) => b.source) ?? []).not.toContain('workspace:repo-instructions');
+
+    // A stub CLAUDE.md paired with a real AGENTS.md still counts as real repo instructions.
+    const mixedRepo = tmpRoot('repo-stub-plus-agents-');
+    fs.writeFileSync(path.join(mixedRepo, 'CLAUDE.md'), `${SPACE_INSTRUCTION_STUB_PREFIX}../ws/WORKSPACE.md\`；需要时请读取该文件。\n`);
+    fs.writeFileSync(path.join(mixedRepo, 'AGENTS.md'), '# Real Agents Guide\n\nUse pnpm.\n');
+    expect(hasRealRepoInstructions(mixedRepo)).toBe(true);
+    const mixedWs = db.workspaces.createWorkspace({ name: 'Mixed', path: mixedRepo, isManagedCwd: true });
+    const mixedInstRes = await fetch(`${base}/api/workspaces/${mixedWs.id}/instructions`);
+    expect(mixedInstRes.status).toBe(200);
+    expect(await mixedInstRes.json()).toMatchObject({
+      source: 'AGENTS.md',
+      content: '# Real Agents Guide\n\nUse pnpm.\n',
+      backing: 'repo',
+    });
+  });
+
+  it('enforces /api/ prefix on capability routes and skips builtin spaceCapabilityContext prelude', async () => {
+    const dataDir = tmpRoot('cap-guard-data-');
+    const repo = tmpRoot('cap-guard-repo-');
+    const db = openDb();
+    const ws = db.workspaces.createWorkspace({ name: 'Guarded', path: repo });
+    db.workspaces.setWorkspaceTemplate(ws.id, 'custom-demo', '1.0.0');
+    const wsRow = db.workspaces.getWorkspace(ws.id)!;
+
+    let contextCalls = 0;
+    const capabilities = new SpaceCapabilityRegistry();
+    capabilities.register({
+      id: 'guarded-cap',
+      spaceKeys: ['custom-demo'],
+      registerRoutes(app) {
+        app.get('/public-leak', (_req, res) => {
+          res.json({ leaked: true });
+        });
+        app.use((_req, _res, next) => next());
+        app.route('/unauthed-route').get((_req, res) => {
+          res.json({ leaked: true });
+        });
+        app.get('/api/custom/guarded-ok', (_req, res) => {
+          res.json({ ok: true });
+        });
+      },
+      contextBlocks() {
+        contextCalls += 1;
+        return [
+          {
+            source: 'space:guarded-cap',
+            kind: 'workspace',
+            scope: 'workspace',
+            content: '## Guarded Context\n- pointer',
+            stability: 'dynamic',
+            trust: 'workspace',
+            priority: 10,
+          },
+        ];
+      },
+    });
+
+    const base = await startApi({ db, dataDir, spaceCapabilities: capabilities });
+    expect((await fetch(`${base}/public-leak`)).status).toBe(404);
+    expect((await fetch(`${base}/unauthed-route`)).status).toBe(404);
+    const okRes = await fetch(`${base}/api/custom/guarded-ok`);
+    expect(okRes.status).toBe(200);
+    expect(await okRes.json()).toEqual({ ok: true });
+
+    const ctx = { spaceCapabilities: capabilities } as unknown as AppContext;
+    const builtinSess = db.sessions.createSession({
+      id: 'sess-guard-builtin',
+      runtime: 'builtin',
+      workspaceId: wsRow.id,
+      permissionMode: 'ask',
+      cwd: repo,
+    });
+    expect(spaceCapabilityContext(ctx, builtinSess, wsRow)).toBeNull();
+    expect(contextCalls).toBe(0);
+
+    const claudeSess = db.sessions.createSession({
+      id: 'sess-guard-claude',
+      runtime: 'claude',
+      workspaceId: wsRow.id,
+      permissionMode: 'ask',
+      cwd: repo,
+    });
+    const claudePrelude = spaceCapabilityContext(ctx, claudeSess, wsRow);
+    expect(claudePrelude?.prefix).toContain('Guarded Context');
+    expect(contextCalls).toBe(1);
+  });
+
+  it('rejects non-integer navItem order, probes oversized instruction files by 2KB head, and isolates duplicate capability ids', async () => {
+    // 1) Non-integer navItem.order is rejected so mobile Int? DTOs never fail to decode.
+    const badNavRoot = tmpRoot('nav-float-');
+    const badSpaceDir = path.join(badNavRoot, 'bad-nav');
+    fs.mkdirSync(badSpaceDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(badSpaceDir, 'space.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        key: 'bad-nav',
+        name: 'Bad Nav',
+        mode: 'reusable',
+        family: 'dev',
+        version: '1.0.0',
+        ui: {
+          navItems: [{ id: 'board', label: 'Board', viewKey: 'board', order: 10.5 }],
+        },
+      }),
+    );
+    expect(loadSpaceDefinitions([badNavRoot])).toEqual([]);
+
+    // 2) Stub CLAUDE.md + oversized (>256KB) AGENTS.md resolves to AGENTS.md via 2KB head read.
+    const hugeRepo = tmpRoot('repo-huge-agents-');
+    fs.writeFileSync(
+      path.join(hugeRepo, 'CLAUDE.md'),
+      `${SPACE_INSTRUCTION_STUB_PREFIX}../ws/WORKSPACE.md\`；需要时请读取该文件。\n`,
+    );
+    fs.writeFileSync(
+      path.join(hugeRepo, 'AGENTS.md'),
+      `# Huge Agents Guide\n\n${'x'.repeat(300 * 1024)}\n`,
+    );
+    expect(findRealRepoInstructionFile(hugeRepo)).toBe('AGENTS.md');
+    expect(hasRealRepoInstructions(hugeRepo)).toBe(true);
+
+    // 3) One duplicate capability module id skips only itself, still registering sibling modules.
+    const capRoot = tmpRoot('cap-dup-');
+    const capSpaceDir = path.join(capRoot, 'multi-cap');
+    fs.mkdirSync(capSpaceDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(capSpaceDir, 'space.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        key: 'multi-cap',
+        name: 'Multi Cap',
+        mode: 'reusable',
+        family: 'dev',
+        version: '1.0.0',
+      }),
+    );
+    fs.writeFileSync(
+      path.join(capSpaceDir, 'capability.mjs'),
+      `export default [
+        { id: 'dup-id' },
+        { id: 'sibling-ok' },
+      ];\n`,
+    );
+    const defs = loadSpaceDefinitions([capRoot]);
+    const capReg = new SpaceCapabilityRegistry();
+    capReg.register({ id: 'dup-id', spaceKeys: ['other'] });
+    const loadedIds = await loadSpaceCapabilities(defs, capReg);
+    expect(loadedIds).toEqual(['sibling-ok']);
+    expect(capReg.list().map((m) => m.id)).toEqual(['dup-id', 'sibling-ok']);
+  });
+
+  it('inherits curated PATH/HOME env for space stdio MCP servers without leaking daemon secrets', async () => {
+    const prevToken = process.env['PABOOT_TOKEN'];
+    const prevSecret = process.env['ANTHROPIC_API_KEY'];
+    process.env['PABOOT_TOKEN'] = 'top-secret-daemon-token';
+    process.env['ANTHROPIC_API_KEY'] = 'sk-ant-should-not-leak';
+    try {
+      const exampleDir = path.resolve(BUNDLED_SPACES_DIR, '../examples/custom-space/spaces');
+      const registry = new SpaceRegistry(loadSpaceDefinitions([exampleDir]));
+      const db = openDb();
+      const dataDir = tmpRoot('mcp-env-data-');
+      const repo = tmpRoot('mcp-env-repo-');
+      const ws = db.workspaces.createWorkspace({ name: 'Demo', path: repo });
+      db.workspaces.setWorkspaceTemplate(ws.id, 'custom-demo', '1.0.0');
+      const wsRow = db.workspaces.getWorkspace(ws.id)!;
+
+      const capabilities = new SpaceCapabilityRegistry();
+      capabilities.register({
+        id: 'dyn-mcp',
+        spaceKeys: ['custom-demo'],
+        toolServers: () => [
+          {
+            name: 'dyn_node',
+            transport: 'stdio',
+            command: 'node',
+            args: ['-e', 'process.stdout.write("ok")'],
+            env: { CUSTOM_FLAG: '1' },
+          },
+        ],
+      });
+
+      const ctx = {
+        config: { dataDir },
+        spaces: registry,
+        spaceCapabilities: capabilities,
+      } as unknown as AppContext;
+
+      const specs = collectSpaceToolServers(ctx, {
+        runId: 'run-mcp-env',
+        runtime: 'builtin',
+        sessionId: 'sess-mcp-env',
+        workspace: wsRow,
+      });
+
+      const board = specs.find((s) => s.name === 'custom_board');
+      const dyn = specs.find((s) => s.name === 'dyn_node');
+      expect(board?.transport).toBe('stdio');
+      expect(dyn?.transport).toBe('stdio');
+      if (board?.transport === 'stdio' && dyn?.transport === 'stdio') {
+        expect(board.env['PATH'] || board.env['Path']).toBeTruthy();
+        expect(board.env['PABOOT_WORKSPACE_ID']).toBe(wsRow.id);
+        expect(board.env['PABOOT_DAEMON_URL']).toBeUndefined();
+        expect(board.env['PABOOT_TOKEN']).toBeUndefined();
+        expect(board.env['ANTHROPIC_API_KEY']).toBeUndefined();
+
+        expect(dyn.env['PATH'] || dyn.env['Path']).toBeTruthy();
+        expect(dyn.env['CUSTOM_FLAG']).toBe('1');
+        expect(dyn.env['PABOOT_TOKEN']).toBeUndefined();
+
+        // Actually spawn `node` with the exact env built for Builtin stdio MCP.
+        const child = spawnExecutable(dyn.command, dyn.args, {
+          env: dyn.env,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        const stdout = await new Promise<string>((resolve, reject) => {
+          let out = '';
+          child.stdout?.on('data', (chunk: Buffer) => {
+            out += chunk.toString('utf8');
+          });
+          child.on('error', reject);
+          child.on('close', (code) => {
+            if (code === 0) resolve(out);
+            else reject(new Error(`exit ${code}`));
+          });
+        });
+        expect(stdout).toBe('ok');
+      }
+    } finally {
+      if (prevToken === undefined) delete process.env['PABOOT_TOKEN'];
+      else process.env['PABOOT_TOKEN'] = prevToken;
+      if (prevSecret === undefined) delete process.env['ANTHROPIC_API_KEY'];
+      else process.env['ANTHROPIC_API_KEY'] = prevSecret;
+    }
   });
 });

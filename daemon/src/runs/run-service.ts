@@ -36,6 +36,7 @@ import { knowledgeContext } from './knowledge-context.js';
 import { memoryContext } from './memory-context.js';
 import { memoryRecall } from './memory-recall.js';
 import { planContext } from './plan-context.js';
+import { collectSpaceToolServers, spaceCapabilityContext } from './space-context.js';
 import {
   agentPrelude,
   extraDirsForRun,
@@ -43,6 +44,7 @@ import {
   roomPrelude,
 } from './run-context.js';
 import { generateSessionTitle, titleFromPrompt } from './session-title.js';
+import { workspaceSpaceKey } from '../spaces/identity.js';
 import { spaceRunEnv } from '../spaces/run-env.js';
 
 export { extraDirsForRun } from './run-context.js';
@@ -344,6 +346,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     //   otherwise → first-message prelude only (K0 behavior), never on resume.
     const knowledge = knowledgeContext(ctx, session, workspace);
     const memory = memoryContext(ctx, session, workspace);
+    const spaceCapabilityPrelude = spaceCapabilityContext(ctx, session, workspace);
     // A session-bound plan is stable context; a turn-level reference is not
     // (the user may point at a different plan next message), so external
     // runtimes get it next to the user prompt. Builtin consumes the same id
@@ -367,6 +370,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
       knowledge,
       memory,
       plan,
+      spaceCapabilityPrelude,
       runtime === 'builtin' ? null : agentPrelude(agent, runtime, readOnlyEnforced || input.readOnly === true),
       roomPrelude(input.roomSystem),
     );
@@ -415,6 +419,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     // One list for every runtime: argv/RPC drivers translate these specs into
     // their own MCP config, the builtin driver consumes them in-process.
     const toolServers = perRunToolServers(ctx, runId, runtime, session.id, {
+      spaceServers: collectSpaceToolServers(ctx, { runId, runtime, sessionId, workspace }),
       userServers: enabledUserToolServers(ctx.db),
       purpose: session.purpose,
       planId: session.plan_id,
@@ -488,7 +493,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     // A space template or built-in space may ship commands. The runtime gets them
     // via an appended PATH entry that exists only for this spawned process; the
     // daemon's own environment and every other session stay untouched.
-    const runEnv = spaceRunEnv(ctx.spaces, workspace.template_key ?? workspace.builtin_key);
+    const runEnv = spaceRunEnv(ctx.spaces, workspaceSpaceKey(workspace));
 
     const images = (input.attachmentIds ?? []).flatMap((id) => {
       const row = ctx.attachments.get(id);

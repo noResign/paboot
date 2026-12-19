@@ -15,7 +15,7 @@ export interface Shortcut {
   label: string;
 }
 
-export const SHORTCUTS: readonly Shortcut[] = [
+export const SHORTCUTS = [
   { id: 'command-palette', combo: 'mod+k', label: '命令面板' },
   { id: 'new-session', combo: 'mod+n', label: '新建会话' },
   { id: 'toggle-rail', combo: 'mod+b', label: '切换左栏显隐' },
@@ -40,7 +40,9 @@ export const SHORTCUTS: readonly Shortcut[] = [
   // shortcut is the only way in, in dev and packaged builds alike.
   { id: 'toggle-devtools', combo: 'mod+shift+i', label: '开发者工具' },
   { id: 'help', combo: '?', label: '快捷键帮助' },
-] as const;
+] as const satisfies readonly Shortcut[];
+
+export type ShortcutId = (typeof SHORTCUTS)[number]['id'];
 
 export function shortcutById(id: string): Shortcut | undefined {
   return SHORTCUTS.find((shortcut) => shortcut.id === id);

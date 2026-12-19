@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "key": "custom-demo",
+  "name": "自定义空间示例",
+  "description": "自定义空间完整扩展样例（适用于自媒体创作/运营、企业研发、科研等任意垂直场景）：演示预设 Bot、规范、只读 Skill、左侧栏原生页面与空间专属 MCP 工具。",
+  "mode": "reusable",
+  "order": 20,
+  "family": "dev",
+  "cwd": "workspace",
+  "version": "1.0.0",
+  "holdDefault": false,
+  "content": {
+    "workspace": "content/WORKSPACE.md",
+    "conventions": "content/conventions"
+  },
+  "skills": "skills",
+  "mcpServers": [
+    {
+      "name": "custom_board",
+      "transport": "stdio",
+      "command": "node",
+      "args": ["./mcp/board-mcp.mjs"]
+    }
+  ],
+  "ui": {
+    "icon": "layers",
+    "tagline": "自定义页面 · 空间规范 · AI 能力注入示例",
+    "modules": [
+      "overview-doc",
+      "directories",
+      "knowledge",
+      "memory",
+      "recent"
+    ],
+    "navItems": [
+      {
+        "id": "board",
+        "label": "看板",
+        "icon": "file",
+        "order": 10,
+        "viewKey": "custom-demo-board"
+      }
+    ]
+  }
+}

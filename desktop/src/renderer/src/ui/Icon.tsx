@@ -38,7 +38,8 @@ export type IconName =
   | 'eye'
   | 'eye-off'
   | 'send'
-  | 'zap';
+  | 'zap'
+  | 'layers';
 
 const GLYPHS: Record<IconName, ReactNode> = {
   plus: (
@@ -179,7 +180,18 @@ const GLYPHS: Record<IconName, ReactNode> = {
     </>
   ),
   zap: <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" />,
+  layers: (
+    <>
+      <path d="M12 3 2 8l10 5 10-5-10-5Z" />
+      <path d="m2 12.5 10 5 10-5" />
+      <path d="m2 17 10 5 10-5" />
+    </>
+  ),
 };
+
+export function isIconName(name: string): name is IconName {
+  return Object.prototype.hasOwnProperty.call(GLYPHS, name);
+}
 
 export function Icon({
   name,

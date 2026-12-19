@@ -7,7 +7,7 @@ import { canonicalizeExistingDirectory, WorkspaceValidationError } from './works
 export const INSTRUCTION_FILES: readonly WorkspaceInstructionFile[] = ['CLAUDE.md', 'AGENTS.md'];
 export const MAX_INSTRUCTION_BYTES = 256 * 1024;
 
-interface LoadedInstructionFile {
+export interface LoadedInstructionFile {
   name: WorkspaceInstructionFile;
   content: string;
   updatedAt: number;
@@ -74,13 +74,57 @@ function resolveContainedTarget(realRoot: string, name: WorkspaceInstructionFile
   return candidate;
 }
 
+export interface InstructionFileHead {
+  name: WorkspaceInstructionFile;
+  prefix: string;
+}
+
 /**
- * Read the workspace's root instruction files (`CLAUDE.md` and `AGENTS.md`).
- *
- * Strictly uses the canonical filenames recognized by Claude Code, Codex,
- * DeepSeek, and paboot's built-in runtime (no legacy singular `AGENT.md`).
+ * Read only the leading `maxBytes` (default 2 KB) of each canonical instruction
+ * file present at the workspace root. Used by lightweight presence / stub checks
+ * so external runs never read entire multi-hundred-KB docs and oversized files
+ * still resolve accurately without throwing `file_too_large`.
  */
-export function readWorkspaceInstructions(workspacePath: string): WorkspaceInstructionsDto {
+export function readWorkspaceInstructionHeads(
+  workspacePath: string,
+  maxBytes = 2048,
+): InstructionFileHead[] {
+  const realRoot = canonicalizeExistingDirectory(workspacePath);
+  const out: InstructionFileHead[] = [];
+
+  for (const name of INSTRUCTION_FILES) {
+    const resolved = resolveContainedTarget(realRoot, name, false);
+    if (!resolved) continue;
+    let fd: number | null = null;
+    try {
+      fd = fs.openSync(resolved, 'r');
+      const buf = Buffer.alloc(maxBytes);
+      const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0);
+      out.push({
+        name,
+        prefix: buf.subarray(0, bytesRead).toString('utf8'),
+      });
+    } catch {
+      continue;
+    } finally {
+      if (fd !== null) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // ignore close errors
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Read every canonical instruction file (`CLAUDE.md`, `AGENTS.md`) currently
+ * present at the workspace root.
+ */
+export function readWorkspaceInstructionFiles(workspacePath: string): LoadedInstructionFile[] {
   const realRoot = canonicalizeExistingDirectory(workspacePath);
   const loaded: LoadedInstructionFile[] = [];
 
@@ -106,6 +150,18 @@ export function readWorkspaceInstructions(workspacePath: string): WorkspaceInstr
       updatedAt: Math.round(stat.mtimeMs),
     });
   }
+
+  return loaded;
+}
+
+/**
+ * Read the workspace's root instruction files (`CLAUDE.md` and `AGENTS.md`).
+ *
+ * Strictly uses the canonical filenames recognized by Claude Code, Codex,
+ * DeepSeek, and paboot's built-in runtime (no legacy singular `AGENT.md`).
+ */
+export function readWorkspaceInstructions(workspacePath: string): WorkspaceInstructionsDto {
+  const loaded = readWorkspaceInstructionFiles(workspacePath);
 
   const files = loaded.map((item) => item.name);
   if (loaded.length === 0) {

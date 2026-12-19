@@ -207,6 +207,14 @@ public struct SpaceUiQuickActionDto: Decodable, Equatable, Sendable {
     public let prompt: String
 }
 
+public struct SpaceUiNavItemDto: Decodable, Equatable, Sendable {
+    public let id: String
+    public let label: String
+    public let icon: String?
+    public let order: Int?
+    public let viewKey: String
+}
+
 public struct SpaceUiManifestDto: Decodable, Equatable, Sendable {
     public let icon: String?
     public let accent: String?
@@ -214,6 +222,7 @@ public struct SpaceUiManifestDto: Decodable, Equatable, Sendable {
     public let modules: [String]?
     public let uiProfile: String?
     public let quickActions: [SpaceUiQuickActionDto]?
+    public let navItems: [SpaceUiNavItemDto]?
 }
 
 public struct SpaceTemplateBotPreviewDto: Decodable, Equatable, Sendable {
@@ -234,6 +243,7 @@ public struct SpaceTemplateDto: Decodable, Equatable, Sendable {
     public let version: String
     public let hasBin: Bool
     public let hasSkills: Bool
+    public let hasMcp: Bool?
     public let skillIds: [String]
     public let bots: [SpaceTemplateBotPreviewDto]
     public let ui: SpaceUiManifestDto?
@@ -247,6 +257,7 @@ public struct WorkspaceTemplateMetaDto: Decodable, Equatable, Sendable {
     public let version: String
     public let hasBin: Bool
     public let hasSkills: Bool
+    public let hasMcp: Bool?
     public let botCount: Int
     public let ui: SpaceUiManifestDto?
 }

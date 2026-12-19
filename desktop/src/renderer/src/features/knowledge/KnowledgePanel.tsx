@@ -16,7 +16,10 @@ import type {
   KnowledgeDocDto,
   KnowledgeDocumentKind,
   KnowledgePlanStatus,
+  WorkspaceInstructionsDto,
 } from '../../../../shared/contract';
+
+const REPO_INSTRUCTIONS_ID = '__repo_instructions__';
 
 interface Props {
   workspaceId: string;
@@ -92,6 +95,8 @@ function renderPathBreadcrumb(posixPath: string): string {
 export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
   const [query, setQuery] = useState('');
   const [documents, setDocuments] = useState<KnowledgeDocDto[]>([]);
+  const [repoInstructions, setRepoInstructions] = useState<WorkspaceInstructionsDto | null>(null);
+  const [repoLoaded, setRepoLoaded] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<KnowledgeDocDetailDto | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
@@ -106,7 +111,44 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
 
   const requestSeq = useRef(0);
+  const repoSeq = useRef(0);
   const autoOpenedRef = useRef(false);
+
+  // Reset all workspace-scoped state defensively if `workspaceId` ever changes
+  // without unmounting the modal.
+  useEffect(() => {
+    autoOpenedRef.current = false;
+    setSelectedId(null);
+    setDetail(null);
+    setCreating(false);
+    setShowProps(false);
+    setForm(EMPTY_FORM);
+    setDocuments([]);
+    setRepoInstructions(null);
+    setRepoLoaded(false);
+    setLoadedOnce(false);
+    setError(null);
+    setNotice(null);
+  }, [workspaceId]);
+
+  const hasRepoDoc =
+    repoInstructions?.backing === 'repo' && repoInstructions.source !== null;
+  const isRepoSelected = !creating && selectedId === REPO_INSTRUCTIONS_ID && hasRepoDoc;
+
+  const loadRepoInstructions = useCallback(async (): Promise<WorkspaceInstructionsDto | null> => {
+    const seq = ++repoSeq.current;
+    const res = await api.workspaceInstructions(workspaceId);
+    if (seq !== repoSeq.current) return null;
+    setRepoLoaded(true);
+    if (!res.ok) return null;
+    const data = res.data as WorkspaceInstructionsDto;
+    setRepoInstructions(data);
+    return data;
+  }, [workspaceId]);
+
+  useEffect(() => {
+    void loadRepoInstructions();
+  }, [loadRepoInstructions]);
 
   const load = useCallback(async () => {
     const seq = ++requestSeq.current;
@@ -133,6 +175,24 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
     return () => clearTimeout(timer);
   }, [load, query]);
 
+  const openRepoInstructions = useCallback(
+    async (known?: WorkspaceInstructionsDto | null): Promise<void> => {
+      setCreating(false);
+      setSelectedId(REPO_INSTRUCTIONS_ID);
+      setDetail(null);
+      setShowProps(false);
+      setError(null);
+      const current = known ?? (await loadRepoInstructions());
+      if (!current) return;
+      setForm({
+        ...EMPTY_FORM,
+        title: current.source ?? 'CLAUDE.md',
+        body: current.content,
+      });
+    },
+    [loadRepoInstructions],
+  );
+
   const open = useCallback(
     async (doc: KnowledgeDocDto): Promise<void> => {
       setCreating(false);
@@ -150,14 +210,29 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
     [workspaceId],
   );
 
-  // Open the workspace overview (or first doc) automatically on first load.
+  // Open the workspace overview (repo CLAUDE.md, or WORKSPACE.md, or first doc) automatically on first load.
   useEffect(() => {
-    if (autoOpenedRef.current || !loadedOnce || creating || selectedId) return;
+    if (autoOpenedRef.current || !loadedOnce || !repoLoaded || creating || selectedId) return;
+    if (hasRepoDoc && repoInstructions) {
+      autoOpenedRef.current = true;
+      void openRepoInstructions(repoInstructions);
+      return;
+    }
     if (documents.length === 0) return;
     autoOpenedRef.current = true;
     const overview = documents.find((doc) => doc.path === 'WORKSPACE.md') ?? documents[0]!;
     void open(overview);
-  }, [loadedOnce, creating, selectedId, documents, open]);
+  }, [
+    loadedOnce,
+    repoLoaded,
+    creating,
+    selectedId,
+    hasRepoDoc,
+    repoInstructions,
+    documents,
+    open,
+    openRepoInstructions,
+  ]);
 
   useEffect(() => {
     if (!notice) return;
@@ -200,6 +275,21 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
   }
 
   const save = useCallback(async (): Promise<void> => {
+    if (isRepoSelected) {
+      setBusy(true);
+      setError(null);
+      const res = await api.saveWorkspaceInstructions(workspaceId, form.body);
+      setBusy(false);
+      if (!res.ok) {
+        setError(errorMessage(res.data, res.status));
+        return;
+      }
+      const saved = res.data as WorkspaceInstructionsDto;
+      setRepoInstructions(saved);
+      setForm((prev) => ({ ...prev, body: saved.content }));
+      setNotice('已同步保存到 CLAUDE.md 与 AGENTS.md');
+      return;
+    }
     const title = form.title.trim();
     if (!title) {
       setError('标题不能为空');
@@ -244,7 +334,7 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
     setForm(formFrom(saved));
     setNotice(creating ? `已创建 ${saved.path}` : '已保存');
     void load();
-  }, [creating, form, load, selectedId, workspaceId]);
+  }, [creating, form, isRepoSelected, load, selectedId, workspaceId]);
 
   // Keyboard shortcuts: Esc closes modal; Cmd/Ctrl+S saves active document.
   useEffect(() => {
@@ -254,7 +344,7 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
         return;
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
-        if (creating || detail !== null) {
+        if (creating || detail !== null || isRepoSelected) {
           event.preventDefault();
           if (!busy) void save();
         }
@@ -262,7 +352,7 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [busy, creating, detail, onClose, save]);
+  }, [busy, creating, detail, isRepoSelected, onClose, save]);
 
   async function changePlanStatus(status: KnowledgePlanStatus): Promise<void> {
     if (!selectedId) return;
@@ -312,6 +402,40 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
 
   function toggleFolder(folderPath: string): void {
     setCollapsed((prev) => ({ ...prev, [folderPath]: !prev[folderPath] }));
+  }
+
+  function renderRepoInstructionsRow() {
+    if (!hasRepoDoc || !repoInstructions) return null;
+    const sourceName = repoInstructions.source ?? 'CLAUDE.md';
+    const subText =
+      repoInstructions.files.length > 1
+        ? repoInstructions.files.join(' · ')
+        : '工作区根目录';
+    return (
+      <button
+        key={REPO_INSTRUCTIONS_ID}
+        type="button"
+        className={`kn-tree-file${isRepoSelected ? ' is-active' : ''}`}
+        style={{ paddingLeft: 10 }}
+        title={`工作区根目录 ${repoInstructions.files.join(' / ')}`}
+        onClick={() => void openRepoInstructions()}
+      >
+        <Icon name="file" size={13} className="kn-tree-icon" />
+        <span className="kn-tree-file-main">
+          <span className="kn-tree-file-title mono">{sourceName}</span>
+          <span className="kn-tree-file-sub mono">{subText}</span>
+        </span>
+        {repoInstructions.diverged && (
+          <span
+            className="kn-derived-dot"
+            title="CLAUDE.md 与 AGENTS.md 内容不一致，保存后将同步为一致"
+          />
+        )}
+        <span className="kn-repo-pill" title="直接读写工作区根目录的 CLAUDE.md 与 AGENTS.md">
+          仓库
+        </span>
+      </button>
+    );
   }
 
   function renderFileRow(doc: KnowledgeDocDto, depth: number, showFullPath = false) {
@@ -409,9 +533,19 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
     );
   }
 
-  const editing = creating || detail !== null;
+  const editing = creating || detail !== null || isRepoSelected;
   const initialLoading = loading && !loadedOnce;
-  const isSearching = query.trim().length > 0;
+  const trimmedQuery = query.trim();
+  const isSearching = trimmedQuery.length > 0;
+  const repoMatchesQuery = useMemo(() => {
+    if (!hasRepoDoc || !repoInstructions || !isSearching) return false;
+    const needle = trimmedQuery.toLowerCase();
+    return `${repoInstructions.source ?? ''} ${repoInstructions.files.join(' ')} ${repoInstructions.content}`
+      .toLowerCase()
+      .includes(needle);
+  }, [hasRepoDoc, repoInstructions, isSearching, trimmedQuery]);
+  const totalSidebarDocs = tree.totalDocs + (hasRepoDoc ? 1 : 0);
+  const hasAnyDoc = documents.length > 0 || hasRepoDoc;
   const isKnowledgeKind =
     form.kind !== 'workspace_context' &&
     form.kind !== 'convention' &&
@@ -461,7 +595,7 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
           <aside className="kn-list">
             <div className="kn-sidebar-head">
               <span className="kn-sidebar-title">目录</span>
-              <span className="kn-sidebar-count">{tree.totalDocs}</span>
+              <span className="kn-sidebar-count">{totalSidebarDocs}</span>
             </div>
             <div className="kn-search-wrap">
               <Icon name="search" size={14} />
@@ -476,20 +610,22 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
               {initialLoading ? (
                 <p className="kn-list-hint">加载中…</p>
               ) : isSearching ? (
-                documents.length === 0 ? (
+                documents.length === 0 && !repoMatchesQuery ? (
                   <div className="kn-list-empty">
                     <Icon name="search" size={18} />
                     <span>没有匹配的文档</span>
                   </div>
                 ) : (
                   <div className="kn-tree-search-list">
+                    {repoMatchesQuery && renderRepoInstructionsRow()}
                     {documents.map((doc) => renderFileRow(doc, 0, true))}
                   </div>
                 )
               ) : (
                 <div className="kn-tree">
+                  {renderRepoInstructionsRow()}
                   {tree.rootFiles.map((doc) => renderFileRow(doc, 0))}
-                  {tree.rootFiles.length > 0 && <div className="kn-tree-divider" />}
+                  {(hasRepoDoc || tree.rootFiles.length > 0) && <div className="kn-tree-divider" />}
                   {tree.folders.map((folder) => renderFolder(folder, 0))}
                 </div>
               )}
@@ -500,11 +636,11 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
             {!editing ? (
               <div className="kn-empty">
                 <div className="kn-empty-icon">
-                  <Icon name={documents.length === 0 ? 'folder' : 'file'} size={26} />
+                  <Icon name={!hasAnyDoc ? 'folder' : 'file'} size={26} />
                 </div>
-                <h3>{initialLoading ? '加载中…' : documents.length === 0 ? '还没有知识文档' : '选择一篇文档'}</h3>
+                <h3>{initialLoading ? '加载中…' : !hasAnyDoc ? '还没有知识文档' : '选择一篇文档'}</h3>
                 <p className="hint">
-                  {documents.length === 0
+                  {!hasAnyDoc
                     ? '点击左侧任意目录旁的 + 号新建文档，或直接把 Markdown 放入知识目录。'
                     : '从左侧目录树选择一篇文档阅读或编辑。'}
                 </p>
@@ -549,6 +685,18 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
                           placeholder="子目录（可选，如 backend/auth）"
                           disabled={busy}
                         />
+                      </div>
+                    ) : isRepoSelected && repoInstructions ? (
+                      <div className="kn-breadcrumb-wrap">
+                        <span className="kn-breadcrumb mono" title={repoInstructions.files.join(' / ')}>
+                          {repoInstructions.source ?? 'CLAUDE.md'}
+                        </span>
+                        <span className="kn-repo-pill">仓库根目录</span>
+                        <span className="kn-repo-hint">
+                          {repoInstructions.diverged
+                            ? 'CLAUDE.md 与 AGENTS.md 内容不一致，保存后同步'
+                            : '保存时同步写入 CLAUDE.md 与 AGENTS.md'}
+                        </span>
                       </div>
                     ) : (
                       <div className="kn-breadcrumb-wrap">
@@ -601,15 +749,17 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
                         预览
                       </button>
                     </div>
-                    <button
-                      type="button"
-                      className={`btn tiny ghost${showProps ? ' is-active' : ''}`}
-                      onClick={() => setShowProps((prev) => !prev)}
-                      title="展开或收起文档属性（摘要、分类、标签）"
-                    >
-                      <Icon name="sliders" size={12} />
-                      属性
-                    </button>
+                    {!isRepoSelected && (
+                      <button
+                        type="button"
+                        className={`btn tiny ghost${showProps ? ' is-active' : ''}`}
+                        onClick={() => setShowProps((prev) => !prev)}
+                        title="展开或收起文档属性（摘要、分类、标签）"
+                      >
+                        <Icon name="sliders" size={12} />
+                        属性
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn tiny primary"
@@ -618,7 +768,7 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
                     >
                       {creating ? '创建' : '保存'}
                     </button>
-                    {detail && (
+                    {detail && !isRepoSelected && (
                       <button
                         type="button"
                         className="btn tiny danger"
@@ -632,15 +782,17 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
                   </div>
                 </div>
 
-                <input
-                  className="kn-title-input"
-                  value={form.title}
-                  onChange={(event) => setForm({ ...form, title: event.target.value })}
-                  placeholder="文档标题…"
-                  disabled={busy}
-                />
+                {!isRepoSelected && (
+                  <input
+                    className="kn-title-input"
+                    value={form.title}
+                    onChange={(event) => setForm({ ...form, title: event.target.value })}
+                    placeholder="文档标题…"
+                    disabled={busy}
+                  />
+                )}
 
-                {showProps && (
+                {showProps && !isRepoSelected && (
                   <div className="kn-props">
                     <label className="kn-prop-field kn-prop-wide">
                       <span>摘要（留空自动提取首段）</span>

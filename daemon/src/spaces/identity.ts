@@ -13,3 +13,13 @@ export function isBuiltinSpace(workspace: Pick<WorkspaceRow, 'builtin_key'>): bo
 export function isPersonalSpace(workspace: Pick<WorkspaceRow, 'family'>): boolean {
   return workspace.family === 'life';
 }
+
+/**
+ * Effective space key bound to a workspace: an explicit reusable `template_key`
+ * takes precedence over a singleton `builtin_key`.
+ */
+export function workspaceSpaceKey(
+  workspace: Pick<WorkspaceRow, 'template_key' | 'builtin_key'>,
+): string | null {
+  return workspace.template_key ?? workspace.builtin_key ?? null;
+}

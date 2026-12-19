@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 
 import { SkillRegistry } from '../skills/registry.js';
+import { inheritedMcpEnv } from '../mcp/user-servers.js';
+import type { ToolServerSpec } from '../runtimes/types.js';
 import type { SpaceTemplateDto, SpaceUiManifestDto, WorkspaceTemplateMetaDto } from '../types/api/spaces.js';
 import type { SpaceDefinition, SpaceUiManifest } from './types.js';
 
@@ -73,6 +75,39 @@ export class SpaceRegistry {
     return new SkillRegistry([{ source: 'template', path: dir }]).list().map((skill) => skill.id);
   }
 
+  /** Build per-run MCP server specs declared in a space's `space.json`. */
+  mcpServersFor(
+    templateKey: string | null | undefined,
+    extraEnv: Readonly<Record<string, string>> = {},
+  ): ToolServerSpec[] {
+    const def = this.get(templateKey);
+    if (!def?.mcpServers || def.mcpServers.length === 0) return [];
+    return def.mcpServers.map((server): ToolServerSpec => {
+      if (server.transport === 'stdio') {
+        return {
+          name: server.name,
+          transport: 'stdio',
+          command: server.command,
+          args: [...(server.args ?? [])],
+          env: {
+            ...inheritedMcpEnv(),
+            ...(process.env['ELECTRON_RUN_AS_NODE']
+              ? { ELECTRON_RUN_AS_NODE: process.env['ELECTRON_RUN_AS_NODE'] }
+              : {}),
+            ...(server.env ?? {}),
+            ...extraEnv,
+          },
+        };
+      }
+      return {
+        name: server.name,
+        transport: server.transport,
+        url: server.url,
+        headers: { ...(server.headers ?? {}) },
+      };
+    });
+  }
+
   toTemplateDto(definition: SpaceDefinition): SpaceTemplateDto {
     const skillIds = this.skillIdsFor(definition.key);
     return {
@@ -85,6 +120,7 @@ export class SpaceRegistry {
       version: definition.version,
       hasBin: Boolean(this.binFor(definition.key)),
       hasSkills: skillIds.length > 0,
+      hasMcp: (definition.mcpServers?.length ?? 0) > 0,
       skillIds,
       bots: (definition.bots ?? []).map((bot) => ({
         key: bot.key,
@@ -108,6 +144,7 @@ export class SpaceRegistry {
       version: definition.version,
       hasBin: Boolean(this.binFor(definition.key)),
       hasSkills: this.skillIdsFor(definition.key).length > 0,
+      hasMcp: (definition.mcpServers?.length ?? 0) > 0,
       botCount: definition.bots?.length ?? 0,
       ...(definition.ui ? { ui: toUiDto(definition.ui) } : {}),
     };
@@ -122,5 +159,6 @@ function toUiDto(ui: SpaceUiManifest): SpaceUiManifestDto {
     ...(ui.modules ? { modules: [...ui.modules] } : {}),
     ...(ui.uiProfile ? { uiProfile: ui.uiProfile } : {}),
     ...(ui.quickActions ? { quickActions: ui.quickActions.map((action) => ({ ...action })) } : {}),
+    ...(ui.navItems ? { navItems: ui.navItems.map((item) => ({ ...item })) } : {}),
   };
 }

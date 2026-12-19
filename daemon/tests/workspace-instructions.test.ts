@@ -174,6 +174,7 @@ describe('workspace instructions HTTP routes', () => {
       content: '',
       updatedAt: null,
       diverged: false,
+      backing: 'repo',
     });
 
     const putRes = await fetch(`${base}/api/workspaces/${workspace.id}/instructions`, {
@@ -188,6 +189,7 @@ describe('workspace instructions HTTP routes', () => {
       source: 'CLAUDE.md',
       content: '# Workspace Overview\n\nRules here.\n',
       diverged: false,
+      backing: 'repo',
     });
     expect(fs.readFileSync(path.join(workspacePath, 'CLAUDE.md'), 'utf8')).toBe(
       '# Workspace Overview\n\nRules here.\n',

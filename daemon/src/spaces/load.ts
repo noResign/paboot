@@ -7,11 +7,15 @@ import type {
   SpaceBotTemplate,
   SpaceDefinition,
   SpaceInstantiationMode,
+  SpaceMcpServerSpec,
   SpaceUiManifest,
+  SpaceUiNavItem,
   SpaceUiQuickAction,
 } from './types.js';
 
 const KEY_PATTERN = /^[a-z][a-z0-9-]{1,31}$/;
+const NAV_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+const MCP_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const DEFAULT_CONTENT = {
   workspace: 'content/WORKSPACE.md',
   conventions: 'content/conventions',
@@ -35,6 +39,7 @@ interface RawDefinition {
   skills?: unknown;
   bin?: unknown;
   bots?: unknown;
+  mcpServers?: unknown;
   ui?: unknown;
 }
 
@@ -145,6 +150,10 @@ function loadOne(dir: string): SpaceDefinition | null {
   if (raw.legacyNames !== undefined && !legacyNames) return reject('legacyNames is invalid');
   const bots = resolveBots(realDir, raw.bots);
   if (bots === null) return reject('bots definition is invalid');
+  const mcpServers = resolveMcpServers(realDir, raw.mcpServers);
+  if (raw.mcpServers !== undefined && mcpServers === null) {
+    return reject('mcpServers definition is invalid');
+  }
   const ui = resolveUi(raw.ui);
   if (raw.ui !== undefined && ui === null) return reject('ui manifest is invalid');
 
@@ -167,6 +176,7 @@ function loadOne(dir: string): SpaceDefinition | null {
     ...(bin ? { bin } : {}),
     ...(skillsDir ? { skillsDir } : {}),
     ...(bots.length > 0 ? { bots } : {}),
+    ...(mcpServers && mcpServers.length > 0 ? { mcpServers } : {}),
     ...(ui ? { ui } : {}),
     content: {
       workspace: content.workspace,
@@ -365,6 +375,112 @@ function resolveUi(raw: unknown): SpaceUiManifest | null {
       });
     }
     out.quickActions = actions;
+  }
+  if (rec['navItems'] !== undefined) {
+    if (!Array.isArray(rec['navItems'])) return null;
+    const navItems: SpaceUiNavItem[] = [];
+    const seenIds = new Set<string>();
+    for (const item of rec['navItems']) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+      const n = item as Record<string, unknown>;
+      if (typeof n['id'] !== 'string' || !NAV_ID_PATTERN.test(n['id'].trim())) return null;
+      const id = n['id'].trim();
+      if (seenIds.has(id)) return null;
+      seenIds.add(id);
+      if (typeof n['label'] !== 'string' || !n['label'].trim()) return null;
+      if (typeof n['viewKey'] !== 'string' || !n['viewKey'].trim()) return null;
+      if (n['icon'] !== undefined && (typeof n['icon'] !== 'string' || !n['icon'].trim())) return null;
+      if (n['order'] !== undefined && (typeof n['order'] !== 'number' || !Number.isInteger(n['order']))) return null;
+      navItems.push({
+        id,
+        label: n['label'].trim(),
+        viewKey: n['viewKey'].trim(),
+        ...(typeof n['icon'] === 'string' ? { icon: n['icon'].trim() } : {}),
+        ...(typeof n['order'] === 'number' ? { order: n['order'] } : {}),
+      });
+    }
+    navItems.sort((a, b) => (a.order ?? 1000) - (b.order ?? 1000));
+    out.navItems = navItems;
+  }
+  return out;
+}
+
+function resolveMcpServers(root: string, raw: unknown): SpaceMcpServerSpec[] | null {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) return null;
+  const out: SpaceMcpServerSpec[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec['name'] !== 'string') return null;
+    const name = rec['name'].trim();
+    if (!MCP_NAME_PATTERN.test(name) || name.startsWith('paboot_') || seen.has(name)) return null;
+    seen.add(name);
+    const transport = rec['transport'];
+    if (transport === 'stdio') {
+      if (typeof rec['command'] !== 'string' || !rec['command'].trim()) return null;
+      const rawCommand = rec['command'].trim();
+      let command = rawCommand;
+      if (rawCommand.startsWith('./') || rawCommand.startsWith('../')) {
+        const resolved = resolveInside(root, rawCommand);
+        if (!resolved) return null;
+        command = resolved;
+      }
+      let args: string[] | undefined;
+      if (rec['args'] !== undefined) {
+        if (!Array.isArray(rec['args']) || !rec['args'].every((a) => typeof a === 'string')) return null;
+        args = [];
+        for (const arg of rec['args'] as string[]) {
+          if (arg.startsWith('./') || arg.startsWith('../')) {
+            const resolved = resolveInside(root, arg);
+            if (!resolved) return null;
+            args.push(resolved);
+          } else {
+            args.push(arg);
+          }
+        }
+      }
+      const env = readStringMap(rec['env']);
+      if (rec['env'] !== undefined && !env) return null;
+      out.push({
+        name,
+        transport: 'stdio',
+        command,
+        ...(args ? { args } : {}),
+        ...(env ? { env } : {}),
+      });
+    } else if (transport === 'http' || transport === 'sse') {
+      if (typeof rec['url'] !== 'string' || !rec['url'].trim()) return null;
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(rec['url'].trim());
+      } catch {
+        return null;
+      }
+      if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') return null;
+      const headers = readStringMap(rec['headers']);
+      if (rec['headers'] !== undefined && !headers) return null;
+      out.push({
+        name,
+        transport,
+        url: parsedUrl.toString(),
+        ...(headers ? { headers } : {}),
+      });
+    } else {
+      return null;
+    }
+  }
+  return out;
+}
+
+function readStringMap(raw: unknown): Record<string, string> | null {
+  if (raw === undefined) return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value !== 'string') return null;
+    out[key] = value;
   }
   return out;
 }

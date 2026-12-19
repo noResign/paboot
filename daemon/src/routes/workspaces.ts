@@ -6,7 +6,11 @@ import { pruneAgentPathsAfterDirRemoved } from '../agents/index.js';
 import type { AppContext } from '../app/context.js';
 import { WorkspaceBuiltinLockedError, type WorkspaceRow } from '../db/db.js';
 import { canonicalizeExistingDirectory, existingDirs, WorkspaceValidationError } from '../workspaces/workspace-service.js';
-import { readWorkspaceInstructions, writeWorkspaceInstructions } from '../workspaces/instructions.js';
+import {
+  readWorkspaceInstructionFiles,
+  readWorkspaceInstructions,
+  writeWorkspaceInstructions,
+} from '../workspaces/instructions.js';
 import { scaffoldWorkspaceKnowledge } from '../knowledge/scaffold.js';
 import { destroySession } from '../runs/session-destroy.js';
 import { isProductPermissionMode } from '../permissions/permission-mode.js';
@@ -15,8 +19,8 @@ import {
   resolveEffectiveStoredPermissionMode,
 } from '../permissions/security-profile.js';
 import { applyWorkspaceTemplate, unbindWorkspaceTemplate } from '../spaces/apply.js';
-import { isBuiltinSpace } from '../spaces/identity.js';
-import { isGeneratedSpaceInstructionStub } from '../spaces/seed.js';
+import { isBuiltinSpace, workspaceSpaceKey } from '../spaces/identity.js';
+import { hasRealRepoInstructions, isGeneratedSpaceInstructionStub } from '../spaces/seed.js';
 import { syncTemplateSkills } from '../skills/apply.js';
 import { log } from '../platform/log.js';
 
@@ -25,7 +29,7 @@ function syncManagedWorkspaceTemplateSkills(ctx: AppContext, workspace: Workspac
   try {
     syncTemplateSkills({
       workspacePath: workspace.path,
-      templateSkillsDir: ctx.spaces.skillsDirFor(workspace.template_key ?? workspace.builtin_key),
+      templateSkillsDir: ctx.spaces.skillsDirFor(workspaceSpaceKey(workspace)),
       knownTemplateRoots: ctx.spaces.allSkillsDirs(),
       homes: ctx.config.runtimeHomes,
     });
@@ -41,7 +45,7 @@ function workspaceDto(
   dirs: string[] = [],
   shortcutDirs: string[] = [],
 ) {
-  const templateKey = w.template_key ?? w.builtin_key ?? null;
+  const templateKey = workspaceSpaceKey(w);
   return {
     id: w.id,
     name: w.name,
@@ -219,9 +223,9 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
         seededDocs = applied.seededDocs;
         seededBots = applied.seededBots;
         syncManagedWorkspaceTemplateSkills(ctx, created);
-      } else {
+      } else if (managedCwd || !hasRealRepoInstructions(created.path)) {
         // Universal docs (description / hard rules / knowledge) start as editable
-        // placeholders; they are not injected until the user gives them content.
+        // placeholders; skip when the repo already has a real CLAUDE.md/AGENTS.md.
         scaffoldWorkspaceKnowledge(ctx.knowledge, created.id);
       }
 
@@ -320,7 +324,7 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
       res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
       return;
     }
-    const templateKey = workspace.template_key ?? workspace.builtin_key ?? null;
+    const templateKey = workspaceSpaceKey(workspace);
     const definition = ctx.spaces?.get(templateKey);
     if (!definition) {
       res.status(409).json({
@@ -583,14 +587,11 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
     }
     try {
       const current = readWorkspaceInstructions(workspace.path);
+      const hasRealRepo = hasRealRepoInstructions(workspace.path);
       // For managed built-in spaces and multi-repo containers, the seeded
       // CLAUDE.md/AGENTS.md is just a pointer stub to WORKSPACE.md. Surface the
       // actual WORKSPACE.md so users edit the real space description in-place.
-      if (
-        (isBuiltinSpace(workspace) || workspace.is_managed_cwd === 1) &&
-        ctx.knowledge &&
-        (!current.source || isGeneratedSpaceInstructionStub(current.content))
-      ) {
+      if ((isBuiltinSpace(workspace) || workspace.is_managed_cwd === 1) && ctx.knowledge && !hasRealRepo) {
         const wsDoc = path.join(ctx.knowledge.root(workspace.id), 'WORKSPACE.md');
         if (fs.existsSync(wsDoc)) {
           const stat = fs.statSync(wsDoc);
@@ -600,11 +601,38 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
             content: fs.readFileSync(wsDoc, 'utf8'),
             updatedAt: Math.round(stat.mtimeMs),
             diverged: false,
+            backing: 'workspace_doc',
+          });
+          return;
+        }
+        res.json({
+          files: current.files,
+          source: null,
+          content: '',
+          updatedAt: null,
+          diverged: false,
+          backing: 'workspace_doc',
+        });
+        return;
+      }
+      // If CLAUDE.md is still a generated stub while AGENTS.md has real content,
+      // prefer the real file instead of surfacing the stub text.
+      if (hasRealRepo && isGeneratedSpaceInstructionStub(current.content)) {
+        const realFile = readWorkspaceInstructionFiles(workspace.path).find(
+          (item) => item.content.trim().length > 0 && !isGeneratedSpaceInstructionStub(item.content),
+        );
+        if (realFile) {
+          res.json({
+            ...current,
+            source: realFile.name,
+            content: realFile.content,
+            updatedAt: realFile.updatedAt,
+            backing: 'repo',
           });
           return;
         }
       }
-      res.json(current);
+      res.json({ ...current, backing: 'repo' });
     } catch (err) {
       sendValidationError(res, err);
     }
@@ -622,7 +650,7 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
       // spaces whose CLAUDE.md/AGENTS.md are auto-generated pointer stubs.
       if ((isBuiltinSpace(workspace) || workspace.is_managed_cwd === 1) && ctx.knowledge) {
         const current = readWorkspaceInstructions(workspace.path);
-        if (!current.source || isGeneratedSpaceInstructionStub(current.content)) {
+        if (!hasRealRepoInstructions(workspace.path)) {
           if (typeof body.content !== 'string') {
             throw new WorkspaceValidationError('content must be a string', 'invalid_content');
           }
@@ -646,6 +674,7 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
             content: body.content,
             updatedAt: Math.round(stat.mtimeMs),
             diverged: false,
+            backing: 'workspace_doc',
           });
           return;
         }
@@ -655,7 +684,7 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
         'update_workspace_instructions',
         JSON.stringify({ workspaceId: workspace.id, files: result.files, bytes: Buffer.byteLength(result.content, 'utf8') }),
       );
-      res.json(result);
+      res.json({ ...result, backing: 'repo' });
     } catch (err) {
       sendValidationError(res, err);
     }

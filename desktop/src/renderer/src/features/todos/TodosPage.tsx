@@ -10,7 +10,7 @@ interface WorkspaceBrief {
 
 interface Props {
   connectionId: string | null;
-  workspaces: WorkspaceBrief[];
+  workspaces: readonly WorkspaceBrief[];
   /** Stamped onto new todos as their origin; null falls back to 「个人」. */
   currentWorkspaceId: string | null;
 }
@@ -381,7 +381,7 @@ function TodoDialog({ onCreate, onClose }: DialogProps) {
 interface DetailProps {
   connectionId: string;
   todo: TodoDto;
-  workspaces: WorkspaceBrief[];
+  workspaces: readonly WorkspaceBrief[];
   workspaceName(id: string | null): string;
   onError(message: string | null): void;
   onDeleted(): void;

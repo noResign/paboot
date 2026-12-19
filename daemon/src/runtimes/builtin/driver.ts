@@ -28,6 +28,7 @@ import {
 } from './context/index.js';
 import { SkillsCatalogContextSource } from './skills/catalog.js';
 import { resolveReplyStyleInstruction } from '../../context/reply-style.js';
+import { workspaceSpaceKey } from '../../spaces/identity.js';
 import type { AgentContextProfile } from './runtime-context.js';
 import { createTranscriptStore } from './transcript/store.js';
 import { createAttachmentImageResolver } from './transcript/render.js';
@@ -672,7 +673,7 @@ function makeAgentContext(input: {
 
 
 function skillRoots(ctx: AppContext, workspace: WorkspaceRow) {
-  const templateSkillsDir = ctx.spaces?.skillsDirFor(workspace.template_key ?? workspace.builtin_key) ?? null;
+  const templateSkillsDir = ctx.spaces?.skillsDirFor(workspaceSpaceKey(workspace)) ?? null;
   return skillRootsFor({
     workspacePath: workspace.path,
     templateSkillsDir,

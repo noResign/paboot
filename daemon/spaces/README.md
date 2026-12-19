@@ -48,3 +48,44 @@ Each immediate subdirectory is one space definition or reusable space template:
     freely; deleted preset Bots are never resurrected unless reset explicitly.
   - Reusable templates bound to user code directories never write `CLAUDE.md`
     or `AGENTS.md` into the user's git repository.
+
+## Custom space extensions
+
+Custom vertical spaces (creator / media studio, enterprise engineering,
+research, ops, etc.) do not need to live in the open-source repository:
+
+1. **External space directories**: place space definitions under
+   `<dataDir>/custom-spaces/<key>/` or point `PABOOT_EXTRA_SPACES_DIRS`
+   (separated by `:` on macOS/Linux or `;` on Windows) at one or more folders.
+2. **Left-rail native UI (`ui.navItems`)**: declare native navigation entries
+   in `space.json` (`{ id, label, icon, order, viewKey }`) and drop the matching
+   React view into `desktop/src/renderer/src/custom-spaces/` (gitignored and
+   auto-scanned by Vite into `ShellModuleRegistry`, using the exact same
+   pluggable interface as the built-in `tasks` / `todos` / `cabinet` modules).
+3. **Exposing space capabilities to AI (`mcpServers` & `capability.mjs`)**:
+   - Declarative MCP: declare `mcpServers` (`stdio` with `./` scripts inside the
+     space dir, or `http` / `sse`) in `space.json`; `perRunToolServers` mounts
+     them only for runs in workspaces bound to that space. Space MCP servers
+     receive workspace metadata (`PABOOT_DATA_DIR`, `PABOOT_RUN_ID`,
+     `PABOOT_WORKSPACE_ID`, `PABOOT_WORKSPACE_PATH`, `PABOOT_SPACE_KEY`) and
+     operate on local workspace files or external services with their own
+     credentials — they intentionally do **not** receive daemon API tokens or
+     call back into daemon HTTP routes.
+   - Auto-loaded capability module: place an optional `capability.mjs` inside
+     `<spaceDir>/` exporting a `SpaceCapabilityModule` (default export) to
+     contribute authenticated Express routes (strictly restricted to `/api/`
+     paths so `requireAuth` / `requireRolePolicy` can never be bypassed),
+     dynamic MCP servers, and semantic context blocks scoped to that space — no
+     daemon source edits or rebuilds needed.
+
+> **Security & trust boundary**: Any user or process with write access to
+> `<dataDir>/custom-spaces/` or directories listed in `PABOOT_EXTRA_SPACES_DIRS`
+> can execute arbitrary JavaScript inside the daemon process (`capability.mjs`)
+> and spawn external MCP servers (`space.json#mcpServers`). Treat these
+> directories with the same OS permission hygiene as daemon binaries and
+> `~/.paboot/token`.
+
+For a complete runnable drop-in example (`space.json` + stdio MCP server +
+`SpaceCapabilityModule` + Desktop `ShellModuleRegistry` native page), see
+`daemon/examples/custom-space/` in the source repository
+(https://github.com/noResign/paboot/tree/main/daemon/examples/custom-space).

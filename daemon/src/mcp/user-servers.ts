@@ -135,7 +135,7 @@ const INHERITED_ENV_KEYS = new Set([
   'HOMEPATH',
 ]);
 
-function inheritedEnv(): Record<string, string> {
+export function inheritedMcpEnv(): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue;
@@ -155,7 +155,7 @@ export function toToolServerSpec(server: UserMcpServer): ToolServerSpec | null {
       transport: 'stdio',
       command: server.command,
       args: [...server.args],
-      env: { ...inheritedEnv(), ...server.env },
+      env: { ...inheritedMcpEnv(), ...server.env },
     };
     return spec;
   }

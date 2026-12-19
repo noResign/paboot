@@ -103,7 +103,7 @@ interface Props {
   connectionId: string | null;
   /** New tasks default here; also orders this workspace's group first. */
   currentWorkspaceId: string | null;
-  workspaces: WorkspaceDto[];
+  workspaces: readonly WorkspaceDto[];
   /** When set, only this session's tasks are listed (opened from a chat). */
   taskFilter: { id: string; title: string | null } | null;
   onClearTaskFilter: () => void;

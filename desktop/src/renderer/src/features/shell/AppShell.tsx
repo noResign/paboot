@@ -22,9 +22,6 @@ import { SessionList } from '../sessions/SessionList';
 import { ChatView } from '../chat/ChatView';
 import { NewSessionDialog } from '../new-session/NewSessionDialog';
 import { SettingsPage, type SettingsSection } from '../settings/SettingsPage';
-import { TasksPage } from '../tasks/TasksPage';
-import { TodosPage } from '../todos/TodosPage';
-import { CabinetPage } from '../cabinet/CabinetPage';
 import { WorkspaceOverview } from '../workspaces/WorkspaceOverview';
 import { ChatAside } from '../files/ChatAside';
 import { CommandPalette } from '../palette/CommandPalette';
@@ -35,10 +32,16 @@ import { comboLabel, isEditableTarget, isModifierless, matchShortcut } from '../
 import { IS_MAC, IS_WINDOWS } from '../../ui/platform';
 import { createWindowFocus } from './windowFocus';
 import { PersonalWelcome } from './PersonalWelcome';
-import { ActivityBar, type ShellPage } from './ActivityBar';
+import { ActivityBar, type ActivityNavItem, type ShellPage } from './ActivityBar';
+import { ensureBuiltinShellModules } from './builtinModules';
+import { ensureCustomShellModules } from './customModules';
+import { shellModules, type ShellModuleContext, type ShellStartSessionOptions } from './moduleRegistry';
 import type { PaletteItem } from '../../commands/palette';
 import { runtimeIdentity } from '../../../../shared/runtime-identity';
 import type { AgentProfileDto, SessionDto } from '../../../../shared/contract';
+
+ensureBuiltinShellModules();
+ensureCustomShellModules();
 
 /** One per renderer process — see `windowFocus.ts` for why it is memoized. */
 const windowFocus = createWindowFocus(() => window.paboot.focusSession());
@@ -792,6 +795,13 @@ export function AppShell() {
         keywords: 'todo 待办 任务清单',
         run: () => setPage('todos'),
       },
+      ...spaceActivityItems.map((item) => ({
+        id: `action:${item.id}`,
+        section: '动作' as const,
+        label: item.label,
+        keywords: `space 空间 ${item.label} ${item.id}`,
+        run: item.run,
+      })),
       { id: 'action:refresh', section: '动作', label: '刷新会话列表', keywords: 'reload refresh', run: refresh },
       { id: 'action:stop', section: '动作', label: '停止当前运行', keywords: 'cancel abort', run: stopRun },
       theme('light', '主题：浅色'),
@@ -870,13 +880,7 @@ export function AppShell() {
     ? Math.max(32, ACTIVITY_BAR_WIDTH + railWidth - topbarLeftInset)
     : undefined;
 
-  const canToggleAside =
-    page === 'chat'
-      ? mainShowsOverview
-        ? Boolean(selectedWorkspace)
-        : Boolean(activeChat && (activeChat.sessionId || activeChat.pendingNew))
-      : page !== 'settings' && Boolean(selectedWorkspace);
-  const showAside = asideVisible && canToggleAside;
+  const showAside = asideVisible;
   const asideFill = page === 'chat' && !chatVisible && showAside;
 
   const activeDirectAgentId =
@@ -885,6 +889,74 @@ export function AppShell() {
   const canRenameInTopbar =
     page === 'chat' && !mainShowsOverview && Boolean(activeChat?.sessionId) && !isActiveDirectBot;
   const inOverview = page === 'chat' && mainShowsOverview;
+
+  const activeModule = shellModules.resolveActiveModule(page, selectedWorkspace ?? null);
+  const spaceNavItems = shellModules.resolveSpaceNavItems(selectedWorkspace ?? null);
+
+  // If the active space-scoped page is no longer available after switching
+  // workspaces (e.g. leaving an enterprise space), fall back to chat cleanly.
+  useEffect(() => {
+    if (page !== 'chat' && page !== 'settings' && !activeModule) {
+      setPage('chat');
+    }
+  }, [page, activeModule]);
+
+  const startSessionFromModule = useCallback(
+    async (options: ShellStartSessionOptions): Promise<string | null> => {
+      if (!selectedWorkspace) return null;
+      const created = await api.createSession({
+        workspaceId: selectedWorkspace.id,
+        ...(options.agentId ? { agentId: options.agentId } : {}),
+        ...(options.title ? { title: options.title } : {}),
+        ...(options.prompt ? { prompt: options.prompt } : {}),
+      });
+      if (!created.ok) return null;
+      const sessionId = created.data.session.id;
+      openSessionIn(selectedWorkspace.id, sessionId);
+      return sessionId;
+    },
+    [selectedWorkspace, openSessionIn],
+  );
+
+  const moduleContext: ShellModuleContext = {
+    connectionId,
+    currentWorkspaceId: workspaceId || null,
+    currentWorkspace: selectedWorkspace ?? null,
+    workspaces: scope.workspaces,
+    visibleWorkspaces: shownWorkspaces,
+    taskFilter,
+    clearTaskFilter: () => setTaskFilter(null),
+    switchWorkspace,
+    openSession: select,
+    openSessionInWorkspace: openSessionIn,
+    deleteSession,
+    openSettings,
+    startSession: startSessionFromModule,
+  };
+
+  const globalActivityItems: ActivityNavItem[] = [
+    { id: 'chat', label: '会话', icon: 'message', combo: 'go-sessions', run: () => setPage('chat') },
+    ...shellModules.globalModules().map((mod) => ({
+      id: mod.id,
+      label: mod.label,
+      icon: mod.icon,
+      combo: mod.shortcut,
+      run: () => {
+        mod.onSelect?.(moduleContext);
+        setPage(mod.id);
+      },
+    })),
+  ];
+
+  const spaceActivityItems: ActivityNavItem[] = spaceNavItems.map((item) => ({
+    id: item.pageId,
+    label: item.label,
+    icon: item.icon,
+    run: () => {
+      item.module.onSelect?.(moduleContext);
+      setPage(item.pageId);
+    },
+  }));
 
   const topbarContext = (() => {
     const prefix = selectedWorkspaceLabel || null;
@@ -908,9 +980,7 @@ export function AppShell() {
       }
       return { prefix, label: '会话' };
     }
-    if (page === 'tasks') return { prefix, label: '定时任务' };
-    if (page === 'todos') return { prefix, label: '待办' };
-    if (page === 'cabinet') return { prefix, label: '内阁' };
+    if (activeModule) return { prefix, label: activeModule.label };
     return { prefix, label: '设置' };
   })();
 
@@ -987,28 +1057,21 @@ export function AppShell() {
 
         <div className="shell-topbar-right">
           <ConnectionSwitcher />
-          {canToggleAside && (
-            <button
-              className={`shell-topbar-btn${asideVisible ? ' is-active' : ''}`}
-              title={asideVisible ? '收起文件栏' : '在右侧显示文件改动 / 全部文件'}
-              onClick={toggleAside}
-            >
-              <Icon name="panel-right" size={16} />
-            </button>
-          )}
+          <button
+            className={`shell-topbar-btn${asideVisible ? ' is-active' : ''}`}
+            title={asideVisible ? '收起文件栏' : '在右侧显示文件改动 / 全部文件'}
+            onClick={toggleAside}
+          >
+            <Icon name="panel-right" size={16} />
+          </button>
         </div>
       </header>
 
       <div className="shell-body">
       <ActivityBar
         page={page}
-        onGoChat={() => setPage('chat')}
-        onGoTasks={() => {
-          setTaskFilter(null);
-          setPage('tasks');
-        }}
-        onGoTodos={() => setPage('todos')}
-        onGoCabinet={() => setPage('cabinet')}
+        globalItems={globalActivityItems}
+        spaceItems={spaceActivityItems}
         onOpenSearch={() => setPaletteOpen(true)}
         onGoSettings={() => openSettings()}
       />
@@ -1089,30 +1152,8 @@ export function AppShell() {
             onSectionChange={setSettingsSection}
             currentWorkspaceId={workspaceId || null}
           />
-        ) : page === 'tasks' ? (
-          <TasksPage
-            connectionId={connectionId}
-            currentWorkspaceId={workspaceId || null}
-            workspaces={scope.workspaces}
-            taskFilter={taskFilter}
-            onClearTaskFilter={() => setTaskFilter(null)}
-            onOpenSession={openSessionIn}
-          />
-        ) : page === 'todos' ? (
-          <TodosPage
-            connectionId={connectionId}
-            workspaces={scope.workspaces}
-            currentWorkspaceId={workspaceId || null}
-          />
-        ) : page === 'cabinet' ? (
-          <CabinetPage
-            connectionId={connectionId}
-            currentWorkspaceId={workspaceId || null}
-            workspaces={shownWorkspaces}
-            onSwitchWorkspace={switchWorkspace}
-            onOpenSession={select}
-            onDeleteSession={deleteSession}
-          />
+        ) : activeModule ? (
+          activeModule.module.render(moduleContext)
         ) : (
           <div className="chat-row">
             {chatVisible ? (

@@ -609,6 +609,13 @@ input.mono {
   border-right: 1px solid var(--hairline);
   background: var(--surface);
 }
+.activity-divider {
+  width: 20px;
+  height: 1px;
+  flex: none;
+  margin: 2px 0;
+  background: var(--hairline);
+}
 .activity-btn-bottom {
   margin-top: auto;
 }
@@ -7607,6 +7614,24 @@ a.btn {
   font-size: 9.5px;
   font-weight: 600;
   line-height: 1.5;
+}
+.kn-repo-pill {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2-solid);
+  color: var(--text-secondary);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+.kn-repo-hint {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .kn-derived-dot {
   flex: none;

@@ -100,7 +100,9 @@ export function memoryToolServer(
 }
 
 export interface PerRunToolServerOptions {
-  /** Enabled user-managed servers, appended after the internal ones. */
+  /** Space-scoped MCP servers (declarative `space.json` + registered capabilities). */
+  spaceServers?: readonly ToolServerSpec[];
+  /** Enabled user-managed servers, appended after internal and space servers. */
   userServers?: readonly ToolServerSpec[];
   /** Cabinet meetings get the plan tools; ordinary chats must not. */
   purpose?: string | null;
@@ -126,10 +128,10 @@ export function perRunToolServers(
   if (ctx.planMcpServerPath && (options.purpose === 'cabinet' || options.planId)) {
     servers.push(planToolServer(ctx, runId));
   }
-  // Internal names always win; a user row cannot shadow paboot_* (validation
-  // also rejects the prefix, this is the second line of defense).
+  // Internal names always win; space/user servers cannot shadow paboot_*
+  // (validation also rejects the prefix, this is the second line of defense).
   const taken = new Set(servers.map((server) => server.name));
-  for (const server of options.userServers ?? []) {
+  for (const server of [...(options.spaceServers ?? []), ...(options.userServers ?? [])]) {
     if (taken.has(server.name)) continue;
     taken.add(server.name);
     servers.push(server);

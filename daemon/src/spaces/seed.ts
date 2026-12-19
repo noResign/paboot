@@ -5,6 +5,8 @@ import path from 'node:path';
 import { ensureKnowledgeRoot, resolveDocumentFile } from '../knowledge/paths.js';
 import type { KnowledgeStore } from '../knowledge/store.js';
 import { log } from '../platform/log.js';
+import type { WorkspaceInstructionFile } from '../types/api.js';
+import { readWorkspaceInstructionHeads } from '../workspaces/instructions.js';
 import type { SpaceDefinition } from './types.js';
 
 export interface SpaceMarker {
@@ -25,6 +27,34 @@ export const SPACE_INSTRUCTION_STUB_PREFIX = '# 空间说明\n\n这个空间的�
 
 export function isGeneratedSpaceInstructionStub(content: string): boolean {
   return content.replace(/\r\n/g, '\n').trimStart().startsWith(SPACE_INSTRUCTION_STUB_PREFIX);
+}
+
+/**
+ * Return the first non-empty user-authored `CLAUDE.md` or `AGENTS.md` at `cwd`
+ * (ignoring auto-generated paboot pointer stubs), or `null` when neither file
+ * has real instructions. Reads only the leading 2 KB of each file so oversized
+ * files are handled accurately without loading full contents on every run.
+ */
+export function findRealRepoInstructionFile(cwd: string): WorkspaceInstructionFile | null {
+  try {
+    const heads = readWorkspaceInstructionHeads(cwd, 2048);
+    const real = heads.find(
+      (item) => item.prefix.trim().length > 0 && !isGeneratedSpaceInstructionStub(item.prefix),
+    );
+    return real?.name ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Return true when `cwd` already contains a non-empty user-authored `CLAUDE.md`
+ * or `AGENTS.md` (not an auto-generated paboot pointer stub). In that case the
+ * repo file is the workspace's primary overview and we avoid scaffolding a
+ * redundant `WORKSPACE.md` alongside it.
+ */
+export function hasRealRepoInstructions(cwd: string): boolean {
+  return findRealRepoInstructionFile(cwd) !== null;
 }
 
 export function readSpaceMarker(root: string): SpaceMarker | null {
@@ -89,6 +119,8 @@ export interface SeedSpaceDocumentsInput {
   writeRuntimeStubs?: boolean;
   /** Force overwrite shipped documents even if the user edited them (explicit reset). */
   overwrite?: boolean;
+  /** Skip seeding `WORKSPACE.md` (e.g. when the target repo already ships a real `CLAUDE.md`/`AGENTS.md`). */
+  skipWorkspaceDoc?: boolean;
   /** Preserve or update the recorded `seededBotKeys` list. */
   seededBotKeys?: readonly string[];
 }
@@ -152,7 +184,7 @@ export function seedSpaceDocuments(input: SeedSpaceDocumentsInput): string[] {
     }
   };
 
-  if (definition.content?.workspace) {
+  if (!input.skipWorkspaceDoc && definition.content?.workspace) {
     copy(definition.content.workspace, 'WORKSPACE.md');
   }
   seedDirectory(definition.content?.conventions, 'conventions', copy);

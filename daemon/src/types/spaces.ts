@@ -15,6 +15,19 @@ export interface SpaceUiQuickAction {
   prompt: string;
 }
 
+export interface SpaceUiNavItem {
+  /** Stable navigation item id within the space, e.g. `requirements`. */
+  id: string;
+  /** Display label / tooltip in the left activity rail. */
+  label: string;
+  /** Optional icon key mapped by clients (e.g. `file`, `layers`, `cabinet`, `sliders`, `clock`, `zap`, `folder`). */
+  icon?: string;
+  /** Sort order within the space section (ascending; defaults to declaration order). */
+  order?: number;
+  /** Native client view key registered in `ShellModuleRegistry`, e.g. `corp-requirements`. */
+  viewKey: string;
+}
+
 export interface SpaceUiManifest {
   icon?: string;
   accent?: string;
@@ -25,7 +38,24 @@ export interface SpaceUiManifest {
   uiProfile?: string;
   /** Quick-start prompts displayed on the workspace overview. */
   quickActions?: readonly SpaceUiQuickAction[];
+  /** Native left-rail navigation views contributed by this space. */
+  navItems?: readonly SpaceUiNavItem[];
 }
+
+export type SpaceMcpServerSpec =
+  | {
+      name: string;
+      transport: 'stdio';
+      command: string;
+      args?: readonly string[];
+      env?: Readonly<Record<string, string>>;
+    }
+  | {
+      name: string;
+      transport: 'http' | 'sse';
+      url: string;
+      headers?: Readonly<Record<string, string>>;
+    };
 
 export interface SpaceBotTemplate {
   /** Stable key within the template, used for idempotent seeding & reset. */
@@ -84,6 +114,8 @@ export interface SpaceDefinition {
   bin?: string;
   /** Preset Bots seeded automatically when the template is applied. */
   bots?: readonly SpaceBotTemplate[];
+  /** Space-scoped MCP servers mounted dynamically into runs for workspaces bound to this space. */
+  mcpServers?: readonly SpaceMcpServerSpec[];
   /** Declarative UI metadata and optional custom profile hint. */
   ui?: SpaceUiManifest;
   /** Absolute definition directory; set by the loader, never by the JSON. */
