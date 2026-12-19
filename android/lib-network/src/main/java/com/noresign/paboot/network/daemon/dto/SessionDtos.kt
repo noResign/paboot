@@ -29,6 +29,10 @@ data class SessionDto(
     val scheduledTaskCount: Int = 0,
     /** `task_config` 表示每 workspace 复用的 AI 任务配置会话。 */
     val purpose: String? = null,
+    /** 非空表示锁定为 1:1 直接 Bot 对话。 */
+    val directAgentId: String? = null,
+    /** `directAgentId` 对应的 Bot 显示名。 */
+    val directAgentName: String? = null,
     /** 绑定到方案的实现会话；普通会话为 null。 */
     val planId: String? = null,
     /** normal | no_injection | off（旧 daemon 可能缺省） */
@@ -43,6 +47,7 @@ data class SessionsResponse(
 @Serializable
 data class SessionDetailResponse(
     val session: SessionDto,
+    val roomSeq: Long? = null,
     val messages: List<MessageDto> = emptyList(),
     val runs: List<RunDto> = emptyList(),
 )

@@ -34,6 +34,11 @@ function upsert(todos: TodoDto[], todo: TodoDto): TodoDto[] {
 
 interface TodosState {
   byConnection: Record<string, TodoScope>;
+  /** Session-only filter choice; resets to `'all'` on next app launch. */
+  statusFilter: 'all' | 'open' | 'done';
+  tagFilter: string | null;
+  setStatusFilter(filter: 'all' | 'open' | 'done'): void;
+  setTagFilter(tag: string | null): void;
   load(connectionId: string, options?: { silent?: boolean }): Promise<void>;
   create(connectionId: string, body: CreateTodoRequest): Promise<TodoMutation>;
   update(connectionId: string, id: string, patch: UpdateTodoRequest): Promise<TodoMutation>;
@@ -45,6 +50,14 @@ interface TodosState {
 
 export const useTodos = create<TodosState>((set) => ({
   byConnection: {},
+  statusFilter: 'all',
+  tagFilter: null,
+  setStatusFilter(statusFilter) {
+    set({ statusFilter });
+  },
+  setTagFilter(tagFilter) {
+    set({ tagFilter });
+  },
 
   async load(connectionId, options) {
     if (!options?.silent) {

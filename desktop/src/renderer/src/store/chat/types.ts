@@ -82,6 +82,12 @@ export type ChatMessage =
       /** Run timestamps (epoch ms) for elapsed duration in the inline trace header. */
       startedAt?: number | null;
       endedAt?: number | null;
+    }
+  | {
+      kind: 'divider';
+      id: string;
+      label: string;
+      at?: number;
     };
 
 /** A room answer that has not committed yet — shown above the composer. */
@@ -138,6 +144,10 @@ export interface ChatSessionState {
   permissionMode: string | null;
   /** `'peer'` = a hidden shared run; the exposing side watches it read-only. */
   purpose?: string | null;
+  /** Non-null when this session is locked to a 1:1 direct chat with one Bot. */
+  directAgentId?: string | null;
+  /** Display name of `directAgentId`, carried on the session DTO. */
+  directAgentName?: string | null;
   /** Memory capture/injection mode; null = older daemon / unknown. */
   memoryMode?: 'normal' | 'no_injection' | 'off' | null;
   /** Explicit model for subsequent runs; null = the machine's CLI default. */
@@ -196,10 +206,9 @@ export interface ChatSessionState {
     runtime: string | null;
     workspaceId: string | null;
     permissionMode: string;
-    /** Direct chat: the assistant that becomes the room leader. */
+    /** Direct chat: the Bot locked to this 1:1 session. */
     agentId?: string | null;
-    /** Extra room members; the daemon requires an explicit leader too. */
-    memberAgentIds?: string[];
+    agentName?: string | null;
   } | null;
 }
 
@@ -219,6 +228,8 @@ export function emptyChat(key: string, connectionId: string): ChatSessionState {
     runtime: null,
     permissionMode: null,
     purpose: null,
+    directAgentId: null,
+    directAgentName: null,
     model: null,
     modelParameters: {},
     messages: [],

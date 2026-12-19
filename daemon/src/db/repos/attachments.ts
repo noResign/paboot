@@ -84,6 +84,17 @@ export class AttachmentRepo extends DbRepo {
       .all(sessionId) as unknown as AttachmentRow[];
   }
 
+  listAttachmentsForSessionBefore(sessionId: string, cutoffMs: number): AttachmentRow[] {
+    return this.db
+      .prepare(
+        `SELECT id, media_type AS mediaType, bytes, width, height, sha256,
+                storage_path AS storagePath, session_id AS sessionId,
+                workspace_id AS workspaceId, run_id AS runId, created_at AS createdAt
+         FROM attachments WHERE session_id = ? AND created_at < ? ORDER BY created_at ASC`,
+      )
+      .all(sessionId, cutoffMs) as unknown as AttachmentRow[];
+  }
+
   listAttachmentsForWorkspace(workspaceId: string): AttachmentRow[] {
     return this.db
       .prepare(

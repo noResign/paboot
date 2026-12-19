@@ -26,6 +26,9 @@ import type {
   ChangesResponse,
   ConfigResponse,
   CreateTurnResponse,
+  QuickPromptResponse,
+  QuickPromptScopeType,
+  QuickPromptsResponse,
   DeleteWorkspaceResponse,
   DiffResponse,
   DirectoriesResponse,
@@ -486,6 +489,7 @@ export const api = {
     attachmentIds: string[] = [],
     planId: string | null = null,
     connectionId?: string,
+    options?: { parseMentions?: boolean },
   ) =>
     request<CreateTurnResponse>(
       {
@@ -498,6 +502,7 @@ export const api = {
           commandId,
           ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
           ...(planId ? { planId } : {}),
+          ...(options?.parseMentions === false ? { parseMentions: false } : {}),
         },
       },
       connectionId,
@@ -545,6 +550,34 @@ export const api = {
     request<{ ok: boolean }>({ method: 'PATCH', path: ROUTES.session(id), body: { title } }),
   deleteSession: (id: string) =>
     request<{ ok: boolean }>({ method: 'DELETE', path: ROUTES.session(id) }),
+  quickPrompts: (scopeType: QuickPromptScopeType, scopeId: string) =>
+    request<QuickPromptsResponse>({
+      method: 'GET',
+      path: ROUTES.quickPrompts,
+      query: { scopeType, scopeId },
+    }),
+  createQuickPrompt: (body: {
+    scopeType: QuickPromptScopeType;
+    scopeId: string;
+    label?: string;
+    content: string;
+  }) =>
+    request<QuickPromptResponse>({
+      method: 'POST',
+      path: ROUTES.quickPrompts,
+      body,
+    }),
+  updateQuickPrompt: (id: string, body: { label?: string; content?: string; sortOrder?: number }) =>
+    request<QuickPromptResponse>({
+      method: 'PATCH',
+      path: ROUTES.quickPrompt(id),
+      body,
+    }),
+  deleteQuickPrompt: (id: string) =>
+    request<{ ok: boolean }>({
+      method: 'DELETE',
+      path: ROUTES.quickPrompt(id),
+    }),
   sessionPermissions: (sessionId: string) =>
     request<{ mode: ProductPermissionMode; grants: PermissionGrantDto[] }>({
       method: 'GET',

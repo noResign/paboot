@@ -31,6 +31,7 @@ import { registerMcpTaskRoutes } from '../routes/mcp-tasks.js';
 import { registerMcpPlanRoutes } from '../routes/mcp-plans.js';
 import { registerMcpTodoRoutes } from '../routes/mcp-todos.js';
 import { registerTodoRoutes } from '../routes/todos.js';
+import { registerQuickPromptRoutes } from '../routes/quick-prompts.js';
 import { registerSystemRoutes, type SystemRouteHooks } from '../routes/system.js';
 import { registerAgentsRoutes } from '../routes/agents.js';
 import { registerRoomRoutes } from '../routes/room.js';
@@ -88,6 +89,7 @@ export function createApp(ctx: AppContext, hooks: ServerHooks = {}): Express {
   registerMcpTaskRoutes(app, ctx);
   registerMcpPlanRoutes(app, ctx);
   registerTodoRoutes(app, ctx);
+  registerQuickPromptRoutes(app, ctx);
   registerMcpTodoRoutes(app, ctx);
   registerEndRoutes(app, ctx);
   registerPermissionRoutes(app, ctx);

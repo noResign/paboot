@@ -119,10 +119,12 @@ final class AssistantSheetViewController: UIViewController {
             membersStack.addArrangedSubview(makeMemberRow(agent))
         }
 
-        // 只在有可选成员时显示添加按钮：一个点了没反应的动作比没有更糟。
-        let addable = state.workspaceAgents.filter { candidate in
-            !state.sessionAgents.contains { $0.id == candidate.id }
-        }
+        // 只在有可选成员且非 1:1 Bot 会话时显示添加按钮：一个点了没反应的动作比没有更糟。
+        let addable = state.directAgentId != nil
+            ? []
+            : state.workspaceAgents.filter { candidate in
+                !state.sessionAgents.contains { $0.id == candidate.id }
+            }
         addButton.isHidden = addable.isEmpty
         addButton.isEnabled = !roomFull
         addButton.setTitle(

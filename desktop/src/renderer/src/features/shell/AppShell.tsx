@@ -12,7 +12,8 @@ import { lastWorkspaceIdentity, readLastWorkspace, writeLastWorkspace } from '..
 import { lastSessionKey, readLastSession, writeLastSession } from '../../store/lastSession';
 import { readPersonalWelcomeDone, writePersonalWelcomeDone } from '../../store/personalWelcome';
 import { useChat, type NewSessionOptions } from '../../store/chat';
-import { useConfig } from '../../store/config';
+import { bypassAllowedOf, useConfig } from '../../store/config';
+import { clampPermissionMode } from '../../../../shared/runtime-identity';
 import { ASIDE_MIN, useAppearance, type ThemePreference } from '../../store/appearance';
 import { failedKey, needsInputKey, parseNeedsInput } from '../../store/chat/selectors';
 import { api } from '../../ipc/client';
@@ -37,7 +38,7 @@ import { PersonalWelcome } from './PersonalWelcome';
 import { ActivityBar, type ShellPage } from './ActivityBar';
 import type { PaletteItem } from '../../commands/palette';
 import { runtimeIdentity } from '../../../../shared/runtime-identity';
-import type { SessionDto } from '../../../../shared/contract';
+import type { AgentProfileDto, SessionDto } from '../../../../shared/contract';
 
 /** One per renderer process — see `windowFocus.ts` for why it is memoized. */
 const windowFocus = createWindowFocus(() => window.paboot.focusSession());
@@ -73,6 +74,7 @@ export function AppShell() {
   const disconnectAll = useConnection((state) => state.disconnectAll);
   const scope = useScope(connectionId);
   const loadConfig = useConfig((state) => state.load);
+  const daemonConfig = useConfig((state) => state.config);
   const loadWorkspaces = useSessions((state) => state.loadWorkspaces);
   const loadSessions = useSessions((state) => state.loadSessions);
   const patchTitle = useSessions((state) => state.patchTitle);
@@ -150,6 +152,12 @@ export function AppShell() {
   // The palette searches every workspace, not just the one the rail shows.
   // Fetched fresh each time it opens; until then it falls back to the rail's list.
   const [paletteSessions, setPaletteSessions] = useState<SessionDto[] | null>(null);
+  const [workspaceBots, setWorkspaceBots] = useState<AgentProfileDto[]>([]);
+  const [pendingClearBot, setPendingClearBot] = useState<{
+    bot: AgentProfileDto;
+    sessionId: string;
+  } | null>(null);
+  const [clearingBotHistory, setClearingBotHistory] = useState(false);
 
   const needsInput = useMemo(() => parseNeedsInput(waitingKey), [waitingKey]);
   const failed = useMemo(() => new Set(failedIds ? failedIds.split(',') : []), [failedIds]);
@@ -218,6 +226,33 @@ export function AppShell() {
     if (!connectionId || !workspaceId) return;
     void loadSessions(connectionId, workspaceId);
   }, [connectionId, workspaceId, loadSessions]);
+
+  const loadWorkspaceBots = useCallback(
+    async (targetWorkspaceId: string): Promise<void> => {
+      const res = await api.workspaceAgents(targetWorkspaceId);
+      if (!res.ok) return;
+      setWorkspaceBots(res.data.agents.filter((agent) => agent.enabled));
+    },
+    [],
+  );
+
+  // Keep the left-rail permanent Bots list fresh on workspace/host switch and
+  // whenever the user returns from Settings → Bots.
+  useEffect(() => {
+    if (!connectionId || !workspaceId) {
+      setWorkspaceBots([]);
+      return;
+    }
+    if (page !== 'chat') return;
+    let live = true;
+    void api.workspaceAgents(workspaceId).then((res) => {
+      if (!live || !res.ok) return;
+      setWorkspaceBots(res.data.agents.filter((agent) => agent.enabled));
+    });
+    return () => {
+      live = false;
+    };
+  }, [connectionId, workspaceId, page]);
 
   /*
    * The rail's running marker comes from polling, not push (sessions.md §6.2):
@@ -415,7 +450,7 @@ export function AppShell() {
     toggleAside();
     if (!railVisible) toggleRail();
   }
-  const overlayOpen = paletteOpen || helpOpen || newSessionOpen;
+  const overlayOpen = paletteOpen || helpOpen || newSessionOpen || pendingClearBot !== null;
 
   function openSettings(section: SettingsSection = 'connection'): void {
     setSettingsSection(section);
@@ -507,7 +542,56 @@ export function AppShell() {
     // Refresh both: a workspace another device just created only shows up if we
     // re-ask for the list (the poll below only re-reads sessions).
     void loadWorkspaces(connectionId, { silent: true });
-    if (workspaceId) void loadSessions(connectionId, workspaceId);
+    if (workspaceId) {
+      void loadSessions(connectionId, workspaceId);
+      void loadWorkspaceBots(workspaceId);
+    }
+  }
+
+  function openBot(bot: AgentProfileDto, opts?: { forceNew?: boolean }): void {
+    if (!connectionId) return;
+    const existing = opts?.forceNew
+      ? undefined
+      : sessions.find((session) => session.directAgentId === bot.id);
+    if (existing) {
+      select(existing.id);
+      return;
+    }
+    const allowed = bypassAllowedOf(daemonConfig);
+    const defaultMode = clampPermissionMode(
+      selectedWorkspace?.defaultPermissionMode ?? daemonConfig?.defaultPermissionMode ?? 'ask',
+      allowed,
+    );
+    setPage('chat');
+    setSelectedId(null);
+    setOverviewOpen(false);
+    setOverviewReturn(null);
+    startNew(connectionId, {
+      runtime: bot.backend,
+      workspaceId: workspaceId || null,
+      permissionMode: defaultMode,
+      agentId: bot.id,
+      agentName: bot.name,
+    });
+  }
+
+  async function clearBotHistory(bot: AgentProfileDto, sessionId: string): Promise<void> {
+    const res = await api.deleteSession(sessionId);
+    if (!res.ok) {
+      setToast('清空聊天记录失败');
+      return;
+    }
+    if (connectionId) dropSession(connectionId, sessionId);
+    if (sessionMemoryKey && readLastSession(sessionMemoryKey) === sessionId) {
+      writeLastSession(sessionMemoryKey, null);
+    }
+    setOverviewReturn((previous) =>
+      previous?.sessionId === sessionId ? { ...previous, sessionId: null } : previous,
+    );
+    if (selectedId === sessionId || activeChat?.sessionId === sessionId) {
+      openBot(bot, { forceNew: true });
+    }
+    setToast(`已清空与「${bot.name}」的聊天记录`);
   }
 
   async function renameSession(id: string, title: string): Promise<void> {
@@ -623,7 +707,25 @@ export function AppShell() {
         run: () => setPage('cabinet'),
       },
     ];
+    for (const bot of workspaceBots) {
+      const existing = sessions.find((session) => session.directAgentId === bot.id);
+      items.push({
+        id: `bot:${bot.id}`,
+        section: 'Bots',
+        label: bot.name,
+        hint: [
+          bot.kind === 'peer' ? '远端' : runtimeIdentity(bot.backend).displayName,
+          existing?.running ? '运行中' : null,
+          bot.summary && bot.summary !== bot.name ? bot.summary : null,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        keywords: `bot ${bot.backend} ${bot.summary ?? ''}`,
+        run: () => openBot(bot),
+      });
+    }
     for (const session of paletteSessions ?? sessions) {
+      if (session.directAgentId) continue;
       items.push({
         id: `session:${session.id}`,
         section: '会话',
@@ -777,7 +879,11 @@ export function AppShell() {
   const showAside = asideVisible && canToggleAside;
   const asideFill = page === 'chat' && !chatVisible && showAside;
 
-  const canRenameInTopbar = page === 'chat' && !mainShowsOverview && Boolean(activeChat?.sessionId);
+  const activeDirectAgentId =
+    activeChat?.directAgentId ?? activeChat?.pendingNew?.agentId ?? null;
+  const isActiveDirectBot = Boolean(activeDirectAgentId);
+  const canRenameInTopbar =
+    page === 'chat' && !mainShowsOverview && Boolean(activeChat?.sessionId) && !isActiveDirectBot;
   const inOverview = page === 'chat' && mainShowsOverview;
 
   const topbarContext = (() => {
@@ -787,6 +893,14 @@ export function AppShell() {
         return { prefix, label: '工作区概览' };
       }
       if (activeChat) {
+        if (isActiveDirectBot) {
+          const botName =
+            workspaceBots.find((bot) => bot.id === activeDirectAgentId)?.name ??
+            activeChat.directAgentName ??
+            activeChat.pendingNew?.agentName ??
+            'Bot';
+          return { prefix, label: botName };
+        }
         return {
           prefix,
           label: activeChat.title?.trim() || (activeChat.pendingNew ? '新会话' : '未命名会话'),
@@ -943,6 +1057,8 @@ export function AppShell() {
             ) : (
               <SessionList
                 workspaceId={workspaceId}
+                bots={workspaceBots}
+                activeDirectAgentId={mainShowsOverview ? null : activeDirectAgentId}
                 sessions={sessions}
                 peerSessions={peerSessions}
                 selectedId={selectedId}
@@ -950,6 +1066,9 @@ export function AppShell() {
                 failed={failed}
                 loading={scope.loading}
                 onSelect={select}
+                onSelectBot={(bot) => openBot(bot)}
+                onClearBotHistory={(bot, sessionId) => setPendingClearBot({ bot, sessionId })}
+                onOpenBotSettings={() => openSettings('agents')}
                 onRename={(id, title) => void renameSession(id, title)}
                 onDelete={(id) => void deleteSession(id)}
                 onCopy={copyText}
@@ -992,6 +1111,7 @@ export function AppShell() {
             workspaces={shownWorkspaces}
             onSwitchWorkspace={switchWorkspace}
             onOpenSession={select}
+            onDeleteSession={deleteSession}
           />
         ) : (
           <div className="chat-row">
@@ -1019,6 +1139,7 @@ export function AppShell() {
               ) : (
                 <ChatView
                   workspaceId={workspaceId || null}
+                  sessions={sessions}
                   onRequestRename={() => {
                     if (!activeChat?.sessionId) return;
                     setTopbarTitleDraft(activeChat.title ?? '');
@@ -1029,6 +1150,21 @@ export function AppShell() {
                     setTaskFilter({ id: sessionId, title });
                     setPage('tasks');
                   }}
+                  onOpenSession={select}
+                  onClearDirectHistory={async (agentId, sessionId) => {
+                    const bot = workspaceBots.find((item) => item.id === agentId);
+                    if (bot) {
+                      await clearBotHistory(bot, sessionId);
+                      return;
+                    }
+                    await deleteSession(sessionId);
+                  }}
+                  onSessionActivity={() => {
+                    if (connectionId && workspaceId) {
+                      void loadSessions(connectionId, workspaceId, { silent: true });
+                    }
+                  }}
+                  onNotify={(message) => setToast(message)}
                 />
               )
             ) : (
@@ -1057,7 +1193,6 @@ export function AppShell() {
 
       {newSessionOpen && (
         <NewSessionDialog
-          workspaceId={selectedWorkspace?.id ?? null}
           workspaceName={selectedWorkspaceLabel}
           workspacePath={selectedWorkspace?.path ?? null}
           defaultRuntime={selectedWorkspace?.defaultRuntime ?? null}
@@ -1065,6 +1200,53 @@ export function AppShell() {
           onCancel={() => setNewSessionOpen(false)}
           onCreate={createSession}
         />
+      )}
+
+      {pendingClearBot && (
+        <div
+          className="modal-scrim"
+          onClick={() => !clearingBotHistory && setPendingClearBot(null)}
+        >
+          <div
+            className="modal reset-context-modal"
+            role="dialog"
+            aria-modal="true"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-head">
+              <span>清空与「{pendingClearBot.bot.name}」的聊天记录？</span>
+            </div>
+            <p className="reset-context-desc">
+              会永久删除该 Bot 对话里的全部历史消息、运行记录和附件，并从空白状态重新开始；Bot 本身仍保留在左侧「Bots」中。
+            </p>
+            <p className="reset-context-note">
+              runtime 侧的会话记录会同时删除，无法恢复。
+            </p>
+            <div className="modal-actions">
+              <button
+                className="btn"
+                disabled={clearingBotHistory}
+                onClick={() => setPendingClearBot(null)}
+              >
+                取消
+              </button>
+              <button
+                className="btn danger"
+                disabled={clearingBotHistory}
+                onClick={() => {
+                  const target = pendingClearBot;
+                  setClearingBotHistory(true);
+                  void clearBotHistory(target.bot, target.sessionId).finally(() => {
+                    setClearingBotHistory(false);
+                    setPendingClearBot(null);
+                  });
+                }}
+              >
+                {clearingBotHistory ? '清空中…' : '清空聊天记录'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {paletteOpen && <CommandPalette items={buildPaletteItems()} onClose={() => setPaletteOpen(false)} />}

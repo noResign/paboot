@@ -172,6 +172,13 @@ export class AttachmentStore {
     return this.deleteRows(this.db.attachments.listAttachmentsForSession(sessionId));
   }
 
+  /** Delete attachments bound to a session created before `cutoffMs` (rows + files). */
+  async deleteForSessionBefore(sessionId: string, cutoffMs: number): Promise<number> {
+    return this.deleteRows(
+      this.db.attachments.listAttachmentsForSessionBefore(sessionId, cutoffMs),
+    );
+  }
+
   /** Delete every attachment recorded against a workspace (rows + files). */
   async deleteForWorkspace(workspaceId: string): Promise<number> {
     return this.deleteRows(this.db.attachments.listAttachmentsForWorkspace(workspaceId));

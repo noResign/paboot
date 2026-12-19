@@ -36,7 +36,9 @@ export type IconName =
   | 'folder'
   | 'file'
   | 'eye'
-  | 'eye-off';
+  | 'eye-off'
+  | 'send'
+  | 'zap';
 
 const GLYPHS: Record<IconName, ReactNode> = {
   plus: (
@@ -170,6 +172,13 @@ const GLYPHS: Record<IconName, ReactNode> = {
       <path d="M3 3l18 18" />
     </>
   ),
+  send: (
+    <>
+      <path d="M21 3 10 14" />
+      <path d="m21 3-7 18-4-7-7-4 18-7Z" />
+    </>
+  ),
+  zap: <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" />,
 };
 
 export function Icon({

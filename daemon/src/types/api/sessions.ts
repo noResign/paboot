@@ -27,6 +27,10 @@ export interface SessionDto {
   scheduledTaskCount?: number;
   /** `task_config` for the reusable AI authoring chat; null otherwise. */
   purpose?: string | null;
+  /** Non-null when this session is a 1:1 direct chat locked to a single Bot. */
+  directAgentId?: string | null;
+  /** Current display name of `directAgentId`, if the Bot profile still exists. */
+  directAgentName?: string | null;
   /** Implementation session bound to a `kind='plan'` document. */
   planId?: string | null;
   /** Memory capture/injection mode (M0); older daemons omit it. */

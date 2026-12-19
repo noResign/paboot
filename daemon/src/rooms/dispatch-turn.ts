@@ -35,6 +35,8 @@ export class TurnHttpError extends Error {
 export interface ParsedTurnBody {
   prompt: string;
   mentionIds: string[];
+  /** When false, skip free-text `@name` / `@all` parsing (e.g. forwarded Bot text). */
+  parseMentions?: boolean;
   commandId: string | null;
   attachmentIds: string[];
   /** Workspace plan this turn references; injected into every run it starts. */
@@ -50,6 +52,7 @@ export function parseTurnBody(body: unknown): ParsedTurnBody | TurnHttpError {
   const raw = (body ?? {}) as {
     prompt?: unknown;
     mentions?: unknown;
+    parseMentions?: unknown;
     commandId?: unknown;
     attachmentIds?: unknown;
     planId?: unknown;
@@ -61,6 +64,7 @@ export function parseTurnBody(body: unknown): ParsedTurnBody | TurnHttpError {
   const mentionIds = Array.isArray(raw.mentions)
     ? raw.mentions.filter((id): id is string => typeof id === 'string')
     : [];
+  const parseMentions = raw.parseMentions !== false;
   if (mentionIds.length > MAX_MENTIONS) {
     return new TurnHttpError(
       400,
@@ -79,7 +83,7 @@ export function parseTurnBody(body: unknown): ParsedTurnBody | TurnHttpError {
     );
   }
   const planId = typeof raw.planId === 'string' && raw.planId ? raw.planId : null;
-  return { prompt, mentionIds, commandId, attachmentIds, planId };
+  return { prompt, mentionIds, parseMentions, commandId, attachmentIds, planId };
 }
 
 export interface DispatchTurnInput extends ParsedTurnBody {
@@ -190,6 +194,7 @@ export async function dispatchTurn(
       workspace,
       prompt: input.prompt,
       mentionIds: input.mentionIds,
+      parseMentions: input.parseMentions,
       commandId: input.commandId,
       attachmentIds: input.attachmentIds,
       ...(imageSupport
@@ -217,7 +222,11 @@ export async function dispatchTurn(
   } catch (err) {
     if (err instanceof AgentValidationError) {
       const status =
-        err.code === 'command_id_conflict' || err.code === 'room_full' ? 409 : 400;
+        err.code === 'command_id_conflict' ||
+        err.code === 'room_full' ||
+        err.code === 'direct_session'
+          ? 409
+          : 400;
       throw new TurnHttpError(status, err.code, err.message);
     }
     throw err;

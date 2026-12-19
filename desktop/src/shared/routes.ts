@@ -118,6 +118,8 @@ export const ROUTES = {
   changesDiff: '/api/changes/diff',
   sessions: '/api/sessions',
   session: (id: string) => `/api/sessions/${encodeURIComponent(id)}`,
+  quickPrompts: '/api/quick-prompts',
+  quickPrompt: (id: string) => `/api/quick-prompts/${encodeURIComponent(id)}`,
   sessionEvents: (id: string) => `/api/sessions/${encodeURIComponent(id)}/events`,
   /** 房间流：一个会话里所有 agent 的帧，一个游标。 */
   sessionStream: (id: string) => `/api/sessions/${encodeURIComponent(id)}/stream`,

@@ -11,7 +11,8 @@ import {
 } from './imageDraft';
 import { mentionOptions, mentionTokenAt, mentionedAgentIds, type MentionAgent } from './mentions';
 import { quoteBlock, type Quote } from './quoteDraft';
-import type { ModelOptionDto, ModelParameterDto } from '../../../../shared/contract';
+import { quickPromptTitle } from './quickPromptDraft';
+import type { ModelOptionDto, ModelParameterDto, QuickPromptDto } from '../../../../shared/contract';
 
 export interface SlashCommand {
   id: string;
@@ -65,6 +66,14 @@ interface Props {
   sendLabel?: string;
   /** Custom footer hint replacing the default Enter/image hint. */
   hintOverride?: string | null;
+  /** Reusable quick prompts for the active Bot or session; click fills the input. */
+  quickPrompts?: QuickPromptDto[];
+  /** Whether to show the quick-prompts bar above the composer box. */
+  showQuickPromptsBar?: boolean;
+  /** Open the quick-prompts editor for the active Bot or session. */
+  onManageQuickPrompts?(): void;
+  /** Hide the quick-prompts bar for this Bot or session. */
+  onCloseQuickPromptsBar?(): void;
 }
 
 interface DraftImage {
@@ -106,6 +115,10 @@ export function Composer({
   allowAttachments = true,
   sendLabel = '发送',
   hintOverride = null,
+  quickPrompts,
+  showQuickPromptsBar = false,
+  onManageQuickPrompts,
+  onCloseQuickPromptsBar,
 }: Props) {
   const [text, setText] = useState('');
   const [mention, setMention] = useState<{ start: number; query: string; index: number } | null>(
@@ -157,6 +170,21 @@ export function Composer({
       return current.filter((image) => image.id !== id);
     });
     setPreviewImage((current) => (current?.id === id ? null : current));
+  }
+
+  function fillQuickPrompt(content: string): void {
+    const trimmed = content.trim();
+    if (!trimmed) return;
+    setMention(null);
+    setSlashIndex(0);
+    const next = text.trim() ? `${text}\n${trimmed}` : trimmed;
+    setText(next);
+    window.setTimeout(() => {
+      const el = ref.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(next.length, next.length);
+    }, 0);
   }
 
   /** Open/refresh the `@` picker from the caret's current token. */
@@ -310,6 +338,57 @@ export function Composer({
           >
             <Icon name="x" size={12} />
           </button>
+        </div>
+      )}
+      {showQuickPromptsBar && (
+        <div className="composer-quick-wrap">
+          <div
+            className="composer-quick-bar"
+            onWheel={(event) => {
+              const el = event.currentTarget;
+              if (el.scrollWidth <= el.clientWidth) return;
+              if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+                el.scrollLeft += event.deltaY;
+              }
+            }}
+          >
+            {(quickPrompts ?? []).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="composer-quick-chip"
+                disabled={disabled}
+                title={item.content}
+                onClick={() => fillQuickPrompt(item.content)}
+              >
+                <Icon name="zap" size={11} />
+                <span>{quickPromptTitle(item)}</span>
+              </button>
+            ))}
+            {onManageQuickPrompts && (
+              <button
+                type="button"
+                className="composer-quick-chip is-manage"
+                title="管理快捷输入"
+                aria-label="管理快捷输入"
+                onClick={onManageQuickPrompts}
+              >
+                <Icon name="plus" size={11} />
+                {(!quickPrompts || quickPrompts.length === 0) && <span>快捷输入</span>}
+              </button>
+            )}
+          </div>
+          {onCloseQuickPromptsBar && (
+            <button
+              type="button"
+              className="icon-btn composer-quick-close"
+              title="隐藏快捷输入栏（可在右上角「···」重新开启）"
+              aria-label="隐藏快捷输入栏"
+              onClick={onCloseQuickPromptsBar}
+            >
+              <Icon name="x" size={13} />
+            </button>
+          )}
         </div>
       )}
       <div

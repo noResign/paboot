@@ -88,6 +88,10 @@ export function friendlyMessage(
       return '「all / 全体」是群聊 @ 的保留名，请换一个名字';
     case 'run_in_progress':
       return '该 Bot 正在回答，等它结束后再清空上下文';
+    case 'direct_session':
+      return '直接和 Bot 对话的会话不支持拉入或 @ 其他 Bot';
+    case 'quick_prompts_limit':
+      return '快捷输入最多保存 20 条';
     case 'too_many_mentions':
       return '一条消息最多点名 8 个 Bot';
     case 'no_available_agent':

@@ -105,10 +105,9 @@ export interface NewSessionOptions {
   runtime: string | null;
   workspaceId: string | null;
   permissionMode: string;
-  /** Chat directly with this workspace assistant; it becomes the leader. */
+  /** Chat directly with this workspace Bot (1:1 direct session). */
   agentId?: string | null;
-  /** Extra room members (requires `agentId`). */
-  memberAgentIds?: string[];
+  agentName?: string | null;
 }
 
 interface ChatStore {
@@ -168,6 +167,8 @@ interface ChatStore {
   setPermissionMode(mode: string): void;
   /** Dismiss the current chat's transient error banner. */
   clearError(): void;
+  /** Append a visual context-reset divider and clear context occupancy. */
+  appendContextResetDivider(): void;
   /**
    * Re-read the session from the daemon.
    *
@@ -221,8 +222,12 @@ export const useChat = create<ChatStore>((set, get) => ({
       return;
     }
 
-    const { session, runs, messages } = detail.data;
+    const { session, runs, messages, roomSeq } = detail.data;
     const rebuilt = await rebuildHistory(runs, messages);
+    const effectiveRoomCursor =
+      typeof roomSeq === 'number' && roomSeq > 0
+        ? Math.max(rebuilt.roomCursor ?? 0, roomSeq)
+        : rebuilt.roomCursor;
     // Rebuilding a long transcript is slow enough to be clicked through too.
     if (seq !== openSeq) return;
     set((state) => ({
@@ -235,6 +240,8 @@ export const useChat = create<ChatStore>((set, get) => ({
         runtime: session.runtime,
         permissionMode: session.permissionMode,
         purpose: session.purpose ?? null,
+        directAgentId: session.directAgentId ?? null,
+        directAgentName: session.directAgentName ?? null,
         memoryMode: session.memoryMode ?? 'normal',
         model: session.model,
         modelParameters: session.modelParameters ?? {},
@@ -246,7 +253,7 @@ export const useChat = create<ChatStore>((set, get) => ({
         // The initial room stream resumes after everything already folded into
         // history. Without this handoff, a live-only stream can drop the
         // prefix of an answer that was in flight while the session opened.
-        roomCursor: rebuilt.roomCursor,
+        roomCursor: effectiveRoomCursor,
         // Requests the run is still blocked on cannot come from the transcript
         // replay; carry them so re-opening a session does not hide the popup.
         permissions: hydratePermissions(rebuilt.pendingPermissions),
@@ -287,6 +294,8 @@ export const useChat = create<ChatStore>((set, get) => ({
           runtime: options.runtime,
           permissionMode: options.permissionMode,
           workspaceId: options.workspaceId,
+          directAgentId: options.agentId ?? null,
+          directAgentName: options.agentName ?? null,
           pendingNew: options,
         },
       },
@@ -343,9 +352,6 @@ export const useChat = create<ChatStore>((set, get) => ({
             workspaceId: pending?.workspaceId ?? current?.workspaceId ?? undefined,
             runtime: pending?.runtime ?? current?.runtime ?? undefined,
             ...(pending?.agentId ? { agentId: pending.agentId } : {}),
-            ...(pending?.memberAgentIds?.length
-              ? { memberAgentIds: pending.memberAgentIds }
-              : {}),
             permissionMode: (pending?.permissionMode ?? current?.permissionMode ?? 'ask') as ProductPermissionMode,
             model: current?.model ?? null,
             modelParameters:
@@ -383,6 +389,8 @@ export const useChat = create<ChatStore>((set, get) => ({
             runtime: session.runtime,
             permissionMode: session.permissionMode,
             purpose: session.purpose ?? null,
+            directAgentId: session.directAgentId ?? null,
+            directAgentName: session.directAgentName ?? null,
             model: session.model,
             modelParameters: session.modelParameters ?? {},
             pendingNew: null,
@@ -844,6 +852,26 @@ export const useChat = create<ChatStore>((set, get) => ({
     const key = get().activeKey;
     if (!key) return;
     set((state) => ({ byKey: patch(state, key, (chat) => ({ ...chat, error: null })) }));
+  },
+
+  appendContextResetDivider() {
+    const key = get().activeKey;
+    if (!key) return;
+    set((state) => ({
+      byKey: patch(state, key, (chat) => ({
+        ...chat,
+        contextUsage: null,
+        messages: [
+          ...chat.messages,
+          {
+            kind: 'divider',
+            id: nextId('d'),
+            label: '上下文已清空',
+            at: Date.now(),
+          },
+        ],
+      })),
+    }));
   },
 
   async setMemoryMode(mode) {
@@ -1525,10 +1553,28 @@ async function rebuildHistory(
     const bc = b.answerCommittedSeq ?? Number.POSITIVE_INFINITY;
     return ac !== bc ? ac - bc : a.startedAt - b.startedAt;
   });
-  // Fetch every run, including active ones. A room may have several runs in
-  // flight at once; using the singular session.runningRunId would mark all but
-  // one as completed and render truncated cards.
-  const fetched = await mapLimit(runs, 4, async (run) => await api.runEvents(run.id));
+  // Only fetch full run-event traces for active runs, the newest window of
+  // settled runs, and up to a small cap of older failed/cancelled runs that
+  // never committed an assistant row (so partial cancelled text and errors are
+  // preserved). Older settled turns render directly from durable `messages`.
+  const HISTORY_TRACE_WINDOW = 25;
+  const UNCOMMITTED_TRACE_EXTRA = 5;
+  const traceCutoff = Math.max(0, runs.length - HISTORY_TRACE_WINDOW);
+  const extraTraceIndices = new Set<number>();
+  for (let i = traceCutoff - 1; i >= 0 && extraTraceIndices.size < UNCOMMITTED_TRACE_EXTRA; i -= 1) {
+    const run = runs[i]!;
+    if (
+      run.answerCommittedSeq == null &&
+      (run.status === 'failed' || run.status === 'cancelled')
+    ) {
+      extraTraceIndices.add(i);
+    }
+  }
+  const fetched = await mapLimit(runs, 8, async (run, index) =>
+    run.status === 'running' || index >= traceCutoff || extraTraceIndices.has(index)
+      ? await api.runEvents(run.id)
+      : null,
+  );
   let roomCursor: number | null = null;
   // Approvals are not transcript (`buildAssistantFromEvents` drops them), but a
   // still-pending one is live state the run is blocked on. Re-opening a session
@@ -1574,7 +1620,9 @@ async function rebuildHistory(
   const validRawRows = (rawMessages as RawMessage[]).filter(
     (row): row is RawMessage & { content: string } =>
       typeof row?.content === 'string' &&
-      (row.role === 'user' || row.role === 'assistant'),
+      (row.role === 'user' ||
+        row.role === 'assistant' ||
+        (row.role === 'system' && row.content === 'context_reset')),
   );
   const rawRows = validRawRows
     .filter((row) => typeof row.committed_seq === 'number')
@@ -1584,6 +1632,7 @@ async function rebuildHistory(
   runs.forEach((run, index) => {
     const response = fetched[index];
     const active = run.status === 'running';
+    if (!response && !active) return;
     const fallback = {
       ...newAssistant(nextId('a')),
       done: !active,
@@ -1679,19 +1728,29 @@ async function rebuildHistory(
   const renderedRuns = new Set<string>();
   const timelineEntries: Array<{ at?: number; items: ChatMessage[] }> = [];
 
+  const fallbackUncommittedAssistant = (
+    run: RunDto,
+  ): Extract<ChatMessage, { kind: 'assistant' }> => ({
+    ...newAssistant(nextId('a')),
+    done: true,
+    runId: run.id,
+    agentId: run.agentId ?? null,
+    error:
+      run.status === 'failed'
+        ? (run.error ?? null)
+        : run.status === 'cancelled'
+          ? '已取消'
+          : null,
+    startedAt: run.startedAt,
+    endedAt: run.endedAt,
+  });
+
   const flushUncommittedRuns = (turnId: string, target: ChatMessage[]): void => {
     const extras = uncommittedSettledRunsByTurn.get(turnId);
     if (!extras) return;
     for (const extra of extras) {
       if (renderedRuns.has(extra.id)) continue;
-      target.push(
-        derivedByRunId.get(extra.id) ?? {
-          ...newAssistant(nextId('a')),
-          done: true,
-          runId: extra.id,
-          agentId: extra.agentId ?? null,
-        },
-      );
+      target.push(derivedByRunId.get(extra.id) ?? fallbackUncommittedAssistant(extra));
       renderedRuns.add(extra.id);
     }
   };
@@ -1702,6 +1761,20 @@ async function rebuildHistory(
   for (let rowIndex = 0; rowIndex < rawRows.length; rowIndex += 1) {
     const row = rawRows[rowIndex]!;
     const at = typeof row.created_at === 'number' ? row.created_at : undefined;
+    if (row.role === 'system' && row.content === 'context_reset') {
+      timelineEntries.push({
+        at,
+        items: [
+          {
+            kind: 'divider',
+            id: typeof row.id === 'number' ? `server-d-${row.id}` : nextId('d'),
+            label: '上下文已清空',
+            at,
+          },
+        ],
+      });
+      continue;
+    }
     if (row.role === 'user') {
       const candidate =
         (row.turn_id ? runByTurn.get(row.turn_id) : undefined) ??
@@ -1805,17 +1878,7 @@ async function rebuildHistory(
       });
     }
     if (run.status !== 'running' && !renderedRuns.has(run.id)) {
-      items.push(
-        derivedByRunId.get(run.id) ?? {
-          ...newAssistant(nextId('a')),
-          done: true,
-          runId: run.id,
-          agentId: run.agentId ?? null,
-          error: run.status === 'failed' ? (run.error ?? null) : null,
-          startedAt: run.startedAt,
-          endedAt: run.endedAt,
-        },
-      );
+      items.push(derivedByRunId.get(run.id) ?? fallbackUncommittedAssistant(run));
       renderedRuns.add(run.id);
     } else if (!turnId) {
       renderedRuns.add(run.id);
@@ -1841,6 +1904,17 @@ async function rebuildHistory(
   if (messages.length === 0 && pendingAnswers.length === 0 && validRawRows.length > 0) {
     for (const row of validRawRows) {
       const at = typeof row.created_at === 'number' ? row.created_at : undefined;
+      if (row.role === 'system') {
+        if (row.content === 'context_reset') {
+          messages.push({
+            kind: 'divider',
+            id: typeof row.id === 'number' ? `server-d-${row.id}` : nextId('d'),
+            label: '上下文已清空',
+            at,
+          });
+        }
+        continue;
+      }
       if (row.role === 'user') {
         messages.push({
           kind: 'user',
@@ -2119,8 +2193,12 @@ async function syncSessionFromDaemon(set: SetState, get: GetState, key: string):
     return;
   }
 
-  const { session, runs, messages } = detail.data;
+  const { session, runs, messages, roomSeq } = detail.data;
   const rebuilt = await rebuildHistory(runs, messages);
+  const effectiveRoomCursor =
+    typeof roomSeq === 'number' && roomSeq > 0
+      ? Math.max(rebuilt.roomCursor ?? 0, roomSeq)
+      : rebuilt.roomCursor;
   const latest = get().byKey[key];
   if (!latest || latest.sessionId !== sessionId || latest.streamId || latest.roomStreamId) return;
 
@@ -2134,13 +2212,15 @@ async function syncSessionFromDaemon(set: SetState, get: GetState, key: string):
       runtime: session.runtime,
       permissionMode: session.permissionMode,
       purpose: session.purpose ?? null,
+      directAgentId: session.directAgentId ?? null,
+      directAgentName: session.directAgentName ?? null,
       runId: session.runningRunId,
       messages: rebuilt.messages,
       pendingAnswers: rebuilt.pendingAnswers,
       runs,
       todos: rebuilt.todos,
       contextUsage: rebuilt.contextUsage,
-      roomCursor: rebuilt.roomCursor,
+      roomCursor: effectiveRoomCursor,
       permissions: hydratePermissions(rebuilt.pendingPermissions),
       displayQueue: [],
       turnSending: false,

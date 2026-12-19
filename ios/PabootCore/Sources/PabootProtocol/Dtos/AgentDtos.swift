@@ -131,6 +131,8 @@ public struct AgentProfileDto: Decodable, Equatable, Identifiable, Sendable {
     /// Read-only helpers do not take the room's write slot. Old daemons omit it;
     /// default to writable so a client never offers an invalid group member.
     public let readOnly: Bool
+    /// 1:1 Bot 聊天记录自动清理天数；nil = 永久保留。
+    public let historyRetentionDays: Int?
     /// Synthesized leader ("默认"): roster-only, never an @ candidate.
     public let isImplicit: Bool
 
@@ -148,12 +150,13 @@ public struct AgentProfileDto: Decodable, Equatable, Identifiable, Sendable {
         online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? true
         available = try c.decodeIfPresent(Bool.self, forKey: .available) ?? true
         readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
+        historyRetentionDays = try c.decodeIfPresent(Int.self, forKey: .historyRetentionDays)
         isImplicit = try c.decodeIfPresent(Bool.self, forKey: .isImplicit) ?? false
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, summary, avatar, kind, backend, heavy, enabled, online, available
-        case readOnly, isImplicit
+        case readOnly, historyRetentionDays, isImplicit
     }
 }
 
@@ -192,6 +195,7 @@ public struct AgentProfileDetailDto: Decodable, Equatable, Sendable {
     /// ask | acceptEdits | bypass —— 这个 agent 的权限上限。
     public let permissionCeiling: String
     public let skills: [String]?
+    public let historyRetentionDays: Int?
     public let version: Int
     public let isImplicit: Bool
     public let createdAt: Int
@@ -218,6 +222,7 @@ public struct AgentProfileDetailDto: Decodable, Equatable, Sendable {
         readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
         permissionCeiling = try c.decodeIfPresent(String.self, forKey: .permissionCeiling) ?? "ask"
         skills = try c.decodeIfPresent([String].self, forKey: .skills)
+        historyRetentionDays = try c.decodeIfPresent(Int.self, forKey: .historyRetentionDays)
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
         isImplicit = try c.decodeIfPresent(Bool.self, forKey: .isImplicit) ?? false
         createdAt = try c.decodeIfPresent(Int.self, forKey: .createdAt) ?? 0
@@ -227,7 +232,7 @@ public struct AgentProfileDetailDto: Decodable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, name, summary, avatar, kind, backend, heavy, enabled, online, available
         case workspaceId, instructions, model, modelParameters, cwd, extraDirs
-        case readOnly, permissionCeiling, skills
+        case readOnly, permissionCeiling, skills, historyRetentionDays
         case version, isImplicit, createdAt, updatedAt
     }
 }
@@ -327,6 +332,7 @@ public struct AgentProfileRequest: Encodable, Sendable {
     public var readOnly: Bool?
     public var permissionCeiling: String?
     public var skills: [String]?
+    public var historyRetentionDays: Int?
     public var heavy: Bool?
     public var enabled: Bool?
 
@@ -343,6 +349,7 @@ public struct AgentProfileRequest: Encodable, Sendable {
         readOnly: Bool? = nil,
         permissionCeiling: String? = nil,
         skills: [String]? = nil,
+        historyRetentionDays: Int? = nil,
         heavy: Bool? = nil,
         enabled: Bool? = nil
     ) {
@@ -358,6 +365,7 @@ public struct AgentProfileRequest: Encodable, Sendable {
         self.readOnly = readOnly
         self.permissionCeiling = permissionCeiling
         self.skills = skills
+        self.historyRetentionDays = historyRetentionDays
         self.heavy = heavy
         self.enabled = enabled
     }

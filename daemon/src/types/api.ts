@@ -31,6 +31,7 @@ export type * from './api/memory.js';
 export type * from './api/panels.js';
 export type * from './api/permissions.js';
 export type * from './api/providers.js';
+export type * from './api/quick-prompts.js';
 export type * from './api/runs.js';
 export type * from './api/scheduled-tasks.js';
 export type * from './api/sessions.js';

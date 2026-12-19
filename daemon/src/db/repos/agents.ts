@@ -53,6 +53,21 @@ export class AgentRepo extends DbRepo {
     return this.db.prepare(`SELECT * FROM agents WHERE id = ?`).get(id) as unknown as AgentRow | undefined;
   }
 
+  /** Batch-resolve agent display names to avoid N+1 lookups on session lists. */
+  getAgentNamesByIds(ids: readonly string[]): Map<string, string> {
+    const unique = [...new Set(ids.filter((id) => id.length > 0))];
+    const result = new Map<string, string>();
+    if (unique.length === 0) return result;
+    const placeholders = unique.map(() => '?').join(', ');
+    const rows = this.db
+      .prepare(`SELECT id, name FROM agents WHERE id IN (${placeholders})`)
+      .all(...unique) as unknown as Array<{ id: string; name: string }>;
+    for (const row of rows) {
+      result.set(row.id, row.name);
+    }
+    return result;
+  }
+
   listAgents(workspaceId: string): AgentRow[] {
     return this.db
       .prepare(`SELECT * FROM agents WHERE workspace_id = ? ORDER BY is_implicit ASC, created_at ASC`)
@@ -66,9 +81,9 @@ export class AgentRepo extends DbRepo {
         `INSERT INTO agents
            (id, workspace_id, name, summary, avatar, kind, runtime, peer_id, remote_agent_id, peer_access,
             panel_id, model, model_parameters, instructions, cwd, extra_dirs, read_only,
-            permission_ceiling, skills, budget_json, heavy,
+            permission_ceiling, skills, budget_json, history_retention_days, heavy,
             is_implicit, enabled, version, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -91,6 +106,7 @@ export class AgentRepo extends DbRepo {
         row.permission_ceiling,
         row.skills,
         row.budget_json,
+        row.history_retention_days ?? null,
         row.heavy,
         row.is_implicit,
         row.enabled,
@@ -123,6 +139,7 @@ export class AgentRepo extends DbRepo {
       | 'permission_ceiling'
       | 'skills'
       | 'budget_json'
+      | 'history_retention_days'
       | 'heavy'
       | 'enabled'
       | 'version'
@@ -134,7 +151,7 @@ export class AgentRepo extends DbRepo {
         `UPDATE agents SET
            name = ?, summary = ?, avatar = ?, kind = ?, runtime = ?, model = ?, model_parameters = ?, peer_access = ?,
            instructions = ?, cwd = ?, extra_dirs = ?, read_only = ?, permission_ceiling = ?,
-           skills = ?, budget_json = ?, heavy = ?,
+           skills = ?, budget_json = ?, history_retention_days = ?, heavy = ?,
            enabled = ?, version = ?, updated_at = ?
          WHERE id = ?`,
       )
@@ -154,6 +171,7 @@ export class AgentRepo extends DbRepo {
         row.permission_ceiling,
         row.skills,
         row.budget_json,
+        row.history_retention_days ?? null,
         row.heavy,
         row.enabled,
         row.version,
@@ -163,6 +181,7 @@ export class AgentRepo extends DbRepo {
   }
 
   deleteAgentRow(id: string): void {
+    this.root.quickPrompts.deleteByScope('agent', id);
     this.db.prepare(`DELETE FROM agents WHERE id = ?`).run(id);
   }
 

@@ -56,8 +56,15 @@ function sessionDto(
   s: SessionRow,
   runningRunIds: readonly string[] = [],
   scheduledTaskCount = 0,
+  directAgentNames?: ReadonlyMap<string, string>,
 ): SessionDto {
   const runningRunId = runningRunIds[0] ?? null;
+  const directAgentId = s.direct_agent_id ?? null;
+  const directAgentName = directAgentId
+    ? directAgentNames
+      ? (directAgentNames.get(directAgentId) ?? null)
+      : (getAgent(ctx.db, directAgentId)?.name ?? null)
+    : null;
   return {
     id: s.id,
     runtime: s.runtime,
@@ -77,6 +84,8 @@ function sessionDto(
     runningRunIds: [...runningRunIds],
     scheduledTaskCount,
     purpose: s.purpose ?? null,
+    directAgentId,
+    directAgentName,
     planId: s.plan_id ?? null,
     memoryMode: s.memory_mode as SessionDto['memoryMode'],
   };
@@ -97,9 +106,14 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
     }
     const running = runningRunIdsBySession(ctx);
     const taskCounts = ctx.db.workspaces.countScheduledTasksBySession();
-    const sessions = ctx.db
-      .sessions.listSessions(workspaceId)
-      .map((s) => sessionDto(ctx, s, running.get(s.id) ?? [], taskCounts.get(s.id) ?? 0));
+    const rows = ctx.db.sessions.listSessions(workspaceId);
+    const directAgentIds = rows
+      .map((row) => row.direct_agent_id)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0);
+    const directAgentNames = ctx.db.agents.getAgentNamesByIds(directAgentIds);
+    const sessions = rows.map((s) =>
+      sessionDto(ctx, s, running.get(s.id) ?? [], taskCounts.get(s.id) ?? 0, directAgentNames),
+    );
     res.json({ sessions });
   });
 
@@ -202,21 +216,6 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
         });
         return;
       }
-      // Without an explicit assistant the runtime's implicit agent is the
-      // leader, and that stand-in is writable. Members must then be read-only.
-      const writers = [...(agent ? [agent] : []), ...members].filter(
-        (item) => !item.readOnly && item.kind !== 'peer',
-      );
-      const writerCount = writers.length + (agent ? 0 : 1);
-      if (writerCount > 1) {
-        res.status(400).json({
-          error: agent
-            ? `this room would have multiple writable agents: ${writers.map((item) => item.name).join(', ')}`
-            : 'the selected runtime answers as the writable leader; invite read-only assistants or choose a writable assistant as the main answer',
-          code: 'writable_agent_exists',
-        });
-        return;
-      }
       memberAgentIds = members.map((item) => item.id);
     }
     const requestedRuntime =
@@ -248,29 +247,39 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
     const modelParameters =
       body.modelParameters !== undefined ? normalizeModelParameters(body.modelParameters) : null;
     const promptTitle = typeof body.title === 'string' ? body.title : '';
-    const session = ctx.db.sessions.createSession({
-      id: randomUUID(),
-      runtime,
-      workspaceId: workspace.id,
-      permissionMode,
-      model,
-      modelParameters,
-      cwd: agent?.cwd ?? workspace.path,
-      title: promptTitle.trim() ? titleFromPrompt(promptTitle) : null,
-    });
-    if (agent) adoptLeader(ctx.db, { id: session.id, workspaceId: workspace.id }, agent);
-    if (memberAgentIds.length > 0) {
-      try {
-        for (const id of memberAgentIds) {
-          addToSession(ctx.db, { id: session.id, workspaceId: workspace.id }, id);
+    const directAgentId = agent && !agent.isImplicit && memberAgentIds.length === 0 ? agent.id : null;
+    const existingDirect = directAgentId
+      ? ctx.db.sessions.findDirectBotSession(workspace.id, directAgentId)
+      : undefined;
+    const reusedDirect = existingDirect !== undefined;
+    const session =
+      existingDirect ??
+      ctx.db.sessions.createSession({
+        id: randomUUID(),
+        runtime,
+        workspaceId: workspace.id,
+        permissionMode,
+        model,
+        modelParameters,
+        cwd: agent?.cwd ?? workspace.path,
+        title: promptTitle.trim() ? titleFromPrompt(promptTitle) : null,
+        directAgentId,
+      });
+    if (!reusedDirect) {
+      if (agent) adoptLeader(ctx.db, { id: session.id, workspaceId: workspace.id }, agent);
+      if (memberAgentIds.length > 0) {
+        try {
+          for (const id of memberAgentIds) {
+            addToSession(ctx.db, { id: session.id, workspaceId: workspace.id }, id);
+          }
+        } catch (err) {
+          await destroySession(ctx, session.id);
+          if (err instanceof AgentValidationError) {
+            res.status(400).json({ error: err.message, code: err.code });
+            return;
+          }
+          throw err;
         }
-      } catch (err) {
-        await destroySession(ctx, session.id);
-        if (err instanceof AgentValidationError) {
-          res.status(400).json({ error: err.message, code: err.code });
-          return;
-        }
-        throw err;
       }
     }
 
@@ -280,7 +289,7 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
     if (firstTurn) {
       try {
         const turn = await dispatchTurn(ctx, { session, workspace, ...firstTurn });
-        res.status(201).json({
+        res.status(reusedDirect ? 200 : 201).json({
           session: sessionDto(
             ctx,
             ctx.db.sessions.getSession(session.id) ?? session,
@@ -291,9 +300,9 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
         });
       } catch (err) {
         if (err instanceof TurnHttpError) {
-          // The session exists only for this request; a rejected first turn
-          // must not leave an empty one behind in the client's list.
-          await destroySession(ctx, session.id);
+          // Only tear down a brand-new session created by this request; never
+          // delete an existing 1:1 Bot session when one turn is rejected.
+          if (!reusedDirect) await destroySession(ctx, session.id);
           res.status(err.status).json({ error: err.message, code: err.code });
           return;
         }
@@ -304,7 +313,7 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
       return;
     }
 
-    res.status(201).json({
+    res.status(reusedDirect ? 200 : 201).json({
       session: sessionDto(
         ctx,
         ctx.db.sessions.getSession(session.id) ?? session,
@@ -327,6 +336,13 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
     }
     if (session.kind !== 'chat') {
       res.status(400).json({ error: 'only chat sessions have a leader', code: 'bad_request' });
+      return;
+    }
+    if (session.direct_agent_id) {
+      res.status(409).json({
+        error: 'direct bot sessions have a fixed bot and cannot transfer leadership',
+        code: 'direct_session',
+      });
       return;
     }
     const body = (req.body ?? {}) as { agentId?: unknown };
@@ -399,6 +415,7 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
     );
     res.json({
       session: sessionDto(ctx, s, running.get(s.id) ?? [], ctx.db.workspaces.countScheduledTasksForSession(s.id)),
+      roomSeq: ctx.db.sessions.maxRoomSeq(s.id),
       messages,
       runs: ctx.db.runs.listRuns(s.id).map((r) => {
         const effectiveTaskId = r.task_id ?? taskByRun.get(r.id) ?? null;

@@ -23,6 +23,8 @@ export interface AgentRow {
   permission_ceiling: string;
   skills: string | null;
   budget_json: string | null;
+  /** Per-Bot 1:1 chat auto-pruning window (days); null = keep forever. */
+  history_retention_days?: number | null;
   heavy: number;
   is_implicit: number;
   enabled: number;

@@ -10,6 +10,7 @@ import { EndRepo } from './repos/ends.js';
 import { RunRepo } from './repos/runs.js';
 import { ScheduledTaskRepo } from './repos/scheduled-tasks.js';
 import { TodoRepo } from './repos/todos.js';
+import { QuickPromptRepo } from './repos/quick-prompts.js';
 import { MiscRepo } from './repos/misc.js';
 import { DatabaseSync } from 'node:sqlite';
 import { applySchema } from './schema/apply.js';
@@ -36,6 +37,7 @@ export class Db {
   readonly runs: RunRepo;
   readonly scheduledTasks: ScheduledTaskRepo;
   readonly todos: TodoRepo;
+  readonly quickPrompts: QuickPromptRepo;
   readonly misc: MiscRepo;
   private db: DatabaseSync;
 
@@ -59,6 +61,7 @@ export class Db {
     this.runs = new RunRepo(this, this.db);
     this.scheduledTasks = new ScheduledTaskRepo(this, this.db);
     this.todos = new TodoRepo(this, this.db);
+    this.quickPrompts = new QuickPromptRepo(this, this.db);
     this.misc = new MiscRepo(this, this.db);
   }
 

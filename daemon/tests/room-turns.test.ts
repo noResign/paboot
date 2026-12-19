@@ -308,7 +308,7 @@ describe('POST /api/sessions/:id/turns', () => {
     expect(tasks[0]!.source).toBe('mention');
   });
 
-  it('refuses to admit a second writable agent', async () => {
+  it('admits a second writable agent into the room', async () => {
     const h = await startApi();
     const sessionId = seedRoom(h, []);
     const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
@@ -321,10 +321,9 @@ describe('POST /api/sessions/:id/turns', () => {
     });
 
     const response = await turns(h, sessionId, { prompt: '你来写', mentions: [writer.id] });
-    expect(response.status).toBe(400);
-    expect(((await response.json()) as { code: string }).code).toBe('writable_agent_exists');
+    expect(response.status).toBe(202);
     expect(h.db.agents.listSessionAgents(sessionId).some((row) => row.agent_id === writer.id)).toBe(
-      false,
+      true,
     );
   });
 
@@ -880,11 +879,12 @@ describe('a turn is a batch, not a barrier', () => {
   });
 });
 
-describe('single writable rule', () => {
-  it('refuses a second writable member at save time', async () => {
+describe('multiple writable agents and writer serialization', () => {
+  it('allows adding a second writable member and switching an existing member to writable', async () => {
     const h = await startApi();
     const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
-    const sessionId = seedRoom(h, []);
+    const sessionId = seedRoom(h, ['审阅']);
+    const review = h.db.agents.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
     const writer = createAgent(h.db, workspace, {
       workspaceId: h.workspaceId,
       name: '另一个写者',
@@ -892,23 +892,49 @@ describe('single writable rule', () => {
       runtime: 'codex',
       readOnly: false,
     });
+
     const response = await h.request('POST', `/api/sessions/${sessionId}/agents`, {
       agentId: writer.id,
     });
-    expect(response.status).toBe(400);
-    expect(((await response.json()) as { code: string }).code).toBe('writable_agent_exists');
+    expect(response.status).toBe(204);
+
+    updateAgent(h.db, workspace, review.agent_id, { readOnly: false });
+    expect(h.db.agents.getAgent(review.agent_id)!.read_only).toBe(0);
   });
 
-  it('refuses turning an existing read-only member into a second writer', async () => {
+  it('runs multiple writable local bots concurrently in the same room without blocking each other', async () => {
     const h = await startApi();
     const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
-    const sessionId = seedRoom(h, ['审阅']);
-    const review = h.db.agents.listSessionAgents(sessionId).find((row) => row.role === 'member')!;
+    const sessionId = seedRoom(h, []);
+    const leader = getLeader(h.db, sessionId)!;
+    const secondWriter = createAgent(h.db, workspace, {
+      workspaceId: h.workspaceId,
+      name: '修复者',
+      kind: 'runtime',
+      runtime: 'codex',
+      readOnly: false,
+    });
 
-    expect(() => updateAgent(h.db, workspace, review.agent_id, { readOnly: false })).toThrowError(
-      /already has a writable agent/,
-    );
-    expect(h.db.agents.getAgent(review.agent_id)!.read_only).toBe(1);
+    // Hold the leader (claude, writable) and verify the second writable bot
+    // (codex) still starts and completes immediately in parallel.
+    h.holds.add('claude');
+    const res = await turns(h, sessionId, {
+      prompt: '一起看看',
+      mentions: [leader.id, secondWriter.id],
+    });
+    expect(res.status).toBe(202);
+
+    try {
+      await waitFor(() => h.starts.length === 2 && h.releases.size === 1);
+      const secondWriterTask = h.db.turns
+        .listTasksByTurn(h.db.turns.listTurns(sessionId, null, 1)[0]!.id)
+        .find((t) => t.agent_id === secondWriter.id)!;
+      expect(secondWriterTask.status).toBe('done');
+    } finally {
+      for (const release of h.releases.values()) release();
+    }
+
+    await waitFor(() => h.db.turns.listTurns(sessionId, null, 1)[0]!.status === 'done');
   });
 });
 
@@ -1551,16 +1577,14 @@ describe('group creation and leader handover', () => {
     expect(roster.some((row) => row.role === 'member' && row.agent_id === member.id)).toBe(true);
   });
 
-  it('rejects a writable member under the implicit runtime leader', async () => {
+  it('allows a writable member under the implicit runtime leader', async () => {
     const h = await startApi();
     const member = makeAgent(h, '可写成员', false);
     const res = await h.request('POST', '/api/sessions', {
       workspaceId: h.workspaceId,
       memberAgentIds: [member.id],
     });
-    expect(res.status).toBe(400);
-    expect(((await res.json()) as { code: string }).code).toBe('writable_agent_exists');
-    expect(h.db.sessions.listAllSessions(h.workspaceId)).toHaveLength(0);
+    expect(res.status).toBe(201);
   });
 
   it('lets a read-only leader invite one writable member', async () => {
@@ -1571,14 +1595,12 @@ describe('group creation and leader handover', () => {
     expect(res.status).toBe(201);
   });
 
-  it('rejects more than one writable member', async () => {
+  it('allows creating a room with more than one writable member', async () => {
     const h = await startApi();
     const leader = makeAgent(h, '主答', false);
     const writer = makeAgent(h, '另一个写者', false);
     const res = await createGroup(h, leader.id, [writer.id]);
-    expect(res.status).toBe(400);
-    expect(((await res.json()) as { code: string }).code).toBe('writable_agent_exists');
-    expect(h.db.sessions.listAllSessions(h.workspaceId)).toHaveLength(0);
+    expect(res.status).toBe(201);
   });
 
   it('hands the default-answer role to a member', async () => {
@@ -1668,5 +1690,107 @@ describe('group creation and leader handover', () => {
     // Codex member must not inherit Claude's model or parameters.
     expect(req.model).toBeUndefined();
     expect(req.modelParameters).toBeUndefined();
+  });
+
+  it('locks a direct-bot session to 1:1 and ignores @ text without admitting other bots', async () => {
+    const h = await startApi();
+    const review = makeAgent(h, 'Review Bot', true, 'claude');
+    const other = makeAgent(h, '其他 Bot', true, 'claude');
+
+    const createdRes = await h.request('POST', '/api/sessions', {
+      workspaceId: h.workspaceId,
+      agentId: review.id,
+    });
+    expect(createdRes.status).toBe(201);
+    const created = (await createdRes.json()) as {
+      session: { id: string; directAgentId?: string | null; directAgentName?: string | null };
+    };
+    const sessionId = created.session.id;
+    expect(created.session.directAgentId).toBe(review.id);
+    expect(created.session.directAgentName).toBe('Review Bot');
+
+    // Adding another bot to a direct-bot session is rejected.
+    const addRes = await h.request('POST', `/api/sessions/${sessionId}/agents`, {
+      agentId: other.id,
+    });
+    expect(addRes.status).toBe(409);
+    expect(((await addRes.json()) as { code: string }).code).toBe('direct_session');
+
+    // Handing leadership away is rejected.
+    const leaderRes = await h.request('POST', `/api/sessions/${sessionId}/leader`, {
+      agentId: other.id,
+    });
+    expect(leaderRes.status).toBe(409);
+    expect(((await leaderRes.json()) as { code: string }).code).toBe('direct_session');
+
+    // Explicit mentions targeting another bot are rejected.
+    const mentionRes = await h.request('POST', `/api/sessions/${sessionId}/turns`, {
+      prompt: '@其他 Bot 帮我看下',
+      mentions: [other.id],
+    });
+    expect(mentionRes.status).toBe(409);
+    expect(((await mentionRes.json()) as { code: string }).code).toBe('direct_session');
+
+    // Plain `@...` text still goes straight to the direct bot and does not admit anyone.
+    const turnRes = await h.request('POST', `/api/sessions/${sessionId}/turns`, {
+      prompt: '检查一下 @其他 Bot 和 @all 的代码注释',
+    });
+    expect(turnRes.status).toBe(202);
+    const turnBody = (await turnRes.json()) as { addressed: Array<{ agentId: string }> };
+    expect(turnBody.addressed.map((item) => item.agentId)).toEqual([review.id]);
+    expect(h.db.agents.listSessionAgents(sessionId)).toHaveLength(1);
+
+    // Deleting a Bot that only leads its own 1:1 direct-bot session succeeds and
+    // removes that direct session instead of failing with `leader_required`.
+    await waitFor(() => h.starts.length === 1);
+    const delRes = await h.request('DELETE', `/api/agent-profiles/${review.id}`);
+    expect(delRes.status).toBe(204);
+    expect(h.db.sessions.getSession(sessionId)).toBeUndefined();
+  });
+
+  it('skips free-text @all and @member parsing when parseMentions is false', async () => {
+    const h = await startApi();
+    const leader = makeAgent(h, '主答', false, 'claude');
+    const review = makeAgent(h, '审阅', true, 'claude');
+    const created = (await (await createGroup(h, leader.id, [review.id])).json()) as {
+      session: { id: string };
+    };
+    const sessionId = created.session.id;
+
+    const turnRes = await h.request('POST', `/api/sessions/${sessionId}/turns`, {
+      prompt: '是否存在这些问题：\n\n@all 和 @审阅 提到的边界问题',
+      mentions: [],
+      parseMentions: false,
+    });
+    expect(turnRes.status).toBe(202);
+    const body = (await turnRes.json()) as { addressed: Array<{ agentId: string }> };
+    expect(body.addressed.map((item) => item.agentId)).toEqual([leader.id]);
+
+    const detailRes = await h.request('GET', `/api/sessions/${sessionId}`);
+    expect(detailRes.status).toBe(200);
+    const detail = (await detailRes.json()) as { roomSeq?: number };
+    expect(typeof detail.roomSeq).toBe('number');
+  });
+
+  it('reuses the existing 1:1 direct-bot session for the same workspace and Bot', async () => {
+    const h = await startApi();
+    const bot = makeAgent(h, '常驻审阅', true);
+
+    const first = await h.request('POST', '/api/sessions', {
+      workspaceId: h.workspaceId,
+      agentId: bot.id,
+    });
+    expect(first.status).toBe(201);
+    const firstBody = (await first.json()) as { session: { id: string; directAgentId: string } };
+
+    const second = await h.request('POST', '/api/sessions', {
+      workspaceId: h.workspaceId,
+      agentId: bot.id,
+      prompt: '第二台设备直接发消息',
+    });
+    expect(second.status).toBe(200);
+    const secondBody = (await second.json()) as { session: { id: string } };
+    expect(secondBody.session.id).toBe(firstBody.session.id);
+    expect(h.db.sessions.listDirectBotSessions()).toHaveLength(1);
   });
 });

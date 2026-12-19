@@ -116,6 +116,13 @@ class ChatViewModel(
     private val _sessionRuntime = MutableStateFlow<String?>(null)
     val sessionRuntime = _sessionRuntime.asStateFlow()
 
+    /** 非空表示 1:1 直连某个 Bot 的会话，界面不提供拉人 / @ 加 Bot 入口。 */
+    private val _directAgentId = MutableStateFlow<String?>(null)
+    val directAgentId = _directAgentId.asStateFlow()
+
+    private val _directAgentName = MutableStateFlow<String?>(null)
+    val directAgentName = _directAgentName.asStateFlow()
+
     /**
      * 会话成员（助手）。
      *
@@ -265,6 +272,8 @@ class ChatViewModel(
         // 模型与目录同理：打开会话后从详情填回。
         _sessionModel.value = null
         _sessionModelParameters.value = emptyMap()
+        _directAgentId.value = null
+        _directAgentName.value = null
         _sessionPermissionMode.value = "ask"
         _sessionMemoryMode.value = "normal"
         _models.value = emptyList()
@@ -301,7 +310,15 @@ class ChatViewModel(
                 when (val r = repository.sessionDetail(sessionId)) {
                     is NetworkResult.Success -> {
                         val session = r.data.session
-                        _sessionTitle.value = session.title
+                        val directId = session.directAgentId
+                        val directName = session.directAgentName
+                        _directAgentId.value = directId
+                        _directAgentName.value = directName
+                        _sessionTitle.value = if (directId != null && !directName.isNullOrBlank()) {
+                            directName
+                        } else {
+                            session.title
+                        }
                         _sessionRuntime.value = session.runtime
                         _sessionPermissionMode.value = clampPermissionMode(
                             session.permissionMode,
@@ -779,13 +796,18 @@ class ChatViewModel(
             if (attachmentIds.isNotEmpty()) "请查看这些图片。" else ""
         }
         if (prompt.isEmpty()) return
-        val resolvedMentions = mentions.ifEmpty {
-            val allAgents = buildList {
-                val seen = mutableSetOf<String>()
-                _sessionAgents.value.forEach { if (seen.add(it.id)) add(it.id to it.name) }
-                _workspaceAgents.value.filter { it.enabled }.forEach { if (seen.add(it.id)) add(it.id to it.name) }
+        val resolvedMentions = if (_directAgentId.value != null) {
+            // 1:1 Bot 会话禁止 @ 拉其他人，避免正文里的 @ 触发 daemon 409。
+            emptyList()
+        } else {
+            mentions.ifEmpty {
+                val allAgents = buildList {
+                    val seen = mutableSetOf<String>()
+                    _sessionAgents.value.forEach { if (seen.add(it.id)) add(it.id to it.name) }
+                    _workspaceAgents.value.filter { it.enabled }.forEach { if (seen.add(it.id)) add(it.id to it.name) }
+                }
+                extractMentionedAgentIds(prompt, allAgents)
             }
-            extractMentionedAgentIds(prompt, allAgents)
         }
         if (sessionId == null && _sessionTitle.value == null) {
             _sessionTitle.value = prompt.take(60)

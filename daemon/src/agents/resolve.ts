@@ -137,6 +137,7 @@ function synthesize(
     permissionCeiling: 'ask',
     skills: null,
     budget: null,
+    historyRetentionDays: null,
     heavy: false,
     enabled: true,
     version: 1,

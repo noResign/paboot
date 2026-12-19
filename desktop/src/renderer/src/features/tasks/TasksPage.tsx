@@ -278,7 +278,8 @@ export function TasksPage({
           >
             刷新
           </button>
-          <button className="btn soft" onClick={openNewTask}>
+          <button className="btn primary" onClick={openNewTask}>
+            <Icon name="plus" size={14} />
             新建任务
           </button>
         </div>

@@ -135,6 +135,8 @@ fun ChatScreen(
     val error by viewModel.error.collectAsState()
     val title by viewModel.sessionTitle.collectAsState()
     val runtime by viewModel.sessionRuntime.collectAsState()
+    val directAgentId by viewModel.directAgentId.collectAsState()
+    val isDirectBot = directAgentId != null
     val contextUsage by viewModel.contextUsage.collectAsState()
     val permissionSubmitting by viewModel.permissionSubmitting.collectAsState()
     val permissionInputError by viewModel.permissionInputError.collectAsState()
@@ -350,6 +352,12 @@ fun ChatScreen(
         }
     }
 
+    LaunchedEffect(isDirectBot) {
+        if (isDirectBot && chatTab != ChatTab.Conversation) {
+            chatTab = ChatTab.Conversation
+        }
+    }
+
     BackHandler(enabled = selectedTab != MainTab.Sessions) {
         selectedTab = MainTab.Sessions
     }
@@ -388,9 +396,9 @@ fun ChatScreen(
                             expanded = showSessionMenu,
                             onDismissRequest = { showSessionMenu = false },
                         ) {
-                            // 只在 daemon 支持时出现：老版本没有这个功能，
-                            // 显示一个点了没反应的入口比不显示更糟。
-                            if (agentsSupported && currentSessionId != null) {
+                            // 只在 daemon 支持且非 1:1 Bot 会话时出现：1:1 会话禁止加人/扩成群聊，
+                            // 显示入口点击后必报 409。
+                            if (!isDirectBot && agentsSupported && currentSessionId != null) {
                                 DropdownMenuItem(
                                     text = {
                                         Text("Bots：${sessionAgents.size} 个")
@@ -477,7 +485,7 @@ fun ChatScreen(
             )
             // 群聊才有 tab 行：单聊里「对话 / 助手」没有区别，加一个永远只有一个
             // 选项的 tab 栏只是噪音（07-client §3.1）。
-            if (sessionAgents.size > 1) {
+            if (!isDirectBot && sessionAgents.size > 1) {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -528,13 +536,17 @@ fun ChatScreen(
                 if (reconnecting) {
                     ReconnectBanner()
                 }
-                val mentionCandidates = remember(sessionAgents, workspaceAgents) {
-                    val memberIds = sessionAgents.mapTo(mutableSetOf()) { it.id }
-                    buildList {
-                        sessionAgents.forEach { add(MentionCandidate(it.id, it.name)) }
-                        workspaceAgents
-                            .filter { it.enabled && it.id !in memberIds }
-                            .forEach { add(MentionCandidate(it.id, it.name)) }
+                val mentionCandidates = remember(isDirectBot, sessionAgents, workspaceAgents) {
+                    if (isDirectBot) {
+                        emptyList()
+                    } else {
+                        val memberIds = sessionAgents.mapTo(mutableSetOf()) { it.id }
+                        buildList {
+                            sessionAgents.forEach { add(MentionCandidate(it.id, it.name)) }
+                            workspaceAgents
+                                .filter { it.enabled && it.id !in memberIds }
+                                .forEach { add(MentionCandidate(it.id, it.name)) }
+                        }
                     }
                 }
                 if (composerVisible) {

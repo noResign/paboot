@@ -42,6 +42,12 @@ export function toAgent(row: AgentRow): Agent {
       : 'ask',
     skills: parseJson<string[]>(row.skills),
     budget: parseJson<AgentBudgetOverride>(row.budget_json),
+    historyRetentionDays:
+      typeof row.history_retention_days === 'number' &&
+      Number.isInteger(row.history_retention_days) &&
+      row.history_retention_days >= 1
+        ? row.history_retention_days
+        : null,
     heavy: row.heavy === 1,
     enabled: row.enabled === 1,
     version: row.version,
@@ -94,6 +100,7 @@ export function toAgentRow(agent: Agent): AgentRow {
     permission_ceiling: agent.permissionCeiling,
     skills: agent.skills ? JSON.stringify(agent.skills) : null,
     budget_json: agent.budget ? JSON.stringify(agent.budget) : null,
+    history_retention_days: agent.historyRetentionDays,
     heavy: agent.heavy ? 1 : 0,
     is_implicit: agent.isImplicit ? 1 : 0,
     enabled: agent.enabled ? 1 : 0,

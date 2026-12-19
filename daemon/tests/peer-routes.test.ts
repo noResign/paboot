@@ -559,6 +559,40 @@ describe('disconnecting a peer that leads a 1:1 session', () => {
     expect(leader).toBeTruthy();
     expect(leader?.kind).not.toBe('peer');
   });
+
+  it('destroys a 1:1 direct-bot session owned by the disconnected peer instead of adopting a local fallback', async () => {
+    const a = await startApi();
+    await a.call('POST', `/api/agent-profiles/${a.agentId}/exposed`, OPERATOR, {});
+    const invite = (await (
+      await a.call('POST', `/api/agent-profiles/${a.agentId}/exposed/invites`, OPERATOR, {})
+    ).json()) as PeerInviteDto;
+
+    const workspacePath = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'paboot-peer-b3-direct-')));
+    tempDirs.push(workspacePath);
+    const db = new Db(':memory:');
+    const workspace = db.workspaces.createWorkspace({ name: 'b', path: workspacePath });
+    const ctx = {
+      db,
+      config: { token: 'b-token', host: '127.0.0.1', port: 4783 },
+      permissions: { clearSession: () => {} },
+    } as unknown as AppContext;
+
+    await joinRemotePeer(ctx, { url: invite.url, workspaceId: workspace.id });
+    const remote = listAgents(db, workspace.id).find((agent) => agent.kind === 'peer')!;
+    const session = db.sessions.createSession({
+      id: 'direct-peer-1to1',
+      runtime: 'peer',
+      workspaceId: workspace.id,
+      permissionMode: 'ask',
+      cwd: workspacePath,
+      directAgentId: remote.id,
+    });
+    adoptLeader(db, { id: session.id, workspaceId: workspace.id }, remote);
+
+    removePeerConnection(ctx, remote.peerId!);
+    expect(listAgents(db, workspace.id).some((agent) => agent.id === remote.id)).toBe(false);
+    expect(db.sessions.getSession(session.id)).toBeUndefined();
+  });
 });
 
 describe('remote sessions the exposing side may watch', () => {

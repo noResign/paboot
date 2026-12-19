@@ -23,6 +23,10 @@ public struct SessionDto: Decodable, Equatable, Sendable {
     public let scheduledTaskCount: Int
     /// `task_config` marks the reusable AI authoring chat.
     public let purpose: String?
+    /// Non-nil when this session is locked to a 1:1 direct chat with one Bot.
+    public let directAgentId: String?
+    /// Current display name of `directAgentId`.
+    public let directAgentName: String?
     /// Implementation session bound to a plan document.
     public let planId: String?
     /// `normal` | `no_injection` | `off`; nil on older daemons.
@@ -45,6 +49,8 @@ public struct SessionDto: Decodable, Equatable, Sendable {
         runningRunIds = try container.decodeIfPresent([String].self, forKey: .runningRunIds) ?? []
         scheduledTaskCount = try container.decodeIfPresent(Int.self, forKey: .scheduledTaskCount) ?? 0
         purpose = try container.decodeIfPresent(String.self, forKey: .purpose)
+        directAgentId = try container.decodeIfPresent(String.self, forKey: .directAgentId)
+        directAgentName = try container.decodeIfPresent(String.self, forKey: .directAgentName)
         planId = try container.decodeIfPresent(String.self, forKey: .planId)
         memoryMode = try container.decodeIfPresent(String.self, forKey: .memoryMode)
     }
@@ -52,7 +58,7 @@ public struct SessionDto: Decodable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, runtime, workspaceId, permissionMode, model, modelParameters
         case cwd, title, createdAt, lastActiveAt, running, runningRunId, runningRunIds
-        case scheduledTaskCount, purpose, planId, memoryMode
+        case scheduledTaskCount, purpose, directAgentId, directAgentName, planId, memoryMode
     }
 }
 
@@ -167,18 +173,20 @@ public struct RunDto: Decodable, Equatable, Sendable {
 
 public struct SessionDetailResponse: Decodable, Equatable, Sendable {
     public let session: SessionDto
+    public let roomSeq: Int64?
     public let messages: [MessageDto]
     public let runs: [RunDto]
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         session = try container.decode(SessionDto.self, forKey: .session)
+        roomSeq = try container.decodeIfPresent(Int64.self, forKey: .roomSeq)
         messages = try container.decodeIfPresent([MessageDto].self, forKey: .messages) ?? []
         runs = try container.decodeIfPresent([RunDto].self, forKey: .runs) ?? []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case session, messages, runs
+        case session, roomSeq, messages, runs
     }
 }
 

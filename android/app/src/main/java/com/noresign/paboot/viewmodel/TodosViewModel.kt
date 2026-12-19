@@ -37,6 +37,14 @@ class TodosViewModel(
     private val _refreshing = MutableStateFlow(false)
     val refreshing = _refreshing.asStateFlow()
 
+    /** 当前进程内记住用户的筛选选择；下次冷启动默认回到全部。 */
+    private val _statusFilter = MutableStateFlow("all")
+    val statusFilter = _statusFilter.asStateFlow()
+
+    fun setStatusFilter(filter: String) {
+        _statusFilter.value = filter
+    }
+
     init {
         refresh()
     }

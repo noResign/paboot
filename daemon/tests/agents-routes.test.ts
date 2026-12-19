@@ -653,4 +653,41 @@ describe('room membership API', () => {
     expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe('run_in_progress');
   });
+
+  it('persists and validates per-Bot historyRetentionDays on create and patch', async () => {
+    const h = await startApi();
+    const badCreate = await h.request('POST', `/api/workspaces/${h.workspaceId}/agents`, {
+      name: '坏参数',
+      kind: 'runtime',
+      runtime: 'claude',
+      historyRetentionDays: 0,
+    });
+    expect(badCreate.status).toBe(400);
+
+    const createdRes = await h.request('POST', `/api/workspaces/${h.workspaceId}/agents`, {
+      name: '短周期审阅',
+      kind: 'runtime',
+      runtime: 'claude',
+      historyRetentionDays: 14,
+    });
+    expect(createdRes.status).toBe(201);
+    const created = (await createdRes.json()) as {
+      agent: { id: string; historyRetentionDays: number | null };
+    };
+    expect(created.agent.historyRetentionDays).toBe(14);
+
+    const badPatch = await h.request('PATCH', `/api/agent-profiles/${created.agent.id}`, {
+      historyRetentionDays: 400,
+    });
+    expect(badPatch.status).toBe(400);
+
+    const clearedRes = await h.request('PATCH', `/api/agent-profiles/${created.agent.id}`, {
+      historyRetentionDays: null,
+    });
+    expect(clearedRes.status).toBe(200);
+    expect(
+      ((await clearedRes.json()) as { agent: { historyRetentionDays: number | null } }).agent
+        .historyRetentionDays,
+    ).toBeNull();
+  });
 });

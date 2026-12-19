@@ -1962,7 +1962,11 @@ describe('re-opening a session with a pending approval', () => {
     const messages = useChat.getState().byKey['host::s-order']!.messages;
     expect(
       messages.map((message) =>
-        message.kind === 'user' ? `u:${message.text}` : `a:${message.runId}`,
+        message.kind === 'user'
+          ? `u:${message.text}`
+          : message.kind === 'divider'
+            ? `d:${message.label}`
+            : `a:${message.runId}`,
       ),
     ).toEqual(['u:第一轮问题', 'a:run-fail', 'u:第二轮问题', 'a:run-ok']);
   });
@@ -2153,5 +2157,116 @@ describe('re-opening a session with a pending approval', () => {
     await useChat.getState().openSession('host', 's');
 
     expect(useChat.getState().byKey['host::s']!.permissions.active).toBeNull();
+  });
+
+  it('renders a lone legacy context_reset row as a divider instead of an assistant bubble', async () => {
+    vi.mocked(api.session).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        session: {
+          id: 's-reset-only',
+          title: '审阅',
+          runtime: 'claude',
+          cwd: '/w',
+          permissionMode: 'ask',
+          running: false,
+          runningRunId: null,
+          directAgentId: 'bot-1',
+          directAgentName: '审阅',
+        },
+        runs: [],
+        messages: [
+          {
+            id: 9,
+            role: 'system',
+            content: 'context_reset',
+            created_at: 1000,
+            committed_seq: null,
+          },
+        ],
+      },
+    } as never);
+    vi.mocked(connectionApi.streamStart).mockResolvedValue({ ok: true } as never);
+
+    await useChat.getState().openSession('host', 's-reset-only');
+
+    const messages = useChat.getState().byKey['host::s-reset-only']!.messages;
+    expect(messages).toEqual([
+      expect.objectContaining({ kind: 'divider', label: '上下文已清空' }),
+    ]);
+  });
+
+  it('preserves partial output for uncommitted cancelled runs outside the 25-run window', async () => {
+    const cancelledOld = {
+      id: 'run-cancelled-old',
+      status: 'cancelled',
+      prompt: 'old cancelled prompt',
+      startedAt: 1,
+      endedAt: 2,
+      turnId: 'turn-cancelled-old',
+      agentId: 'a1',
+      attachmentIds: [],
+      answerCommittedSeq: null,
+    } as unknown as RunDto;
+    const recentRuns = Array.from({ length: 26 }, (_, i) => ({
+      id: `run-ok-${i}`,
+      status: 'completed',
+      prompt: `q-${i}`,
+      startedAt: 100 + i * 10,
+      endedAt: 105 + i * 10,
+      turnId: `turn-${i}`,
+      agentId: 'a1',
+      attachmentIds: [],
+      answerCommittedSeq: i * 2 + 2,
+    })) as unknown as RunDto[];
+    const committedRows = [
+      { id: 1, role: 'user', content: 'old cancelled prompt', created_at: 1, committed_seq: 1, turn_id: 'turn-cancelled-old' },
+      ...recentRuns.flatMap((run, i) => [
+        { id: 10 + i * 2, role: 'user', content: run.prompt, created_at: run.startedAt, committed_seq: i * 2 + 10, turn_id: run.turnId },
+        { id: 11 + i * 2, role: 'assistant', content: `a-${i}`, created_at: run.endedAt, committed_seq: i * 2 + 11, turn_id: run.turnId, agent_id: 'a1' },
+      ]),
+    ];
+
+    vi.mocked(api.session).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        session: {
+          id: 's-long',
+          title: '长会话',
+          runtime: 'claude',
+          cwd: '/w',
+          permissionMode: 'ask',
+          running: false,
+          runningRunId: null,
+        },
+        runs: [cancelledOld, ...recentRuns],
+        messages: committedRows,
+      },
+    } as never);
+    vi.mocked(api.runEvents).mockImplementation(async (runId) => ({
+      ok: true,
+      status: 200,
+      data: {
+        runId,
+        events:
+          runId === 'run-cancelled-old'
+            ? [{ runId, seq: 1, event: { type: 'text_delta', delta: '取消前的半截输出' } }]
+            : [{ runId, seq: 1, event: { type: 'text_delta', delta: 'ok' } }],
+      },
+    }) as never);
+    vi.mocked(connectionApi.streamStart).mockResolvedValue({ ok: true } as never);
+
+    await useChat.getState().openSession('host', 's-long');
+
+    const messages = useChat.getState().byKey['host::s-long']!.messages;
+    const oldAssistant = messages.find(
+      (m) => m.kind === 'assistant' && m.runId === 'run-cancelled-old',
+    );
+    expect(oldAssistant).toBeDefined();
+    expect(oldAssistant?.kind === 'assistant' ? oldAssistant.blocks : []).toEqual([
+      expect.objectContaining({ kind: 'text', text: '取消前的半截输出' }),
+    ]);
   });
 });

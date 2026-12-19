@@ -45,6 +45,8 @@ export interface Agent {
   permissionCeiling: ProductPermissionMode;
   skills: string[] | null;
   budget: AgentBudgetOverride | null;
+  /** Per-Bot 1:1 chat auto-pruning window (days); `null` = keep forever. */
+  historyRetentionDays: number | null;
   /** External-CLI agents: in a room they are only addressed explicitly. */
   heavy: boolean;
 
@@ -86,6 +88,7 @@ export interface CreateAgentInput {
   permissionCeiling?: ProductPermissionMode;
   skills?: string[] | null;
   budget?: AgentBudgetOverride | null;
+  historyRetentionDays?: number | null;
   heavy?: boolean;
   enabled?: boolean;
 }

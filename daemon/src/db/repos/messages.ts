@@ -263,7 +263,7 @@ export class MessageRepo extends DbRepo {
    */
   addCommittedMessage(input: {
     sessionId: string;
-    role: 'user' | 'assistant';
+    role: 'user' | 'assistant' | 'system';
     content: string;
     agentId: string | null;
     turnId: string | null;
@@ -311,6 +311,7 @@ export class MessageRepo extends DbRepo {
       .prepare(
         `SELECT id, role, content, agent_id, committed_seq, source FROM messages
          WHERE session_id = ? AND committed_seq IS NOT NULL
+           AND role <> 'system'
            AND committed_seq > ? AND committed_seq <= ?
            AND (agent_id IS NULL OR agent_id <> ?)
          ORDER BY committed_seq ASC`,

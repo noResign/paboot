@@ -217,6 +217,7 @@ export function PreferencesSection() {
           </div>
         </div>
       )}
+
       <div className="field">
         <label>默认 Agent</label>
         <div className="hint" style={{ marginTop: 0 }}>

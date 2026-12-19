@@ -140,6 +140,8 @@ export interface ConfigResponse {
  */
 export interface SessionDetailResponse {
   session: SessionDto;
+  /** Session-wide max room_seq; keeps reconnect cursors accurate across truncated run traces. */
+  roomSeq?: number;
   messages: unknown[];
   runs: RunDto[];
 }

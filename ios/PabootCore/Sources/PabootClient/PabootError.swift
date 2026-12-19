@@ -25,7 +25,14 @@ extension PabootError: LocalizedError {
             return "服务端返回了无法识别的响应"
         case .http(let status, let error):
             if let error {
-                return error.message ?? error.error
+                switch error.code {
+                case "direct_session":
+                    return "直接和 Bot 对话的会话不支持拉入或 @ 其他 Bot"
+                case "quick_prompts_limit":
+                    return "快捷输入最多保存 20 条"
+                default:
+                    return error.message ?? error.error
+                }
             }
             return "HTTP \(status)"
         case .decoding(let message):

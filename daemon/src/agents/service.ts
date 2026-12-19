@@ -45,9 +45,32 @@ export class AgentValidationError extends Error {
 export const MAX_SUMMARY_CHARS = 40;
 /** Agents a room can hold, the leader included (03-room.md §A3). */
 export const ROOM_MAX_MEMBERS = 8;
+export const MIN_HISTORY_RETENTION_DAYS = 1;
+export const MAX_HISTORY_RETENTION_DAYS = 365;
 const MAX_INSTRUCTIONS_CHARS = 20_000;
 /** `@all` / `@全体` are routing keywords, so they cannot also be agent names. */
 const RESERVED_MENTION_NAMES = new Set(['all', '全体']);
+
+export function isValidHistoryRetentionDays(value: unknown): value is number | null {
+  if (value === null) return true;
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= MIN_HISTORY_RETENTION_DAYS &&
+    value <= MAX_HISTORY_RETENTION_DAYS
+  );
+}
+
+function normalizeHistoryRetentionDays(value: number | null | undefined): number | null {
+  if (value === undefined || value === null) return null;
+  if (!isValidHistoryRetentionDays(value)) {
+    throw new AgentValidationError(
+      'bad_request',
+      `historyRetentionDays must be null or an integer between ${MIN_HISTORY_RETENTION_DAYS} and ${MAX_HISTORY_RETENTION_DAYS}`,
+    );
+  }
+  return value;
+}
 
 export function isReservedMentionName(name: string): boolean {
   return RESERVED_MENTION_NAMES.has(name.trim().toLowerCase());
@@ -95,6 +118,7 @@ export function createAgent(
     permissionCeiling: normalizeCeiling(input.permissionCeiling, kind),
     skills: input.skills ?? null,
     budget: input.budget ?? null,
+    historyRetentionDays: normalizeHistoryRetentionDays(input.historyRetentionDays),
     heavy: input.heavy ?? false,
     enabled: input.enabled ?? true,
     version: 1,
@@ -109,15 +133,6 @@ export function createAgent(
 export function updateAgent(db: Db, workspace: WorkspaceRow, id: string, patch: UpdateAgentInput): Agent {
   const current = getAgent(db, id);
   if (!current) throw new AgentValidationError('not_found', `no agent ${id}`);
-
-  // Turning an existing read-only member into a writer changes room
-  // membership semantics, not just this agent definition. Re-check the same
-  // invariant the add-member endpoint enforces.
-  if (current.readOnly && patch.readOnly === false) {
-    for (const sessionId of db.agents.listSessionsForAgent(id)) {
-      assertWritableSlotFree(db, sessionId, { ...current, readOnly: false });
-    }
-  }
 
   let name = current.name;
   if (patch.name !== undefined) {
@@ -215,6 +230,10 @@ export function updateAgent(db: Db, workspace: WorkspaceRow, id: string, patch: 
         : current.permissionCeiling,
     skills: patch.skills !== undefined ? patch.skills : current.skills,
     budget: patch.budget !== undefined ? patch.budget : current.budget,
+    historyRetentionDays:
+      patch.historyRetentionDays !== undefined
+        ? normalizeHistoryRetentionDays(patch.historyRetentionDays)
+        : current.historyRetentionDays,
     heavy: patch.heavy !== undefined ? patch.heavy : current.heavy,
     enabled: patch.enabled !== undefined ? patch.enabled : current.enabled,
     version: current.version + 1,
@@ -479,30 +498,6 @@ function normalizeWiring(
   }
   // builtin runs in-process; any runtime id would be a lie.
   return { runtime: null, peerId: null, remoteAgentId: null };
-}
-
-/**
- * The single-writable rule (03-room.md §5.2).
- *
- * Enforced whenever membership semantics change, not when a run starts:
- * telling someone "this room already has a writer" while they are editing is a
- * save-time answer, whereas failing a run they just triggered is a surprise.
- */
-export function assertWritableSlotFree(db: Db, sessionId: string, agent: Agent): void {
-  if (agent.readOnly) return;
-  // A peer writes on *its* machine, not in this room's working directory. It
-  // must not consume the local write slot, and must not be blocked by one.
-  if (agent.kind === 'peer') return;
-  const members = listSessionAgents(db, sessionId).map((row) => row.agent);
-  const otherWriter = members.find(
-    (member) => member.id !== agent.id && !member.readOnly && member.kind !== 'peer',
-  );
-  if (otherWriter) {
-    throw new AgentValidationError(
-      'writable_agent_exists',
-      `this session already has a writable agent: ${otherWriter.name}`,
-    );
-  }
 }
 
 /**

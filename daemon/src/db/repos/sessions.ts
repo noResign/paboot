@@ -28,14 +28,16 @@ export class SessionRepo extends DbRepo {
     kind?: 'chat' | 'command';
     /** `task_config` marks the reusable AI authoring chat; `peer` hides remote runs. */
     purpose?: 'task_config' | 'peer' | 'cabinet' | null;
+    /** Non-null locks this session to a 1:1 direct chat with the given Bot. */
+    directAgentId?: string | null;
     /** Implementation session bound to a plan document. */
     planId?: string | null;
   }): SessionRow {
     const now = Date.now();
     this.db
       .prepare(
-        `INSERT INTO sessions (id, runtime, native_session_id, workspace_id, permission_mode, model, model_parameters, cwd, title, kind, purpose, plan_id, created_at, last_active_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO sessions (id, runtime, native_session_id, workspace_id, permission_mode, model, model_parameters, cwd, title, kind, purpose, direct_agent_id, plan_id, created_at, last_active_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.id,
@@ -49,6 +51,7 @@ export class SessionRepo extends DbRepo {
         input.title ?? null,
         input.kind ?? 'chat',
         input.purpose ?? null,
+        input.directAgentId ?? null,
         input.planId ?? null,
         now,
         now,
@@ -165,6 +168,92 @@ export class SessionRepo extends DbRepo {
       .all() as unknown as SessionRow[];
   }
 
+  /** All 1:1 direct-bot chat sessions across workspaces. */
+  listDirectBotSessions(): SessionRow[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM sessions WHERE kind = 'chat' AND direct_agent_id IS NOT NULL
+         ORDER BY last_active_at DESC`,
+      )
+      .all() as unknown as SessionRow[];
+  }
+
+  /** Latest permanent 1:1 chat session for a (workspace, Bot) pair, if any. */
+  findDirectBotSession(workspaceId: string, directAgentId: string): SessionRow | undefined {
+    return this.db
+      .prepare(
+        `SELECT * FROM sessions
+         WHERE kind = 'chat' AND workspace_id = ? AND direct_agent_id = ?
+         ORDER BY last_active_at DESC LIMIT 1`,
+      )
+      .get(workspaceId, directAgentId) as unknown as SessionRow | undefined;
+  }
+
+  /**
+   * Prune historical records older than `cutoffMs` inside one session while
+   * leaving any active/running work and the session shell itself intact.
+   */
+  pruneSessionHistoryBefore(
+    sessionId: string,
+    cutoffMs: number,
+  ): { prunedMessages: number; prunedRuns: number } {
+    return this.root.transaction(() => {
+      // Preserve the room-stream high-water mark before deleting old events so
+      // `nextRoomSeq` never resets below an open client's reconnect cursor.
+      const currentFloor = this.maxRoomSeq(sessionId);
+      if (currentFloor > 0) {
+        this.db
+          .prepare(
+            `UPDATE sessions
+             SET room_seq_floor = MAX(COALESCE(room_seq_floor, 0), ?)
+             WHERE id = ?`,
+          )
+          .run(currentFloor, sessionId);
+      }
+      const oldRuns = this.db
+        .prepare(
+          `SELECT id FROM runs
+           WHERE session_id = ? AND started_at < ? AND status <> 'running'`,
+        )
+        .all(sessionId, cutoffMs) as unknown as { id: string }[];
+      for (const run of oldRuns) {
+        this.deleteEventsForRun(run.id);
+      }
+      this.db
+        .prepare(
+          `DELETE FROM events
+           WHERE session_id = ? AND created_at < ?
+             AND (run_id IS NULL OR run_id NOT IN (SELECT id FROM runs WHERE session_id = ? AND status = 'running'))`,
+        )
+        .run(sessionId, cutoffMs, sessionId);
+      const runInfo = this.db
+        .prepare(
+          `DELETE FROM runs
+           WHERE session_id = ? AND started_at < ? AND status <> 'running'`,
+        )
+        .run(sessionId, cutoffMs);
+      this.db
+        .prepare(
+          `DELETE FROM agent_tasks
+           WHERE session_id = ? AND created_at < ? AND status NOT IN ('queued', 'running')`,
+        )
+        .run(sessionId, cutoffMs);
+      this.db
+        .prepare(
+          `DELETE FROM session_turns
+           WHERE session_id = ? AND created_at < ? AND status <> 'running'`,
+        )
+        .run(sessionId, cutoffMs);
+      const msgInfo = this.db
+        .prepare(`DELETE FROM messages WHERE session_id = ? AND created_at < ?`)
+        .run(sessionId, cutoffMs);
+      return {
+        prunedMessages: Number(msgInfo.changes ?? 0),
+        prunedRuns: Number(runInfo.changes ?? 0),
+      };
+    });
+  }
+
   touchSession(id: string): void {
     this.db.prepare(`UPDATE sessions SET last_active_at = ? WHERE id = ?`).run(Date.now(), id);
   }
@@ -180,6 +269,17 @@ export class SessionRepo extends DbRepo {
       .prepare(`SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE session_id = ?`)
       .get(sessionId) as { id: number } | undefined;
     return Number(row?.id ?? 0);
+  }
+
+  /** Highest room-stream sequence ever issued for a session (0 when none). */
+  maxRoomSeq(sessionId: string): number {
+    const eventRow = this.db
+      .prepare(`SELECT COALESCE(MAX(room_seq), 0) AS seq FROM events WHERE session_id = ?`)
+      .get(sessionId) as { seq: number } | undefined;
+    const sessionRow = this.db
+      .prepare(`SELECT COALESCE(room_seq_floor, 0) AS floor FROM sessions WHERE id = ?`)
+      .get(sessionId) as { floor: number } | undefined;
+    return Math.max(Number(eventRow?.seq ?? 0), Number(sessionRow?.floor ?? 0));
   }
 
   /** Exclude messages at/below this id from automatic memory capture. */
@@ -344,6 +444,7 @@ export class SessionRepo extends DbRepo {
     // A peer thread mapped to this hidden session is recreated on the next
     // remote call (peer/runs.ts), so a dangling mapping has no value.
     this.db.prepare(`DELETE FROM peer_threads WHERE session_id = ?`).run(id);
+    this.root.quickPrompts.deleteByScope('session', id);
     // A cabinet meeting and its ephemeral members die with the room. Bench
     // templates saved from those members keep their content but drop the now
     // dangling source link, so the next save can adopt them by name/legacy.

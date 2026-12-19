@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS agents (
   permission_ceiling TEXT NOT NULL DEFAULT 'ask',
   skills TEXT,
   budget_json TEXT,
+  history_retention_days INTEGER,
   heavy INTEGER NOT NULL DEFAULT 0,
   is_implicit INTEGER NOT NULL DEFAULT 0,
   enabled INTEGER NOT NULL DEFAULT 1,

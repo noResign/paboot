@@ -44,10 +44,7 @@ export class RunRepo extends DbRepo {
    * cursor per run, which is the whole point of multiplexing the room stream.
    */
   nextRoomSeq(sessionId: string): number {
-    const row = this.db
-      .prepare(`SELECT MAX(room_seq) AS seq FROM events WHERE session_id = ?`)
-      .get(sessionId) as unknown as { seq: number | null } | undefined;
-    return (row?.seq ?? 0) + 1;
+    return this.root.sessions.maxRoomSeq(sessionId) + 1;
   }
 
   /** Replay a room's frames after a cursor, oldest first. */

@@ -34,6 +34,8 @@ export interface AgentProfileDto {
   readOnly?: boolean;
   /** `kind='peer'`: access level advertised by the remote daemon. */
   peerAccess?: 'read' | 'write' | null;
+  /** Per-Bot 1:1 chat auto-pruning window (days); `null` = keep forever. */
+  historyRetentionDays?: number | null;
   /** Synthesized room leader ("默认"): shown in the roster, not an @ candidate. */
   isImplicit?: boolean;
 }
@@ -245,6 +247,7 @@ export type TurnDropReason =
   | 'disabled'
   | 'unavailable'
   | 'cross_workspace'
+  /** Legacy code returned by older daemons that enforced a single writable Bot per room. */
   | 'writable_agent_exists'
   | 'room_full';
 
@@ -309,6 +312,8 @@ export interface AgentProfileRequest {
   permissionCeiling?: ProductPermissionMode;
   /** Skill ids this agent may use; `null`/omitted = all discovered skills. */
   skills?: string[] | null;
+  /** Per-Bot 1:1 chat auto-pruning window (days); `null` = keep forever. */
+  historyRetentionDays?: number | null;
   heavy?: boolean;
   enabled?: boolean;
 }

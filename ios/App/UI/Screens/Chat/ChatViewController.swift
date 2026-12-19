@@ -588,11 +588,16 @@ final class ChatViewController: UIViewController {
         titleLabel.text = state.title
         updateSubtitle(state)
         inputBar.setStreaming(state.streaming)
-        let memberIds = Set(state.sessionAgents.map(\.id))
-        let mentionCandidates = state.sessionAgents.map { MentionCandidate(id: $0.id, name: $0.name) }
-            + state.workspaceAgents
-                .filter { $0.enabled && !memberIds.contains($0.id) }
-                .map { MentionCandidate(id: $0.id, name: $0.name) }
+        let mentionCandidates: [MentionCandidate]
+        if state.directAgentId != nil {
+            mentionCandidates = []
+        } else {
+            let memberIds = Set(state.sessionAgents.map(\.id))
+            mentionCandidates = state.sessionAgents.map { MentionCandidate(id: $0.id, name: $0.name) }
+                + state.workspaceAgents
+                    .filter { $0.enabled && !memberIds.contains($0.id) }
+                    .map { MentionCandidate(id: $0.id, name: $0.name) }
+        }
         inputBar.setMentionAgents(mentionCandidates)
         inputBar.setAttachments(state.attachments)
         inputBar.setMicEnabled(!state.transcribing)
@@ -717,6 +722,9 @@ final class ChatViewController: UIViewController {
             state.bypassAllowed ? "1" : "0",
             state.model ?? "",
             state.sessionId ?? "",
+            state.directAgentId ?? "",
+            state.agentsSupported ? "1" : "0",
+            "\(state.sessionAgents.count)",
             state.models.map(\.id).joined(separator: ","),
             state.modelParameters.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: ","),
         ].joined(separator: "|")
@@ -833,10 +841,9 @@ final class ChatViewController: UIViewController {
             self?.openSessionTasks()
         }
 
-        // 助手入口只在 daemon 支持时出现：老版本没有这个端点，一个点了没反应的
-        // 菜单项比不显示更糟。
+        // 助手入口只在 daemon 支持且非 1:1 Bot 会话时出现：1:1 会话禁止加人/扩成群聊。
         var assistantSection: [UIMenu] = []
-        if state.agentsSupported, state.sessionId != nil {
+        if state.directAgentId == nil, state.agentsSupported, state.sessionId != nil {
             let assistantsAction = UIAction(
                 title: "Bots：\(state.sessionAgents.count) 个"
             ) { [weak self] _ in

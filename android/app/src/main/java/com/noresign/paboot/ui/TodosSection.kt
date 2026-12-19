@@ -110,8 +110,8 @@ fun TodosSection(
     val workspaceNames by viewModel.workspaceNames.collectAsState()
     val message by viewModel.message.collectAsState()
     val refreshing by viewModel.refreshing.collectAsState()
+    val statusFilter by viewModel.statusFilter.collectAsState()
 
-    var statusFilter by remember { mutableStateOf("open") }
     var showCreate by remember { mutableStateOf(false) }
     var selectedId by remember { mutableStateOf<String?>(null) }
     // 同时只允许一张卡滑开；列表一滚就收起，免得半开的卡片跟着跑。
@@ -149,7 +149,7 @@ fun TodosSection(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             listOf("all" to "全部", "open" to "未完成", "done" to "已完成").forEach { (value, label) ->
-                FilterChip(selected = statusFilter == value, onClick = { statusFilter = value }, label = { Text(label) })
+                FilterChip(selected = statusFilter == value, onClick = { viewModel.setStatusFilter(value) }, label = { Text(label) })
             }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { showCreate = true }) {
@@ -182,7 +182,11 @@ fun TodosSection(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                if (statusFilter == "done") "还没有已完成的待办" else "没有未完成的待办",
+                                when (statusFilter) {
+                                    "done" -> "还没有已完成的待办"
+                                    "open" -> "没有未完成的待办"
+                                    else -> "还没有待办"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(

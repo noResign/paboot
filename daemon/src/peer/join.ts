@@ -128,6 +128,13 @@ export function removePeerConnection(ctx: AppContext, peerId: string): void {
       // (or the workspace default) before removing it, otherwise `removeAgent`
       // refuses forever and the connection is left pointing at nothing.
       for (const sessionId of ctx.db.agents.listSessionsForAgent(agent.id)) {
+        const session = ctx.db.sessions.getSession(sessionId);
+        // 1:1 direct-bot sessions belong exclusively to this Bot and cannot
+        // hand leadership away; tear them down with the disconnected peer.
+        if (session?.direct_agent_id === agent.id) {
+          void destroySession(ctx, sessionId, 'peer disconnected');
+          continue;
+        }
         if (getLeader(ctx.db, sessionId)?.id !== agent.id) continue;
         const members = listSessionAgents(ctx.db, sessionId)
           .map((row) => row.agent)

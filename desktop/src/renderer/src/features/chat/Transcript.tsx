@@ -39,6 +39,7 @@ export function Transcript({
   showSpeakerName = true,
   leaderAgentId = null,
   onQuote,
+  onForward,
   onResend,
   resendDisabled = false,
   interactive = true,
@@ -65,6 +66,8 @@ export function Transcript({
   leaderAgentId?: string | null;
   /** Put a message into the composer as a quote. */
   onQuote?(author: string | null, text: string): void;
+  /** Forward an assistant conclusion to another session with an optional user note. */
+  onForward?(author: string | null, text: string): void;
   /** Re-run a user message through the same send path. */
   onResend?(text: string, attachmentIds?: string[]): void;
   /** A send is already in flight; the menu's "重发" would be a silent no-op. */
@@ -217,7 +220,14 @@ export function Transcript({
           <Fragment key={message.id}>
             {round && <RoundDivider round={round} />}
             {!hideSummary &&
-              (message.kind === 'user' ? (
+              (message.kind === 'divider' ? (
+                <div className="transcript-context-divider" role="separator">
+                  <span>{message.label}</span>
+                  {message.at !== undefined && (
+                    <time>{formatMessageTime(message.at)}</time>
+                  )}
+                </div>
+              ) : message.kind === 'user' ? (
                 <UserRow
                   id={message.id}
                   text={message.text}
@@ -244,6 +254,7 @@ export function Transcript({
                     })
                   }
                   onQuote={onQuote}
+                  onForward={onForward}
                 />
               ))}
           </Fragment>
@@ -261,6 +272,7 @@ export function Transcript({
           leaderAgentId={leaderAgentId}
           interactive={interactive}
           onQuote={onQuote}
+          onForward={onForward}
         />
       ))}
 
@@ -461,6 +473,7 @@ export function AssistantRow({
   taskId = null,
   onCancelTask,
   onQuote,
+  onForward,
 }: {
   message: Extract<ChatMessage, { kind: 'assistant' }>;
   run?: RunDto;
@@ -474,6 +487,8 @@ export function AssistantRow({
   onCancelTask?(taskId: string): void;
   /** Put this answer into the composer as a quote. */
   onQuote?(author: string | null, text: string): void;
+  /** Forward this answer to another session. */
+  onForward?(author: string | null, text: string): void;
 }) {
   const { menu, open, close } = useContextMenu();
   const id = message.id;
@@ -600,6 +615,16 @@ export function AssistantRow({
             {!live && split.body && (
               <div className="msg-actions assistant-actions">
                 <CopyButton text={split.body} />
+                {onForward && (
+                  <button
+                    className="icon-btn"
+                    title="发送到其他会话"
+                    aria-label="发送到其他会话"
+                    onClick={() => onForward(speaker ?? 'Bot', split.body)}
+                  >
+                    <Icon name="send" size={14} />
+                  </button>
+                )}
                 {onQuote && (
                   <button
                     className="icon-btn"

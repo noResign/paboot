@@ -100,23 +100,37 @@ export async function runTurn(
 /**
  * Per-agent run queue.
  *
- * A turn may run several agents at once, but one agent must never have two runs
- * alive: both would resume the same provider conversation and interleave their
- * answers into one transcript. Two turns (double-send, two devices) must queue
- * rather than race. Runs for *different* agents still start together.
+ * A turn may run several agents at once (including multiple writable Bots),
+ * but one agent must never have two runs alive: both would resume the same
+ * provider conversation and interleave their answers into one transcript. Two
+ * turns (double-send, two devices) must queue rather than race. Runs for
+ * *different* agents always start immediately in parallel.
  */
-const agentQueues = new Map<string, Promise<unknown>>();
+const agentQueuesByDb = new WeakMap<object, Map<string, Promise<unknown>>>();
 
-function serializeByAgent<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const previous = agentQueues.get(key) ?? Promise.resolve();
-  const run = previous.then(fn, fn);
+function queueMapFor(db: object): Map<string, Promise<unknown>> {
+  let map = agentQueuesByDb.get(db);
+  if (!map) {
+    map = new Map();
+    agentQueuesByDb.set(db, map);
+  }
+  return map;
+}
+
+function serializeOnQueue<T>(
+  queues: Map<string, Promise<unknown>>,
+  key: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const previous = queues.get(key);
+  const run = previous ? previous.then(fn, fn) : fn();
   const tail = run.then(
     () => undefined,
     () => undefined,
   );
-  agentQueues.set(key, tail);
+  queues.set(key, tail);
   void tail.then(() => {
-    if (agentQueues.get(key) === tail) agentQueues.delete(key);
+    if (queues.get(key) === tail) queues.delete(key);
   });
   return run;
 }
@@ -131,8 +145,10 @@ export function runTask(
     planId?: string | null;
   },
 ): Promise<TaskOutcome> {
-  return serializeByAgent(`${input.session.id}:${input.task.agent_id}`, () =>
-    runTaskOnce(ctx, deps, input),
+  return serializeOnQueue(
+    queueMapFor(ctx.db),
+    `${input.session.id}:${input.task.agent_id}`,
+    () => runTaskOnce(ctx, deps, input),
   );
 }
 

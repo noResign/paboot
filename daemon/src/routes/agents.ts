@@ -3,16 +3,18 @@ import type { AppContext } from '../app/context.js';
 import {
   addToSession,
   AgentValidationError,
-  assertWritableSlotFree,
   backendFor,
   createAgent,
   draftAgentDefinition,
   draftAgentFromIdea,
   DefinitionDraftError,
   getAgent,
+  isValidHistoryRetentionDays,
   listAgents,
   listThreads,
+  MAX_HISTORY_RETENTION_DAYS,
   MAX_SUMMARY_CHARS,
+  MIN_HISTORY_RETENTION_DAYS,
   removeAgent,
   ROOM_MAX_MEMBERS,
   sessionRoster,
@@ -34,6 +36,9 @@ import {
   collectAgentNativeSessions,
   type OwnedNativeSession,
 } from '../runs/native-session-cleanup.js';
+import { destroySession } from '../runs/session-destroy.js';
+import { pruneDirectBotHistory } from '../runs/direct-bot-retention.js';
+import { log } from '../platform/log.js';
 
 /**
  * Agent CRUD, room membership, and per-agent conversation resets.
@@ -104,6 +109,7 @@ function agentSummaryDto(agent: Agent, availability: AgentAvailability): AgentPr
     available: availability.available,
     readOnly: agent.readOnly,
     ...(agent.kind === 'peer' ? { peerAccess: agent.peerAccess } : {}),
+    historyRetentionDays: agent.historyRetentionDays,
     isImplicit: agent.isImplicit,
   };
 }
@@ -137,7 +143,8 @@ function sendAgentError(res: Response, err: unknown): void {
         ? 404
         : err.code === 'leader_required' ||
             err.code === 'room_full' ||
-            err.code === 'run_in_progress'
+            err.code === 'run_in_progress' ||
+            err.code === 'direct_session'
           ? 409
           : 400;
     res.status(status).json({ error: err.message, code: err.code });
@@ -222,6 +229,16 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
     const workspace = workspaceOr404(ctx, req.params.id!, res);
     if (!workspace) return;
     const body = (req.body ?? {}) as Record<string, unknown>;
+    if (
+      body.historyRetentionDays !== undefined &&
+      !isValidHistoryRetentionDays(body.historyRetentionDays)
+    ) {
+      res.status(400).json({
+        error: `historyRetentionDays must be null or an integer between ${MIN_HISTORY_RETENTION_DAYS} and ${MAX_HISTORY_RETENTION_DAYS}`,
+        code: 'bad_request',
+      });
+      return;
+    }
     try {
       const agent = createAgent(ctx.db, workspace, {
         workspaceId: workspace.id,
@@ -245,6 +262,8 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
         skills: Array.isArray(body.skills) ? body.skills.map(String) : null,
         budget:
           body.budget && typeof body.budget === 'object' ? (body.budget as { maxSteps?: number; maxToolCalls?: number }) : null,
+        historyRetentionDays:
+          body.historyRetentionDays === undefined ? null : (body.historyRetentionDays as number | null),
         heavy: body.heavy === true,
         enabled: body.enabled !== false,
       });
@@ -329,6 +348,16 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
     const workspace = workspaceOr404(ctx, agent.workspaceId, res);
     if (!workspace) return;
     const body = (req.body ?? {}) as Record<string, unknown>;
+    if (
+      body.historyRetentionDays !== undefined &&
+      !isValidHistoryRetentionDays(body.historyRetentionDays)
+    ) {
+      res.status(400).json({
+        error: `historyRetentionDays must be null or an integer between ${MIN_HISTORY_RETENTION_DAYS} and ${MAX_HISTORY_RETENTION_DAYS}`,
+        code: 'bad_request',
+      });
+      return;
+    }
     // A backend switch drops every thread's provider conversation (they cannot
     // be resumed on another runtime). Read them first; after the update the
     // cleanup deletes only those no longer referenced, so a patch that keeps
@@ -368,6 +397,9 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
           : body.budget && typeof body.budget === 'object'
             ? { budget: body.budget as { maxSteps?: number; maxToolCalls?: number } }
             : {}),
+        ...(body.historyRetentionDays !== undefined
+          ? { historyRetentionDays: body.historyRetentionDays as number | null }
+          : {}),
         ...(typeof body.heavy === 'boolean' ? { heavy: body.heavy } : {}),
         ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
       });
@@ -376,6 +408,16 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
       for (const sessionId of ctx.db.agents.listSessionsForAgent(updated.id)) {
         ctx.sessionNotifier?.publish(sessionId, { type: 'members_changed', sessionId });
       }
+      if (
+        updated.historyRetentionDays !== null &&
+        updated.historyRetentionDays !== agent.historyRetentionDays
+      ) {
+        setImmediate(() => {
+          void pruneDirectBotHistory(ctx).catch((err) => {
+            log.warn('direct-bot retention pass failed', err);
+          });
+        });
+      }
       void cleanupNativeSessions(ctx, ownedBefore);
       res.json({ agent: agentDetailDto(updated) });
     } catch (err) {
@@ -383,17 +425,44 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
     }
   });
 
-  app.delete('/api/agent-profiles/:id', (req, res) => {
+  app.delete('/api/agent-profiles/:id', asyncRoute(async (req, res) => {
+    const id = req.params.id!;
     try {
-      removeAgent(ctx.db, req.params.id!);
+      const existing = getAgent(ctx.db, id);
+      if (!existing) {
+        throw new AgentValidationError('not_found', `no agent ${id}`);
+      }
+      // If this Bot still leads any non-direct (group/cabinet) room, refuse
+      // before touching its own 1:1 direct-bot sessions.
+      const boundSessions = ctx.db.agents.listSessionsForAgent(id);
+      const directSessionIds: string[] = [];
+      for (const sessionId of boundSessions) {
+        const session = ctx.db.sessions.getSession(sessionId);
+        const isLeader = ctx.db.agents.getSessionLeader(sessionId)?.agent_id === id;
+        if (!isLeader) continue;
+        if (session?.direct_agent_id === id) {
+          directSessionIds.push(sessionId);
+        } else {
+          throw new AgentValidationError(
+            'leader_required',
+            'this agent is a room leader; hand the room to another agent before removing it',
+          );
+        }
+      }
+      // 1:1 direct-bot sessions cannot hand leadership away; deleting the Bot
+      // cleanly tears down its own direct session(s) with it.
+      for (const sessionId of directSessionIds) {
+        await destroySession(ctx, sessionId, 'bot deleted');
+      }
+      removeAgent(ctx.db, id);
       // `agents/` cannot import `peer/`; the composition point does the
       // cross-domain cleanup. A deleted agent must not linger in /peer/info.
-      removeExposure(ctx.db, req.params.id!);
+      removeExposure(ctx.db, id);
       res.status(204).end();
     } catch (err) {
       sendAgentError(res, err);
     }
-  });
+  }));
 
   // ── room membership ──────────────────────────────────────────────
 
@@ -492,14 +561,16 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
       res.status(404).json({ error: 'session not found', code: 'session_not_found' });
       return;
     }
+    if (session.direct_agent_id) {
+      res.status(409).json({
+        error: 'direct bot sessions do not allow adding other bots',
+        code: 'direct_session',
+      });
+      return;
+    }
     const body = (req.body ?? {}) as { agentId?: unknown };
     const agentId = typeof body.agentId === 'string' ? body.agentId : '';
     try {
-      // The single-writable rule is checked here, at membership time: telling
-      // someone "this room already has a writer" while they are saving is a
-      // save-time answer, whereas failing a run they just triggered is a shock.
-      const agent = getAgent(ctx.db, agentId);
-      if (agent) assertWritableSlotFree(ctx.db, session.id, agent);
       addToSession(ctx.db, { id: session.id, workspaceId: session.workspace_id }, agentId);
       ctx.sessionNotifier?.publish(session.id, { type: 'members_changed', sessionId: session.id });
       res.status(204).end();
@@ -567,6 +638,16 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
     const discarded = collectAgentNativeSessions(ctx, session.id, agentId);
     ctx.db.agents.clearAgentThreadByOwner(session.id, agentId);
     ctx.db.agents.clearNativeTranscriptByOwner(session.id, agentId);
+    if (session.direct_agent_id === agentId) {
+      ctx.db.messages.addCommittedMessage({
+        sessionId: session.id,
+        role: 'system',
+        content: 'context_reset',
+        agentId,
+        turnId: null,
+        taskId: null,
+      });
+    }
     void cleanupNativeSessions(ctx, discarded);
     res.status(204).end();
   });

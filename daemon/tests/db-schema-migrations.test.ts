@@ -51,6 +51,7 @@ idx_peer_tokens_hash
 idx_peer_tokens_peer
 idx_peers_direction
 idx_peers_remote
+idx_quick_prompts_scope
 idx_runs_agent
 idx_runs_command
 idx_runs_peer_client_run
@@ -81,6 +82,7 @@ peer_invites
 peer_threads
 peer_tokens
 peers
+quick_prompts
 runs
 scheduled_tasks
 session_agents

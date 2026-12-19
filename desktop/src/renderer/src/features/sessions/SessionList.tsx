@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { DEFAULT_SESSION_SECTIONS, useAppearance } from '../../store/appearance';
 import { bucketSessions, BUCKET_LABELS, type BucketId } from '../../store/sessionBuckets';
 import { ContextMenu, useContextMenu, type MenuItem } from '../../ui/ContextMenu';
@@ -8,11 +8,15 @@ import { IS_MAC } from '../../ui/platform';
 import { comboLabel } from '../../shortcuts/shortcuts';
 import { runtimeIdentity } from '../../../../shared/runtime-identity';
 import { SessionListSkeleton } from '../../ui/Skeleton';
-import type { PeerSessionDto, SessionDto } from '../../../../shared/contract';
+import type { AgentProfileDto, PeerSessionDto, SessionDto } from '../../../../shared/contract';
 
 interface Props {
   /** Group choices are per workspace; '' is the no-workspace fallback. */
   workspaceId: string;
+  /** Enabled workspace Bots shown in the permanent `Bots` section. */
+  bots: AgentProfileDto[];
+  /** Currently open direct-bot id (covers both created and blank pending chats). */
+  activeDirectAgentId: string | null;
   sessions: SessionDto[];
   /** Hidden sessions a remote peer is driving with our exposed agents. */
   peerSessions: PeerSessionDto[];
@@ -22,6 +26,9 @@ interface Props {
   failed: ReadonlySet<string>;
   loading: boolean;
   onSelect(id: string): void;
+  onSelectBot(bot: AgentProfileDto): void;
+  onClearBotHistory(bot: AgentProfileDto, sessionId: string): void;
+  onOpenBotSettings(): void;
   onRename(id: string, title: string): void;
   onDelete(id: string): void;
   onCopy(text: string): void;
@@ -37,6 +44,8 @@ interface Props {
  */
 export function SessionList({
   workspaceId,
+  bots,
+  activeDirectAgentId,
   sessions,
   peerSessions,
   selectedId,
@@ -44,6 +53,9 @@ export function SessionList({
   failed,
   loading,
   onSelect,
+  onSelectBot,
+  onClearBotHistory,
+  onOpenBotSettings,
   onRename,
   onDelete,
   onCopy,
@@ -55,6 +67,7 @@ export function SessionList({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ older: true });
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [botsCollapsed, setBotsCollapsed] = useState(false);
   const [taskCollapsed, setTaskCollapsed] = useState(false);
   const [peerCollapsed, setPeerCollapsed] = useState(false);
   const [cabinetCollapsed, setCabinetCollapsed] = useState(false);
@@ -65,22 +78,64 @@ export function SessionList({
   );
   const setSessionSection = useAppearance((state) => state.setSessionSection);
 
+  const visibleBotIds = useMemo(() => new Set(bots.map((bot) => bot.id)), [bots]);
+  const directSessionByBot = useMemo(() => {
+    const map = new Map<string, SessionDto>();
+    for (const session of sessions) {
+      if (!session.directAgentId) continue;
+      const existing = map.get(session.directAgentId);
+      if (!existing || session.lastActiveAt > existing.lastActiveAt) {
+        map.set(session.directAgentId, session);
+      }
+    }
+    return map;
+  }, [sessions]);
+  // Only hide the single primary 1:1 session bound to an enabled Bot in the top
+  // `Bots` strip; disabled Bots or historical duplicate 1:1 sessions stay
+  // visible in 会话 so nothing becomes unreachable.
+  const isDirectBotSession = (session: SessionDto): boolean =>
+    Boolean(
+      session.directAgentId &&
+        visibleBotIds.has(session.directAgentId) &&
+        directSessionByBot.get(session.directAgentId)?.id === session.id,
+    );
+
+  const sortedBots = useMemo(() => {
+    return [...bots].sort((a, b) => {
+      const sa = directSessionByBot.get(a.id);
+      const sb = directSessionByBot.get(b.id);
+      if (sa && sb) return sb.lastActiveAt - sa.lastActiveAt;
+      if (sa) return -1;
+      if (sb) return 1;
+      return 0;
+    });
+  }, [bots, directSessionByBot]);
+
   const isTaskRelated = (session: SessionDto): boolean =>
     (session.scheduledTaskCount ?? 0) > 0 || session.purpose === 'task_config';
-  const taskSessions = useMemo(() => sessions.filter(isTaskRelated), [sessions]);
-  const cabinetSessions = useMemo(
-    () => sessions.filter((session) => !isTaskRelated(session) && session.purpose === 'cabinet'),
-    [sessions],
+  const taskSessions = useMemo(
+    () => sessions.filter((session) => !isDirectBotSession(session) && isTaskRelated(session)),
+    [sessions, visibleBotIds],
   );
-  // 会话 holds everything unless 内阁会议 is pulled out; checking 更早/远端 only
-  // moves those rows, it never removes them from the list.
+  const cabinetSessions = useMemo(
+    () =>
+      sessions.filter(
+        (session) =>
+          !isDirectBotSession(session) && !isTaskRelated(session) && session.purpose === 'cabinet',
+      ),
+    [sessions, visibleBotIds],
+  );
+  // 会话 holds ordinary task sessions (active 1:1 direct-bot chats live in the
+  // `Bots` strip above so they never drift into chronological history).
   const normalSessions = useMemo(
     () =>
       sessions.filter(
         (session) =>
-          !isTaskRelated(session) && !(sections.cabinet && session.purpose === 'cabinet'),
+          !isDirectBotSession(session) &&
+          !isTaskRelated(session) &&
+          !(sections.cabinet && session.purpose === 'cabinet'),
       ),
-    [sessions, sections.cabinet],
+    [sessions, sections.cabinet, visibleBotIds],
   );
   const baseBuckets = useMemo(
     () => bucketSessions({ sessions: normalSessions, needsInput: new Set(needsInput.keys()), failed }),
@@ -114,8 +169,10 @@ export function SessionList({
   }, [nonEmpty]);
   const isOpen = (id: BucketId): boolean => collapsed[id] !== undefined ? !collapsed[id] : defaultOpen.has(id);
 
-  if (loading && sessions.length === 0 && peerSessions.length === 0) return <SessionListSkeleton />;
-  if (sessions.length === 0 && peerSessions.length === 0) {
+  if (loading && sessions.length === 0 && peerSessions.length === 0 && bots.length === 0) {
+    return <SessionListSkeleton />;
+  }
+  if (sessions.length === 0 && peerSessions.length === 0 && bots.length === 0) {
     return (
       <div className="empty">
         还没有会话
@@ -179,9 +236,17 @@ export function SessionList({
             <div className="session-title">{session.title ?? '未命名会话'}</div>
           )}
           <div className="session-meta">
-            <span className="agent" style={{ color: identity.color }} title={identity.displayName}>
+            <span
+              className="agent"
+              style={{ color: identity.color }}
+              title={
+                session.directAgentName
+                  ? `${session.directAgentName} · ${identity.displayName}`
+                  : identity.displayName
+              }
+            >
               <RuntimeIcon id={session.runtime} size={11} />
-              {identity.displayName}
+              {session.directAgentName ?? identity.displayName}
             </span>
             {(taskCount > 0 || session.purpose === 'task_config') && (
               <>
@@ -298,8 +363,133 @@ export function SessionList({
     );
   }
 
+  function botMenuFor(bot: AgentProfileDto, directSession: SessionDto | undefined): MenuItem[] {
+    const items: MenuItem[] = [];
+    if (directSession) {
+      items.push({
+        id: 'new-window',
+        label: '在新窗口打开',
+        run: () => onOpenWindow(directSession.id),
+      });
+      items.push({
+        id: 'clear-history',
+        label: '清空聊天记录',
+        danger: true,
+        run: () => onClearBotHistory(bot, directSession.id),
+      });
+    }
+    items.push({
+      id: 'manage-bots',
+      label: '管理 Bots…',
+      run: onOpenBotSettings,
+    });
+    return items;
+  }
+
+  function renderBotAvatar(bot: AgentProfileDto): ReactNode {
+    const directSession = directSessionByBot.get(bot.id);
+    const waiting = directSession ? (needsInput.get(directSession.id) ?? 0) : 0;
+    const running = directSession?.running ?? false;
+    const identity = runtimeIdentity(bot.backend);
+    const selected =
+      (directSession !== undefined && directSession.id === selectedId) ||
+      activeDirectAgentId === bot.id;
+    const offline = !bot.available && bot.kind !== 'peer';
+    const tooltip = [
+      bot.name,
+      bot.kind === 'peer' ? '远端' : identity.displayName,
+      offline ? '当前离线' : null,
+      directSession ? `最近 ${relativeTime(directSession.lastActiveAt)}` : '点击开始 1:1 对话',
+      bot.summary && bot.summary !== bot.name ? bot.summary : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    return (
+      <button
+        key={bot.id}
+        type="button"
+        className={[
+          'bot-avatar-item',
+          selected ? 'is-selected' : '',
+          offline ? 'is-offline' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        onClick={() => onSelectBot(bot)}
+        onContextMenu={(event) => open(event, botMenuFor(bot, directSession))}
+        title={tooltip}
+      >
+        <span
+          className="bot-avatar-circle"
+          style={{ '--bot-accent': identity.color } as CSSProperties}
+        >
+          {bot.avatar?.trim() ? (
+            <span className="bot-avatar-glyph">{bot.avatar.trim()}</span>
+          ) : (
+            <RuntimeIcon id={bot.backend} size={18} />
+          )}
+          {waiting > 0 && (
+            <span className="bot-avatar-wait" aria-label={`${waiting} 个待审批`}>
+              {waiting}
+            </span>
+          )}
+          {waiting === 0 && running && <span className="bot-avatar-pulse" aria-label="运行中" />}
+          {waiting === 0 && !running && bot.kind === 'peer' && (
+            <span className="bot-avatar-peer" title="远端 Bot">
+              远
+            </span>
+          )}
+        </span>
+        <span className="bot-avatar-name">{bot.name}</span>
+      </button>
+    );
+  }
+
   return (
     <>
+      {sortedBots.length > 0 && (
+        <section className="bucket bot-strip-bucket">
+          <div className="bucket-head-wrap">
+            <button
+              className={`bucket-head${botsCollapsed ? ' collapsed' : ''}`}
+              onClick={() => setBotsCollapsed((value) => !value)}
+              title={botsCollapsed ? '展开' : '折叠'}
+            >
+              <span className="chevron">
+                <Icon name={botsCollapsed ? 'chevron-right' : 'chevron-down'} size={12} />
+              </span>
+              <span className="bucket-label">Bots</span>
+              <span className="bucket-count">{sortedBots.length}</span>
+            </button>
+            <button
+              className="icon-btn bucket-settings"
+              title="管理 Bots"
+              aria-label="管理 Bots"
+              onClick={onOpenBotSettings}
+            >
+              <Icon name="settings" size={13} />
+            </button>
+          </div>
+          {!botsCollapsed && (
+            <div
+              className="bot-strip"
+              role="list"
+              aria-label="工作区 Bots"
+              onWheel={(event) => {
+                const el = event.currentTarget;
+                if (el.scrollWidth <= el.clientWidth) return;
+                if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+                  el.scrollLeft += event.deltaY;
+                }
+              }}
+            >
+              {sortedBots.map(renderBotAvatar)}
+            </div>
+          )}
+        </section>
+      )}
+
       {buckets
         .filter(
           (bucket) =>

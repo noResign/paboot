@@ -20,6 +20,10 @@ export interface SessionRow {
   title: string | null;
   /** `task_config` for the per-workspace AI authoring chat; NULL otherwise. */
   purpose: string | null;
+  /** Set when created as a 1:1 direct chat with a defined Bot (no group expansion). */
+  direct_agent_id?: string | null;
+  /** High-water mark for `events.room_seq` preserved across history pruning. */
+  room_seq_floor?: number;
   /** Implementation session bound to a `kind='plan'` knowledge document. */
   plan_id?: string | null;
   /** Primary end; P0 only adds the column, so it stays NULL until S1/S2. */

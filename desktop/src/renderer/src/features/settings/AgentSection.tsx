@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { api } from '../../ipc/client';
 import { useConnection } from '../../store/connection';
 import { useScope } from '../../store/sessions';
 import { Icon } from '../../ui/Icon';
+import { RuntimeIcon } from '../../ui/RuntimeIcon';
 import { apiErrorOf, friendlyMessage } from '../../../../shared/errors';
-import { sortRuntimes } from '../../../../shared/runtime-identity';
+import { runtimeIdentity, sortRuntimes } from '../../../../shared/runtime-identity';
 import { sharingButtonLabel, sharingStatusLabel } from './agentSharing';
 import type {
   AgentProfileDetailDto,
@@ -20,6 +21,9 @@ interface RuntimeOption {
   available: boolean;
 }
 
+type RetentionMode = 'forever' | '7' | '14' | '30' | '90' | 'custom';
+const RETENTION_PRESETS = ['7', '14', '30', '90'] as const;
+
 interface Draft {
   name: string;
   summary: string;
@@ -27,6 +31,8 @@ interface Draft {
   instructions: string;
   runtime: string;
   readOnly: boolean;
+  retentionMode: RetentionMode;
+  retentionCustom: string;
 }
 
 const EMPTY_DRAFT: Draft = {
@@ -35,7 +41,144 @@ const EMPTY_DRAFT: Draft = {
   instructions: '',
   runtime: '',
   readOnly: true,
+  retentionMode: 'forever',
+  retentionCustom: '30',
 };
+
+function retentionDraftFromDays(
+  days: number | null | undefined,
+): { retentionMode: RetentionMode; retentionCustom: string } {
+  if (days == null) return { retentionMode: 'forever', retentionCustom: '30' };
+  const text = String(days);
+  if ((RETENTION_PRESETS as readonly string[]).includes(text)) {
+    return { retentionMode: text as RetentionMode, retentionCustom: text };
+  }
+  return { retentionMode: 'custom', retentionCustom: text };
+}
+
+function resolveRetentionDays(
+  mode: RetentionMode,
+  custom: string,
+): { ok: true; days: number | null } | { ok: false; error: string } {
+  if (mode === 'forever') return { ok: true, days: null };
+  if (mode !== 'custom') return { ok: true, days: Number(mode) };
+  const trimmed = custom.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false, error: '保留天数请填写 1～365 之间的整数' };
+  }
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value < 1 || value > 365) {
+    return { ok: false, error: '保留天数请填写 1～365 之间的整数' };
+  }
+  return { ok: true, days: value };
+}
+
+function BotOptionsRow({
+  showReadOnly,
+  readOnly,
+  onReadOnlyChange,
+  retentionMode,
+  retentionCustom,
+  onRetentionChange,
+  disabled,
+}: {
+  showReadOnly: boolean;
+  readOnly: boolean;
+  onReadOnlyChange?: (value: boolean) => void;
+  retentionMode: RetentionMode;
+  retentionCustom: string;
+  onRetentionChange: (next: { retentionMode: RetentionMode; retentionCustom: string }) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="agent-options-block">
+      <div className={`agent-options-grid${showReadOnly ? '' : ' is-single'}`}>
+        {showReadOnly && onReadOnlyChange && (
+          <div className="agent-option-cell">
+            <span className="agent-option-label">代码权限</span>
+            <div className="agent-seg" role="radiogroup" aria-label="代码权限">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={readOnly}
+                title="只读（不改代码）"
+                className={`agent-seg-btn${readOnly ? ' active' : ''}`}
+                disabled={disabled}
+                onClick={() => onReadOnlyChange(true)}
+              >
+                只读
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!readOnly}
+                title="可写（允许修改文件）"
+                className={`agent-seg-btn${!readOnly ? ' active' : ''}`}
+                disabled={disabled}
+                onClick={() => onReadOnlyChange(false)}
+              >
+                可写
+              </button>
+            </div>
+          </div>
+        )}
+        <div className="agent-option-cell">
+          <span className="agent-option-label">1:1 聊天记录保留</span>
+          <div className="agent-retention-controls">
+            <select
+              className="model-select"
+              aria-label="1:1 聊天记录保留"
+              value={retentionMode}
+              disabled={disabled}
+              onChange={(event) => {
+                const nextMode = event.target.value as RetentionMode;
+                onRetentionChange({
+                  retentionMode: nextMode,
+                  retentionCustom:
+                    nextMode === 'custom'
+                      ? retentionCustom || '30'
+                      : nextMode === 'forever'
+                        ? retentionCustom
+                        : nextMode,
+                });
+              }}
+            >
+              <option value="forever">永久保留</option>
+              <option value="7">最近 7 天</option>
+              <option value="14">最近 14 天</option>
+              <option value="30">最近 30 天</option>
+              <option value="90">最近 90 天</option>
+              <option value="custom">自定义天数…</option>
+            </select>
+            {retentionMode === 'custom' && (
+              <label className="agent-retention-custom">
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  step={1}
+                  aria-label="自定义保留天数"
+                  value={retentionCustom}
+                  disabled={disabled}
+                  onChange={(event) =>
+                    onRetentionChange({
+                      retentionMode: 'custom',
+                      retentionCustom: event.target.value,
+                    })
+                  }
+                />
+                <span>天</span>
+              </label>
+            )}
+          </div>
+        </div>
+      </div>
+      <span className="hint">
+        超期后后台自动清理该 Bot 1:1 对话的历史展示记录与过期附件，不影响当前模型上下文。
+      </span>
+    </div>
+  );
+}
 
 type ShareAccess = 'read' | 'write';
 type AgentFilter = 'all' | 'local' | 'remote' | 'shared';
@@ -109,11 +252,17 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
     summary: string;
     instructions: string;
     runtime: string;
+    readOnly: boolean;
+    retentionMode: RetentionMode;
+    retentionCustom: string;
   }>({
     name: '',
     summary: '',
     instructions: '',
     runtime: 'builtin',
+    readOnly: true,
+    retentionMode: 'forever',
+    retentionCustom: '30',
   });
   /** Cross-machine sharing: loaded with the list and refreshed after mutations. */
   const [sharing, setSharing] = useState<string | null>(null);
@@ -344,6 +493,11 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
       setError('先给 Bot 起个名字');
       return;
     }
+    const retention = resolveRetentionDays(draft.retentionMode, draft.retentionCustom);
+    if (!retention.ok) {
+      setError(retention.error);
+      return;
+    }
     setBusy(true);
     setError(null);
     const body: AgentProfileRequest = {
@@ -353,6 +507,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
       kind: draft.runtime === 'builtin' ? 'builtin' : 'runtime',
       runtime: draft.runtime === 'builtin' ? null : draft.runtime,
       readOnly: draft.readOnly,
+      historyRetentionDays: retention.days,
     };
     const res = await api.createAgentProfile(selected.id, body);
     if (!res.ok) {
@@ -360,7 +515,14 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
       setBusy(false);
       return;
     }
-    setDraft((current) => ({ ...current, name: '', summary: '', instructions: '' }));
+    setDraft((current) => ({
+      ...current,
+      name: '',
+      summary: '',
+      instructions: '',
+      retentionMode: 'forever',
+      retentionCustom: '30',
+    }));
     setIdea('');
     setNotice(`已创建「${res.data.agent.name}」。在会话里输入 @ 即可把它拉进房间。`);
     setCreateOpen(false);
@@ -384,9 +546,16 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
     // the whole list, but fetch on demand so opening the editor can never save
     // an empty definition over a real one.
     let instructions = details[agent.id]?.instructions;
+    let readOnly = details[agent.id]?.readOnly ?? agent.readOnly ?? false;
+    let historyRetentionDays =
+      details[agent.id]?.historyRetentionDays ?? agent.historyRetentionDays ?? null;
     if (instructions === undefined) {
       const res = await api.agentProfile(agent.id);
-      if (res.ok) instructions = res.data.agent.instructions;
+      if (res.ok) {
+        instructions = res.data.agent.instructions;
+        readOnly = res.data.agent.readOnly;
+        historyRetentionDays = res.data.agent.historyRetentionDays ?? null;
+      }
     }
     setEditing(agent.id);
     // The list DTO falls an empty summary back to the name; do not pre-fill that.
@@ -395,6 +564,8 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
       summary: agent.summary === agent.name ? '' : agent.summary,
       instructions: instructions ?? '',
       runtime: agent.backend || 'builtin',
+      readOnly,
+      ...retentionDraftFromDays(historyRetentionDays),
     });
     setError(null);
     setNotice(null);
@@ -406,16 +577,27 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
       setError('名字不能为空');
       return;
     }
+    const retention = resolveRetentionDays(editDraft.retentionMode, editDraft.retentionCustom);
+    if (!retention.ok) {
+      setError(retention.error);
+      return;
+    }
     setBusy(true);
     setError(null);
     const body: AgentProfileRequest = {
       name,
       summary: editDraft.summary.trim(),
       instructions: editDraft.instructions.trim(),
-      ...(agent.kind !== 'peer' && !agent.isImplicit && editDraft.runtime
+      historyRetentionDays: retention.days,
+      ...(agent.kind !== 'peer' && !agent.isImplicit
         ? {
-            kind: editDraft.runtime === 'builtin' ? 'builtin' : 'runtime',
-            runtime: editDraft.runtime === 'builtin' ? null : editDraft.runtime,
+            readOnly: editDraft.readOnly,
+            ...(editDraft.runtime
+              ? {
+                  kind: editDraft.runtime === 'builtin' ? 'builtin' : 'runtime',
+                  runtime: editDraft.runtime === 'builtin' ? null : editDraft.runtime,
+                }
+              : {}),
           }
         : {}),
     };
@@ -431,24 +613,41 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
     setBusy(false);
   }
 
-  async function setReadOnly(agent: AgentProfileDto, value: boolean): Promise<void> {
-    setBusy(true);
-    const body: AgentProfileRequest = { readOnly: value };
-    const res = await api.updateAgentProfile(agent.id, body);
-    if (!res.ok) setError(errorText(res));
-    await load();
-    setBusy(false);
-  }
+  const editingAgent = useMemo(
+    () => (editing ? (agents?.find((agent) => agent.id === editing) ?? null) : null),
+    [agents, editing],
+  );
+  const editingDetail = editingAgent ? details[editingAgent.id] : undefined;
+
+  useEffect(() => {
+    if (!editing && !createOpen && !remoteOpen) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      if (editing && !busy) {
+        setEditing(null);
+      } else if (createOpen && !busy) {
+        cancelCreate();
+      } else if (remoteOpen && !remoteBusy) {
+        setRemoteOpen(false);
+        setError(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editing, createOpen, remoteOpen, busy, remoteBusy]);
 
   async function remove(agent: AgentProfileDto): Promise<void> {
     const confirmed = window.confirm(
-      `删除「${agent.name}」？\n\n所有会话里的这个 Bot 也会被移除；历史消息会保留，显示为「已移除的 Bot」。`,
+      `删除「${agent.name}」？\n\n• 它的 1:1 常驻对话（含全部历史消息、附件、快捷输入与 runtime 原生会话记录）会一并永久删除，无法恢复。\n• 它曾参与过的群聊历史会保留，显示为「已移除的 Bot」。`,
     );
     if (!confirmed) return;
     setBusy(true);
     const res = await api.deleteAgentProfile(agent.id);
     if (!res.ok) setError(errorText(res));
-    else setNotice(`已删除「${agent.name}」`);
+    else {
+      if (editing === agent.id) setEditing(null);
+      setNotice(`已删除「${agent.name}」`);
+    }
     await load();
     setBusy(false);
   }
@@ -563,7 +762,13 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
   async function removeRemote(agent: AgentProfileDto): Promise<void> {
     const peerId = details[agent.id]?.peerId;
     if (!peerId) return;
-    if (!window.confirm(`断开远端 Bot「${agent.name}」？这台机器与对方的连接会被删除。`)) return;
+    if (
+      !window.confirm(
+        `断开远端 Bot「${agent.name}」？\n\n• 这台机器与对方的连接会被删除，它的 1:1 常驻对话记录也会一并清除。\n• 它曾参与过的群聊历史会保留。`,
+      )
+    ) {
+      return;
+    }
     setBusy(true);
     const res = await api.removePeer(peerId);
     if (!res.ok) setError(errorText(res));
@@ -576,14 +781,12 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
     <section className="settings-section agent-section">
       <header className="agent-hero">
         <div className="agent-hero-copy">
-          <span className="agent-kicker">工作区 Bots</span>
           <div className="agent-hero-title">
             <h3>Bots</h3>
             {agents !== null && <span className="agent-total">{agents.length}</span>}
           </div>
           <p className="agent-lead">
-            管理工作区里的本机与远端 Bot。创建后不会自动进入会话，在会话中用{' '}
-            <kbd>@</kbd> 点名即可加入房间。
+            左侧栏点击 Bot 头像可随时 1:1 对话；在普通会话中用 <kbd>@</kbd> 点名即可拉入协作。
           </p>
         </div>
         <div className="agent-hero-actions">
@@ -605,11 +808,8 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
           <button
             className="btn ghost"
             onClick={() => {
-              if (remoteOpen) {
-                setRemoteOpen(false);
-                return;
-              }
-              if (createOpen) cancelCreate();
+              setError(null);
+              setNotice(null);
               setRemoteOpen(true);
             }}
           >
@@ -619,16 +819,13 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
           <button
             className="btn primary"
             onClick={() => {
-              if (createOpen) {
-                cancelCreate();
-                return;
-              }
-              setRemoteOpen(false);
+              setError(null);
+              setNotice(null);
               setCreateOpen(true);
             }}
           >
-            <Icon name={createOpen ? 'x' : 'plus'} size={13} />
-            {createOpen ? '收起新建' : '新建 Bot'}
+            <Icon name="plus" size={13} />
+            新建 Bot
           </button>
         </div>
       </header>
@@ -647,7 +844,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
           </button>
         </div>
       )}
-      {error && (
+      {error && !editingAgent && !createOpen && !remoteOpen && (
         <div className="agent-feedback error">
           <Icon name="alert" size={14} />
           <span>{error}</span>
@@ -683,66 +880,10 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
             </button>
           ))}
         </div>
-        <span className="agent-filter-summary">
-          {sharedCount > 0 ? `${sharedCount} 个 Bot 正在被远端调用` : '当前没有远端共享'}
-        </span>
+        {sharedCount > 0 && (
+          <span className="agent-filter-summary">{sharedCount} 个 Bot 正在被远端调用</span>
+        )}
       </div>
-
-      {remoteOpen && (
-        <div className="agent-panel agent-remote">
-          <div className="agent-panel-head">
-            <div className="agent-panel-copy">
-              <b>添加远端 Bot</b>
-              <span>粘贴另一台机器生成的邀请链接。一个邀请只能加入一个 Bot。</span>
-            </div>
-            <button
-              className="icon-btn"
-              title="关闭"
-              aria-label="关闭添加远端 Bot"
-              onClick={() => setRemoteOpen(false)}
-            >
-              <Icon name="x" size={15} />
-            </button>
-          </div>
-          <div className="agent-remote-grid">
-            <label className="agent-input-field agent-remote-url">
-              <span>邀请链接</span>
-              <input
-                value={remoteUrl}
-                placeholder="paboot://join?host=…&port=…&fp=…&t=…&exp=…"
-                onChange={(event) => setRemoteUrl(event.target.value)}
-              />
-            </label>
-            <label className="agent-input-field">
-              <span>本机名称（可选）</span>
-              <input
-                value={remoteLabel}
-                placeholder="例如：公司那台"
-                maxLength={40}
-                onChange={(event) => setRemoteLabel(event.target.value)}
-              />
-            </label>
-          </div>
-          <div className="agent-warning">
-            <Icon name="alert" size={14} />
-            <span>
-              回答由对方机器生成并消耗对方额度；对方可以使用它自己的全部工具与上下文。
-            </span>
-          </div>
-          <div className="agent-panel-actions">
-            <button className="btn ghost" onClick={() => setRemoteOpen(false)}>
-              取消
-            </button>
-            <button
-              className="btn primary"
-              disabled={remoteBusy || !remoteUrl.trim()}
-              onClick={() => void joinRemote()}
-            >
-              {remoteBusy ? '正在连接…' : '添加远端 Bot'}
-            </button>
-          </div>
-        </div>
-      )}
 
       <div className="agent-list" role="list">
         {agents === null ? (
@@ -781,6 +922,9 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
             const detail = details[agent.id];
             const exposure = exposures[agent.id];
             const shareSelection = shareAccess[agent.id] ?? defaultShareAccess(agent);
+            const identity = runtimeIdentity(agent.backend);
+            const isReadOnly = detail?.readOnly ?? agent.readOnly ?? false;
+            const retentionDays = detail?.historyRetentionDays ?? agent.historyRetentionDays ?? null;
             return (
               <article
                 className={`agent-card${sharing === agent.id ? ' is-sharing' : ''}`}
@@ -791,39 +935,64 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                 <div className="agent-identity">
                   <span
                     className={`agent-avatar${agent.kind === 'peer' ? ' is-remote' : ''}`}
+                    style={
+                      agent.kind === 'peer'
+                        ? undefined
+                        : ({ '--bot-accent': identity.color } as CSSProperties)
+                    }
                     aria-hidden="true"
                   >
                     {(agent.name.trim()[0] ?? '?').toUpperCase()}
                   </span>
-                  <div className="agent-card-title">
-                    <b>{agent.name}</b>
-                    <span className="agent-badges">
-                      {detail?.isImplicit && <span className="badge">默认</span>}
-                      {agent.kind === 'peer' && <span className="badge">远端 Bot</span>}
-                      {agent.kind === 'peer' && agent.peerAccess && (
-                        <span className={`badge${agent.peerAccess === 'write' ? ' warn' : ''}`}>
-                          {agent.peerAccess === 'read' ? '只读' : '可读写'}
-                        </span>
-                      )}
-                      {exposure && (
+                  <div className="agent-card-main">
+                    <div className="agent-card-title">
+                      <b>{agent.name}</b>
+                      <span className="agent-badges">
+                        {detail?.isImplicit && <span className="badge">默认</span>}
+                        {agent.kind === 'peer' && <span className="badge">远端</span>}
+                        {exposure && (
+                          <span
+                            className={`badge${
+                              !exposure.enabled
+                                ? ' subtle'
+                                : exposure.contract.access === 'write'
+                                  ? ' warn'
+                                  : ' share'
+                            }`}
+                          >
+                            {sharingStatusLabel(exposure)}
+                          </span>
+                        )}
+                        {agent.heavy && <span className="badge">外部 CLI</span>}
+                        {!agent.enabled && <span className="badge">已停用</span>}
+                        {agent.enabled && !agent.online && (
+                          <span className="badge warn">离线</span>
+                        )}
+                      </span>
+                    </div>
+                    <p className="agent-summary">
+                      {agent.summary && agent.summary !== agent.name ? agent.summary : '暂无简介'}
+                    </p>
+                    <div className="agent-card-meta">
+                      <span className="agent-meta-pill">
+                        <RuntimeIcon id={agent.backend} size={11} />
+                        {backendLabel(agent.backend)}
+                      </span>
+                      {agent.kind === 'peer' ? (
                         <span
-                          className={`badge${
-                            !exposure.enabled
-                              ? ' subtle'
-                              : exposure.contract.access === 'write'
-                                ? ' warn'
-                                : ' share'
-                          }`}
+                          className={`agent-meta-pill${agent.peerAccess === 'write' ? ' is-warn' : ''}`}
                         >
-                          {sharingStatusLabel(exposure)}
+                          {agent.peerAccess === 'write' ? '远端可写' : '远端只读'}
+                        </span>
+                      ) : (
+                        <span className={`agent-meta-pill${isReadOnly ? '' : ' is-write'}`}>
+                          {isReadOnly ? '只读' : '可写'}
                         </span>
                       )}
-                      {agent.heavy && <span className="badge">外部 CLI</span>}
-                      {!agent.enabled && <span className="badge">已停用</span>}
-                      {agent.enabled && !agent.online && (
-                        <span className="badge warn">当前离线</span>
-                      )}
-                    </span>
+                      <span className="agent-meta-pill">
+                        {retentionDays != null ? `1:1 保留 ${retentionDays} 天` : '1:1 永久保留'}
+                      </span>
+                    </div>
                   </div>
                 </div>
                 <div className="agent-card-actions">
@@ -832,7 +1001,15 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                       <button className="btn ghost" disabled={busy} onClick={() => void probeRemote(agent)}>
                         探活
                       </button>
-                      <button className="btn ghost" disabled={busy} onClick={() => void removeRemote(agent)}>
+                      <button
+                        className="btn ghost"
+                        disabled={busy}
+                        onClick={() => void startEdit(agent)}
+                      >
+                        <Icon name="pencil" size={12} />
+                        编辑
+                      </button>
+                      <button className="btn ghost danger" disabled={busy} onClick={() => void removeRemote(agent)}>
                         断开
                       </button>
                     </>
@@ -846,144 +1023,26 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                       <button
                         className="btn ghost"
                         disabled={busy}
-                        onClick={() =>
-                          editing === agent.id ? setEditing(null) : void startEdit(agent)
-                        }
+                        onClick={() => void startEdit(agent)}
                       >
                         <Icon name="pencil" size={12} />
-                        {editing === agent.id ? '取消' : '编辑'}
+                        编辑
                       </button>
+                      {!detail?.isImplicit && (
+                        <button
+                          className="icon-btn agent-card-delete"
+                          title={`删除「${agent.name}」`}
+                          aria-label={`删除「${agent.name}」`}
+                          disabled={busy}
+                          onClick={() => void remove(agent)}
+                        >
+                          <Icon name="trash" size={14} />
+                        </button>
+                      )}
                     </>
                   )}
                 </div>
               </header>
-              {editing === agent.id ? (
-                <div className="agent-edit-form">
-                  <div className="agent-create-row">
-                    <input
-                      value={editDraft.name}
-                      placeholder="名字，例如：审阅"
-                      maxLength={40}
-                      onChange={(event) =>
-                        setEditDraft((current) => ({ ...current, name: event.target.value }))
-                      }
-                    />
-                    {agent.kind !== 'peer' && !agent.isImplicit && (
-                      <select
-                        className="model-select"
-                        aria-label="运行时"
-                        value={editDraft.runtime}
-                        onChange={(event) =>
-                          setEditDraft((current) => ({ ...current, runtime: event.target.value }))
-                        }
-                      >
-                        {sortRuntimes(
-                          runtimes.filter(
-                            (runtime) => runtime.available || runtime.id === editDraft.runtime,
-                          ),
-                        ).map((runtime) => (
-                          <option key={runtime.id} value={runtime.id} disabled={!runtime.available}>
-                            {runtime.name}
-                            {runtime.available ? '' : '（不可用）'}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-                  {agent.kind !== 'peer' &&
-                    !agent.isImplicit &&
-                    editDraft.runtime !== agent.backend && (
-                      <span className="hint">
-                        切换运行时会重置该 Bot 的模型选择，并删除它在各房间里的外部会话记录（无法恢复；内置记录会保留，直到手动清空上下文）。
-                      </span>
-                    )}
-                  <input
-                    value={editDraft.summary}
-                    placeholder="一句话简介"
-                    maxLength={40}
-                    onChange={(event) =>
-                      setEditDraft((current) => ({ ...current, summary: event.target.value }))
-                    }
-                  />
-                  <div className="agent-instructions-field">
-                    <div className="agent-field-head">
-                      <span>定义（可选）</span>
-                      <div className="agent-field-head-actions">
-                        <label
-                          className="agent-toggle"
-                          title="会把「创建到」工作区的名称、端、知识标题、顶层目录名发给模型（不含文件内容）"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={useWorkspaceContext}
-                            onChange={(event) => setUseWorkspaceContext(event.target.checked)}
-                          />
-                          参考所选工作区
-                        </label>
-                        <button
-                          className="btn ghost"
-                          disabled={generating || !editDraft.name.trim()}
-                          onClick={() => void generateDefinition('edit')}
-                        >
-                          {generating ? '生成中…' : '重写定义'}
-                        </button>
-                      </div>
-                    </div>
-                    <textarea
-                      className="agent-instructions"
-                      value={editDraft.instructions}
-                      placeholder="告诉它它是谁、该怎么工作。会作为这个 Bot 的系统提示，不进入房间名册。"
-                      maxLength={20000}
-                      rows={6}
-                      onChange={(event) =>
-                        setEditDraft((current) => ({ ...current, instructions: event.target.value }))
-                      }
-                    />
-                  </div>
-                  <div className="agent-edit-actions">
-                    <button
-                      className="btn primary"
-                      disabled={busy || !editDraft.name.trim()}
-                      onClick={() => void saveEdit(agent)}
-                    >
-                      {busy ? '正在保存…' : '保存'}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <p className="agent-summary">{agent.summary || '还没有填写简介'}</p>
-                  <div className="agent-card-facts">
-                    <span>{backendLabel(agent.backend)}</span>
-                    {detail && <span>{detail.readOnly ? '只读模式' : '可写模式'}</span>}
-                    {agent.kind === 'peer' && <span>由远端机器执行</span>}
-                  </div>
-                </>
-              )}
-              {editing !== agent.id &&
-                detail &&
-                !detail.isImplicit &&
-                agent.kind !== 'peer' && (
-                <footer className="agent-card-foot">
-                  <label className="agent-toggle">
-                    <input
-                      type="checkbox"
-                      checked={detail.readOnly}
-                      disabled={busy}
-                      onChange={(event) => void setReadOnly(agent, event.target.checked)}
-                    />
-                    只读（不改代码）
-                  </label>
-                  <button
-                    className="btn ghost danger"
-                    disabled={busy}
-                    onClick={() => void remove(agent)}
-                  >
-                    <Icon name="trash" size={12} />
-                    删除
-                  </button>
-                </footer>
-                )}
 
               {sharing === agent.id && canShare(agent) && (
                 <div className="agent-share">
@@ -1155,154 +1214,258 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
         )}
       </div>
 
-      {createOpen && (
-        <div className="agent-panel agent-create">
-        <div className="agent-panel-head">
-          <div className="agent-panel-copy">
-            <b>新建 Bot</b>
-            <span>简介会展示给用户，也会进入其他 agent 的房间名册——写它能做什么。</span>
-          </div>
-          {selected && (
-            <span className="agent-create-workspace">
-              创建到
-              {workspaces.length > 1 ? (
-                <select
-                  className="agent-workspace"
-                  value={selected.id}
-                  onChange={(event) => setWorkspaceId(event.target.value)}
-                  aria-label="创建到的工作区"
-                >
-                  {workspaces.map((workspace) => (
-                    <option key={workspace.id} value={workspace.id}>
-                      {workspace.name}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <b>{selected.name}</b>
-              )}
-            </span>
-          )}
-          <button
-            className="icon-btn"
-            title="关闭"
-            aria-label="关闭新建 Bot"
-            onClick={cancelCreate}
+      {remoteOpen && (
+        <div
+          className="modal-scrim"
+          onClick={() => {
+            if (!remoteBusy) {
+              setRemoteOpen(false);
+              setError(null);
+            }
+          }}
+        >
+          <div
+            className="modal agent-edit-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="添加远端 Bot"
+            onClick={(event) => event.stopPropagation()}
           >
-            <Icon name="x" size={15} />
-          </button>
-        </div>
-        <div className="agent-idea">
-          <textarea
-            value={idea}
-            placeholder="描述你想要的 Bot：它帮你做什么、关注什么、不要做什么…"
-            maxLength={1000}
-            rows={2}
-            onChange={(event) => setIdea(event.target.value)}
-          />
-          <div className="agent-idea-actions">
-            <label
-              className="agent-toggle"
-              title="会把「创建到」工作区的名称、端、知识标题、顶层目录名发给模型（不含文件内容）"
-            >
-              <input
-                type="checkbox"
-                checked={useWorkspaceContext}
-                onChange={(event) => setUseWorkspaceContext(event.target.checked)}
-              />
-              参考所选工作区
-            </label>
-            <button
-              className="btn primary"
-              disabled={generating || !idea.trim()}
-              onClick={() => void draftFromIdea()}
-            >
-              {generating ? '起草中…' : 'AI 起草'}
-            </button>
-          </div>
-          <span className="hint">AI 会生成名称、简介和定义填到下面的表单里，你可以再改。</span>
-        </div>
-        <div className="agent-manual-toggle">
-          <button className="btn ghost" onClick={() => setManualOpen((open) => !open)}>
-            {manualOpen ? '收起手动填写' : '手动填写'}
-          </button>
-          {!manualOpen && <span className="hint">不想用 AI 就手动填</span>}
-        </div>
-        {manualOpen && (
-          <>
-            <div className="agent-create-grid">
-              <div className="agent-create-row">
-                <input
-                  value={draft.name}
-                  placeholder="名字，例如：审阅"
-                  maxLength={40}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, name: event.target.value }))
-                  }
-                />
-                <select
-                  className="model-select"
-                  value={draft.runtime}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, runtime: event.target.value }))
-                  }
-                >
-                  {sortRuntimes(
-                    runtimes
-                      // Only installed runtimes, but never hide the current value.
-                      .filter((runtime) => runtime.available || runtime.id === draft.runtime),
-                  ).map((runtime) => (
-                    <option key={runtime.id} value={runtime.id} disabled={!runtime.available}>
-                      {runtime.name}
-                      {runtime.available ? '' : '（不可用）'}
-                    </option>
-                  ))}
-                </select>
+            <div className="modal-head">
+              <span>添加远端 Bot</span>
+              <button
+                className="icon-btn"
+                title="关闭"
+                aria-label="关闭添加远端 Bot"
+                disabled={remoteBusy}
+                onClick={() => {
+                  setRemoteOpen(false);
+                  setError(null);
+                }}
+              >
+                <Icon name="x" size={15} />
+              </button>
+            </div>
+            <div className="agent-edit-modal-body">
+              <span className="hint">
+                粘贴另一台机器生成的邀请链接。一个邀请只能加入一个 Bot。
+              </span>
+              <div className="agent-remote-grid">
+                <label className="agent-input-field agent-remote-url">
+                  <span>邀请链接</span>
+                  <input
+                    value={remoteUrl}
+                    autoFocus
+                    placeholder="paboot://join?host=…&port=…&fp=…&t=…&exp=…"
+                    onChange={(event) => setRemoteUrl(event.target.value)}
+                  />
+                </label>
+                <label className="agent-input-field">
+                  <span>本机名称（可选）</span>
+                  <input
+                    value={remoteLabel}
+                    placeholder="例如：公司那台"
+                    maxLength={40}
+                    onChange={(event) => setRemoteLabel(event.target.value)}
+                  />
+                </label>
               </div>
-              <input
-                value={draft.summary}
-                placeholder="一句话简介，例如：审查改动，指出问题，不改代码"
-                maxLength={40}
-                onChange={(event) =>
-                  setDraft((current) => ({ ...current, summary: event.target.value }))
-                }
-              />
-              <div className="agent-instructions-field">
-                <div className="agent-field-head">
-                  <span>定义（可选）</span>
-                  <div className="agent-field-head-actions">
-                    <button
-                      className="btn ghost"
-                      disabled={generating || !draft.name.trim()}
-                      onClick={() => void generateDefinition('create')}
-                    >
-                      {generating ? '生成中…' : '重写定义'}
-                    </button>
-                  </div>
-                </div>
-                <textarea
-                  className="agent-instructions"
-                  value={draft.instructions}
-                  placeholder="告诉它它是谁、该怎么工作。会作为这个 Bot 的系统提示，不进入房间名册。"
-                  maxLength={20000}
-                  rows={6}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, instructions: event.target.value }))
-                  }
-                />
+              <div className="agent-warning">
+                <Icon name="alert" size={14} />
+                <span>
+                  回答由对方机器生成并消耗对方额度；对方可以使用它自己的全部工具与上下文。
+                </span>
+              </div>
+              {error && <div className="error-text">{error}</div>}
+            </div>
+            <div className="modal-actions agent-edit-modal-foot">
+              <button
+                className="btn"
+                disabled={remoteBusy}
+                onClick={() => {
+                  setRemoteOpen(false);
+                  setError(null);
+                }}
+              >
+                取消
+              </button>
+              <button
+                className="btn primary"
+                disabled={remoteBusy || !remoteUrl.trim()}
+                onClick={() => void joinRemote()}
+              >
+                {remoteBusy ? '正在连接…' : '添加远端 Bot'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {createOpen && (
+        <div
+          className="modal-scrim"
+          onClick={() => {
+            if (!busy) cancelCreate();
+          }}
+        >
+          <div
+            className="modal agent-edit-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="新建 Bot"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-head">
+              <span>新建 Bot</span>
+              <div className="agent-modal-head-right">
+                {selected && (
+                  <span className="agent-create-workspace">
+                    创建到
+                    {workspaces.length > 1 ? (
+                      <select
+                        className="agent-workspace"
+                        value={selected.id}
+                        onChange={(event) => setWorkspaceId(event.target.value)}
+                        aria-label="创建到的工作区"
+                      >
+                        {workspaces.map((workspace) => (
+                          <option key={workspace.id} value={workspace.id}>
+                            {workspace.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <b>{selected.name}</b>
+                    )}
+                  </span>
+                )}
+                <button
+                  className="icon-btn"
+                  title="关闭"
+                  aria-label="关闭新建 Bot"
+                  disabled={busy}
+                  onClick={cancelCreate}
+                >
+                  <Icon name="x" size={15} />
+                </button>
               </div>
             </div>
-            <label className="agent-toggle">
-              <input
-                type="checkbox"
-                checked={draft.readOnly}
-                onChange={(event) =>
-                  setDraft((current) => ({ ...current, readOnly: event.target.checked }))
-                }
-              />
-              只读（可以读代码、给建议，但不修改文件）
-            </label>
-            <div className="agent-create-actions">
+            <div className="agent-edit-modal-body">
+              <div className="agent-idea">
+                <textarea
+                  value={idea}
+                  autoFocus
+                  placeholder="描述你想要的 Bot：它帮你做什么、关注什么、不要做什么…"
+                  maxLength={1000}
+                  rows={2}
+                  onChange={(event) => setIdea(event.target.value)}
+                />
+                <div className="agent-idea-actions">
+                  <label
+                    className="agent-toggle"
+                    title="会把「创建到」工作区的名称、端、知识标题、顶层目录名发给模型（不含文件内容）"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={useWorkspaceContext}
+                      onChange={(event) => setUseWorkspaceContext(event.target.checked)}
+                    />
+                    参考所选工作区
+                  </label>
+                  <button
+                    className="btn primary"
+                    disabled={generating || !idea.trim()}
+                    onClick={() => void draftFromIdea()}
+                  >
+                    {generating ? '起草中…' : 'AI 起草'}
+                  </button>
+                </div>
+                <span className="hint">AI 会生成名称、简介和定义填到下面的表单里，你可以再改。</span>
+              </div>
+              <div className="agent-manual-toggle">
+                <button className="btn ghost" onClick={() => setManualOpen((open) => !open)}>
+                  {manualOpen ? '收起手动填写' : '手动填写'}
+                </button>
+                {!manualOpen && <span className="hint">不想用 AI 就手动填</span>}
+              </div>
+              {manualOpen && (
+                <>
+                  <div className="agent-create-grid">
+                    <div className="agent-create-row">
+                      <input
+                        value={draft.name}
+                        placeholder="名字，例如：审阅"
+                        maxLength={40}
+                        onChange={(event) =>
+                          setDraft((current) => ({ ...current, name: event.target.value }))
+                        }
+                      />
+                      <select
+                        className="model-select"
+                        value={draft.runtime}
+                        onChange={(event) =>
+                          setDraft((current) => ({ ...current, runtime: event.target.value }))
+                        }
+                      >
+                        {sortRuntimes(
+                          runtimes
+                            // Only installed runtimes, but never hide the current value.
+                            .filter((runtime) => runtime.available || runtime.id === draft.runtime),
+                        ).map((runtime) => (
+                          <option key={runtime.id} value={runtime.id} disabled={!runtime.available}>
+                            {runtime.name}
+                            {runtime.available ? '' : '（不可用）'}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <input
+                      value={draft.summary}
+                      placeholder="一句话简介，例如：审查改动，指出问题，不改代码"
+                      maxLength={40}
+                      onChange={(event) =>
+                        setDraft((current) => ({ ...current, summary: event.target.value }))
+                      }
+                    />
+                    <div className="agent-instructions-field">
+                      <div className="agent-field-head">
+                        <span>定义（可选）</span>
+                        <div className="agent-field-head-actions">
+                          <button
+                            className="btn ghost"
+                            disabled={generating || !draft.name.trim()}
+                            onClick={() => void generateDefinition('create')}
+                          >
+                            {generating ? '生成中…' : '重写定义'}
+                          </button>
+                        </div>
+                      </div>
+                      <textarea
+                        className="agent-instructions"
+                        value={draft.instructions}
+                        placeholder="告诉它它是谁、该怎么工作。会作为这个 Bot 的系统提示，不进入房间名册。"
+                        maxLength={20000}
+                        rows={6}
+                        onChange={(event) =>
+                          setDraft((current) => ({ ...current, instructions: event.target.value }))
+                        }
+                      />
+                    </div>
+                  </div>
+                  <BotOptionsRow
+                    showReadOnly
+                    readOnly={draft.readOnly}
+                    onReadOnlyChange={(value) => setDraft((current) => ({ ...current, readOnly: value }))}
+                    retentionMode={draft.retentionMode}
+                    retentionCustom={draft.retentionCustom}
+                    onRetentionChange={(next) => setDraft((current) => ({ ...current, ...next }))}
+                    disabled={busy}
+                  />
+                </>
+              )}
+              {error && <div className="error-text">{error}</div>}
+            </div>
+            <div className="modal-actions agent-edit-modal-foot">
               <button className="btn" disabled={busy} onClick={cancelCreate}>
                 取消
               </button>
@@ -1314,8 +1477,163 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                 {busy ? '正在处理…' : '创建'}
               </button>
             </div>
-          </>
-        )}
+          </div>
+        </div>
+      )}
+
+      {editingAgent && (
+        <div
+          className="modal-scrim"
+          onClick={() => {
+            if (!busy) setEditing(null);
+          }}
+        >
+          <div
+            className="modal agent-edit-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`编辑 ${editingAgent.name}`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-head">
+              <span>编辑「{editingAgent.name}」</span>
+              <button
+                className="icon-btn"
+                title="关闭"
+                aria-label="关闭编辑弹窗"
+                disabled={busy}
+                onClick={() => setEditing(null)}
+              >
+                <Icon name="x" size={15} />
+              </button>
+            </div>
+            <div className="agent-edit-modal-body">
+              <div className="agent-create-row">
+                <input
+                  value={editDraft.name}
+                  placeholder="名字，例如：审阅"
+                  maxLength={40}
+                  autoFocus
+                  onChange={(event) =>
+                    setEditDraft((current) => ({ ...current, name: event.target.value }))
+                  }
+                />
+                {editingAgent.kind !== 'peer' && !editingAgent.isImplicit && (
+                  <select
+                    className="model-select"
+                    aria-label="运行时"
+                    value={editDraft.runtime}
+                    onChange={(event) =>
+                      setEditDraft((current) => ({ ...current, runtime: event.target.value }))
+                    }
+                  >
+                    {sortRuntimes(
+                      runtimes.filter(
+                        (runtime) => runtime.available || runtime.id === editDraft.runtime,
+                      ),
+                    ).map((runtime) => (
+                      <option key={runtime.id} value={runtime.id} disabled={!runtime.available}>
+                        {runtime.name}
+                        {runtime.available ? '' : '（不可用）'}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              {editingAgent.kind !== 'peer' &&
+                !editingAgent.isImplicit &&
+                editDraft.runtime !== editingAgent.backend && (
+                  <span className="hint">
+                    切换运行时会重置该 Bot 的模型选择，并删除它在各房间里的外部会话记录（无法恢复；内置记录会保留，直到手动清空上下文）。
+                  </span>
+                )}
+              <input
+                value={editDraft.summary}
+                placeholder="一句话简介"
+                maxLength={40}
+                onChange={(event) =>
+                  setEditDraft((current) => ({ ...current, summary: event.target.value }))
+                }
+              />
+              {editingAgent.kind !== 'peer' && (
+                <div className="agent-instructions-field">
+                  <div className="agent-field-head">
+                    <span>定义（可选）</span>
+                    <div className="agent-field-head-actions">
+                      <label
+                        className="agent-toggle"
+                        title="会把工作区的名称、端、知识标题、顶层目录名发给模型（不含文件内容）"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={useWorkspaceContext}
+                          onChange={(event) => setUseWorkspaceContext(event.target.checked)}
+                        />
+                        参考所选工作区
+                      </label>
+                      <button
+                        className="btn ghost"
+                        disabled={generating || !editDraft.name.trim()}
+                        onClick={() => void generateDefinition('edit')}
+                      >
+                        {generating ? '生成中…' : '重写定义'}
+                      </button>
+                    </div>
+                  </div>
+                  <textarea
+                    className="agent-instructions"
+                    value={editDraft.instructions}
+                    placeholder="告诉它它是谁、该怎么工作。会作为这个 Bot 的系统提示，不进入房间名册。"
+                    maxLength={20000}
+                    rows={6}
+                    onChange={(event) =>
+                      setEditDraft((current) => ({ ...current, instructions: event.target.value }))
+                    }
+                  />
+                </div>
+              )}
+              <BotOptionsRow
+                showReadOnly={editingAgent.kind !== 'peer' && !editingAgent.isImplicit}
+                readOnly={editDraft.readOnly}
+                onReadOnlyChange={(value) =>
+                  setEditDraft((current) => ({ ...current, readOnly: value }))
+                }
+                retentionMode={editDraft.retentionMode}
+                retentionCustom={editDraft.retentionCustom}
+                onRetentionChange={(next) =>
+                  setEditDraft((current) => ({ ...current, ...next }))
+                }
+                disabled={busy}
+              />
+              {error && <div className="error-text">{error}</div>}
+            </div>
+            <div className="modal-actions agent-edit-modal-foot">
+              {editingAgent.kind !== 'peer' && !editingDetail?.isImplicit && (
+                <button
+                  className="btn ghost danger agent-edit-delete"
+                  disabled={busy}
+                  onClick={() => void remove(editingAgent)}
+                >
+                  <Icon name="trash" size={12} />
+                  删除 Bot
+                </button>
+              )}
+              <button
+                className="btn"
+                disabled={busy}
+                onClick={() => setEditing(null)}
+              >
+                取消
+              </button>
+              <button
+                className="btn primary"
+                disabled={busy || !editDraft.name.trim()}
+                onClick={() => void saveEdit(editingAgent)}
+              >
+                {busy ? '正在保存…' : '保存'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </section>

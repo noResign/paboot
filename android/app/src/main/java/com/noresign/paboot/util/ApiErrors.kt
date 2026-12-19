@@ -61,6 +61,8 @@ fun friendlyMessage(
     "room_full" -> "房间已满，先移出一个 Bot 再加"
     "leader_required" -> "他是这个会话的主答者，不能移出；要换主答请新建会话"
     "writable_agent_exists" -> "这个会话已经有可写 Bot 了；新 Bot 只能以只读身份加入"
+    "direct_session" -> "直接和 Bot 对话的会话不支持拉入或 @ 其他 Bot"
+    "quick_prompts_limit" -> "快捷输入最多保存 20 条"
     "cross_workspace" -> "该 Bot 属于另一个工作区"
 
     // 定时任务

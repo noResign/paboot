@@ -331,8 +331,10 @@ final class TodosViewController: UIViewController {
     private let placeholderAction = UIButton(type: .system)
     private var placeholderActionHandler: (() -> Void)?
     private var cancellables = Set<AnyCancellable>()
+    /// 当前启动期间记住筛选状态，下次启动默认回到全部。
+    private static var rememberedStatusFilter = "all"
     private var visible: [TodoDto] = []
-    private var statusFilter = "open"
+    private var statusFilter = TodosViewController.rememberedStatusFilter
 
     /// Default arguments are evaluated in a nonisolated context, so the
     /// `@MainActor` view model is constructed inside the (isolated) init body.
@@ -551,6 +553,7 @@ final class TodosViewController: UIViewController {
     private func selectFilter(_ value: String) {
         guard statusFilter != value else { return }
         statusFilter = value
+        TodosViewController.rememberedStatusFilter = value
         for entry in filterChips {
             entry.chip.isOn = entry.value == value
         }
@@ -572,9 +575,15 @@ final class TodosViewController: UIViewController {
                 }
             )
         } else if visible.isEmpty {
+            let emptyTitle: String
+            switch statusFilter {
+            case "done": emptyTitle = "还没有已完成的待办"
+            case "open": emptyTitle = "没有未完成的待办"
+            default: emptyTitle = "还没有待办"
+            }
             showPlaceholder(
                 loading: false,
-                title: statusFilter == "done" ? "还没有已完成的待办" : "没有未完成的待办",
+                title: emptyTitle,
                 message: "点右上角「新建」添加，或让 agent 通过 paboot_todos 工具创建。"
             )
         } else {

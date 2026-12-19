@@ -65,12 +65,14 @@ function subtaskProgress(todo: TodoDto): string | null {
 /** A global todo list: one shared list, each row shows where it came from. */
 export function TodosPage({ connectionId, workspaces, currentWorkspaceId }: Props) {
   const scope = useTodos((state) => (connectionId ? state.byConnection[connectionId] : undefined));
+  const statusFilter = useTodos((state) => state.statusFilter);
+  const tagFilter = useTodos((state) => state.tagFilter);
+  const setStatusFilter = useTodos((state) => state.setStatusFilter);
+  const setTagFilter = useTodos((state) => state.setTagFilter);
   const load = useTodos((state) => state.load);
   const create = useTodos((state) => state.create);
   const update = useTodos((state) => state.update);
 
-  const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'done'>('open');
-  const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [composing, setComposing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);

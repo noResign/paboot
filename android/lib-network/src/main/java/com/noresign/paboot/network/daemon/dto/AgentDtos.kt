@@ -85,6 +85,8 @@ data class AgentProfileDto(
     val available: Boolean = true,
     /** 只读助手不占房间的写槽；旧 daemon 缺省为 false（按可写处理）。 */
     val readOnly: Boolean = false,
+    /** 1:1 Bot 聊天记录自动清理天数；null = 永久保留。 */
+    val historyRetentionDays: Int? = null,
     /** 会话隐式主答（名字为「默认」）：进名册，但不作为 @ 候选。 */
     val isImplicit: Boolean = false,
 )
@@ -119,6 +121,8 @@ data class AgentProfileDetailDto(
     /** ask | acceptEdits | bypass —— 这个 agent 的权限上限。 */
     val permissionCeiling: String = "ask",
     val skills: List<String>? = null,
+    /** 1:1 Bot 聊天记录自动清理天数；null = 永久保留。 */
+    val historyRetentionDays: Int? = null,
     val version: Int = 1,
     val isImplicit: Boolean = false,
     val createdAt: Long = 0,
@@ -183,6 +187,7 @@ data class AgentProfileRequest(
     val readOnly: Boolean? = null,
     val permissionCeiling: String? = null,
     val skills: List<String>? = null,
+    val historyRetentionDays: Int? = null,
     val heavy: Boolean? = null,
     val enabled: Boolean? = null,
 )

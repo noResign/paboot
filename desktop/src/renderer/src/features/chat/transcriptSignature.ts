@@ -39,6 +39,7 @@ export function transcriptSignature(
 
 function messageWeight(message: ChatMessage): number {
   if (message.kind === 'user') return message.text.length;
+  if (message.kind === 'divider') return message.label.length;
   let weight = 0;
   for (const block of message.blocks) {
     switch (block.kind) {

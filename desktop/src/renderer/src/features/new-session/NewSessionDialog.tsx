@@ -10,16 +10,10 @@ import {
   sortRuntimes,
 } from '../../../../shared/runtime-identity';
 import { bypassAllowedOf, useConfig } from '../../store/config';
-import type { AgentDto, AgentProfileDto, ProductPermissionMode } from '../../../../shared/contract';
+import type { AgentDto, ProductPermissionMode } from '../../../../shared/contract';
 import type { NewSessionOptions } from '../../store/chat';
 
-/** Local writable assistants take the room's single write slot; peers never do. */
-function isWriterAgent(agent: AgentProfileDto): boolean {
-  return agent.readOnly !== true && agent.kind !== 'peer';
-}
-
 interface Props {
-  workspaceId: string | null;
   workspaceName: string | null;
   workspacePath: string | null;
   /** Workspace-level new-session defaults; null = follow global / claude. */
@@ -31,11 +25,10 @@ interface Props {
 
 /**
  * Creating a session is M1-critical: without it a fresh install has nothing to
- * open. The agent selector is the point of the whole product — running Claude,
- * Codex and DeepSeek Harness side by side from one client.
+ * open. Dedicated 1:1 Bot conversations live in the rail's permanent `Bots`
+ * section, so new sessions only pick a runtime and permission mode.
  */
 export function NewSessionDialog({
-  workspaceId,
   workspaceName,
   workspacePath,
   defaultRuntime,
@@ -46,13 +39,6 @@ export function NewSessionDialog({
   const [agents, setAgents] = useState<AgentDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [runtime, setRuntime] = useState<string | null>(null);
-  /** Direct chat target; null = use a bare runtime instead of a defined assistant. */
-  const [assistants, setAssistants] = useState<AgentProfileDto[]>([]);
-  const [agentId, setAgentId] = useState<string | null>(null);
-  /** Extra room members; empty = a normal single-assistant chat. */
-  const [memberIds, setMemberIds] = useState<string[]>([]);
-  /** The invite list stays collapsed so a normal chat does not look like a group. */
-  const [membersOpen, setMembersOpen] = useState(false);
   const [mode, setMode] = useState<ProductPermissionMode>('ask');
   const storeBypassAllowed = bypassAllowedOf(useConfig((state) => state.config));
   const [bypassAllowed, setBypassAllowed] = useState(storeBypassAllowed);
@@ -67,8 +53,6 @@ export function NewSessionDialog({
 
   useEffect(() => {
     let live = true;
-    // Both are needed before the form is usable, and loading them together is
-    // what keeps the preset mode from racing a user who starts clicking early.
     void Promise.all([api.agents(), api.config()]).then(([agentsRes, configRes]) => {
       if (!live) return;
       if (!agentsRes.ok) {
@@ -83,8 +67,6 @@ export function NewSessionDialog({
           canUseWorkspaceDefault ? defaultRuntime : defaultAgentId(agentsRes.data.agents),
         );
       }
-      // Workspace default wins; otherwise the daemon's global default; a config
-      // failure is not fatal and falls back to the hard-coded 'ask'.
       const allowed = configRes.ok ? configRes.data.bypassAllowed : storeBypassAllowed;
       setBypassAllowed(allowed);
       setMode(
@@ -101,36 +83,6 @@ export function NewSessionDialog({
   }, [defaultRuntime, defaultPermissionMode]);
 
   useEffect(() => {
-    if (!workspaceId) {
-      setAssistants([]);
-      return;
-    }
-    let live = true;
-    void api.workspaceAgents(workspaceId).then((res) => {
-      if (!live) return;
-      setAssistants(res.ok ? res.data.agents.filter((agent) => agent.enabled) : []);
-    });
-    return () => {
-      live = false;
-    };
-  }, [workspaceId]);
-
-  // Keep the invite list valid for the current leader. A bare runtime is the
-  // implicit (writable) leader too, so only read-only helpers can join it.
-  useEffect(() => {
-    const leader = agentId ? assistants.find((agent) => agent.id === agentId) : null;
-    const leaderWritable = agentId ? (leader ? isWriterAgent(leader) : false) : true;
-    setMemberIds((current) =>
-      current.filter((id) => {
-        if (id === agentId) return false;
-        if (!leaderWritable) return true;
-        const member = assistants.find((agent) => agent.id === id);
-        return member ? !isWriterAgent(member) : true;
-      }),
-    );
-  }, [agentId, assistants]);
-
-  useEffect(() => {
     const handler = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') onCancel();
       if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) submit();
@@ -141,57 +93,18 @@ export function NewSessionDialog({
 
   const available = sortRuntimes(agents?.filter((agent) => agent.available) ?? []);
   const noneAvailable = agents !== null && available.length === 0;
-  const selectedAgent = assistants.find((agent) => agent.id === agentId) ?? null;
-  const effectiveRuntime = selectedAgent ? selectedAgent.backend : runtime;
-  // A remote assistant's freshness is a hint, not a hard gate: `available` is
-  // only "seen in the last 5 minutes", and a run can still wake it.
-  const agentUnavailable =
-    selectedAgent !== null && selectedAgent.kind !== 'peer' && !selectedAgent.available;
-  const inviteCandidates = assistants.filter((assistant) => assistant.id !== agentId);
-  // A bare runtime resolves to a writable implicit leader at creation time.
-  const leaderWritable = selectedAgent ? isWriterAgent(selectedAgent) : true;
-  const hasWriter =
-    leaderWritable ||
-    memberIds.some((id) => {
-      const member = assistants.find((assistant) => assistant.id === id);
-      return member ? isWriterAgent(member) : false;
-    });
-  const inviteBlocked = (assistant: AgentProfileDto): boolean =>
-    !memberIds.includes(assistant.id) && isWriterAgent(assistant) && hasWriter;
-  const groupHint = !selectedAgent
-    ? '当前运行时充当主答且可写；群成员需为只读 Bot。'
-    : selectedAgent.kind === 'peer'
-      ? '主答是远端 Bot，不占本地写槽；可邀请一位可写本地 Bot，其余只读。'
-      : leaderWritable
-        ? '主答可写，只能邀请只读 Bot——一个房间只能有一个可写 Bot。'
-        : '主答只读，可再邀请一位可写 Bot；其余成员需只读。';
 
   function submit(): void {
-    if (!effectiveRuntime || agentUnavailable) return;
+    if (!runtime || noneAvailable) return;
     onCreate({
-      runtime: effectiveRuntime,
+      runtime,
       workspaceId: null,
       permissionMode: mode,
-      ...(selectedAgent ? { agentId: selectedAgent.id } : {}),
-      ...(memberIds.length > 0 ? { memberAgentIds: memberIds } : {}),
     });
   }
 
-  function toggleMember(id: string): void {
-    setMemberIds((current) =>
-      current.includes(id)
-        ? current.filter((item) => item !== id)
-        : current.length >= 7
-          ? current
-          : [...current, id],
-    );
-  }
-
-  const modes = permissionModeOptions(effectiveRuntime, bypassAllowed);
-  // A bare runtime is a valid group leader: the daemon uses its implicit agent,
-  // and the invite rules above already keep the room to one writable agent.
-  const canSubmit =
-    Boolean(effectiveRuntime) && (selectedAgent ? !agentUnavailable : !noneAvailable);
+  const modes = permissionModeOptions(runtime, bypassAllowed);
+  const canSubmit = Boolean(runtime) && !noneAvailable;
 
   return (
     <div className="modal-scrim" onClick={onCancel}>
@@ -199,8 +112,8 @@ export function NewSessionDialog({
         <div className="modal-head">
           <span>新建会话</span>
           <button className="btn ghost" title="关闭" onClick={onCancel}>
-                <Icon name="x" size={15} />
-              </button>
+            <Icon name="x" size={15} />
+          </button>
         </div>
 
         <div className="field">
@@ -219,43 +132,8 @@ export function NewSessionDialog({
         </div>
 
         <div className="field">
-          <label>直接和 Bot 对话</label>
-          <div className="agent-picker">
-            <button
-              className={`agent-option${agentId === null ? ' active' : ''}`}
-              onClick={() => setAgentId(null)}
-            >
-              <Icon name="plus" size={14} />
-              <span>不用 Bot（直接选运行时）</span>
-            </button>
-            {assistants.map((assistant) => (
-              <button
-                key={assistant.id}
-                className={`agent-option${agentId === assistant.id ? ' active' : ''}`}
-                disabled={assistant.kind !== 'peer' && !assistant.available}
-                title={assistant.summary || assistant.backend}
-                onClick={() => setAgentId(assistant.id)}
-              >
-                <RuntimeIcon id={assistant.backend} size={16} />
-                <span>{assistant.name}</span>
-                {assistant.kind === 'peer' && <span className="badge">远端</span>}
-                {!assistant.available && (
-                  <span className="badge">
-                    {assistant.kind === 'peer' ? '可能离线' : '当前离线'}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-          <div className="hint">
-            选中后，这个会话以它为主答，直接提问即可应答；想多人一起聊，可以再邀请其他 Bot。
-          </div>
-        </div>
-
-        {!selectedAgent && (
-          <div className="field">
-            <label>运行时</label>
-            {agents === null ? (
+          <label>运行时</label>
+          {agents === null ? (
             <div className="hint">正在读取 Agent 列表…</div>
           ) : available.length === 0 ? (
             <div className="hint">
@@ -276,16 +154,11 @@ export function NewSessionDialog({
               ))}
             </div>
           )}
-          <div className="hint">模型与推理强度用电脑端 Agent 的默认配置；建立会话后可在会话页切换模型。</div>
+          <div className="hint">
+            模型与推理强度使用默认配置，建立后可在会话内切换；和专职 Bot 1:1 对话可直接从左侧栏「Bots」进入。
           </div>
-        )}
+        </div>
 
-        {selectedAgent?.kind === 'peer' ? (
-          <div className="field">
-            <label>权限模式</label>
-            <div className="hint">由那台机器的共享合同决定（默认：对端用户批准写操作）。</div>
-          </div>
-        ) : (
         <div className="field">
           <label>权限模式</label>
           <div className="mode-picker">
@@ -304,71 +177,6 @@ export function NewSessionDialog({
             <div className="error-text">⚠️ bypass 会跳过工具审批——这个会话里的操作将不再询问你。</div>
           )}
         </div>
-        )}
-
-        {inviteCandidates.length > 0 && (
-          <div className="field">
-            <button
-              type="button"
-              className={`members-disclosure${membersOpen ? ' open' : ''}`}
-              aria-expanded={membersOpen}
-              onClick={() => setMembersOpen((open) => !open)}
-            >
-              <Icon name={membersOpen ? 'chevron-down' : 'chevron-right'} size={14} />
-              <span>邀请其他 Bot 一起聊</span>
-              <span className="members-disclosure-hint">可选</span>
-              {memberIds.length > 0 && <span className="badge">{memberIds.length} 位</span>}
-            </button>
-            {membersOpen ? (
-              <>
-                <div className="agent-picker">
-                  {inviteCandidates.map((assistant) => {
-                    const blocked = inviteBlocked(assistant);
-                    const writable = isWriterAgent(assistant);
-                    return (
-                      <button
-                        key={assistant.id}
-                        className={`agent-option${memberIds.includes(assistant.id) ? ' active' : ''}`}
-                        disabled={blocked}
-                        title={
-                          blocked
-                            ? '房间已有一个可写 Bot，它不能再加入'
-                            : assistant.summary || assistant.backend
-                        }
-                        onClick={() => toggleMember(assistant.id)}
-                      >
-                        <RuntimeIcon id={assistant.backend} size={16} />
-                        <span>{assistant.name}</span>
-                        {assistant.kind === 'peer' ? (
-                          <span className="badge">远端</span>
-                        ) : writable ? (
-                          <span className="badge">可写</span>
-                        ) : (
-                          <span className="badge">只读</span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="hint">
-                  {groupHint} 被邀请者加入房间后，不加 @ 时仍由主答回答。最多 7 位成员（含主答
-                  共 8 人）。
-                </div>
-              </>
-            ) : (
-              memberIds.length > 0 && (
-                <div className="hint">
-                  已邀请
-                  {assistants
-                    .filter((assistant) => memberIds.includes(assistant.id))
-                    .map((assistant) => assistant.name)
-                    .join('、')}
-                  。展开可调整。
-                </div>
-              )
-            )}
-          </div>
-        )}
 
         {error && <div className="error-text">{error}</div>}
 
@@ -377,7 +185,7 @@ export function NewSessionDialog({
             取消
           </button>
           <button className="btn primary" disabled={!canSubmit} onClick={submit}>
-            {memberIds.length > 0 ? '创建群聊' : '创建'}
+            创建
           </button>
         </div>
         <div className="hint">创建后再发第一条消息，会话才真正建立。</div>

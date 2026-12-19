@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentTaskRow, Db, SessionRow, TurnRow, WorkspaceRow } from '../db/db.js';
-import { addToSession, AgentValidationError, assertWritableSlotFree } from './service.js';
+import { addToSession, AgentValidationError } from './service.js';
 import { getAgent, getLeader, listSessionAgents } from './store.js';
 import {
   MAX_MENTIONS,
@@ -30,6 +30,8 @@ export interface CreateTurnInput {
   prompt: string;
   /** Agent ids the client resolved from its own mention chips. */
   mentionIds: readonly string[];
+  /** When false, skip free-text `@name` / `@all` parsing (forwarded content). */
+  parseMentions?: boolean;
   /** Per-turn input-token ceiling; 0 = unlimited. */
   tokenLimit?: number;
   /** Idempotency key: a retry with the same key returns the existing turn. */
@@ -101,22 +103,40 @@ export function createTurn(db: Db, input: CreateTurnInput): CreatedTurn {
   }
   let members = listSessionAgents(db, input.session.id).map((row) => row.agent);
 
+  // Direct 1:1 bot sessions never admit extra bots and do not parse `@` text
+  // as group mentions — every message goes straight to the bound bot.
+  const isDirectBotSession = Boolean(input.session.direct_agent_id);
+  if (
+    isDirectBotSession &&
+    input.mentionIds.some((id) => id !== input.session.direct_agent_id)
+  ) {
+    throw new AgentValidationError(
+      'direct_session',
+      'direct bot sessions do not support mentioning other bots',
+    );
+  }
+
   // Structured mentions win; free-text `@name` is the fallback for clients that
-  // send plain text (or for someone typing in a raw field).
-  const all = mentionsAll(input.prompt);
-  const mentionIds =
-    input.mentionIds.length > 0
+  // send plain text (or for someone typing in a raw field), unless disabled
+  // explicitly (e.g. forwarded Bot output that may contain literal `@all`).
+  const allowTextMentions = !isDirectBotSession && input.parseMentions !== false;
+  const all = allowTextMentions ? mentionsAll(input.prompt) : false;
+  const mentionIds = isDirectBotSession
+    ? []
+    : input.mentionIds.length > 0
       ? input.mentionIds
-      : parseMentionNames(input.prompt, members).map(
-          (name) => members.find((member) => member.name === name)?.id ?? name,
-        );
+      : allowTextMentions
+        ? parseMentionNames(input.prompt, members).map(
+            (name) => members.find((member) => member.name === name)?.id ?? name,
+          )
+        : [];
 
   // `@` is a workspace-level picker: addressing an agent that is not in this
   // room yet is how a single-assistant session becomes a group. Admit it first,
   // under the same rules the roster endpoint enforces (same workspace, enabled,
   // and at most one writable member).
   const admission: { id: string; reason: string }[] = [];
-  if (input.mentionIds.length > 0) {
+  if (!isDirectBotSession && input.mentionIds.length > 0) {
     // routeMentions caps tasks at MAX_MENTIONS; admission must use the same
     // bound or one request could grow the roster far past what it addresses.
     for (const id of input.mentionIds.slice(0, MAX_MENTIONS)) {
@@ -138,7 +158,6 @@ export function createTurn(db: Db, input: CreateTurnInput): CreatedTurn {
         continue;
       }
       try {
-        assertWritableSlotFree(db, input.session.id, candidate);
         addToSession(
           db,
           { id: input.session.id, workspaceId: input.session.workspace_id },
@@ -154,12 +173,6 @@ export function createTurn(db: Db, input: CreateTurnInput): CreatedTurn {
 
   const routed = routeMentions({ mentionIds, all, leader, members });
   if (routed.targets.length === 0) {
-    if (admission.some((entry) => entry.reason === 'writable_agent_exists')) {
-      throw new AgentValidationError(
-        'writable_agent_exists',
-        'the addressed agent is writable and this room already has a writer',
-      );
-    }
     // Capacity is a room fact, not an agent one: say so instead of "unavailable".
     if (admission.some((entry) => entry.reason === 'room_full')) {
       throw new AgentValidationError(

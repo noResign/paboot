@@ -40,6 +40,9 @@ final class ChatViewModel {
         var roomCapacity: RoomCapacityDto?
         /// 工作区里可被拉进会话的助手（添加成员时用）。
         var workspaceAgents: [AgentProfileDto] = []
+        /// 非空表示 1:1 直连某个 Bot 的会话，界面不提供拉人 / @ 加 Bot 入口。
+        var directAgentId: String?
+        var directAgentName: String?
     }
 
     @Published private(set) var state = State()
@@ -134,7 +137,13 @@ final class ChatViewModel {
             self.sessionId = session.id
             self.runtime = session.runtime
             state.sessionId = session.id
-            state.title = session.title.flatMap { $0.isEmpty ? nil : $0 } ?? "会话"
+            state.directAgentId = session.directAgentId
+            state.directAgentName = session.directAgentName
+            if session.directAgentId != nil, let directName = session.directAgentName, !directName.isEmpty {
+                state.title = directName
+            } else {
+                state.title = session.title.flatMap { $0.isEmpty ? nil : $0 } ?? "会话"
+            }
             state.runtime = session.runtime
             state.permissionMode = PermissionModeOptions.clamp(
                 session.permissionMode,
@@ -513,7 +522,10 @@ final class ChatViewModel {
             !state.attachments.contains(where: { $0.uploading })
         else { return }
         let resolvedMentions: [String]
-        if mentions.isEmpty {
+        if state.directAgentId != nil {
+            // 1:1 Bot 会话禁止 @ 拉其他人，避免正文里的 @ 触发 daemon 409。
+            resolvedMentions = []
+        } else if mentions.isEmpty {
             var seen = Set<String>()
             var allAgents: [(id: String, name: String)] = []
             for agent in state.sessionAgents where seen.insert(agent.id).inserted {

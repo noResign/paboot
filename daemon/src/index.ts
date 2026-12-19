@@ -26,6 +26,7 @@ import { DebugRecorder } from './debug/recorder.js';
 import { registerRuntimeDrivers } from './runtimes/drivers.js';
 import { loadBuiltinConfig, logBuiltinConfigWarnings } from './runtimes/builtin/config.js';
 import { SpillStore } from './runtimes/builtin/tools/spill.js';
+import { pruneDirectBotHistory } from './runs/direct-bot-retention.js';
 import { Scheduler } from './scheduling/scheduler.js';
 import { createRegistry } from './runtimes/registry.js';
 import { clearRuntimeInfo, startHeartbeat, writeRuntimeInfo } from './app/runtime-info.js';
@@ -398,6 +399,19 @@ async function main(): Promise<void> {
   );
   debugPruneTimer.unref?.();
 
+  // Optional user-configured retention for permanent 1:1 direct-bot chats.
+  // Defer the initial pass until after the server is listening so startup stays fast.
+  let directBotInitialPruneTimer: ReturnType<typeof setTimeout> | null = null;
+  const directBotPruneTimer = setInterval(
+    () => {
+      void pruneDirectBotHistory(ctx).catch((err) => {
+        log.warn('direct-bot retention pass failed', err);
+      });
+    },
+    6 * 60 * 60_000,
+  );
+  directBotPruneTimer.unref?.();
+
   // Publish where we are — but only once the socket is actually accepting, so
   // a client that reads the file can connect to what it names.
   let stopHeartbeat: (() => void) | null = null;
@@ -417,6 +431,8 @@ async function main(): Promise<void> {
     try {
       scheduler.stop();
       clearInterval(debugPruneTimer);
+      if (directBotInitialPruneTimer) clearTimeout(directBotInitialPruneTimer);
+      clearInterval(directBotPruneTimer);
       stopPeerMonitor?.();
       await memoryWorker.stop();
       stopHeartbeat?.();
@@ -445,6 +461,13 @@ async function main(): Promise<void> {
     }
     scheduler.start();
     memoryWorker.start();
+    directBotInitialPruneTimer = setTimeout(() => {
+      directBotInitialPruneTimer = null;
+      void pruneDirectBotHistory(ctx).catch((err) => {
+        log.warn('direct-bot initial retention pass failed', err);
+      });
+    }, 5_000);
+    directBotInitialPruneTimer.unref?.();
   });
 
   process.once('SIGTERM', () => { void shutdown('SIGTERM'); });

@@ -95,7 +95,7 @@ export function extractTurnRailItems(
       let replyRaw = '';
       for (let j = i + 1; j < messages.length; j++) {
         const next = messages[j]!;
-        if (next.kind === 'user') break;
+        if (next.kind === 'user' || next.kind === 'divider') break;
         if (next.runId && roundByFirstRun.has(next.runId)) break;
         const text = assistantTextOf(next);
         if (text) {
@@ -119,6 +119,7 @@ export function extractTurnRailItems(
       continue;
     }
 
+    if (msg.kind !== 'assistant') continue;
     const round = msg.runId ? roundByFirstRun.get(msg.runId) : undefined;
     if (!round) continue;
 
@@ -126,7 +127,7 @@ export function extractTurnRailItems(
     if (!previewRaw) {
       for (let j = i; j < messages.length; j++) {
         const next = messages[j]!;
-        if (next.kind === 'user') break;
+        if (next.kind === 'user' || next.kind === 'divider') break;
         if (j > i && next.runId && roundByFirstRun.has(next.runId)) break;
         const text = assistantTextOf(next);
         if (text) {

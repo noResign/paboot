@@ -306,4 +306,93 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
       sql.exec(`UPDATE workspaces SET profile_mode = 'off' WHERE family = 'dev';`);
     },
   },
+  {
+    version: 7,
+    name: 'direct-bot-sessions',
+    up(sql: DatabaseSync): void {
+      // Marks 1:1 sessions created directly with a defined Bot so clients can
+      // omit group-room UI and the daemon can refuse adding extra members.
+      ensureColumn(sql, 'sessions', 'direct_agent_id', 'TEXT');
+      sql.exec(`
+        UPDATE sessions
+        SET direct_agent_id = (
+          SELECT sa.agent_id
+          FROM session_agents sa
+          JOIN agents a ON a.id = sa.agent_id
+          WHERE sa.session_id = sessions.id
+            AND sa.role = 'leader'
+            AND a.is_implicit = 0
+            AND a.panel_id IS NULL
+        )
+        WHERE kind = 'chat'
+          AND purpose IS NULL
+          AND direct_agent_id IS NULL
+          AND (SELECT COUNT(*) FROM session_agents sa2 WHERE sa2.session_id = sessions.id) = 1
+          AND EXISTS (
+            SELECT 1 FROM session_agents sa
+            JOIN agents a ON a.id = sa.agent_id
+            WHERE sa.session_id = sessions.id
+              AND sa.role = 'leader'
+              AND a.is_implicit = 0
+              AND a.panel_id IS NULL
+          );
+      `);
+    },
+  },
+  {
+    version: 8,
+    name: 'quick-prompts',
+    up(sql: DatabaseSync): void {
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS quick_prompts (
+          id TEXT PRIMARY KEY,
+          scope_type TEXT NOT NULL CHECK (scope_type IN ('session', 'agent')),
+          scope_id TEXT NOT NULL,
+          label TEXT NOT NULL DEFAULT '',
+          content TEXT NOT NULL,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_quick_prompts_scope
+          ON quick_prompts (scope_type, scope_id, sort_order, created_at);
+      `);
+    },
+  },
+  {
+    version: 9,
+    name: 'narrow-direct-bot-backfill',
+    up(sql: DatabaseSync): void {
+      // Plan-implementation sessions and scheduled-task sessions may bind a
+      // single custom Bot without intending to become locked 1:1 chats.
+      sql.exec(`
+        UPDATE sessions
+        SET direct_agent_id = NULL
+        WHERE direct_agent_id IS NOT NULL
+          AND (
+            plan_id IS NOT NULL
+            OR EXISTS (
+              SELECT 1 FROM scheduled_tasks st WHERE st.session_id = sessions.id
+            )
+          );
+      `);
+    },
+  },
+  {
+    version: 10,
+    name: 'agent-history-retention',
+    up(sql: DatabaseSync): void {
+      // Per-Bot auto-pruning window (days) for permanent 1:1 chats; NULL = keep forever.
+      ensureColumn(sql, 'agents', 'history_retention_days', 'INTEGER');
+    },
+  },
+  {
+    version: 11,
+    name: 'session-room-seq-floor',
+    up(sql: DatabaseSync): void {
+      // Monotonic room_seq floor preserved when old events are pruned so
+      // open clients never see room_seq wrap back below their cursor.
+      ensureColumn(sql, 'sessions', 'room_seq_floor', 'INTEGER NOT NULL DEFAULT 0');
+    },
+  },
 ];

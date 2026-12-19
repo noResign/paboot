@@ -30,6 +30,9 @@ import { transcriptSignature } from './transcriptSignature';
 import { TodoPanel } from './TodoPanel';
 import { PermissionDialog, InlinePermissionCard } from '../permissions/PermissionDialog';
 import { AssistantTab } from './AssistantTab';
+import { ForwardMessageDialog } from './ForwardMessageDialog';
+import { QuickPromptsDialog } from './QuickPromptsDialog';
+import { useQuickPrompts } from './useQuickPrompts';
 import { CabinetHeaderControls } from '../cabinet/CabinetHeaderControls';
 import { useSessionPanel } from '../cabinet/useSessionPanel';
 import { apiErrorOf, friendlyMessage } from '../../../../shared/errors';
@@ -42,6 +45,7 @@ import type {
   ModelOptionDto,
   ProductPermissionMode,
   SessionAgentDto,
+  SessionDto,
 } from '../../../../shared/contract';
 
 /** Chat pages. Add a `TabItem` and extend this union together. */
@@ -54,19 +58,34 @@ const PLAN_COMMANDS: readonly SlashCommand[] = [
 
 interface Props {
   workspaceId: string | null;
+  /** Workspace sessions available as forward targets. */
+  sessions?: SessionDto[];
   /** Focus the topbar's inline session-title rename input. */
   onRequestRename?(): void;
   /** Collapse the conversation column so the right panel gets the width. */
   onCollapseChat(): void;
   /** Open the Tasks page filtered to this session. */
   onOpenTasks?: (sessionId: string, title: string | null) => void;
+  /** Switch to another session (e.g. after forwarding a Bot conclusion). */
+  onOpenSession?: (sessionId: string) => void;
+  /** Clear all chat history of a permanent 1:1 direct-bot session. */
+  onClearDirectHistory?: (agentId: string, sessionId: string) => Promise<void> | void;
+  /** Refresh the workspace session list after an out-of-band send. */
+  onSessionActivity?: () => void;
+  /** Show a brief toast notification in the shell. */
+  onNotify?: (message: string) => void;
 }
 
 export function ChatView({
   workspaceId,
+  sessions = [],
   onRequestRename,
   onCollapseChat,
   onOpenTasks,
+  onOpenSession,
+  onClearDirectHistory,
+  onSessionActivity,
+  onNotify,
 }: Props) {
   const chat = useChat((state) => (state.activeKey ? state.byKey[state.activeKey] : undefined));
   const { panel, setPanel } = useSessionPanel(chat?.sessionId ?? null);
@@ -84,10 +103,17 @@ export function ChatView({
   const decide = useChat((state) => state.decide);
   const setPermissionMode = useChat((state) => state.setPermissionMode);
   const clearError = useChat((state) => state.clearError);
+  const appendContextResetDivider = useChat((state) => state.appendContextResetDivider);
   const setMemoryMode = useChat((state) => state.setMemoryMode);
   const setSessionSelection = useChat((state) => state.setSessionSelection);
 
   const [showPerms, setShowPerms] = useState(false);
+  const [confirmDirectReset, setConfirmDirectReset] = useState(false);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [clearingHistory, setClearingHistory] = useState(false);
+  const [resettingDirect, setResettingDirect] = useState(false);
+  const [resetDirectError, setResetDirectError] = useState<string | null>(null);
+  const [forwardDraft, setForwardDraft] = useState<{ author: string; text: string } | null>(null);
   const [planPickerOpen, setPlanPickerOpen] = useState(false);
   const [previewPlanId, setPreviewPlanId] = useState<string | null>(null);
   const [planRef, setPlanRef] = useState<{ id: string; title: string } | null>(null);
@@ -294,7 +320,8 @@ export function ChatView({
    * leader on resend.
    */
   function resend(text: string, attachmentIds?: string[]): void {
-    const mentionIds = mentionedAgentIds(text, mentionAgentList);
+    const direct = Boolean(chat?.directAgentId ?? chat?.pendingNew?.agentId);
+    const mentionIds = direct ? [] : mentionedAgentIds(text, mentionAgentList);
     void send(text, attachmentIds, mentionIds.length > 0 ? mentionIds : undefined).then(() =>
       refreshAgents(),
     );
@@ -364,6 +391,12 @@ export function ChatView({
     setNoteTarget('');
     setCabinetBusy(false);
     setCabinetFeedback(null);
+    setConfirmDirectReset(false);
+    setConfirmClearHistory(false);
+    setClearingHistory(false);
+    setResettingDirect(false);
+    setResetDirectError(null);
+    setForwardDraft(null);
   }, [chat?.key]);
 
   useEffect(() => {
@@ -372,9 +405,18 @@ export function ChatView({
 
   const tabsId = useId();
 
+  const directAgentId = chat?.directAgentId ?? chat?.pendingNew?.agentId ?? null;
+  const isDirectBot = Boolean(directAgentId);
+  const quick = useQuickPrompts({
+    chatKey: chat?.key ?? null,
+    isDirectBot,
+    directAgentId,
+    sessionId: chat?.sessionId ?? null,
+  });
+
   useEffect(() => {
     setTab('chat');
-  }, [chat?.key]);
+  }, [chat?.key, isDirectBot]);
 
   // Hooks must run before the early return below.
   const { ref: scrollRef, showJump, jumpToBottom, onScroll } = useStickToBottom({
@@ -420,17 +462,40 @@ export function ChatView({
   /** Secondary session actions, so the header keeps two or three visible controls. */
   function overflowMenu(current: ChatSessionState): MenuItem[] {
     const items: MenuItem[] = [];
-    // Renaming writes `PATCH /api/sessions/:id`; a session that does not exist
-    // yet takes its title from the first prompt instead.
-    if (current.sessionId && onRequestRename) {
+    // Renaming writes `PATCH /api/sessions/:id`; direct-bot chats are named
+    // after their Bot and are not renamed per prompt.
+    if (current.sessionId && onRequestRename && !isDirectBot) {
       items.push({
         id: 'rename',
         label: '重命名会话',
         run: onRequestRename,
       });
     }
+    if (current.sessionId && isDirectBot && directAgentId && onClearDirectHistory) {
+      items.push({
+        id: 'clear-direct-history',
+        label: '清空聊天记录…',
+        disabled: directAgentBusy || clearingHistory,
+        danger: true,
+        run: () => setConfirmClearHistory(true),
+      });
+    }
+    if (!readOnly && quick.scopeType && quick.scopeId) {
+      items.push({
+        id: 'quick-prompts',
+        label: '快捷输入',
+        run: () => quick.setDialogOpen(true),
+      });
+    } else if (!readOnly && current.pendingNew) {
+      items.push({
+        id: 'quick-prompts-disabled',
+        label: '快捷输入（需先发消息）',
+        disabled: true,
+        run: () => {},
+      });
+    }
     if (current.sessionId) {
-      items.push({ id: 'permissions', label: '会话权限…', run: () => setShowPerms(true) });
+      items.push({ id: 'permissions', label: '会话权限', run: () => setShowPerms(true) });
       const memoryMode = current.memoryMode ?? 'normal';
       items.push(
         {
@@ -490,9 +555,61 @@ export function ChatView({
     );
   }
 
+  const directAgentRow = directAgentId
+    ? (sessionAgents.find((agent) => agent.id === directAgentId) ?? null)
+    : null;
+  const directAgentName = directAgentId
+    ? (directAgentRow?.name ??
+      workspaceAgents.find((agent) => agent.id === directAgentId)?.name ??
+      chat.directAgentName ??
+      chat.pendingNew?.agentName ??
+      null)
+    : null;
+  const canClearDirectContext = Boolean(directAgentRow?.hasContext);
+  const directAgentBusy = Boolean(
+    busy ||
+      roomRunning ||
+      (directAgentId && liveBusyAgentIds.has(directAgentId)) ||
+      directAgentRow?.taskStatus === 'running' ||
+      directAgentRow?.taskStatus === 'queued',
+  );
+
+  async function confirmClearDirectContext(): Promise<void> {
+    const sessionId = chat?.sessionId;
+    if (!sessionId || !directAgentId || resettingDirect) return;
+    setResettingDirect(true);
+    setResetDirectError(null);
+    const res = await api.resetAgentContext(sessionId, directAgentId);
+    setResettingDirect(false);
+    if (!res.ok) {
+      const { apiCode, message } = apiErrorOf(res.data);
+      setResetDirectError(friendlyMessage(apiCode, res.status, message, '清空上下文失败'));
+      return;
+    }
+    setConfirmDirectReset(false);
+    appendContextResetDivider();
+    refreshAgents();
+    onNotify?.(`已清空「${directAgentName ?? 'Bot'}」的上下文`);
+  }
+
+  async function confirmClearDirectHistory(): Promise<void> {
+    const sessionId = chat?.sessionId;
+    if (!sessionId || !directAgentId || !onClearDirectHistory || clearingHistory) return;
+    setClearingHistory(true);
+    try {
+      await onClearDirectHistory(directAgentId, sessionId);
+      setConfirmClearHistory(false);
+    } finally {
+      setClearingHistory(false);
+    }
+  }
+
   const hasTranscriptContent = chat.messages.length > 0 || liveCount > 0;
-  const agentNameMap =
-    sessionAgents.length > 0 || workspaceAgents.length > 0
+  const agentNameMap = isDirectBot
+    ? directAgentId && directAgentName
+      ? new Map([[directAgentId, directAgentName] as const])
+      : undefined
+    : sessionAgents.length > 0 || workspaceAgents.length > 0
       ? new Map([
           ...workspaceAgents.map((agent) => [agent.id, agent.name] as const),
           ...sessionAgents.map((agent) => [agent.id, agentDisplayName(agent)] as const),
@@ -527,6 +644,15 @@ export function ChatView({
               void cancelTask(taskId).then(() => refreshAgents());
             }}
             onQuote={(author, text) => setQuote({ author, text })}
+            onForward={
+              readOnly
+                ? undefined
+                : (author, text) =>
+                    setForwardDraft({
+                      author: author ?? directAgentName ?? 'Bot',
+                      text,
+                    })
+            }
             onResend={resend}
             resendDisabled={readOnly || busy || chat.historyLoading || chat.turnSending}
           />
@@ -594,15 +720,24 @@ export function ChatView({
   return (
     <div className="chat">
       <div className="chat-head">
-        <TabBar
-          tabs={tabs}
-          activeId={tab}
-          onChange={(id) => setTab(id as ChatTab)}
-          label="会话与 Bots"
-          idPrefix={tabsId}
-        />
-        <span className="chat-head-sep" aria-hidden="true" />
+        {!isDirectBot && (
+          <>
+            <TabBar
+              tabs={tabs}
+              activeId={tab}
+              onChange={(id) => setTab(id as ChatTab)}
+              label="会话与 Bots"
+              idPrefix={tabsId}
+            />
+            <span className="chat-head-sep" aria-hidden="true" />
+          </>
+        )}
         <div className="chat-sub">
+          {isDirectBot && directAgentName && (
+            <span className="direct-bot-chip" title={`1:1 直接对话 · ${directAgentName}`}>
+              {directAgentName}
+            </span>
+          )}
           {/* The header names the room's leader, not whichever member last spoke. */}
           {(leaderBackend ?? chat.runtime) && (
             <RuntimeBadge id={(leaderBackend ?? chat.runtime)!} />
@@ -625,6 +760,26 @@ export function ChatView({
         </div>
 
         <div className="chat-head-actions">
+          {isDirectBot && chat.sessionId && !readOnly && (
+            <button
+              type="button"
+              className="badge-btn clear-ctx-btn"
+              disabled={!canClearDirectContext || directAgentBusy || resettingDirect}
+              title={
+                directAgentBusy
+                  ? '正在回答，结束后再清空'
+                  : canClearDirectContext
+                    ? '清空该 Bot 的上下文（保留聊天记录）'
+                    : '当前已是空白上下文'
+              }
+              onClick={() => {
+                setResetDirectError(null);
+                setConfirmDirectReset(true);
+              }}
+            >
+              清空上下文
+            </button>
+          )}
           {chat.contextUsage ? <ContextRing usage={chat.contextUsage} /> : <ContextRingPlaceholder />}
           {panel ? (
             <CabinetHeaderControls
@@ -690,9 +845,9 @@ export function ChatView({
         />
       )}
 
-      <TabPanels tabs={tabs} activeId={tab} idPrefix={tabsId} />
+      {isDirectBot ? chatPanel : <TabPanels tabs={tabs} activeId={tab} idPrefix={tabsId} />}
 
-      {tab === 'chat' && awaitingAnswer !== null && (
+      {(isDirectBot || tab === 'chat') && awaitingAnswer !== null && (
         <button
           className="chat-live-status attention"
           onClick={() => {
@@ -847,7 +1002,9 @@ export function ChatView({
                     ? '远端访客发起 · 只读监控'
                     : panelCanContinue
                       ? '直接输入与首辅对话，@ 可指定其他阁员…'
-                      : '给 Agent 发消息';
+                      : isDirectBot && directAgentName
+                        ? `给 ${directAgentName} 发消息`
+                        : '给 Agent 发消息';
 
         return (
           <Composer
@@ -950,7 +1107,9 @@ export function ChatView({
             }}
             canStop={!inNoteMode && !readOnly && !busy && roomRunning}
             onStop={stop}
-            mentionAgents={inNoteMode || inContinueMode ? undefined : mentionAgentList}
+            mentionAgents={
+              isDirectBot || inNoteMode || inContinueMode ? undefined : mentionAgentList
+            }
             quote={inNoteMode || inContinueMode ? null : quote}
             onClearQuote={() => setQuote(null)}
             slashCommands={!inNoteMode && !inContinueMode && workspaceId ? PLAN_COMMANDS : undefined}
@@ -958,6 +1117,28 @@ export function ChatView({
             planRef={inNoteMode || inContinueMode ? null : planRef}
             onClearPlanRef={() => setPlanRef(null)}
             onClearAgentContext={(agent) => void clearMentionContext(agent)}
+            quickPrompts={
+              !readOnly && !inNoteMode && !inContinueMode && quick.scopeId
+                ? quick.prompts
+                : undefined
+            }
+            showQuickPromptsBar={
+              !readOnly &&
+              !inNoteMode &&
+              !inContinueMode &&
+              Boolean(quick.scopeId) &&
+              quick.barVisible
+            }
+            onManageQuickPrompts={
+              !readOnly && !inNoteMode && !inContinueMode && quick.scopeId
+                ? () => quick.setDialogOpen(true)
+                : undefined
+            }
+            onCloseQuickPromptsBar={
+              !readOnly && !inNoteMode && !inContinueMode && quick.scopeId
+                ? () => quick.setBarVisible(false)
+                : undefined
+            }
           />
         );
       })()}
@@ -995,6 +1176,123 @@ export function ChatView({
                 : [...current, awaitingAnswer.message.id],
             )
           }
+        />
+      )}
+
+      {confirmDirectReset && chat.sessionId && directAgentId && (
+        <div className="modal-scrim" onClick={() => !resettingDirect && setConfirmDirectReset(false)}>
+          <div
+            className="modal reset-context-modal"
+            role="dialog"
+            aria-modal="true"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-head">
+              <span>清空「{directAgentName ?? 'Bot'}」的上下文？</span>
+            </div>
+            <p className="reset-context-desc">
+              聊天记录会保留；它下一次回答会从空白上下文开始，相当于新开一段对话。
+            </p>
+            <p className="reset-context-note">
+              runtime 侧的会话记录（例如 Claude 的 transcript、Codex 的 thread）会同时删除，无法恢复。
+            </p>
+            <p className="reset-context-note">
+              不会删除 runtime 自己保存的记忆（例如 Claude 的项目记忆、CLAUDE.md），那部分不归
+              paboot 管。
+            </p>
+            {resetDirectError && <div className="error-text">{resetDirectError}</div>}
+            <div className="modal-actions">
+              <button
+                className="btn"
+                disabled={resettingDirect}
+                onClick={() => setConfirmDirectReset(false)}
+              >
+                取消
+              </button>
+              <button
+                className="btn danger"
+                disabled={resettingDirect}
+                onClick={() => void confirmClearDirectContext()}
+              >
+                {resettingDirect ? '清空中…' : '清空上下文'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmClearHistory && chat.sessionId && directAgentId && (
+        <div
+          className="modal-scrim"
+          onClick={() => !clearingHistory && setConfirmClearHistory(false)}
+        >
+          <div
+            className="modal reset-context-modal"
+            role="dialog"
+            aria-modal="true"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-head">
+              <span>清空与「{directAgentName ?? 'Bot'}」的聊天记录？</span>
+            </div>
+            <p className="reset-context-desc">
+              会永久删除该 Bot 对话里的全部历史消息、运行记录和附件，并从空白状态重新开始；Bot 本身仍保留在左侧「Bots」中。
+            </p>
+            <p className="reset-context-note">
+              runtime 侧的会话记录会同时删除，无法恢复。
+            </p>
+            <div className="modal-actions">
+              <button
+                className="btn"
+                disabled={clearingHistory}
+                onClick={() => setConfirmClearHistory(false)}
+              >
+                取消
+              </button>
+              <button
+                className="btn danger"
+                disabled={clearingHistory}
+                onClick={() => void confirmClearDirectHistory()}
+              >
+                {clearingHistory ? '清空中…' : '清空聊天记录'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {quick.dialogOpen && quick.scopeType && quick.scopeId && (
+        <QuickPromptsDialog
+          scopeType={quick.scopeType}
+          scopeId={quick.scopeId}
+          scopeName={
+            quick.scopeType === 'agent'
+              ? (directAgentName ?? 'Bot')
+              : (chat.title?.trim() || '当前会话')
+          }
+          prompts={quick.prompts}
+          barVisible={quick.barVisible}
+          onBarVisibleChange={quick.setBarVisible}
+          onChanged={quick.updatePrompts}
+          onClose={() => quick.setDialogOpen(false)}
+        />
+      )}
+
+      {forwardDraft && (
+        <ForwardMessageDialog
+          connectionId={chat.connectionId}
+          workspaceId={chat.workspaceId ?? workspaceId}
+          currentSessionId={chat.sessionId}
+          sessions={sessions}
+          sourceAuthor={forwardDraft.author}
+          sourceText={forwardDraft.text}
+          onClose={() => setForwardDraft(null)}
+          onSent={(targetId, targetTitle, jump) => {
+            setForwardDraft(null);
+            onSessionActivity?.();
+            onNotify?.(`已发送到「${targetTitle}」`);
+            if (jump) onOpenSession?.(targetId);
+          }}
         />
       )}
 
