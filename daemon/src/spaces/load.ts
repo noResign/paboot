@@ -3,7 +3,13 @@ import path from 'node:path';
 
 import { log } from '../platform/log.js';
 import { isInside, realOrNull } from '../skills/fs-safety.js';
-import type { SpaceDefinition } from './types.js';
+import type {
+  SpaceBotTemplate,
+  SpaceDefinition,
+  SpaceInstantiationMode,
+  SpaceUiManifest,
+  SpaceUiQuickAction,
+} from './types.js';
 
 const KEY_PATTERN = /^[a-z][a-z0-9-]{1,31}$/;
 const DEFAULT_CONTENT = {
@@ -11,20 +17,25 @@ const DEFAULT_CONTENT = {
   conventions: 'content/conventions',
   knowledge: 'content/knowledge',
 } as const;
+const ALLOWED_CEILINGS = new Set(['ask', 'acceptEdits', 'bypass']);
 
 interface RawDefinition {
   schemaVersion?: unknown;
   key?: unknown;
   name?: unknown;
+  description?: unknown;
+  mode?: unknown;
   order?: unknown;
   family?: unknown;
   cwd?: unknown;
   version?: unknown;
   holdDefault?: unknown;
   legacyNames?: unknown;
-  end?: { kind?: unknown; name?: unknown; status?: unknown };
   content?: { workspace?: unknown; conventions?: unknown; knowledge?: unknown };
+  skills?: unknown;
   bin?: unknown;
+  bots?: unknown;
+  ui?: unknown;
 }
 
 /**
@@ -78,12 +89,25 @@ function loadOne(dir: string): SpaceDefinition | null {
     return reject('invalid key');
   }
   if (typeof raw.name !== 'string' || !raw.name.trim()) return reject('name is required');
+  if (raw.description !== undefined && typeof raw.description !== 'string') {
+    return reject('description must be a string');
+  }
   if (raw.family !== 'life' && raw.family !== 'dev') {
     return reject('family must be dev or life');
   }
   const family = raw.family;
   if ((raw.key === 'life') !== (family === 'life')) {
     return reject('life is family=life; other spaces are family=dev');
+  }
+  let mode: SpaceInstantiationMode = 'singleton';
+  if (raw.mode !== undefined) {
+    if (raw.mode !== 'singleton' && raw.mode !== 'reusable') {
+      return reject('mode must be singleton or reusable');
+    }
+    mode = raw.mode;
+  }
+  if (raw.key === 'life' && mode !== 'singleton') {
+    return reject('life space must use mode=singleton');
   }
   if (
     raw.order !== undefined &&
@@ -108,28 +132,42 @@ function loadOne(dir: string): SpaceDefinition | null {
     return reject('content path escapes the definition directory');
   }
   const cwd = resolveRuntimeCwd(raw.key, raw.cwd ?? 'workspace');
-  if (!cwd) return reject('cwd must be a safe absolute-dataDir or relative-space path');
-  const bin = resolveBinDir(realDir, raw.bin);
+  if (!cwd) return reject('cwd must be a safe relative path below the space runtime home');
+  const bin = resolveContainedDir(realDir, raw.bin);
   if (raw.bin !== undefined && bin === null) {
     return reject('bin must be a directory inside the definition');
   }
-  const end = resolveEnd(raw.end, family);
-  if (raw.end !== undefined && !end) return reject('end is invalid');
+  const skillsDir = resolveSkillsDir(realDir, raw.skills);
+  if (raw.skills !== undefined && skillsDir === null) {
+    return reject('skills must be a directory inside the definition');
+  }
   const legacyNames = resolveLegacyNames(raw.legacyNames);
   if (raw.legacyNames !== undefined && !legacyNames) return reject('legacyNames is invalid');
+  const bots = resolveBots(realDir, raw.bots);
+  if (bots === null) return reject('bots definition is invalid');
+  const ui = resolveUi(raw.ui);
+  if (raw.ui !== undefined && ui === null) return reject('ui manifest is invalid');
+
+  const description = typeof raw.description === 'string' && raw.description.trim()
+    ? raw.description.trim()
+    : undefined;
 
   return {
     schemaVersion: 1,
     key: raw.key,
     name: raw.name.trim(),
+    ...(description ? { description } : {}),
+    mode,
     order: typeof raw.order === 'number' ? raw.order : 1000,
     family,
     cwd,
     version: raw.version.trim(),
-    holdDefault: raw.holdDefault === true,
+    holdDefault: mode === 'singleton' && raw.holdDefault === true,
     ...(legacyNames ? { legacyNames } : {}),
-    ...(end ? { end } : {}),
     ...(bin ? { bin } : {}),
+    ...(skillsDir ? { skillsDir } : {}),
+    ...(bots.length > 0 ? { bots } : {}),
+    ...(ui ? { ui } : {}),
     content: {
       workspace: content.workspace,
       conventions: content.conventions,
@@ -139,8 +177,8 @@ function loadOne(dir: string): SpaceDefinition | null {
   };
 }
 
-/** Commands shipped with the definition; an existing directory inside it. */
-function resolveBinDir(root: string, value: unknown): string | null {
+/** Resolve an existing directory inside `root` (used for `bin` and `skills`). */
+function resolveContainedDir(root: string, value: unknown): string | null {
   if (value === undefined) return null;
   const resolved = resolveInside(root, value);
   if (!resolved) return null;
@@ -151,6 +189,12 @@ function resolveBinDir(root: string, value: unknown): string | null {
   } catch {
     return null;
   }
+}
+
+/** Auto-detect `<root>/skills` when `raw.skills` is omitted. */
+function resolveSkillsDir(root: string, value: unknown): string | null {
+  if (value !== undefined) return resolveContainedDir(root, value);
+  return resolveContainedDir(root, 'skills');
 }
 
 /**
@@ -175,30 +219,154 @@ function normalizeRelative(value: string): string | null {
   return normalized;
 }
 
-function resolveEnd(
-  value: RawDefinition['end'],
-  family: 'dev' | 'life',
-): SpaceDefinition['end'] | null {
-  if (value === undefined) return null;
-  if (
-    !value ||
-    typeof value.kind !== 'string' ||
-    !value.kind.trim() ||
-    typeof value.name !== 'string' ||
-    !value.name.trim() ||
-    typeof value.status !== 'string' ||
-    !value.status.trim() ||
-    family !== 'life'
-  ) {
-    return null;
-  }
-  return { kind: value.kind.trim(), name: value.name.trim(), status: value.status.trim() };
-}
-
 function resolveLegacyNames(value: unknown): string[] | null {
   if (value === undefined) return null;
   if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) return null;
   return [...value];
+}
+
+function resolveBots(root: string, inlineValue: unknown): SpaceBotTemplate[] | null {
+  const out: SpaceBotTemplate[] = [];
+  const seenKeys = new Set<string>();
+
+  const pushRaw = (raw: unknown): boolean => {
+    const parsed = parseBotTemplate(raw);
+    if (!parsed) return false;
+    if (seenKeys.has(parsed.key)) return false;
+    seenKeys.add(parsed.key);
+    out.push(parsed);
+    return true;
+  };
+
+  if (inlineValue !== undefined) {
+    if (!Array.isArray(inlineValue)) return null;
+    for (const item of inlineValue) {
+      if (!pushRaw(item)) return null;
+    }
+  }
+
+  const botsDir = resolveContainedDir(root, 'bots');
+  if (botsDir) {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(botsDir, { withFileTypes: true });
+    } catch {
+      entries = [];
+    }
+    const files = entries
+      .filter((entry) => entry.isFile() && !entry.isSymbolicLink() && !entry.name.startsWith('.') && entry.name.endsWith('.json'))
+      .map((entry) => entry.name)
+      .sort((a, b) => a.localeCompare(b));
+    for (const name of files) {
+      try {
+        const raw = JSON.parse(fs.readFileSync(path.join(botsDir, name), 'utf8')) as unknown;
+        if (!pushRaw(raw)) return null;
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  return out;
+}
+
+function parseBotTemplate(raw: unknown): SpaceBotTemplate | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec['key'] !== 'string' || !KEY_PATTERN.test(rec['key'])) return null;
+  if (typeof rec['name'] !== 'string' || !rec['name'].trim()) return null;
+  if (typeof rec['summary'] !== 'string') return null;
+  if (typeof rec['instructions'] !== 'string') return null;
+  if (rec['avatar'] !== undefined && rec['avatar'] !== null && typeof rec['avatar'] !== 'string') return null;
+  if (rec['readOnly'] !== undefined && typeof rec['readOnly'] !== 'boolean') return null;
+  if (
+    rec['permissionCeiling'] !== undefined &&
+    (typeof rec['permissionCeiling'] !== 'string' || !ALLOWED_CEILINGS.has(rec['permissionCeiling']))
+  ) {
+    return null;
+  }
+  if (
+    rec['preferredBackends'] !== undefined &&
+    (!Array.isArray(rec['preferredBackends']) ||
+      !rec['preferredBackends'].every((item) => typeof item === 'string' && item.trim().length > 0))
+  ) {
+    return null;
+  }
+  if (
+    rec['skills'] !== undefined &&
+    rec['skills'] !== null &&
+    (!Array.isArray(rec['skills']) || !rec['skills'].every((item) => typeof item === 'string'))
+  ) {
+    return null;
+  }
+  return {
+    key: rec['key'],
+    name: rec['name'].trim(),
+    summary: rec['summary'].trim(),
+    ...(rec['avatar'] !== undefined ? { avatar: rec['avatar'] as string | null } : {}),
+    instructions: rec['instructions'],
+    ...(rec['readOnly'] !== undefined ? { readOnly: rec['readOnly'] as boolean } : {}),
+    ...(rec['permissionCeiling'] !== undefined
+      ? { permissionCeiling: rec['permissionCeiling'] as SpaceBotTemplate['permissionCeiling'] }
+      : {}),
+    ...(rec['preferredBackends'] !== undefined
+      ? { preferredBackends: [...(rec['preferredBackends'] as string[])] }
+      : {}),
+    ...(rec['skills'] !== undefined ? { skills: rec['skills'] as string[] | null } : {}),
+  };
+}
+
+function resolveUi(raw: unknown): SpaceUiManifest | null {
+  if (raw === undefined) return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const out: SpaceUiManifest = {};
+  if (rec['icon'] !== undefined) {
+    if (typeof rec['icon'] !== 'string' || !rec['icon'].trim()) return null;
+    out.icon = rec['icon'].trim();
+  }
+  if (rec['accent'] !== undefined) {
+    if (typeof rec['accent'] !== 'string' || !rec['accent'].trim()) return null;
+    out.accent = rec['accent'].trim();
+  }
+  if (rec['tagline'] !== undefined) {
+    if (typeof rec['tagline'] !== 'string') return null;
+    if (rec['tagline'].trim()) out.tagline = rec['tagline'].trim();
+  }
+  if (rec['uiProfile'] !== undefined) {
+    if (typeof rec['uiProfile'] !== 'string' || !rec['uiProfile'].trim()) return null;
+    out.uiProfile = rec['uiProfile'].trim();
+  }
+  if (rec['modules'] !== undefined) {
+    if (!Array.isArray(rec['modules']) || !rec['modules'].every((item) => typeof item === 'string' && item.trim())) {
+      return null;
+    }
+    out.modules = rec['modules'].map((item) => (item as string).trim());
+  }
+  if (rec['quickActions'] !== undefined) {
+    if (!Array.isArray(rec['quickActions'])) return null;
+    const actions: SpaceUiQuickAction[] = [];
+    for (const item of rec['quickActions']) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+      const a = item as Record<string, unknown>;
+      if (typeof a['id'] !== 'string' || !a['id'].trim()) return null;
+      if (typeof a['label'] !== 'string' || !a['label'].trim()) return null;
+      if (typeof a['prompt'] !== 'string' || !a['prompt'].trim()) return null;
+      if (a['description'] !== undefined && typeof a['description'] !== 'string') return null;
+      if (a['botKey'] !== undefined && typeof a['botKey'] !== 'string') return null;
+      actions.push({
+        id: a['id'].trim(),
+        label: a['label'].trim(),
+        prompt: a['prompt'],
+        ...(typeof a['description'] === 'string' && a['description'].trim()
+          ? { description: a['description'].trim() }
+          : {}),
+        ...(typeof a['botKey'] === 'string' && a['botKey'].trim() ? { botKey: a['botKey'].trim() } : {}),
+      });
+    }
+    out.quickActions = actions;
+  }
+  return out;
 }
 
 /** Relative path must stay inside the definition, even through symlinks. */

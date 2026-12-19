@@ -103,13 +103,23 @@ export function normalizeToolCall(input: {
 
 export function deniedPathReason(
   call: NormalizedPeerToolCall,
-  input: { dataDir: string; roots: readonly string[]; pathScope: 'workspace' | 'local' },
+  input: {
+    dataDir: string;
+    roots: readonly string[];
+    pathScope: 'workspace' | 'local';
+    /** Daemon-managed workspace roots inside `dataDir` (e.g. built-in spaces) allowed for peer access. */
+    exemptRoots?: readonly string[];
+  },
 ): string | null {
   const canonicalRoots = input.roots.map(canonicalizeRoot);
+  const canonicalExempt = (input.exemptRoots ?? []).map(canonicalizeRoot);
   const dataDir = canonicalizeRoot(input.dataDir);
   for (const candidate of call.paths) {
     if (isSensitivePath(candidate)) return 'peer path is sensitive';
-    if (dataDir && isInside(dataDir, candidate)) return 'peer run may not touch the daemon data dir';
+    const exempted = canonicalExempt.some((root) => isInside(root, candidate));
+    if (dataDir && !exempted && isInside(dataDir, candidate)) {
+      return 'peer run may not touch the daemon data dir';
+    }
     if (input.pathScope === 'workspace' && !canonicalRoots.some((root) => isInside(root, candidate))) {
       return 'peer path is outside the shared workspace';
     }

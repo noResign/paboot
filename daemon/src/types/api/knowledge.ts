@@ -34,8 +34,6 @@ export type KnowledgePlanStatus = 'draft' | 'implementing' | 'done' | 'abandoned
 export interface KnowledgeDocDto {
   id: string;
   workspaceId: string;
-  /** `null` for workspace-level knowledge. */
-  endId: string | null;
   kind: KnowledgeDocumentKind;
   title: string;
   summary: string | null;
@@ -75,7 +73,8 @@ export interface CreateKnowledgeDocRequest {
   title: string;
   body: string;
   kind?: KnowledgeDocumentKind;
-  endId?: string | null;
+  /** Optional relative subfolder under the kind's top-level dir (e.g. `backend/auth`). */
+  folder?: string | null;
   tags?: string[];
   summary?: string | null;
 }
@@ -84,7 +83,6 @@ export interface UpdateKnowledgeDocRequest {
   title?: string;
   body?: string;
   kind?: KnowledgeDocumentKind;
-  endId?: string | null;
   tags?: string[];
   summary?: string | null;
 }

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "key": "fullstack",
+  "name": "全栈开发空间",
+  "description": "面向前后端与多端协作的工程模版，内置架构师 / 全栈开发 / 代码审查三位 Bot、契约与评审规范以及只读工程 Skills。",
+  "mode": "reusable",
+  "order": 10,
+  "family": "dev",
+  "cwd": "workspace",
+  "version": "1.1.0",
+  "holdDefault": false,
+  "content": {
+    "workspace": "content/WORKSPACE.md",
+    "conventions": "content/conventions"
+  },
+  "skills": "skills",
+  "ui": {
+    "icon": "layers",
+    "accent": "brand",
+    "tagline": "架构拆解 · 跨端实现 · 代码审查",
+    "uiProfile": "fullstack",
+    "modules": [
+      "overview-doc",
+      "directories",
+      "knowledge",
+      "memory",
+      "recent"
+    ]
+  }
+}

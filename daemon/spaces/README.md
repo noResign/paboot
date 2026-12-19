@@ -1,33 +1,50 @@
-# Bundled spaces
+# Bundled spaces & space templates
 
 Definitions in this directory are product assets. They are shipped with the
 daemon package and copied into the desktop app's bundled daemon.
 
-Each immediate subdirectory is one built-in space:
+Each immediate subdirectory is one space definition or reusable space template:
 
 ```text
 <key>/
-  space.json
+  space.json           # schemaVersion: 1, mode: "singleton" | "reusable", ui manifest
   content/
     WORKSPACE.md
     conventions/*.md
     knowledge/*.md
-  bin/                 # optional: commands the agent may run
+  bots/*.json          # optional: preset Bot definitions seeded automatically on apply
+  skills/<id>/SKILL.md # optional: read-only template skills mounted dynamically
+  bin/                 # optional: commands appended to per-run PATH
 ```
 
-`life/` is the first built-in space (`order: 0`) and is always loaded before
-other packaged spaces.
+## Instantiation modes
 
-`bin` (relative to the definition directory) ships commands. When a session
-belongs to this space, the daemon **appends** that directory to PATH for the
-spawned runtime only — system commands always win, and nothing is written to the
-operator's shell or the daemon's own environment. Sessions in other spaces do
-not see it. Omit `bin` when the space ships no commands.
+- **`mode: "singleton"`** (e.g. `life/`): auto-ensured once on daemon startup,
+  undeletable (may be disabled), with a fixed writable runtime home below
+  `<dataDir>/spaces/<key>/`.
+- **`mode: "reusable"`** (e.g. `fullstack/`): never auto-created on startup.
+  Users instantiate it across 0..N project workspaces (binding either an
+  existing code directory or a daemon-managed multi-repo container directory at
+  `<dataDir>/managed/<workspaceId>`), or apply / switch / unbind / reset it on
+  existing workspaces. Deleting a managed workspace removes its knowledge root
+  (`<dataDir>/workspaces/<workspaceId>`) while leaving `<dataDir>/managed/<workspaceId>`
+  intact on disk.
 
-`cwd` in `space.json` is a relative path below the writable runtime home
-`<dataDir>/spaces/<key>/`; it is not created inside the installed package.
-`content/WORKSPACE.md` is seeded once into the workspace knowledge root and
-remains user-editable. The runtime cwd receives `CLAUDE.md` and `AGENTS.md`
-containing a relative `@.../WORKSPACE.md` reference. Conventions and knowledge
-are also seeded into the workspace knowledge root. Existing files are never
-overwritten.
+## Asset mounting & upgrade rules
+
+- **Read-only live assets** (`skills/`, `bin/`, `ui`): mounted dynamically by
+  the bound `template_key` without copying into user repositories. Skill
+  precedence is `workspace (.paboot/skills) > template (spaces/<key>/skills) > user (<dataDir>/skills)`.
+  For managed container workspaces (`managedCwd: true`), read-only template skills
+  are also symlinked into `<managedCwd>/.{claude,codex,dsh}/skills/` so external
+  runtimes discover them natively; for user git repositories, template skills
+  stay read-only in Builtin until the user saves a workspace override.
+- **Seeded editable assets** (`content/`, `bots/`): materialized once per
+  workspace. `.paboot-space.json` tracks seeded file SHA-256 hashes and
+  `seededBotKeys`:
+  - Untouched documents upgrade smoothly when a template ships newer content;
+    user-edited files are never overwritten unless reset explicitly.
+  - Preset Bots are created automatically on apply and may be edited or deleted
+    freely; deleted preset Bots are never resurrected unless reset explicitly.
+  - Reusable templates bound to user code directories never write `CLAUDE.md`
+    or `AGENTS.md` into the user's git repository.

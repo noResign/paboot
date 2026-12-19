@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.noresign.paboot.network.daemon.dto.SpaceTemplateDto
 import com.noresign.paboot.network.daemon.dto.WorkspaceDto
 import com.noresign.paboot.viewmodel.SettingsUiState
 import com.noresign.paboot.viewmodel.SettingsViewModel
@@ -80,6 +81,14 @@ fun WorkspaceManagementScreen(
     var renameTarget by remember { mutableStateOf<WorkspaceDto?>(null) }
     var renameText by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<WorkspaceDto?>(null) }
+    var createDialogOpen by remember { mutableStateOf(false) }
+    var createTemplateKey by remember { mutableStateOf<String?>(null) }
+    var createManagedCwd by remember { mutableStateOf(false) }
+    var createName by remember { mutableStateOf("") }
+    var templateTarget by remember { mutableStateOf<WorkspaceDto?>(null) }
+    val reusableTemplates = (uiState as? SettingsUiState.Ready)?.templates
+        ?.filter { it.mode == "reusable" }
+        ?: emptyList()
 
     Scaffold(
         topBar = {
@@ -91,8 +100,12 @@ fun WorkspaceManagementScreen(
                     }
                 },
                 actions = {
-                    // 方法引用不套用默认参数，这里必须用 lambda 才能落到「新增工作区」。
-                    TextButton(onClick = { viewModel.openDirectoryPicker() }) { Text("+ 新增") }
+                    TextButton(onClick = {
+                        createTemplateKey = null
+                        createManagedCwd = false
+                        createName = ""
+                        createDialogOpen = true
+                    }) { Text("+ 新增") }
                 },
             )
         },
@@ -162,6 +175,11 @@ fun WorkspaceManagementScreen(
                                     },
                                     onAddDir = { viewModel.openDirectoryPicker(workspace.id) },
                                     onRemoveDir = { path -> viewModel.removeWorkspaceDir(workspace.id, path) },
+                                    onManageTemplate = if (!workspace.isBuiltinSpace() && reusableTemplates.isNotEmpty()) {
+                                        { templateTarget = workspace }
+                                    } else {
+                                        null
+                                    },
                                 )
                             }
                         }
@@ -169,6 +187,146 @@ fun WorkspaceManagementScreen(
                 }
             }
         }
+    }
+
+    if (createDialogOpen) {
+        AlertDialog(
+            onDismissRequest = { createDialogOpen = false },
+            title = { Text("新增工作区") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (reusableTemplates.isNotEmpty()) {
+                        Text("空间模版", style = MaterialTheme.typography.labelLarge)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable { createTemplateKey = null },
+                        ) {
+                            RadioButton(selected = createTemplateKey == null, onClick = { createTemplateKey = null })
+                            Text("空白工作区")
+                        }
+                        reusableTemplates.forEach { tpl ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth().clickable { createTemplateKey = tpl.key },
+                            ) {
+                                RadioButton(
+                                    selected = createTemplateKey == tpl.key,
+                                    onClick = { createTemplateKey = tpl.key },
+                                )
+                                Column {
+                                    Text(tpl.name)
+                                    Text(
+                                        "${tpl.bots.size} Bot · ${tpl.skillIds.size} Skill",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clickable { createManagedCwd = !createManagedCwd },
+                    ) {
+                        Checkbox(checked = createManagedCwd, onCheckedChange = { createManagedCwd = it })
+                        Text(
+                            "多仓库模式（使用托管主目录）",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (createManagedCwd) {
+                        OutlinedTextField(
+                            value = createName,
+                            onValueChange = { createName = it },
+                            singleLine = true,
+                            label = { Text("名称（可选）") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val tpl = createTemplateKey
+                    val managed = createManagedCwd
+                    val name = createName.trim().ifEmpty { null }
+                    createDialogOpen = false
+                    if (managed) {
+                        viewModel.createManagedWorkspace(name = name, templateKey = tpl)
+                    } else {
+                        viewModel.openDirectoryPicker(workspaceId = null, templateKey = tpl)
+                    }
+                }) { Text(if (createManagedCwd) "创建" else "选择主目录") }
+            },
+            dismissButton = {
+                TextButton(onClick = { createDialogOpen = false }) { Text("取消") }
+            },
+        )
+    }
+
+    templateTarget?.let { workspace ->
+        val boundKey = workspace.templateKey
+        AlertDialog(
+            onDismissRequest = { templateTarget = null },
+            title = { Text("空间模版") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            templateTarget = null
+                            viewModel.applyWorkspaceTemplate(workspace.id, null)
+                        },
+                    ) {
+                        RadioButton(
+                            selected = boundKey == null,
+                            onClick = {
+                                templateTarget = null
+                                viewModel.applyWorkspaceTemplate(workspace.id, null)
+                            },
+                        )
+                        Text("无模版（解绑并保留已有 Bot）")
+                    }
+                    reusableTemplates.forEach { tpl ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                templateTarget = null
+                                viewModel.applyWorkspaceTemplate(workspace.id, tpl.key)
+                            },
+                        ) {
+                            RadioButton(
+                                selected = boundKey == tpl.key,
+                                onClick = {
+                                    templateTarget = null
+                                    viewModel.applyWorkspaceTemplate(workspace.id, tpl.key)
+                                },
+                            )
+                            Column {
+                                Text(tpl.name)
+                                Text(
+                                    "${tpl.bots.size} Bot · ${tpl.skillIds.size} Skill",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    if (boundKey != null) {
+                        OutlinedButton(
+                            onClick = {
+                                templateTarget = null
+                                viewModel.resetWorkspaceTemplate(workspace.id)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("恢复模版默认规范并补齐缺失 Bot") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { templateTarget = null }) { Text("关闭") }
+            },
+        )
     }
 
     directoryPicker?.let { state ->
@@ -388,6 +546,7 @@ private fun WorkspaceCard(
     onRename: () -> Unit,
     onAddDir: () -> Unit,
     onRemoveDir: (String) -> Unit,
+    onManageTemplate: (() -> Unit)? = null,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onSelect),
@@ -427,11 +586,19 @@ private fun WorkspaceCard(
                     workspaceVisiblePath(workspace)?.let { path ->
                         ExpandablePath(
                             path = path,
-                            prefix = "主目录 · ",
+                            prefix = if (workspace.managedCwd) "托管主目录 · " else "主目录 · ",
                             expanded = expandedPath == path,
                             onToggle = {
                                 expandedPath = if (expandedPath == path) null else path
                             },
+                        )
+                    }
+                    val tplMeta = workspace.templateMeta
+                    if (tplMeta != null && !workspace.isPersonalSpace()) {
+                        Text(
+                            "模版：${tplMeta.name}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                     Text(
@@ -483,6 +650,11 @@ private fun WorkspaceCard(
                 }
                 TextButton(onClick = onAddDir, contentPadding = tight) {
                     Text("+ 附加目录", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (onManageTemplate != null) {
+                    TextButton(onClick = onManageTemplate, contentPadding = tight) {
+                        Text("模版", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }

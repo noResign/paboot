@@ -4,10 +4,12 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   allocateDocumentPath,
+  allocateDocumentPathForKind,
   classifyDocumentPath,
   documentDirForKind,
   isSafeRelativePath,
   knowledgeRoot,
+  normalizeFolderSubpath,
   resolveDocumentFile,
   slugify,
 } from '../src/knowledge/paths';
@@ -47,30 +49,37 @@ describe('knowledge paths', () => {
   });
 
   it('recognises only the documented layout', () => {
-    expect(classifyDocumentPath('WORKSPACE.md')).toEqual({ kind: 'workspace_context', endId: null });
-    expect(classifyDocumentPath('conventions/build.md')).toEqual({ kind: 'convention', endId: null });
-    expect(classifyDocumentPath('knowledge/auth.md')).toEqual({ kind: 'note', endId: null });
-    expect(classifyDocumentPath('ends/android/CONVENTIONS.md')).toEqual({
-      kind: 'convention',
-      endId: 'android',
-    });
-    expect(classifyDocumentPath('ends/android/knowledge/build.md')).toEqual({
-      kind: 'tech_doc',
-      endId: 'android',
-    });
-    expect(classifyDocumentPath('requirements/r1/goal.md')).toEqual({
-      kind: 'requirement',
-      endId: null,
-    });
-    expect(classifyDocumentPath('plans/ship.md')).toEqual({ kind: 'plan', endId: null });
+    expect(classifyDocumentPath('WORKSPACE.md')).toEqual({ kind: 'workspace_context' });
+    expect(classifyDocumentPath('conventions/build.md')).toEqual({ kind: 'convention' });
+    expect(classifyDocumentPath('conventions/backend/api.md')).toEqual({ kind: 'convention' });
+    expect(classifyDocumentPath('knowledge/auth.md')).toEqual({ kind: 'note' });
+    expect(classifyDocumentPath('knowledge/backend/auth/jwt.md')).toEqual({ kind: 'note' });
+    expect(classifyDocumentPath('requirements/r1/goal.md')).toEqual({ kind: 'requirement' });
+    expect(classifyDocumentPath('plans/ship.md')).toEqual({ kind: 'plan' });
     expect(classifyDocumentPath('plans/nested/ship.md')).toBeNull();
     expect(classifyDocumentPath('notes/random.md')).toBeNull();
-    expect(classifyDocumentPath('ends/bad id/knowledge/x.md')).toBeNull();
+    expect(classifyDocumentPath('ends/android/CONVENTIONS.md')).toBeNull();
   });
 
-  it('keeps plans workspace-level and allocates them under plans/', () => {
-    expect(documentDirForKind('plan', null)).toBe('plans');
-    expect(() => documentDirForKind('plan', 'android')).toThrow(KnowledgeError);
+  it('allocates nested folders for knowledge/conventions/requirements and rejects unsafe or nested plan folders', () => {
+    const dataDir = tempDir();
+    const root = knowledgeRoot(dataDir, 'ws-nested');
+    fs.mkdirSync(root, { recursive: true });
+    expect(normalizeFolderSubpath(' /backend/auth/ ')).toBe('backend/auth');
+    expect(normalizeFolderSubpath('')).toBeNull();
+    expect(() => normalizeFolderSubpath('../escape')).toThrow(KnowledgeError);
+    expect(() => normalizeFolderSubpath('.hidden')).toThrow(KnowledgeError);
+    expect(allocateDocumentPathForKind(root, 'note', 'JWT Flow', 'backend/auth')).toBe(
+      'knowledge/backend/auth/jwt-flow.md',
+    );
+    expect(allocateDocumentPathForKind(root, 'convention', 'API Rules', 'http')).toBe(
+      'conventions/http/api-rules.md',
+    );
+    expect(() => allocateDocumentPathForKind(root, 'plan', 'Ship', 'nested')).toThrow(KnowledgeError);
+  });
+
+  it('allocates plans under plans/', () => {
+    expect(documentDirForKind('plan')).toBe('plans');
   });
 
   it('refuses traversal and symlink escapes', () => {
@@ -90,9 +99,9 @@ describe('knowledge paths', () => {
     const dataDir = tempDir();
     const root = knowledgeRoot(dataDir, 'ws-1');
     fs.mkdirSync(root, { recursive: true });
-    expect(allocateDocumentPath(root, 'Build', null)).toBe('knowledge/build.md');
+    expect(allocateDocumentPath(root, 'Build')).toBe('knowledge/build.md');
     fs.mkdirSync(path.join(root, 'knowledge'), { recursive: true });
     fs.writeFileSync(path.join(root, 'knowledge', 'build.md'), 'first');
-    expect(allocateDocumentPath(root, 'Build', null)).toBe('knowledge/build-2.md');
+    expect(allocateDocumentPath(root, 'Build')).toBe('knowledge/build-2.md');
   });
 });

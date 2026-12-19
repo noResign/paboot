@@ -21,7 +21,6 @@ import com.noresign.paboot.network.daemon.dto.KnowledgeDocResponse
 import com.noresign.paboot.network.daemon.dto.KnowledgeDocsResponse
 import com.noresign.paboot.network.daemon.dto.KnowledgeVerifyRequest
 import com.noresign.paboot.network.daemon.dto.KnowledgeVerifyResponse
-import com.noresign.paboot.network.daemon.dto.EndsResponse
 import com.noresign.paboot.network.daemon.dto.McpServerRequest
 import com.noresign.paboot.network.daemon.dto.McpServerResponse
 import com.noresign.paboot.network.daemon.dto.McpServersResponse
@@ -68,6 +67,11 @@ import com.noresign.paboot.network.daemon.dto.UpdateSessionModelRequest
 import com.noresign.paboot.network.daemon.dto.UpdateConfigRequest
 import com.noresign.paboot.network.daemon.dto.UpdateSessionPermissionsRequest
 import com.noresign.paboot.network.daemon.dto.UpdateWorkspaceRequest
+import com.noresign.paboot.network.daemon.dto.ApplyWorkspaceTemplateRequest
+import com.noresign.paboot.network.daemon.dto.ApplyWorkspaceTemplateResponse
+import com.noresign.paboot.network.daemon.dto.ResetWorkspaceTemplateRequest
+import com.noresign.paboot.network.daemon.dto.ResetWorkspaceTemplateResponse
+import com.noresign.paboot.network.daemon.dto.SpaceTemplatesResponse
 import com.noresign.paboot.network.daemon.dto.WorkspaceDirsRequest
 import com.noresign.paboot.network.daemon.dto.WorkspaceDirsResponse
 import com.noresign.paboot.network.daemon.dto.WorkspaceResponse
@@ -333,11 +337,26 @@ interface PabootApi {
     @GET("api/attachments/{id}")
     suspend fun attachment(@Path("id") id: String): ResponseBody
 
+    @GET("api/space-templates")
+    suspend fun spaceTemplates(): SpaceTemplatesResponse
+
     @GET("api/workspaces")
     suspend fun workspaces(): WorkspacesResponse
 
     @POST("api/workspaces")
     suspend fun createWorkspace(@Body body: CreateWorkspaceRequest): WorkspaceResponse
+
+    @PUT("api/workspaces/{id}/template")
+    suspend fun applyWorkspaceTemplate(
+        @Path("id") id: String,
+        @Body body: ApplyWorkspaceTemplateRequest,
+    ): ApplyWorkspaceTemplateResponse
+
+    @POST("api/workspaces/{id}/template/reset")
+    suspend fun resetWorkspaceTemplate(
+        @Path("id") id: String,
+        @Body body: ResetWorkspaceTemplateRequest = ResetWorkspaceTemplateRequest(),
+    ): ResetWorkspaceTemplateResponse
 
     @PATCH("api/workspaces/{id}")
     suspend fun updateWorkspace(@Path("id") id: String, @Body body: UpdateWorkspaceRequest): WorkspaceResponse
@@ -506,7 +525,6 @@ interface PabootApi {
     @GET("api/workspaces/{id}/knowledge")
     suspend fun knowledge(
         @Path("id") id: String,
-        @Query("endId") endId: String? = null,
         @Query("status") status: String? = null,
         @Query("verified") verified: Boolean? = null,
         @Query("q") q: String? = null,
@@ -572,9 +590,6 @@ interface PabootApi {
 
     @GET("api/workspaces/{id}/memory")
     suspend fun workspaceMemory(@Path("id") id: String): WorkspaceMemoryDto
-
-    @GET("api/workspaces/{id}/ends")
-    suspend fun workspaceEnds(@Path("id") id: String): EndsResponse
 
     // ── 快捷输入（按会话或按 Bot）──────────────────────────────────
 

@@ -88,12 +88,6 @@ function harness(family: 'dev' | 'life' = 'dev', nativeSystemPrompt = false): Ha
   return { db, knowledge, workspacePath, workspaceId: workspace.id, dataDir, ctx };
 }
 
-function setSessionEnd(db: Db, sessionId: string, endId: string): void {
-  (db as unknown as { db: { prepare(sql: string): { run(...args: unknown[]): unknown } } }).db
-    .prepare('UPDATE sessions SET end_id = ? WHERE id = ?')
-    .run(endId, sessionId);
-}
-
 function createSession(h: Harness, runtime = 'claude') {
   return h.db.sessions.createSession({
     id: `session-${runtime}-${Math.random().toString(36).slice(2)}`,
@@ -118,6 +112,7 @@ describe('knowledgePrelude', () => {
     const prelude = knowledgePrelude(h.ctx, session, workspace);
     expect(prelude?.documents).toBe(1);
     expect(prelude?.prefix).toContain('<paboot-memory-context>');
+    expect(prelude?.prefix).toContain(`知识库根目录：${path.join(h.dataDir, 'workspaces', h.workspaceId)}`);
     expect(prelude?.prefix).toContain('- [convention] Build —');
     expect(prelude?.prefix).toContain(path.join(h.dataDir, 'workspaces', h.workspaceId));
   });
@@ -172,34 +167,6 @@ describe('knowledgePrelude', () => {
     expect(blocks.find((block) => block.source === 'knowledge:workspace')?.content).toContain(
       '- [note] Life',
     );
-  });
-
-  it('drops end-scoped knowledge once the end is archived', () => {
-    const h = harness();
-    const end = h.db.ends.createEnd({
-      workspaceId: h.workspaceId,
-      family: 'dev',
-      kind: 'android',
-      name: 'Pixel',
-      status: 'active',
-    });
-    h.db.ends.addEndRoot(end.id, h.workspacePath);
-    h.knowledge.create(h.workspaceId, {
-      title: 'Android',
-      body: '# Android',
-      kind: 'convention',
-      endId: end.id,
-    });
-    const session = createSession(h);
-    setSessionEnd(h.db, session.id, end.id);
-    const workspace = h.db.workspaces.getWorkspace(h.workspaceId)!;
-
-    const before = knowledgePrelude(h.ctx, h.db.sessions.getSession(session.id)!, workspace);
-    expect(before?.documents).toBe(1);
-    expect(before?.prefix).toContain('Android');
-
-    h.db.ends.setEndStatus(end.id, 'archived');
-    expect(knowledgePrelude(h.ctx, h.db.sessions.getSession(session.id)!, workspace)).toBeNull();
   });
 
   it('skips builtin because it has no provider-native session id (P3 uses the assembler)', () => {

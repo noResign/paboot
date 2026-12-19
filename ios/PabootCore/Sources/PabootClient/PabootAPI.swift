@@ -32,6 +32,10 @@ public final class PabootAPI {
         )
     }
 
+    public func spaceTemplates() async throws -> SpaceTemplatesResponse {
+        try await get("api/space-templates", authenticated: true, as: SpaceTemplatesResponse.self)
+    }
+
     public func workspaces() async throws -> WorkspacesResponse {
         try await get("api/workspaces", authenticated: true, as: WorkspacesResponse.self)
     }
@@ -43,6 +47,33 @@ public final class PabootAPI {
             body: try encode(body),
             authenticated: true,
             as: WorkspaceResponse.self
+        )
+    }
+
+    public func applyWorkspaceTemplate(
+        id: String,
+        templateKey: String?
+    ) async throws -> ApplyWorkspaceTemplateResponse {
+        try await request(
+            "PUT",
+            path: "api/workspaces/\(id)/template",
+            body: try encode(ApplyWorkspaceTemplateRequest(templateKey: templateKey)),
+            authenticated: true,
+            as: ApplyWorkspaceTemplateResponse.self
+        )
+    }
+
+    public func resetWorkspaceTemplate(
+        id: String,
+        docs: Bool = true,
+        bots: Bool = true
+    ) async throws -> ResetWorkspaceTemplateResponse {
+        try await request(
+            "POST",
+            path: "api/workspaces/\(id)/template/reset",
+            body: try encode(ResetWorkspaceTemplateRequest(docs: docs, bots: bots)),
+            authenticated: true,
+            as: ResetWorkspaceTemplateResponse.self
         )
     }
 
@@ -222,15 +253,6 @@ public final class PabootAPI {
             query: [],
             authenticated: true,
             as: WorkspaceMemoryDto.self
-        )
-    }
-
-    public func workspaceEnds(id: String) async throws -> EndsResponse {
-        try await get(
-            "api/workspaces/\(id)/ends",
-            query: [],
-            authenticated: true,
-            as: EndsResponse.self
         )
     }
 

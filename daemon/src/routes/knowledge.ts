@@ -1,7 +1,6 @@
 import type { Express, Request, Response } from 'express';
 import type { AppContext } from '../app/context.js';
 import type { WorkspaceRow } from '../db/db.js';
-import { assertEndId } from '../knowledge/paths.js';
 import {
   KnowledgeError,
   isDocumentKind,
@@ -36,7 +35,6 @@ function toDocDto(doc: KnowledgeDocument): KnowledgeDocDto {
   const dto: KnowledgeDocDto = {
     id: doc.id,
     workspaceId: doc.workspaceId,
-    endId: doc.endId,
     kind: doc.kind,
     title: doc.title,
     summary: doc.summary,
@@ -100,16 +98,6 @@ function readPlanStatus(value: unknown): PlanStatus | undefined {
   return value;
 }
 
-function readEndId(value: unknown): string | null | undefined {
-  if (value === undefined) return undefined;
-  // `workspace` is the explicit "no end" value used by list filters and tools.
-  if (value === null || value === '' || value === 'workspace') return null;
-  if (typeof value !== 'string') {
-    throw new KnowledgeError('endId must be a string', 'bad_request', 400);
-  }
-  return assertEndId(value.trim());
-}
-
 function readTags(value: unknown): string[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.some((tag) => typeof tag !== 'string')) {
@@ -124,13 +112,19 @@ function readSummary(value: unknown): string | null | undefined {
   throw new KnowledgeError('summary must be a string or null', 'bad_request', 400);
 }
 
+function readFolder(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || typeof value === 'string') return value;
+  throw new KnowledgeError('folder must be a string or null', 'bad_request', 400);
+}
+
 function parseCreate(raw: unknown): CreateKnowledgeInput {
   const body = (raw ?? {}) as Record<string, unknown>;
   return {
     title: typeof body.title === 'string' ? body.title : '',
     body: typeof body.body === 'string' ? body.body : '',
     kind: readKind(body.kind),
-    endId: readEndId(body.endId),
+    folder: readFolder(body.folder),
     tags: readTags(body.tags),
     summary: readSummary(body.summary),
   };
@@ -153,8 +147,6 @@ function parseUpdate(raw: unknown): UpdateKnowledgeInput {
   }
   const kind = readKind(body.kind);
   if (kind !== undefined) input.kind = kind;
-  const endId = readEndId(body.endId);
-  if (endId !== undefined) input.endId = endId;
   const tags = readTags(body.tags);
   if (tags !== undefined) input.tags = tags;
   const summary = readSummary(body.summary);
@@ -191,11 +183,6 @@ export function registerKnowledgeRoutes(app: Express, ctx: AppContext): void {
     if (!workspace) return;
     try {
       const filter: ListKnowledgeFilter = {};
-      if (typeof req.query.endId === 'string') {
-        filter.endId = req.query.endId === 'workspace'
-          ? 'workspace'
-          : assertEndId(req.query.endId);
-      }
       const kind = readKind(req.query.kind);
       if (kind !== undefined) filter.kind = kind;
       const status = readStatus(req.query.status);
@@ -234,7 +221,6 @@ export function registerKnowledgeRoutes(app: Express, ctx: AppContext): void {
     if (!workspace) return;
     try {
       const input = parseCreate(req.body);
-      if (rejectExistingConvention(ctx, workspace.id, input.kind, input.endId, res)) return;
       const document = ctx.knowledge.create(workspace.id, input);
       syncKnowledgeIndex(ctx, workspace.id);
       ctx.db.misc.audit(
@@ -326,29 +312,5 @@ export function registerKnowledgeRoutes(app: Express, ctx: AppContext): void {
       sendKnowledgeError(res, err);
     }
   });
-
-}
-
-/** A workspace keeps a single convention document; callers edit it instead. */
-function rejectExistingConvention(
-  ctx: AppContext,
-  workspaceId: string,
-  kind: DocumentKind | undefined,
-  endId: string | null | undefined,
-  res: Response,
-): boolean {
-  if (kind !== 'convention' || (endId ?? null) !== null) return false;
-  const existing = ctx.knowledge.list(workspaceId, {
-    kind: 'convention',
-    status: 'confirmed',
-    endId: 'workspace',
-  })[0];
-  if (!existing) return false;
-  res.status(409).json({
-    error: 'a workspace convention document already exists; edit it instead',
-    code: 'knowledge_convention_exists',
-    document: toDocDto(existing),
-  });
-  return true;
 }
 

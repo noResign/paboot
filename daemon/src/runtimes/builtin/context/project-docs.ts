@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import { isGeneratedSpaceInstructionStub } from '../../../spaces/seed.js';
 import type {
   RuntimeContextCollectContext,
   RuntimeContextContribution,
@@ -57,7 +58,7 @@ export class ProjectDocsContextSource implements RuntimeContextSource {
       const content = await readBoundedProjectFile(filePath, projectRoot, this.maxFileBytes);
       if (content === null) continue;
       const normalized = content.trim();
-      if (!normalized || seen.has(normalized)) continue;
+      if (!normalized || seen.has(normalized) || isGeneratedSpaceInstructionStub(normalized)) continue;
       seen.add(normalized);
       parts.push(`### ${fileName}\n\n${content.trimEnd()}`);
     }

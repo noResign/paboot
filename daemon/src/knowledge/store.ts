@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   allocateDocumentPathForKind,
-  assertEndId,
   assertWorkspaceId,
   documentDirForKind,
   ensureKnowledgeRoot,
@@ -99,6 +98,7 @@ export class KnowledgeStore {
    */
   reconcile(workspaceId: string, now: number = Date.now()): KnowledgeDocument[] {
     const root = this.root(workspaceId);
+    archiveLegacyEndsDir(root);
     const manifest = readManifest(root);
     let changed = false;
     const scanned = scanDocumentFiles(root);
@@ -143,6 +143,13 @@ export class KnowledgeStore {
 
     for (const [relative, meta] of Object.entries(manifest.documents)) {
       if (seen.has(relative)) continue;
+      // Drop retired `ends/...` entries left over from pre-v12 manifests so
+      // they do not stay permanently flagged as `missing` after archival.
+      if (relative.startsWith('ends/')) {
+        delete manifest.documents[relative];
+        changed = true;
+        continue;
+      }
       if (meta.reviewStatus !== 'missing') {
         meta.reviewStatus = 'missing';
         meta.updatedAt = now;
@@ -182,31 +189,23 @@ export class KnowledgeStore {
       if (filter.planStatus && doc.planStatus !== filter.planStatus) return false;
       if (filter.status && doc.reviewStatus !== filter.status) return false;
       if (filter.verified !== undefined && (doc.authority === 'curated') !== filter.verified) return false;
-      if (filter.endId !== undefined) {
-        const wanted = filter.endId === 'workspace' ? null : filter.endId;
-        if (doc.endId !== wanted) return false;
-      }
       if (query) {
         const body = readBodySafely(resolveDocumentFile(root, doc.path));
-        const haystack = [doc.title, doc.summary ?? '', doc.tags.join(' '), body].join('\n').toLowerCase();
+        const haystack = [doc.title, doc.path, doc.summary ?? '', doc.tags.join(' '), body].join('\n').toLowerCase();
         if (!haystack.includes(query)) return false;
       }
       return true;
     });
   }
 
-  /** Workspace-level documents plus those of the given end, confirmed only. */
-  confirmed(workspaceId: string, endId: string | null = null): KnowledgeDocument[] {
+  /** Workspace-level documents, confirmed only. */
+  confirmed(workspaceId: string): KnowledgeDocument[] {
     const kindPriority = new Map<DocumentKind, number>(
       ['workspace_context', 'convention', 'requirement', 'tech_doc', 'adr', 'decision', 'gotcha', 'contract', 'runbook', 'note', 'plan']
         .map((kind, index) => [kind as DocumentKind, index]),
     );
     return this.reconcile(workspaceId)
-      .filter(
-        (doc) =>
-          doc.reviewStatus === 'confirmed' &&
-          (doc.endId === null || (endId !== null && doc.endId === endId)),
-      )
+      .filter((doc) => doc.reviewStatus === 'confirmed')
       .sort((a, b) => {
         const priority = (kindPriority.get(a.kind) ?? 99) - (kindPriority.get(b.kind) ?? 99);
         if (priority !== 0) return priority;
@@ -242,7 +241,6 @@ export class KnowledgeStore {
   ): KnowledgeDocumentDetail {
     const title = normalizeTitle(input.title);
     const kind = normalizeKind(input.kind ?? 'note');
-    const endId = normalizeEndId(input.endId);
     const tags = normalizeTags(input.tags);
     const body = typeof input.body === 'string' ? input.body : '';
     const summary = normalizeSummary(input.summary) ?? summaryFromContent(body);
@@ -252,7 +250,7 @@ export class KnowledgeStore {
 
     const root = ensureKnowledgeRoot(this.root(workspaceId));
     this.reconcile(workspaceId);
-    const relative = allocateDocumentPathForKind(root, kind, title, endId);
+    const relative = allocateDocumentPathForKind(root, kind, title, input.folder);
     writeFileAtomically(resolveDocumentFile(root, relative), body);
 
     const now = Date.now();
@@ -262,7 +260,6 @@ export class KnowledgeStore {
       kind,
       title,
       summary,
-      endId,
       origin: actor.origin,
       authority: actor.authority,
       reviewStatus: 'confirmed',
@@ -331,7 +328,6 @@ export class KnowledgeStore {
     const body = typeof input.body === 'string' ? input.body : oldBody;
     const title = input.title !== undefined ? normalizeTitle(input.title) : meta.title;
     const kind = input.kind !== undefined ? normalizeKind(input.kind) : meta.kind;
-    const endId = input.endId !== undefined ? normalizeEndId(input.endId) : meta.endId;
     const tags = input.tags !== undefined ? normalizeTags(input.tags) : meta.tags;
     const summary = input.summary !== undefined
       ? normalizeSummary(input.summary)
@@ -339,11 +335,12 @@ export class KnowledgeStore {
         ? summaryFromContent(body)
         : meta.summary;
 
-    const desiredDir = kind === 'workspace_context' ? null : documentDirForKind(kind, endId);
-    const moveNeeded = desiredDir !== null && path.posix.dirname(oldRelative) !== desiredDir;
+    const desiredDir = kind === 'workspace_context' ? null : documentDirForKind(kind);
+    const currentTopDir = oldRelative.includes('/') ? oldRelative.split('/')[0]! : '';
+    const moveNeeded = desiredDir !== null && currentTopDir !== desiredDir;
     let relative = oldRelative;
     if (moveNeeded) {
-      relative = allocateDocumentPathForKind(root, kind, title, endId);
+      relative = allocateDocumentPathForKind(root, kind, title);
       writeFileAtomically(resolveDocumentFile(root, relative), body);
       if (fs.existsSync(oldAbsolute)) fs.rmSync(oldAbsolute, { force: true });
       delete manifest.documents[oldRelative];
@@ -356,7 +353,6 @@ export class KnowledgeStore {
       kind,
       title,
       summary,
-      endId,
       tags,
       contentHash: hashContent(body),
       authority: actor.authority,
@@ -551,83 +547,6 @@ export class KnowledgeStore {
     writeManifest(root, manifest);
   }
 
-  /**
-   * Move an end's knowledge aside on archive. The manifest entries travel in a
-   * sidecar so restore keeps their kind (a bare file under ends/<id>/knowledge
-   * would be re-inferred as tech_doc). Archived docs are out of the manifest,
-   * so they stop being injected.
-   */
-  archiveEndData(workspaceId: string, endId: string): boolean {
-    const root = this.root(workspaceId);
-    const relative = `ends/${assertEndId(endId)}`;
-    const archiveRelative = `archive/ends/${assertEndId(endId)}`;
-    const from = path.join(root, ...relative.split('/'));
-    const to = path.join(root, ...archiveRelative.split('/'));
-    if (!fs.existsSync(from)) return false;
-    this.reconcile(workspaceId);
-    const manifest = readManifest(root);
-    const moved: Record<string, unknown> = {};
-    for (const [key, meta] of Object.entries(manifest.documents)) {
-      if (key !== relative && !key.startsWith(`${relative}/`)) continue;
-      moved[key] = meta;
-      delete manifest.documents[key];
-    }
-    writeManifest(root, manifest);
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.renameSync(from, to);
-    fs.writeFileSync(path.join(to, '.archive-meta.json'), JSON.stringify({ documents: moved }));
-    return true;
-  }
-
-  /** Restore an archived end's knowledge and its manifest entries. */
-  restoreEndData(workspaceId: string, endId: string): boolean {
-    const root = this.root(workspaceId);
-    const relative = `ends/${assertEndId(endId)}`;
-    const archiveRelative = `archive/ends/${assertEndId(endId)}`;
-    const from = path.join(root, ...archiveRelative.split('/'));
-    const to = path.join(root, ...relative.split('/'));
-    if (!fs.existsSync(from)) return false;
-    const sidecar = path.join(from, '.archive-meta.json');
-    let documents: Record<string, unknown> = {};
-    try {
-      if (fs.existsSync(sidecar)) {
-        const parsed = JSON.parse(fs.readFileSync(sidecar, 'utf8')) as { documents?: Record<string, unknown> };
-        documents = parsed.documents ?? {};
-      }
-    } catch {
-      documents = {};
-    }
-    fs.rmSync(sidecar, { force: true });
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.renameSync(from, to);
-    const manifest = readManifest(root);
-    Object.assign(manifest.documents, documents);
-    writeManifest(root, manifest);
-    this.reconcile(workspaceId);
-    return true;
-  }
-
-  /** Hard-deleting an end removes its knowledge (conventions included). */
-  deleteEndData(workspaceId: string, endId: string): string | null {
-    const root = this.root(workspaceId);
-    const relative = `ends/${assertEndId(endId)}`;
-    const dir = path.join(root, ...relative.split('/'));
-    this.reconcile(workspaceId);
-    const manifest = readManifest(root);
-    let changed = false;
-    for (const key of Object.keys(manifest.documents)) {
-      if (key !== relative && !key.startsWith(`${relative}/`)) continue;
-      delete manifest.documents[key];
-      changed = true;
-    }
-    if (changed) writeManifest(root, manifest);
-    const archived = path.join(root, 'archive', 'ends', assertEndId(endId));
-    if (fs.existsSync(archived)) fs.rmSync(archived, { recursive: true, force: true });
-    if (!fs.existsSync(dir)) return null;
-    fs.rmSync(dir, { recursive: true, force: true });
-    return dir;
-  }
-
   /** Workspace deletion removes its knowledge root permanently. */
   deleteWorkspaceData(workspaceId: string): string | null {
     const root = this.root(workspaceId);
@@ -732,14 +651,6 @@ function normalizeKind(value: DocumentKind): DocumentKind {
   return value;
 }
 
-function normalizeEndId(value: string | null | undefined): string | null {
-  if (value === null || value === undefined || value === '') return null;
-  if (typeof value !== 'string') {
-    throw new KnowledgeError('endId must be a string', 'bad_request', 400);
-  }
-  return assertEndId(value.trim());
-}
-
 function normalizeTags(value: string[] | undefined): string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new KnowledgeError('tags must be an array', 'bad_request', 400);
@@ -761,4 +672,51 @@ function normalizeSummary(value: string | null | undefined): string | null {
 
 function cryptoRandomId(): string {
   return randomUUID();
+}
+
+/**
+ * Best-effort one-time archival for retired pre-v12 `ends/` knowledge folders.
+ * Moves `<root>/ends` into `<root>/archive/ends` without clobbering existing
+ * archived files so legacy end notes stay preserved on disk while no longer
+ * being reported as `missing` in the manifest.
+ */
+function archiveLegacyEndsDir(root: string): void {
+  const legacyDir = path.join(root, 'ends');
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(legacyDir);
+  } catch {
+    return;
+  }
+  if (!stat.isDirectory() || stat.isSymbolicLink()) return;
+  const archiveDir = path.join(root, 'archive', 'ends');
+  try {
+    if (!fs.existsSync(archiveDir)) {
+      fs.mkdirSync(path.dirname(archiveDir), { recursive: true });
+      fs.renameSync(legacyDir, archiveDir);
+      return;
+    }
+    mergeMoveDir(legacyDir, archiveDir);
+  } catch {
+    // Best-effort: never break reconcile on a locked or read-only directory.
+  }
+}
+
+function mergeMoveDir(sourceDir: string, targetDir: string): void {
+  fs.mkdirSync(targetDir, { recursive: true });
+  for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue;
+    const from = path.join(sourceDir, entry.name);
+    const to = path.join(targetDir, entry.name);
+    if (entry.isDirectory()) {
+      mergeMoveDir(from, to);
+      continue;
+    }
+    if (!fs.existsSync(to)) {
+      fs.renameSync(from, to);
+    }
+  }
+  if (fs.readdirSync(sourceDir).length === 0) {
+    fs.rmdirSync(sourceDir);
+  }
 }

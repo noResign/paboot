@@ -30,7 +30,7 @@ describe('Memory v2 promotion & cross-workspace portable profile', () => {
     dbs.push(db);
     const store = new MemoryStore(tmpDir('promote'));
     stores.push(store);
-    const { workspace: life } = db.ends.ensureLifeWorkspace(tmpDir('life'));
+    const { workspace: life } = db.workspaces.ensureLifeWorkspace(tmpDir('life'));
     const dev = db.workspaces.createWorkspace({
       name: 'backend-repo',
       path: tmpDir('repo'),

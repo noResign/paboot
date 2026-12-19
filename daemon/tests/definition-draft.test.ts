@@ -22,12 +22,6 @@ function fakeContext(): AppContext {
       workspaces: {
         getWorkspace: (id: string) => ({ id, name: 'Paboot', path: root }),
       },
-      ends: {
-        listEnds: () => [
-          { id: 'e1', name: 'Android', summary: '移动端', notes: null, status: 'active' },
-        ],
-        listEndRoots: () => [path.join(root, 'android')],
-      },
     },
     knowledge: { list: () => [{ title: '构建约定' }] },
   } as unknown as AppContext;
@@ -74,7 +68,7 @@ describe('draftAgentDefinition', () => {
       stubModel(captured) as never,
     );
     const user = String(captured.request!.messages[0]!.content);
-    expect(user).toContain('端「Android」');
+    expect(user).toContain('工作区：Paboot');
     expect(user).toContain('构建约定');
     expect(user).toContain('顶层目录');
   });

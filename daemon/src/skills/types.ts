@@ -8,7 +8,7 @@ export interface SkillManifest {
   name: string;
   description: string;
   whenToUse?: string;
-  source: 'workspace' | 'user';
+  source: 'workspace' | 'template' | 'user';
   path: string;
   version: string;
   allowedTools?: string[];
@@ -16,7 +16,7 @@ export interface SkillManifest {
 
 /** A directory holding one `<skill-id>/SKILL.md` per skill. */
 export interface SkillRoot {
-  source: 'workspace' | 'user';
+  source: 'workspace' | 'template' | 'user';
   path: string;
 }
 

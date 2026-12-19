@@ -64,7 +64,29 @@ interface SessionsState {
   remove(connectionId: string, sessionId: string): void;
 
   /** Workspace mutations live here because the rail's dropdown reads the same list. */
-  createWorkspace(connectionId: string, path: string, name?: string): Promise<WorkspaceMutation>;
+  createWorkspace(
+    connectionId: string,
+    pathOrInput:
+      | string
+      | {
+          path?: string;
+          name?: string;
+          managedCwd?: boolean;
+          templateKey?: string | null;
+          dirs?: string[];
+        },
+    name?: string,
+  ): Promise<WorkspaceMutation>;
+  applyWorkspaceTemplate(
+    connectionId: string,
+    id: string,
+    templateKey: string | null,
+  ): Promise<WorkspaceMutation>;
+  resetWorkspaceTemplate(
+    connectionId: string,
+    id: string,
+    options?: { docs?: boolean; bots?: boolean },
+  ): Promise<WorkspaceMutation>;
   updateWorkspace(
     connectionId: string,
     id: string,
@@ -164,14 +186,35 @@ export const useSessions = create<SessionsState>((set, get) => ({
       sessions.filter((s) => s.id !== sessionId)) }));
   },
 
-  async createWorkspace(connectionId, path, name) {
-    const res = await api.createWorkspace(path, name);
+  async createWorkspace(connectionId, pathOrInput, name) {
+    const res = await api.createWorkspace(pathOrInput, name);
     if (!res.ok) return mutationFailure(res);
     const workspace = res.data.workspace;
     set((state) => ({ byConnection: mapWorkspaces(state, connectionId, (list) => replaceWorkspace(list, workspace)) }));
     // The first real workspace takes the default; only a server list tells us
     // which workspace now holds that flag, so re-read it.
     await get().loadWorkspaces(connectionId, { silent: true });
+    return { ok: true, workspace };
+  },
+
+  async applyWorkspaceTemplate(connectionId, id, templateKey) {
+    const res = await api.applyWorkspaceTemplate(id, templateKey);
+    if (!res.ok) return mutationFailure(res);
+    const workspace = res.data.workspace;
+    set((state) => ({
+      byConnection: mapWorkspaces(state, connectionId, (list) => replaceWorkspace(list, workspace)),
+    }));
+    await get().loadWorkspaces(connectionId, { silent: true });
+    return { ok: true, workspace };
+  },
+
+  async resetWorkspaceTemplate(connectionId, id, options) {
+    const res = await api.resetWorkspaceTemplate(id, options);
+    if (!res.ok) return mutationFailure(res);
+    const workspace = res.data.workspace;
+    set((state) => ({
+      byConnection: mapWorkspaces(state, connectionId, (list) => replaceWorkspace(list, workspace)),
+    }));
     return { ok: true, workspace };
   },
 

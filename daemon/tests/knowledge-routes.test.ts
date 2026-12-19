@@ -114,12 +114,12 @@ describe('knowledge routes', () => {
     const updated = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ body: '## Build Notes\n\nUse pnpm -r.', endId: 'android' }),
+      body: JSON.stringify({ body: '## Build Notes\n\nUse pnpm -r.', kind: 'note' }),
     });
     expect(updated.status).toBe(200);
     expect(((await updated.json()) as { document: Record<string, unknown> }).document).toMatchObject({
-      endId: 'android',
-      path: 'ends/android/knowledge/build-notes.md',
+      kind: 'note',
+      path: 'knowledge/build-notes.md',
       reviewStatus: 'confirmed',
     });
     expect(audit).toHaveBeenCalledWith('knowledge_update', expect.stringContaining(id));
@@ -154,9 +154,8 @@ describe('knowledge routes', () => {
     const listed = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge`);
     expect(((await listed.json()) as { documents: unknown[] }).documents).toEqual([]);
     expect(
-      fs.existsSync(path.join(knowledgeRoot(dataDir, workspaceId), 'ends', 'android', 'knowledge', 'build-notes.md')),
+      fs.existsSync(path.join(knowledgeRoot(dataDir, workspaceId), 'knowledge', 'build-notes.md')),
     ).toBe(false);
-    expect(fs.existsSync(path.join(knowledgeRoot(dataDir, workspaceId), 'ends'))).toBe(false);
   });
 
   it('creates plans, updates lifecycle status, and filters by it', async () => {
@@ -252,16 +251,12 @@ describe('knowledge routes', () => {
     await fetch(`${base}/api/workspaces/${workspaceId}/knowledge`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'Auth', body: '# Auth\n\nJWT.', kind: 'decision', endId: 'android' }),
+      body: JSON.stringify({ title: 'Auth', body: '# Auth\n\nJWT.', kind: 'decision' }),
     });
 
     const byKind = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge?kind=convention`);
     expect(((await byKind.json()) as { documents: Array<{ title: string }> }).documents.map((d) => d.title)).toEqual([
       'Build',
-    ]);
-    const byEnd = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge?endId=android`);
-    expect(((await byEnd.json()) as { documents: Array<{ title: string }> }).documents.map((d) => d.title)).toEqual([
-      'Auth',
     ]);
     const byQuery = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge?q=jwt`);
     expect(((await byQuery.json()) as { documents: Array<{ title: string }> }).documents.map((d) => d.title)).toEqual([
@@ -301,5 +296,55 @@ describe('knowledge routes', () => {
 
     const missing = await fetch(`${base}/api/workspaces/does-not-exist/knowledge`);
     expect(missing.status).toBe(404);
+  });
+
+  it('supports multiple conventions and nested subfolders without flattening on edit', async () => {
+    const { base, workspaceId } = await startApi();
+
+    const conv1 = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'API Contract', body: '# API', kind: 'convention' }),
+    });
+    expect(conv1.status).toBe(201);
+
+    const conv2 = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Git Flow', body: '# Git', kind: 'convention' }),
+    });
+    expect(conv2.status).toBe(201);
+
+    const nested = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'JWT Auth',
+        body: '# JWT\n\nToken rotation.',
+        kind: 'note',
+        folder: 'backend/auth',
+      }),
+    });
+    expect(nested.status).toBe(201);
+    const nestedDoc = ((await nested.json()) as { document: { id: string; path: string } }).document;
+    expect(nestedDoc.path).toBe('knowledge/backend/auth/jwt-auth.md');
+
+    // Editing a nested document preserves its nested directory path.
+    const edited = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge/${nestedDoc.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ body: '# JWT\n\nUpdated.', kind: 'tech_doc' }),
+    });
+    expect(edited.status).toBe(200);
+    expect(((await edited.json()) as { document: { path: string; kind: string } }).document).toMatchObject({
+      path: 'knowledge/backend/auth/jwt-auth.md',
+      kind: 'tech_doc',
+    });
+
+    // Searching by path substring matches the nested document.
+    const byPath = await fetch(`${base}/api/workspaces/${workspaceId}/knowledge?q=backend/auth`);
+    expect(((await byPath.json()) as { documents: Array<{ id: string }> }).documents.map((d) => d.id)).toEqual([
+      nestedDoc.id,
+    ]);
   });
 });

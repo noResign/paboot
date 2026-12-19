@@ -25,6 +25,8 @@ export interface AgentRow {
   budget_json: string | null;
   /** Per-Bot 1:1 chat auto-pruning window (days); null = keep forever. */
   history_retention_days?: number | null;
+  /** Key of the template bot definition that originally seeded this agent. */
+  template_bot_key?: string | null;
   heavy: number;
   is_implicit: number;
   enabled: number;

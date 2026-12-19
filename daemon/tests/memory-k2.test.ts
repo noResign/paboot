@@ -41,7 +41,7 @@ function setup() {
   const memory = new MemoryStore(dataDir);
   stores.push(memory);
   const knowledge = new KnowledgeStore(dataDir);
-  const { workspace } = db.ends.ensureLifeWorkspace(tmpDir('life'));
+  const { workspace } = db.workspaces.ensureLifeWorkspace(tmpDir('life'));
   const indexer = new MemoryKnowledgeIndexer(memory, knowledge);
   return { db, memory, knowledge, workspace, indexer };
 }

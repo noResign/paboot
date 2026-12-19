@@ -47,6 +47,8 @@ export interface Agent {
   budget: AgentBudgetOverride | null;
   /** Per-Bot 1:1 chat auto-pruning window (days); `null` = keep forever. */
   historyRetentionDays: number | null;
+  /** Template bot key when seeded from a space template; `null` for user-created bots. */
+  templateBotKey: string | null;
   /** External-CLI agents: in a room they are only addressed explicitly. */
   heavy: boolean;
 
@@ -89,6 +91,7 @@ export interface CreateAgentInput {
   skills?: string[] | null;
   budget?: AgentBudgetOverride | null;
   historyRetentionDays?: number | null;
+  templateBotKey?: string | null;
   heavy?: boolean;
   enabled?: boolean;
 }

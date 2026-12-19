@@ -6,7 +6,6 @@ import { AgentRepo } from './repos/agents.js';
 import { McpRepo } from './repos/mcp.js';
 import { PeerRepo } from './repos/peers.js';
 import { TurnRepo } from './repos/turns.js';
-import { EndRepo } from './repos/ends.js';
 import { RunRepo } from './repos/runs.js';
 import { ScheduledTaskRepo } from './repos/scheduled-tasks.js';
 import { TodoRepo } from './repos/todos.js';
@@ -33,7 +32,6 @@ export class Db {
   readonly mcp: McpRepo;
   readonly peers: PeerRepo;
   readonly turns: TurnRepo;
-  readonly ends: EndRepo;
   readonly runs: RunRepo;
   readonly scheduledTasks: ScheduledTaskRepo;
   readonly todos: TodoRepo;
@@ -57,7 +55,6 @@ export class Db {
     this.mcp = new McpRepo(this, this.db);
     this.peers = new PeerRepo(this, this.db);
     this.turns = new TurnRepo(this, this.db);
-    this.ends = new EndRepo(this, this.db);
     this.runs = new RunRepo(this, this.db);
     this.scheduledTasks = new ScheduledTaskRepo(this, this.db);
     this.todos = new TodoRepo(this, this.db);

@@ -44,14 +44,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.noresign.paboot.data.repository.WorkspaceRepository
 import com.noresign.paboot.model.session.WorkspaceDirectory
 import com.noresign.paboot.model.session.workspaceDirectoryRows
 import com.noresign.paboot.network.daemon.dto.WorkspaceDto
 import com.noresign.paboot.ui.theme.CodeBody
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.noresign.paboot.viewmodel.EndStatusUiState
-import com.noresign.paboot.viewmodel.EndStatusViewModel
 import com.noresign.paboot.viewmodel.SessionListUiState
 import com.noresign.paboot.viewmodel.SessionListViewModel
 import kotlin.collections.isNotEmpty
@@ -78,9 +74,6 @@ fun WorkspaceOverviewScreen(
     val workspaces by viewModel.workspaces.collectAsState()
     val workspace = workspaces.find { it.id == workspaceId }
     val sessions = (uiState as? SessionListUiState.Content)?.model?.allSessions
-    val endViewModel: EndStatusViewModel = viewModel()
-    val endState by endViewModel.state.collectAsState()
-    LaunchedEffect(workspaceId) { endViewModel.load(workspaceId) }
 
     Scaffold(
         topBar = {
@@ -114,7 +107,6 @@ fun WorkspaceOverviewScreen(
                     DirectorySection(dirs, hidePrimaryPath = workspace.isPersonalSpace())
                     if (!workspace.isPersonalSpace()) {
                         KnowledgeCard(workspace, onOpenKnowledge)
-                        EndsCard(endState)
                     }
                     MemoryCard(workspace, onOpenMemory)
                 }
@@ -212,8 +204,11 @@ private fun WorkspaceHero(
 
 @Composable
 private fun WorkspaceKindBadge(workspace: WorkspaceDto) {
+    val tplMeta = workspace.templateMeta
     val label = when {
         workspace.isPersonalSpace() -> "个人空间"
+        tplMeta != null -> tplMeta.name
+        workspace.managedCwd -> "多仓托管目录"
         else -> null
     }
     if (label != null) {
@@ -398,81 +393,6 @@ private fun KnowledgeCard(workspace: WorkspaceDto, onOpenKnowledge: (String) -> 
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-    }
-}
-
-@Composable
-private fun EndsCard(state: EndStatusUiState) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.Folder,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(19.dp),
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text("端（只读）", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    when (state) {
-                        is EndStatusUiState.Loading -> "检查中…"
-                        is EndStatusUiState.Unavailable -> "端状态不可用"
-                        is EndStatusUiState.Content -> {
-                            val activeEnds = state.activeEnds
-                            when {
-                                activeEnds.isNotEmpty() -> activeEnds
-                                    // 领域（kind）不再是界面概念，只作内部标签，这里只显示名称与摘要。
-                                    .joinToString("\n") { end ->
-                                        buildString {
-                                            append(end.name)
-                                            if (end.summary.isNotBlank()) append(" · ").append(end.summary)
-                                        }
-                                    }
-                                state.archivedEndNames.isEmpty() -> "尚未添加端；请在桌面端添加。"
-                                else -> "没有启用的端；已归档的端可在桌面端恢复。"
-                            }
-                        }
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (state is EndStatusUiState.Content && state.archivedEndNames.isNotEmpty()) {
-                    Text(
-                        "已归档：${state.archivedEndNames.joinToString("、")}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(
-                    "端的增删与目录调整请在桌面端操作。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
         }
     }
 }

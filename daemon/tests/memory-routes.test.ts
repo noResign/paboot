@@ -42,7 +42,7 @@ async function setup() {
   dbs.push(db);
   const store = new MemoryStore(tmpDir('routes'));
   stores.push(store);
-  const { workspace: life } = db.ends.ensureLifeWorkspace(tmpDir('life'));
+  const { workspace: life } = db.workspaces.ensureLifeWorkspace(tmpDir('life'));
   const dev = db.workspaces.createWorkspace({
     name: 'repo',
     path: tmpDir('repo'),

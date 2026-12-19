@@ -1,42 +1,74 @@
 import PabootProtocol
 import UIKit
 
-private func knowledgeVerificationLabel(_ doc: KnowledgeDocDto) -> String {
-    if doc.reviewStatus == "missing" { return "文件缺失" }
-    return doc.authority == "curated" ? "已核验" : "未核验"
+private struct KnowledgeDirectorySection {
+    let key: String
+    let title: String
+    let documents: [KnowledgeDocDto]
 }
 
-private func knowledgeKindLabel(_ kind: String) -> String {
-    switch kind {
-    case "workspace_context": return "工作区总览"
-    case "convention": return "规范"
-    case "requirement": return "需求"
-    case "tech_doc": return "技术文档"
-    case "adr": return "ADR"
-    case "decision": return "决策"
-    case "gotcha": return "踩坑"
-    case "contract": return "契约"
-    case "runbook": return "Runbook"
-    case "note": return "笔记"
-    default: return kind
+private let directoryOrder: [(key: String, title: String)] = [
+    ("", "工作区总览"),
+    ("conventions", "conventions/ · 规范"),
+    ("requirements", "requirements/ · 需求"),
+    ("knowledge", "knowledge/ · 资料"),
+    ("plans", "plans/ · 方案"),
+]
+
+private func topDirectory(of path: String) -> String {
+    guard let slash = path.firstIndex(of: "/") else { return "" }
+    return String(path[..<slash])
+}
+
+private func relativePath(_ path: String, in topDir: String) -> String {
+    guard !topDir.isEmpty else { return path }
+    let prefix = "\(topDir)/"
+    return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
+}
+
+private func buildKnowledgeSections(from documents: [KnowledgeDocDto]) -> [KnowledgeDirectorySection] {
+    let visible = documents.filter { $0.reviewStatus != "missing" }
+    var buckets: [String: [KnowledgeDocDto]] = [:]
+    for doc in visible {
+        buckets[topDirectory(of: doc.path), default: []].append(doc)
     }
+    var sections: [KnowledgeDirectorySection] = []
+    for entry in directoryOrder {
+        guard let docs = buckets.removeValue(forKey: entry.key), !docs.isEmpty else { continue }
+        sections.append(
+            KnowledgeDirectorySection(
+                key: entry.key,
+                title: entry.title,
+                documents: docs.sorted { $0.path < $1.path }
+            )
+        )
+    }
+    for key in buckets.keys.sorted() {
+        guard let docs = buckets[key], !docs.isEmpty else { continue }
+        sections.append(
+            KnowledgeDirectorySection(
+                key: key,
+                title: "\(key)/",
+                documents: docs.sorted { $0.path < $1.path }
+            )
+        )
+    }
+    return sections
 }
 
-/// K0 knowledge list (auto-collected; iOS only toggles the human-verification marker).
+/// K0 knowledge directory browser (read-only on mobile; editing stays on desktop).
 final class KnowledgeListViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     private let repository = KnowledgeRepository()
     private let workspaceId: String
     private let workspaceName: String
 
-    private let filterControl = UISegmentedControl(items: ["全部", "未核验", "已核验", "缺失"])
     private let searchBar = UISearchBar()
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let emptyLabel = UILabel()
 
     private var documents: [KnowledgeDocDto] = []
-    private var filterVerified: Bool?
-    private var filterStatus: String?
+    private var sections: [KnowledgeDirectorySection] = []
     private var query = ""
     private var hasLoaded = false
     private var loadGeneration = 0
@@ -54,7 +86,7 @@ final class KnowledgeListViewController: UIViewController, UITableViewDataSource
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "知识"
+        title = "知识库"
         view.backgroundColor = Theme.Colors.background
         configureLayout()
     }
@@ -65,23 +97,17 @@ final class KnowledgeListViewController: UIViewController, UITableViewDataSource
     }
 
     private func configureLayout() {
-        filterControl.selectedSegmentIndex = 0
-        filterControl.addTarget(self, action: #selector(filterChanged), for: .valueChanged)
-
-        searchBar.placeholder = "搜索标题、摘要、标签、正文"
+        searchBar.placeholder = "搜索标题、路径或正文"
         searchBar.delegate = self
         searchBar.searchBarStyle = .minimal
+        searchBar.translatesAutoresizingMaskIntoConstraints = false
 
         tableView.dataSource = self
         tableView.delegate = self
         tableView.backgroundColor = Theme.Colors.background
         tableView.rowHeight = UITableView.automaticDimension
-        tableView.estimatedRowHeight = 76
-
-        let header = UIStackView(arrangedSubviews: [filterControl, searchBar])
-        header.axis = .vertical
-        header.spacing = Spacing.xs
-        header.translatesAutoresizingMaskIntoConstraints = false
+        tableView.estimatedRowHeight = 64
+        tableView.translatesAutoresizingMaskIntoConstraints = false
 
         spinner.translatesAutoresizingMaskIntoConstraints = false
         spinner.hidesWhenStopped = true
@@ -92,18 +118,17 @@ final class KnowledgeListViewController: UIViewController, UITableViewDataSource
         emptyLabel.font = Typography.caption
         emptyLabel.textColor = Theme.Colors.textSecondary
 
-        view.addSubview(header)
+        view.addSubview(searchBar)
         view.addSubview(tableView)
         view.addSubview(spinner)
         view.addSubview(emptyLabel)
-        tableView.translatesAutoresizingMaskIntoConstraints = false
 
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: Spacing.sm),
-            header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Spacing.lg),
-            header.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Spacing.lg),
+            searchBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: Spacing.xs),
+            searchBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Spacing.md),
+            searchBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Spacing.md),
 
-            tableView.topAnchor.constraint(equalTo: header.bottomAnchor, constant: Spacing.xs),
+            tableView.topAnchor.constraint(equalTo: searchBar.bottomAnchor, constant: Spacing.xs),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -117,28 +142,7 @@ final class KnowledgeListViewController: UIViewController, UITableViewDataSource
         ])
     }
 
-    @objc private func filterChanged() {
-        switch filterControl.selectedSegmentIndex {
-        case 1:
-            filterVerified = false
-            filterStatus = nil
-        case 2:
-            filterVerified = true
-            filterStatus = nil
-        case 3:
-            filterVerified = nil
-            filterStatus = "missing"
-        default:
-            filterVerified = nil
-            filterStatus = nil
-        }
-        load()
-    }
-
     @objc private func load() {
-        // Keep the current rows/empty state on tab or search refresh. Only the
-        // first load uses the centered spinner; later requests swap rows once
-        // the response lands, so the list does not blink through a spinner.
         loadGeneration += 1
         let generation = loadGeneration
         if !hasLoaded {
@@ -148,18 +152,21 @@ final class KnowledgeListViewController: UIViewController, UITableViewDataSource
             do {
                 let docs = try await repository.list(
                     workspaceId: workspaceId,
-                    status: filterStatus,
-                    verified: filterVerified,
+                    status: nil,
+                    verified: nil,
                     query: query.isEmpty ? nil : query
                 )
                 guard generation == loadGeneration else { return }
                 hasLoaded = true
                 if docs != documents {
                     documents = docs
+                    sections = buildKnowledgeSections(from: docs)
                     UIView.performWithoutAnimation { tableView.reloadData() }
                 }
-                emptyLabel.text = "没有匹配的知识文档。\n放到知识目录的文件会自动收录，并标注核验状态。"
-                emptyLabel.isHidden = !docs.isEmpty
+                emptyLabel.text = query.isEmpty
+                    ? "暂无知识文档。\n放入知识目录的 Markdown 会自动收录。"
+                    : "没有匹配的文档。"
+                emptyLabel.isHidden = !sections.isEmpty
             } catch {
                 guard generation == loadGeneration else { return }
                 hasLoaded = true
@@ -181,30 +188,31 @@ final class KnowledgeListViewController: UIViewController, UITableViewDataSource
         present(alert, animated: true)
     }
 
+    func numberOfSections(in tableView: UITableView) -> Int {
+        sections.count
+    }
+
+    func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        sections[section].title
+    }
+
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        documents.count
+        sections[section].documents.count
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "knowledge")
             ?? UITableViewCell(style: .subtitle, reuseIdentifier: "knowledge")
-        let doc = documents[indexPath.row]
-        cell.textLabel?.text = doc.title
+        let section = sections[indexPath.section]
+        let doc = section.documents[indexPath.row]
+        cell.textLabel?.text = doc.origin == "agent" ? "\(doc.title) · AI" : doc.title
         cell.textLabel?.font = Typography.body
         cell.textLabel?.textColor = Theme.Colors.textPrimary
 
-        let meta: [String] = [
-            knowledgeVerificationLabel(doc),
-            knowledgeKindLabel(doc.kind),
-            doc.endId,
-            doc.path,
-        ].compactMap { $0 }
-        cell.detailTextLabel?.text = meta.joined(separator: " · ")
+        cell.detailTextLabel?.text = relativePath(doc.path, in: section.key)
         cell.detailTextLabel?.font = Typography.caption
-        cell.detailTextLabel?.textColor = doc.reviewStatus == "missing"
-            ? Theme.Colors.error
-            : doc.authority == "curated" ? Theme.Colors.primary : Theme.Colors.warning
-        cell.detailTextLabel?.numberOfLines = 2
+        cell.detailTextLabel?.textColor = Theme.Colors.textSecondary
+        cell.detailTextLabel?.numberOfLines = 1
         cell.accessoryType = .disclosureIndicator
         cell.backgroundColor = Theme.Colors.surface
         return cell
@@ -212,7 +220,7 @@ final class KnowledgeListViewController: UIViewController, UITableViewDataSource
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        let doc = documents[indexPath.row]
+        let doc = sections[indexPath.section].documents[indexPath.row]
         let detail = KnowledgeDetailViewController(workspaceId: workspaceId, documentId: doc.id)
         navigationController?.pushViewController(detail, animated: true)
     }
@@ -231,7 +239,7 @@ extension KnowledgeListViewController: UISearchBarDelegate {
     }
 }
 
-/// Detail + verification toggle. The body is read-only here; desktop owns editing.
+/// Read-only Markdown body viewer for a knowledge document on iOS.
 final class KnowledgeDetailViewController: UIViewController {
     private let repository = KnowledgeRepository()
     private let workspaceId: String
@@ -255,7 +263,7 @@ final class KnowledgeDetailViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "知识详情"
+        title = "文档详情"
         view.backgroundColor = Theme.Colors.background
         configureLayout()
         load()
@@ -326,28 +334,12 @@ final class KnowledgeDetailViewController: UIViewController {
         titleLabel.numberOfLines = 0
         contentStack.addArrangedSubview(titleLabel)
 
-        let meta = UILabel()
-        meta.text = [
-            knowledgeVerificationLabel(doc),
-            knowledgeKindLabel(doc.kind),
-            doc.endId,
-            doc.path,
-        ].compactMap { $0 }.joined(separator: " · ")
-        meta.font = Typography.caption
-        meta.textColor = doc.reviewStatus == "missing"
-            ? Theme.Colors.error
-            : doc.authority == "curated" ? Theme.Colors.primary : Theme.Colors.warning
-        meta.numberOfLines = 0
-        contentStack.addArrangedSubview(meta)
-
-        if doc.reviewStatus != "missing" && doc.authority != "curated" {
-            let warning = UILabel()
-            warning.text = "未核验：这条知识是自动收录的，会被注入但会带「未核验」标记；看完可以标记核验。"
-            warning.font = Typography.caption
-            warning.textColor = Theme.Colors.warning
-            warning.numberOfLines = 0
-            contentStack.addArrangedSubview(warning)
-        }
+        let pathLabel = UILabel()
+        pathLabel.text = doc.path.split(separator: "/").joined(separator: " / ")
+        pathLabel.font = Typography.caption
+        pathLabel.textColor = Theme.Colors.textSecondary
+        pathLabel.numberOfLines = 0
+        contentStack.addArrangedSubview(pathLabel)
 
         let body = UILabel()
         body.text = detail.body.isEmpty ? "（正文为空）" : detail.body
@@ -355,43 +347,6 @@ final class KnowledgeDetailViewController: UIViewController {
         body.textColor = Theme.Colors.textPrimary
         body.numberOfLines = 0
         contentStack.addArrangedSubview(body)
-
-        if doc.reviewStatus != "missing" {
-            let actions = UIStackView()
-            actions.axis = .horizontal
-            actions.spacing = Spacing.sm
-            let toggle = UIButton(type: .system)
-            toggle.setTitle(doc.authority == "curated" ? "取消核验" : "标记已核验", for: .normal)
-            toggle.addTarget(self, action: #selector(verifyTapped), for: .touchUpInside)
-            actions.addArrangedSubview(toggle)
-            contentStack.addArrangedSubview(actions)
-        }
-
-        let hint = UILabel()
-        hint.text = "知识只对新会话重新收集指针；已注入文档的正文更新在 agent 读取路径时自然生效。"
-        hint.font = Typography.caption
-        hint.textColor = Theme.Colors.textMuted
-        hint.numberOfLines = 0
-        contentStack.addArrangedSubview(hint)
-    }
-
-    @objc private func verifyTapped() {
-        setVerified(detail?.doc.authority != "curated")
-    }
-
-    private func setVerified(_ verified: Bool) {
-        Task {
-            do {
-                _ = try await repository.setVerified(
-                    workspaceId: workspaceId,
-                    id: documentId,
-                    verified: verified
-                )
-                load()
-            } catch {
-                presentError(error)
-            }
-        }
     }
 
     private func presentError(_ error: Error) {

@@ -91,7 +91,7 @@ describe('workspace knowledge scaffolding', () => {
 
     expect(extraDirsForRun(ctx, session, workspace, session.cwd)).toContain(store.root(workspace.id));
 
-    const { workspace: life } = db.ends.ensureLifeWorkspace(tmpDir('knowledge-extra-life'));
+    const { workspace: life } = db.workspaces.ensureLifeWorkspace(tmpDir('knowledge-extra-life'));
     const lifeSession = db.sessions.createSession({
       id: 's-life',
       runtime: 'builtin',

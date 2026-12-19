@@ -1,1 +1,8 @@
-export type { SpaceDefinition } from '../types/spaces.js';
+export type {
+  SpaceBotTemplate,
+  SpaceDefinition,
+  SpaceInstantiationMode,
+  SpaceTemplate,
+  SpaceUiManifest,
+  SpaceUiQuickAction,
+} from '../types/spaces.js';

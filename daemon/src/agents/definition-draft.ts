@@ -363,21 +363,6 @@ function workspaceContext(
 ): string {
   const lines = [`工作区：${workspaceName}`, `主目录：${workspacePath}`];
 
-  const ends = ctx.db
-    .ends.listEnds(workspaceId)
-    .filter((end) => end.status !== 'archived')
-    .slice(0, 8);
-  for (const end of ends) {
-    const detail = [end.summary?.trim(), end.notes?.trim()].filter(Boolean).join('；');
-    const roots = ctx.db
-      .ends.listEndRoots(end.id)
-      .map((root) => path.basename(root))
-      .filter(Boolean);
-    lines.push(
-      `- 端「${end.name}」${detail ? `：${detail}` : ''}${roots.length ? `（目录：${roots.join(', ')}）` : ''}`,
-    );
-  }
-
   const docs = ctx.knowledge.list(workspaceId, { verified: true }).slice(0, 12);
   if (docs.length > 0) {
     lines.push(`知识：${docs.map((doc) => doc.title).join('、')}`);

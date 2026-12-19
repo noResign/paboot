@@ -33,7 +33,6 @@ describe('KnowledgeStore.reconcile', () => {
     writeFile(root, 'WORKSPACE.md', '# Workspace\n\nMain conventions.');
     writeFile(root, 'conventions/build.md', '# Build\n\nRun pnpm build.');
     writeFile(root, 'knowledge/auth.md', '# Auth\n\nJWT lives in the gateway.');
-    writeFile(root, 'ends/android/CONVENTIONS.md', '# Android\n\nKotlin only.');
     writeFile(root, 'requirements/r1/goal.md', '# Goal\n\nShip K0.');
     writeFile(root, 'notes/ignored.md', '# Ignored');
     writeFile(root, 'knowledge/not-markdown.txt', 'ignored');
@@ -41,19 +40,16 @@ describe('KnowledgeStore.reconcile', () => {
     const store = new KnowledgeStore(dataDir);
     const docs = store.reconcile('ws-1');
 
-    expect(docs).toHaveLength(5);
+    expect(docs).toHaveLength(4);
     expect(docs.every((doc) => doc.reviewStatus === 'confirmed')).toBe(true);
     expect(docs.every((doc) => doc.authority === 'derived')).toBe(true);
     expect(docs.every((doc) => doc.origin === 'user')).toBe(true);
-    // 5 scanned files, but one belongs to an end; `confirmed()` without an end
-    // returns workspace-level pointers only.
     expect(store.confirmed('ws-1')).toHaveLength(4);
 
     const byPath = new Map(docs.map((doc) => [doc.path, doc]));
     expect(byPath.get('WORKSPACE.md')?.kind).toBe('workspace_context');
     expect(byPath.get('WORKSPACE.md')?.title).toBe('Workspace');
     expect(byPath.get('conventions/build.md')?.summary).toBe('Run pnpm build.');
-    expect(byPath.get('ends/android/CONVENTIONS.md')?.endId).toBe('android');
     expect(byPath.get('requirements/r1/goal.md')?.kind).toBe('requirement');
     expect(byPath.has('notes/ignored.md')).toBe(false);
   });
@@ -121,7 +117,7 @@ describe('KnowledgeStore writes', () => {
     expect(second.path).toBe('knowledge/build-notes-2.md');
   });
 
-  it('updates content, keeps it confirmed, and moves it when endId changes', () => {
+  it('updates content, keeps it confirmed, and moves it when kind changes', () => {
     const dataDir = tempDataDir();
     const root = knowledgeRoot(dataDir, 'ws-1');
     const store = new KnowledgeStore(dataDir);
@@ -132,9 +128,9 @@ describe('KnowledgeStore writes', () => {
     expect(updated.summary).toBe('New body.');
     expect(updated.contentHash).not.toBe(created.contentHash);
 
-    const moved = store.update('ws-1', created.id, { endId: 'android' });
-    expect(moved.path).toBe('ends/android/knowledge/build-notes.md');
-    expect(moved.endId).toBe('android');
+    const moved = store.update('ws-1', created.id, { kind: 'convention' });
+    expect(moved.path).toBe('conventions/build-notes.md');
+    expect(moved.kind).toBe('convention');
     expect(fs.existsSync(path.join(root, 'knowledge', 'build-notes.md'))).toBe(false);
     expect(fs.readFileSync(moved.absolutePath, 'utf8')).toContain('New body.');
   });
@@ -155,36 +151,34 @@ describe('KnowledgeStore writes', () => {
     expect(store.confirmed('ws-1').map((doc) => doc.id)).toEqual([created.id]);
   });
 
-  it('permanently deletes a document and prunes empty end directories', () => {
+  it('permanently deletes a document and prunes empty directories', () => {
     const dataDir = tempDataDir();
     const root = knowledgeRoot(dataDir, 'ws-1');
     const store = new KnowledgeStore(dataDir);
     const created = store.create('ws-1', {
       title: 'Old',
       body: '# Old\n\nGone.',
-      endId: 'android',
+      kind: 'convention',
     });
 
     store.remove('ws-1', created.id);
     expect(store.list('ws-1')).toEqual([]);
-    expect(fs.existsSync(path.join(root, 'ends', 'android'))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'conventions'))).toBe(false);
     expect(fs.existsSync(path.join(root, '_trash'))).toBe(false);
   });
 
-  it('filters by kind, status, verification, end and full-text query', () => {
+  it('filters by kind, status, verification and full-text query', () => {
     const dataDir = tempDataDir();
     const root = knowledgeRoot(dataDir, 'ws-1');
     writeFile(root, 'knowledge/auto.md', '# Auto\n\nScanned by someone else.');
     const store = new KnowledgeStore(dataDir);
     const build = store.create('ws-1', { title: 'Build', body: '# Build\n\nGradle needs JDK 21.', kind: 'convention' });
-    store.create('ws-1', { title: 'Auth', body: '# Auth\n\nJWT tokens.', kind: 'decision', endId: 'android' });
+    store.create('ws-1', { title: 'Auth', body: '# Auth\n\nJWT tokens.', kind: 'decision' });
 
     expect(store.list('ws-1', { kind: 'convention' }).map((doc) => doc.id)).toEqual([build.id]);
     expect(store.list('ws-1', { status: 'confirmed' })).toHaveLength(3);
     expect(store.list('ws-1', { verified: true }).map((doc) => doc.title).sort()).toEqual(['Auth', 'Build']);
     expect(store.list('ws-1', { verified: false }).map((doc) => doc.title)).toEqual(['Auto']);
-    expect(store.list('ws-1', { endId: 'android' }).map((doc) => doc.title)).toEqual(['Auth']);
-    expect(store.list('ws-1', { endId: 'workspace' }).map((doc) => doc.title).sort()).toEqual(['Auto', 'Build']);
     expect(store.list('ws-1', { q: 'jdk' }).map((doc) => doc.title)).toEqual(['Build']);
     expect(store.list('ws-1', { q: 'missing' })).toEqual([]);
   });
@@ -252,19 +246,11 @@ describe('KnowledgeStore plans', () => {
     expect(withBodyEdit.planStatus).toBe('implementing');
   });
 
-  it('rejects plan status on non-plan documents and end-scoped plans', () => {
+  it('rejects plan status on non-plan documents', () => {
     const dataDir = tempDataDir();
     const store = new KnowledgeStore(dataDir);
     const note = store.create('ws-1', { title: 'Note', body: '# Note', kind: 'note' });
     expect(() => store.setPlanStatus('ws-1', note.id, 'done')).toThrow(KnowledgeError);
-    expect(() =>
-      store.create('ws-1', {
-        title: 'Scoped',
-        body: '# Scoped',
-        kind: 'plan',
-        endId: 'android',
-      }),
-    ).toThrow(KnowledgeError);
   });
 
   it('marks agent-created documents derived and resets verification on agent edits', () => {
@@ -339,21 +325,56 @@ describe('KnowledgeStore export / workspace deletion', () => {
     expect(fs.existsSync(root)).toBe(false);
     expect(fs.existsSync(path.join(dataDir, 'workspaces', '_trash'))).toBe(false);
   });
+
+  it('archives legacy ends/ docs and skips unrelated top-level dirs during reconcile', () => {
+    const dataDir = tempDataDir();
+    const root = knowledgeRoot(dataDir, 'ws-legacy');
+    writeFile(root, 'WORKSPACE.md', '# Workspace\n\nActive.');
+    writeFile(root, 'ends/android/CONVENTIONS.md', '# Android\n\nLegacy end rules.');
+    writeFile(root, 'ends/android/knowledge/guide.md', '# Guide\n\nLegacy note.');
+    writeFile(root, 'cwd/node_modules/pkg/README.md', '# Ignored');
+    writeFile(
+      root,
+      'knowledge/.meta.json',
+      JSON.stringify({
+        version: 1,
+        documents: {
+          'ends/android/CONVENTIONS.md': {
+            id: 'legacy-1',
+            kind: 'convention',
+            title: 'Android',
+            summary: null,
+            origin: 'external',
+            authority: 'curated',
+            reviewStatus: 'confirmed',
+            tags: [],
+            contentHash: 'deadbeef',
+            createdAt: 1,
+            updatedAt: 1,
+            lastEditedBy: 'scan',
+          },
+        },
+      }),
+    );
+
+    const store = new KnowledgeStore(dataDir);
+    const docs = store.reconcile('ws-legacy');
+
+    // Legacy `ends/` directory is moved under `archive/ends/` and stale manifest entries are pruned.
+    expect(fs.existsSync(path.join(root, 'ends'))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'archive', 'ends', 'android', 'CONVENTIONS.md'))).toBe(true);
+    expect(fs.existsSync(path.join(root, 'archive', 'ends', 'android', 'knowledge', 'guide.md'))).toBe(true);
+    expect(docs.map((d) => d.path)).toEqual(['WORKSPACE.md']);
+  });
 });
 
 describe('buildKnowledgeSections', () => {
-  it('emits workspace, end and requirement pointer sections with absolute paths', () => {
+  it('emits workspace and requirement pointer sections with absolute paths', () => {
     const dataDir = tempDataDir();
     const root = knowledgeRoot(dataDir, 'ws-1');
     writeFile(root, 'knowledge/auto.md', '# Auto\n\nCollected without review.');
     const store = new KnowledgeStore(dataDir);
     const workspaceDoc = store.create('ws-1', { title: 'Build', body: '# Build\n\nBody.', kind: 'convention' });
-    const endDoc = store.create('ws-1', {
-      title: 'Android Build',
-      body: '# Android Build\n\nBody.',
-      kind: 'tech_doc',
-      endId: 'android',
-    });
     const requirement = store.create('ws-1', {
       title: 'K0',
       body: '# K0\n\nShip knowledge.',
@@ -361,11 +382,10 @@ describe('buildKnowledgeSections', () => {
     });
     store.create('ws-1', { title: 'Roadmap', body: '# Roadmap\n\nPlan only.', kind: 'plan' });
 
-    const sections = buildKnowledgeSections(root, store.confirmed('ws-1', 'android'));
+    const sections = buildKnowledgeSections(root, store.confirmed('ws-1'));
     expect(sections.map((item) => item.content).join('\n')).not.toContain('Roadmap');
     expect(sections.map((section) => [section.kind, section.source])).toEqual([
       ['workspace', 'knowledge:workspace'],
-      ['end', 'knowledge:end:android'],
       ['requirements', 'knowledge:requirements'],
     ]);
     const version = (doc: { contentHash: string }) =>
@@ -375,9 +395,6 @@ describe('buildKnowledgeSections', () => {
     );
     expect(sections[0]!.content).toContain('- [note] Auto（未核验） — Collected without review. — ');
     expect(sections[1]!.content).toContain(
-      `- [tech_doc] Android Build — Body. — ${endDoc.absolutePath} （v=${version(endDoc)}）`,
-    );
-    expect(sections[2]!.content).toContain(
       `- [requirement] K0 — Ship knowledge. — ${requirement.absolutePath} （v=${version(requirement)}）`,
     );
   });

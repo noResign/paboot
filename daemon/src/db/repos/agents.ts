@@ -81,9 +81,9 @@ export class AgentRepo extends DbRepo {
         `INSERT INTO agents
            (id, workspace_id, name, summary, avatar, kind, runtime, peer_id, remote_agent_id, peer_access,
             panel_id, model, model_parameters, instructions, cwd, extra_dirs, read_only,
-            permission_ceiling, skills, budget_json, history_retention_days, heavy,
+            permission_ceiling, skills, budget_json, history_retention_days, template_bot_key, heavy,
             is_implicit, enabled, version, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -107,6 +107,7 @@ export class AgentRepo extends DbRepo {
         row.skills,
         row.budget_json,
         row.history_retention_days ?? null,
+        row.template_bot_key ?? null,
         row.heavy,
         row.is_implicit,
         row.enabled,

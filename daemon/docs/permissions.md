@@ -44,10 +44,11 @@ lookahead 排除 `mcp__paboot_memory__*`（该 server 自己 gate，见下文）
 > （`permission-paths.ts`、hook 的离线放行、`PABOOT_ALLOWED_DIRS` 均已删除）。
 >
 > **内置空间之间不隔离读取**：外部 runtime 的读取不门控；builtin 的 hard deny 覆盖
-> `workspaces/`、`memory/` 等 daemon 内部数据，但**不包含 `<dataDir>/spaces`**（空间 cwd 与
-> skill 与内置空间知识在那里）。用户工作区的知识根 `<dataDir>/workspaces/<id>/` 仍通过
-> `allowRoots` 单独放行只读；内置空间的 `WORKSPACE.md`、conventions、knowledge、ends 都在自己的
-> cwd 下。一个空间里的 agent 仍可能读到其他运行时空间；需要隔离时另做 per-space deny。
+> `workspaces/`、`memory/` 等 daemon 内部数据，但**不包含 `<dataDir>/spaces` 与 `<dataDir>/managed`**（内置空间
+> cwd、托管多仓库容器 cwd、skill 与内置空间知识在那里）。本地 Builtin run 对当前工作区自身的知识根
+> `<dataDir>/workspaces/<id>/` 通过 `unrestrictedRoots` + `extraDirs` 放行读写（受正常权限审批约束，
+> 且 `knowledge/.meta.json` 与 `.paboot-space.json` 仍硬拒绝）；其他工作区的知识根与跨机 peer run 仍严格拒绝。
+> 内置空间的 `WORKSPACE.md`、conventions、knowledge 都在自己的 cwd 下。一个空间里的 agent 仍可能读到其他运行时空间；需要隔离时另做 per-space deny。
 >
 > **分享 / peer run**：合同只有 `read` / `write`。`read` 在通用工具策略之前执行 peer 边界：
 > 只挂载读文件/搜索工具，读取限制在被分享的工作区与附加目录内，并拒绝 `.env*`、私钥、

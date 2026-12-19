@@ -36,7 +36,7 @@ function setup() {
   dbs.push(db);
   const store = new MemoryStore(tmpDir('memory'));
   stores.push(store);
-  const { workspace: life } = db.ends.ensureLifeWorkspace(tmpDir('life'));
+  const { workspace: life } = db.workspaces.ensureLifeWorkspace(tmpDir('life'));
   const dev = db.workspaces.createWorkspace({
     name: 'repo',
     path: tmpDir('repo'),
@@ -123,14 +123,12 @@ describe('capture scope follows workspace switch', () => {
   it('captures a dev workspace only when enabled', () => {
     const { db, dev } = setup();
     const s = session(db, dev);
-    const ends = db.ends.listEnds(dev.id);
-    expect(resolveRunMemoryScope(s, dev, ends)).toBeNull();
+    expect(resolveRunMemoryScope(s, dev)).toBeNull();
     db.workspaces.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
     expect(
       resolveRunMemoryScope(
         s,
         db.workspaces.getWorkspace(dev.id)!,
-        ends,
         null,
         db.workspaces.getMemorySettings(dev.id),
       ),

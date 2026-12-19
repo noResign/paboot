@@ -3,6 +3,7 @@
 
 import type { CreateTurnResponse } from './agents.js';
 import type { ProductPermissionMode } from './common.js';
+import type { WorkspaceTemplateMetaDto } from './spaces.js';
 
 export interface SessionDto {
   id: string;
@@ -96,8 +97,16 @@ export interface WorkspaceDto {
    * stays until every supported client version has switched.
    */
   isBuiltin: boolean;
-  /** Stable identity of the built-in definition; `null` = user workspace. */
+  /** Stable identity of the singleton built-in space; `null` = user workspace. */
   builtinKey?: string | null;
+  /** Bound space template key (reusable across multiple workspaces). */
+  templateKey?: string | null;
+  /** Template version last applied to this workspace. */
+  templateVersion?: string | null;
+  /** True when the primary cwd is a daemon-managed multi-repo container directory. */
+  managedCwd?: boolean;
+  /** Live metadata from the bound space template (UI manifest, capabilities). */
+  templateMeta?: WorkspaceTemplateMetaDto | null;
   /** `dev` | `life`; absent on older daemons (treated as `dev`). */
   family?: 'dev' | 'life';
   /** `off` | `portable` | `full`; life only (D35 default `portable`). */

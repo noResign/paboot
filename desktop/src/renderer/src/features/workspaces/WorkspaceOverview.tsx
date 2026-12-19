@@ -11,7 +11,6 @@ import {
 } from '../../store/workspaceList';
 import { Markdown } from '../chat/Markdown';
 import { DirectoryPickerDialog } from './DirectoryPickerDialog';
-import { EndsPanel } from '../ends/EndsPanel';
 import { KnowledgePanel } from '../knowledge/KnowledgePanel';
 import { MemoryPanel } from '../memory/MemoryPanel';
 import { ContextMenu, useContextMenu, type MenuItem } from '../../ui/ContextMenu';
@@ -19,7 +18,7 @@ import { Icon } from '../../ui/Icon';
 import { RuntimeIcon } from '../../ui/RuntimeIcon';
 import { apiErrorOf, friendlyMessage } from '../../../../shared/errors';
 import { runtimeIdentity } from '../../../../shared/runtime-identity';
-import type { EndDto, SessionDto, WorkspaceDto, WorkspaceInstructionsDto } from '../../../../shared/contract';
+import type { SessionDto, WorkspaceDto, WorkspaceInstructionsDto } from '../../../../shared/contract';
 
 interface Props {
   connectionId: string;
@@ -64,10 +63,6 @@ export function WorkspaceOverview({
   const [notice, setNotice] = useState<string | null>(null);
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
-  const [endsOpen, setEndsOpen] = useState(false);
-  const [selectedEndId, setSelectedEndId] = useState<string | null>(null);
-  const [startAddingEnd, setStartAddingEnd] = useState(false);
-  const [ends, setEnds] = useState<EndDto[]>([]);
   /**
    * The memory card's copy has to match the switch it opens — that switch is in
    * 设置 → 工作区 too, so a hard-coded "默认关闭" becomes a lie once it is on.
@@ -140,17 +135,6 @@ export function WorkspaceOverview({
     observer.observe(el);
     return () => observer.disconnect();
   }, [instructions?.content, editingDoc, docExpanded]);
-
-  useEffect(() => {
-    if (!workspace) return;
-    let cancelled = false;
-    void api.workspaceEnds(workspace.id).then((res) => {
-      if (!cancelled && res.ok) setEnds(res.data.ends);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [workspace?.id, endsOpen]);
 
   // Re-read after the memory panel closes: it can flip the same switch.
   useEffect(() => {
@@ -277,7 +261,18 @@ export function WorkspaceOverview({
             </button>
           )}
           <div className="wo-title">
-            <h1>{workspaceLabel(workspace)}</h1>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <h1>{workspaceLabel(workspace)}</h1>
+              {workspace.templateMeta && !isLife && (
+                <span className="badge">{workspace.templateMeta.name}</span>
+              )}
+              {workspace.managedCwd && <span className="badge">多仓托管目录</span>}
+            </div>
+            {workspace.templateMeta?.ui?.tagline && (
+              <div className="hint" style={{ marginTop: 2 }}>
+                {workspace.templateMeta.ui.tagline}
+              </div>
+            )}
             <button className="mono wo-path" title="点击复制主目录路径" onClick={() => onCopy(workspace.path)}>
               {workspace.path}
             </button>
@@ -581,57 +576,6 @@ export function WorkspaceOverview({
         )}
       </section>
 
-      {!isLife && (
-        <section className="settings-section">
-          <div className="section-head">
-            <h3>端</h3>
-            <button
-              className="btn"
-              onClick={() => {
-                setSelectedEndId(null);
-                setStartAddingEnd(true);
-                setEndsOpen(true);
-              }}
-            >
-              添加端
-            </button>
-          </div>
-          {ends.length === 0 ? (
-            <p className="hint">还没有端。添加一个端（Android / iOS / Web / API…），再挂目录、写规范。</p>
-          ) : (
-            ends.map((end) => (
-              <button
-                key={end.id}
-                type="button"
-                className="wo-knowledge"
-                onClick={() => {
-                  setSelectedEndId(end.id);
-                  setStartAddingEnd(false);
-                  setEndsOpen(true);
-                }}
-              >
-                <span className="wo-knowledge-icon"><Icon name="folder" size={18} /></span>
-                <span className="wo-knowledge-copy">
-                  <b>{end.name}</b>
-                  <span className="hint">
-                    {end.roots.length} 个目录
-                    {end.summary ? ` · ${end.summary}` : ''}
-                  </span>
-                  <span className="wo-knowledge-meta">
-                    <span className="wo-knowledge-chip">
-                      {end.status === 'active' ? '已启用' : end.status === 'archived' ? '已归档' : '草稿'}
-                    </span>
-                  </span>
-                </span>
-                <span className="wo-knowledge-action">
-                  打开 <Icon name="chevron-right" size={14} />
-                </span>
-              </button>
-            ))
-          )}
-        </section>
-      )}
-
       {pickerDialog}
       {knowledgeOpen && (
         <KnowledgePanel
@@ -646,19 +590,6 @@ export function WorkspaceOverview({
           workspaceName={workspaceLabel(workspace) ?? workspace.name}
           family={workspace.family === 'life' ? 'life' : 'dev'}
           onClose={() => setMemoryOpen(false)}
-        />
-      )}
-      {endsOpen && (
-        <EndsPanel
-          workspaceId={workspace.id}
-          workspaceName={workspaceLabel(workspace) ?? workspace.name}
-          initialEndId={selectedEndId}
-          startAdding={startAddingEnd}
-          onClose={() => {
-            setEndsOpen(false);
-            setSelectedEndId(null);
-            setStartAddingEnd(false);
-          }}
         />
       )}
       {notice && <div className="ws-notice">{notice}</div>}

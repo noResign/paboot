@@ -16,11 +16,18 @@ import { DirectoryPickerDialog } from './DirectoryPickerDialog';
 import type {
   AgentDto,
   ProductPermissionMode,
+  SpaceTemplateDto,
   WorkspaceDto,
   WorkspaceMemoryDto,
 } from '../../../../shared/contract';
 
 type PickerState = { mode: 'create' | 'add-dir'; workspaceId?: string };
+type CreateDraft = {
+  templateKey: string;
+  managedCwd: boolean;
+  name: string;
+  path: string;
+};
 
 /**
  * 工作区管理 (`docs/local/pages/settings.md` §6.9 ⑧), rendered as the 「工作区」
@@ -35,6 +42,8 @@ export function WorkspaceSection() {
 
   const createWorkspace = useSessions((state) => state.createWorkspace);
   const updateWorkspace = useSessions((state) => state.updateWorkspace);
+  const applyWorkspaceTemplate = useSessions((state) => state.applyWorkspaceTemplate);
+  const resetWorkspaceTemplate = useSessions((state) => state.resetWorkspaceTemplate);
   const deleteWorkspace = useSessions((state) => state.deleteWorkspace);
   const addWorkspaceDir = useSessions((state) => state.addWorkspaceDir);
   const removeWorkspaceDir = useSessions((state) => state.removeWorkspaceDir);
@@ -43,6 +52,10 @@ export function WorkspaceSection() {
   const [picker, setPicker] = useState<PickerState | null>(null);
   const [pickerBusy, setPickerBusy] = useState(false);
   const [pickerError, setPickerError] = useState<string | null>(null);
+  const [templates, setTemplates] = useState<SpaceTemplateDto[]>([]);
+  const [createDraft, setCreateDraft] = useState<CreateDraft | null>(null);
+  const [createBusy, setCreateBusy] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [rename, setRename] = useState<WorkspaceDto | null>(null);
   const [renameText, setRenameText] = useState('');
   const [removing, setRemoving] = useState<WorkspaceDto | null>(null);
@@ -65,11 +78,19 @@ export function WorkspaceSection() {
     return () => clearTimeout(timer);
   }, [notice]);
 
+  const reusableTemplates = useMemo(
+    () => templates.filter((tpl) => tpl.mode === 'reusable'),
+    [templates],
+  );
+
   useEffect(() => {
     if (!connectionId) return;
     let live = true;
     void api.agents().then((res) => {
       if (live && res.ok) setAgents(res.data.agents);
+    });
+    void api.spaceTemplates().then((res) => {
+      if (live && res.ok) setTemplates(res.data.templates);
     });
     return () => {
       live = false;
@@ -139,6 +160,11 @@ export function WorkspaceSection() {
   async function pickDirectory(path: string): Promise<void> {
     if (!connectionId || !picker) return;
     const { mode, workspaceId } = picker;
+    if (mode === 'create' && createDraft) {
+      setCreateDraft((prev) => (prev ? { ...prev, path, managedCwd: false } : prev));
+      setPicker(null);
+      return;
+    }
     setPickerBusy(true);
     setPickerError(null);
     const res =
@@ -152,6 +178,38 @@ export function WorkspaceSection() {
     }
     setPicker(null);
     setNotice(mode === 'create' ? '工作区已新增' : '附加目录已添加');
+  }
+
+  function openCreateDialog(): void {
+    setCreateError(null);
+    setCreateDraft({
+      templateKey: '',
+      managedCwd: false,
+      name: '',
+      path: '',
+    });
+  }
+
+  async function submitCreateWorkspace(): Promise<void> {
+    if (!connectionId || !createDraft) return;
+    if (!createDraft.managedCwd && !createDraft.path.trim()) {
+      setCreateError('请先选择主目录，或切换为「多仓库托管目录」模式');
+      return;
+    }
+    setCreateBusy(true);
+    setCreateError(null);
+    const res = await createWorkspace(connectionId, {
+      ...(createDraft.managedCwd ? { managedCwd: true } : { path: createDraft.path.trim() }),
+      ...(createDraft.name.trim() ? { name: createDraft.name.trim() } : {}),
+      ...(createDraft.templateKey ? { templateKey: createDraft.templateKey } : {}),
+    });
+    setCreateBusy(false);
+    if (!res.ok) {
+      setCreateError(res.error);
+      return;
+    }
+    setCreateDraft(null);
+    setNotice(createDraft.templateKey ? '已基于模版创建工作区并初始化预设 Bot 与规范' : '工作区已新增');
   }
 
   async function confirmRename(): Promise<void> {
@@ -217,7 +275,7 @@ export function WorkspaceSection() {
       <div className="settings-section">
         <div className="section-head">
           <h3>工作区</h3>
-          <button className="btn tiny" onClick={() => openPicker({ mode: 'create' })}>
+          <button className="btn tiny" onClick={openCreateDialog}>
             ＋ 新增工作区
           </button>
         </div>
@@ -243,6 +301,10 @@ export function WorkspaceSection() {
             <div className="ws-card-head">
               <div className="ws-card-title">
                 <b>{workspace.name || workspace.path}</b>
+                {workspace.templateMeta && !isPersonalSpace(workspace) && (
+                  <span className="badge">{workspace.templateMeta.name}</span>
+                )}
+                {workspace.managedCwd && <span className="badge">多仓托管目录</span>}
                 {!workspace.enabled && <span className="badge warn">未激活</span>}
               </div>
               {!isBuiltinSpace(workspace) && (
@@ -260,7 +322,7 @@ export function WorkspaceSection() {
 
             {!isPersonalSpace(workspace) && (
               <div className="mono ws-card-path" title={workspace.path}>
-                <span className="badge">主目录</span>
+                <span className="badge">{workspace.managedCwd ? '托管主目录' : '主目录'}</span>
                 {workspace.path}
               </div>
             )}
@@ -378,6 +440,73 @@ export function WorkspaceSection() {
                 </div>
               </div>
 
+              {!isBuiltinSpace(workspace) && reusableTemplates.length > 0 && (
+                <div className="ws-defaults">
+                  <div className="ws-defaults-head">
+                    <span>空间模版</span>
+                    <span className="ws-defaults-hint">
+                      套用后自动创建预设 Bot、挂载只读 Skills 并初始化规范；切换或解绑会保留已有 Bot 与规范文档
+                    </span>
+                  </div>
+                  <div className="ws-defaults-grid">
+                    <label className="ws-default-field">
+                      <span>模版</span>
+                      <select
+                        value={workspace.templateKey ?? ''}
+                        disabled={busyId === workspace.id}
+                        onChange={(event) => {
+                          const nextKey = event.target.value || null;
+                          if (nextKey === (workspace.templateKey ?? null)) return;
+                          if (workspace.templateKey) {
+                            const action = nextKey ? '切换空间模版' : '解绑当前空间模版';
+                            if (
+                              !window.confirm(
+                                `确定${action}？旧模版创建的 Bot 与规范文档会保留在工作区中，不会自动删除。`,
+                              )
+                            ) {
+                              return;
+                            }
+                          }
+                          mutate(
+                            workspace.id,
+                            (cid) => applyWorkspaceTemplate(cid, workspace.id, nextKey),
+                            nextKey
+                              ? '已套用空间模版（旧模版已有 Bot 与文档已保留）'
+                              : '已解绑空间模版（已有 Bot 与文档已保留）',
+                          );
+                        }}
+                      >
+                        <option value="">无模版（空白工作区）</option>
+                        {reusableTemplates.map((tpl) => (
+                          <option key={tpl.key} value={tpl.key}>
+                            {tpl.name}（{tpl.bots.length} Bot · {tpl.skillIds.length} Skill）
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {workspace.templateKey && (
+                      <div className="ws-default-field" style={{ justifyContent: 'flex-end' }}>
+                        <span>模版资产</span>
+                        <button
+                          type="button"
+                          className="btn tiny"
+                          disabled={busyId === workspace.id}
+                          onClick={() =>
+                            mutate(
+                              workspace.id,
+                              (cid) => resetWorkspaceTemplate(cid, workspace.id, { docs: true, bots: true }),
+                              '已恢复模版默认规范并补齐缺失的预设 Bot',
+                            )
+                          }
+                        >
+                          恢复默认资产
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="ws-card-actions">
                 <label className="switch">
                   <input
@@ -414,6 +543,121 @@ export function WorkspaceSection() {
       )}
 
       {notice && <div className="ws-notice">{notice}</div>}
+
+      {createDraft && (
+        <div className="modal-scrim" onClick={() => !createBusy && setCreateDraft(null)}>
+          <div
+            className="modal ws-rename"
+            role="dialog"
+            aria-modal="true"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-head">
+              <span>新增工作区</span>
+              <button
+                className="btn ghost"
+                title="关闭"
+                disabled={createBusy}
+                onClick={() => setCreateDraft(null)}
+              >
+                <Icon name="x" size={15} />
+              </button>
+            </div>
+            {reusableTemplates.length > 0 && (
+              <div className="field">
+                <label>空间模版</label>
+                <select
+                  value={createDraft.templateKey}
+                  disabled={createBusy}
+                  onChange={(event) =>
+                    setCreateDraft((prev) =>
+                      prev ? { ...prev, templateKey: event.target.value } : prev,
+                    )
+                  }
+                >
+                  <option value="">空白工作区</option>
+                  {reusableTemplates.map((tpl) => (
+                    <option key={tpl.key} value={tpl.key}>
+                      {tpl.name}（{tpl.bots.length} Bot · {tpl.skillIds.length} Skill）
+                    </option>
+                  ))}
+                </select>
+                {createDraft.templateKey && (
+                  <div className="hint" style={{ marginTop: 4 }}>
+                    {reusableTemplates.find((t) => t.key === createDraft.templateKey)?.description}
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="field">
+              <label>主目录模式</label>
+              <label className="switch" style={{ marginTop: 4 }}>
+                <input
+                  type="checkbox"
+                  checked={createDraft.managedCwd}
+                  disabled={createBusy}
+                  onChange={(event) =>
+                    setCreateDraft((prev) =>
+                      prev ? { ...prev, managedCwd: event.target.checked } : prev,
+                    )
+                  }
+                />
+                <span>多仓库模式（使用托管主目录，再挂多个代码仓库为附加目录）</span>
+              </label>
+            </div>
+            {!createDraft.managedCwd && (
+              <div className="field">
+                <label>主目录</label>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    readOnly
+                    value={createDraft.path}
+                    placeholder="点击右侧选择本地目录…"
+                    style={{ flex: 1 }}
+                  />
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={createBusy}
+                    onClick={() => openPicker({ mode: 'create' })}
+                  >
+                    选择目录
+                  </button>
+                </div>
+              </div>
+            )}
+            <div className="field">
+              <label>名称（可选）</label>
+              <input
+                value={createDraft.name}
+                maxLength={80}
+                disabled={createBusy}
+                placeholder={
+                  createDraft.managedCwd
+                    ? reusableTemplates.find((t) => t.key === createDraft.templateKey)?.name ?? '多仓库工作区'
+                    : '默认使用目录名'
+                }
+                onChange={(event) =>
+                  setCreateDraft((prev) => (prev ? { ...prev, name: event.target.value } : prev))
+                }
+              />
+            </div>
+            {createError && <div className="hint" style={{ color: 'var(--danger)' }}>{createError}</div>}
+            <div className="perm-actions">
+              <button
+                className="btn primary"
+                disabled={createBusy}
+                onClick={() => void submitCreateWorkspace()}
+              >
+                {createBusy ? '创建中…' : '创建'}
+              </button>
+              <button className="btn" disabled={createBusy} onClick={() => setCreateDraft(null)}>
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {picker && (
         <DirectoryPickerDialog

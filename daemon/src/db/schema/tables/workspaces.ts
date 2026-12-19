@@ -26,8 +26,7 @@ CREATE TABLE IF NOT EXISTS workspace_shortcut_dirs (
   PRIMARY KEY (workspace_id, path)
 );
 
--- 端：family 必须与所属工作区一致；life 工作区只有一个 life 端。
--- P0 先把约束落下，端 CRUD 与上下文注入在 S2/S3。
+-- 历史表（仅保留供已发布的 v1 baseline 迁移执行 ensureColumn；v12 remove-ends 迁移会统一 DROP）。
 CREATE TABLE IF NOT EXISTS ends (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL,

@@ -48,7 +48,7 @@ export class MemoryKnowledgeIndexer {
       this.memory.documents.upsertDocument({
         id: document.id,
         scope,
-        endId: document.endId,
+        endId: null,
         kind: document.kind,
         title: document.title,
         summary: document.summary ?? '',

@@ -7,6 +7,7 @@ import PabootProtocol
 final class WorkspaceManagementViewModel {
     struct State {
         var workspaces: [WorkspaceDto] = []
+        var templates: [SpaceTemplateDto] = []
         var selectedWorkspaceId: String?
         var isLoading = true
         var loadError: String?
@@ -40,12 +41,14 @@ final class WorkspaceManagementViewModel {
             async let workspacesRequest = repository.listWorkspaces()
             async let configRequest = repository.config()
             let (workspaces, config) = try await (workspacesRequest, configRequest)
+            let templates = (try? await repository.listSpaceTemplates()) ?? []
             guard generation == loadGeneration else { return }
 
             let selected = resolveWorkspace(workspaces, defaultId: config.defaultWorkspaceId)
             WorkspaceSelection.shared.select(id: selected?.id, path: selected?.path)
 
             state.workspaces = workspaces
+            state.templates = templates
             state.selectedWorkspaceId = selected?.id
             state.loadError = nil
         } catch {
@@ -101,15 +104,50 @@ final class WorkspaceManagementViewModel {
     }
 
     /// Returns `nil` on success, otherwise a message for the directory picker.
-    func createWorkspace(path: String) async -> String? {
+    func createWorkspace(path: String, templateKey: String? = nil) async -> String? {
         state.actionError = nil
         do {
-            let workspace = try await repository.createWorkspace(path: path)
+            let workspace = try await repository.createWorkspace(path: path, templateKey: templateKey)
             select(workspace)
             await load(showLoading: false)
             return nil
         } catch {
             return message(error)
+        }
+    }
+
+    func createManagedWorkspace(name: String?, templateKey: String?) async {
+        state.actionError = nil
+        do {
+            let workspace = try await repository.createWorkspace(
+                name: name,
+                managedCwd: true,
+                templateKey: templateKey
+            )
+            select(workspace)
+            await load(showLoading: false)
+        } catch {
+            state.actionError = message(error)
+        }
+    }
+
+    func applyTemplate(workspaceId: String, templateKey: String?) async {
+        state.actionError = nil
+        do {
+            try await repository.applyWorkspaceTemplate(id: workspaceId, templateKey: templateKey)
+            await load(showLoading: false)
+        } catch {
+            state.actionError = message(error)
+        }
+    }
+
+    func resetTemplate(workspaceId: String) async {
+        state.actionError = nil
+        do {
+            try await repository.resetWorkspaceTemplate(id: workspaceId, docs: true, bots: true)
+            await load(showLoading: false)
+        } catch {
+            state.actionError = message(error)
         }
     }
 

@@ -1,4 +1,4 @@
-/** Database row types for workspaces, ends and workspace-scoped settings. */
+/** Database row types for workspaces and workspace-scoped settings. */
 
 export interface WorkspaceRow {
   id: string;
@@ -11,12 +11,18 @@ export interface WorkspaceRow {
    */
   is_builtin: number;
   enabled: number;
-  /** `dev` | `life`; ends must match it (DB trigger in `ends`). */
+  /** `dev` | `life`; drives memory and personal-space defaults. */
   family: string;
-  /** Stable identity of the built-in definition that owns this row. */
+  /** Stable identity of the singleton built-in space; `null` for user/template instances. */
   builtin_key: string | null;
   /** Whether this built-in space should hold the default over new user spaces. */
   builtin_hold_default: number;
+  /** Bound space template key (non-unique; 1 template -> N workspaces). */
+  template_key?: string | null;
+  /** Template version last applied to this workspace. */
+  template_version?: string | null;
+  /** 1 when the primary cwd is a daemon-managed multi-repo container directory. */
+  is_managed_cwd?: number;
   /** `off` | `portable` | `full`; only meaningful for life, ignored for dev. */
   profile_mode: string;
   /** dev only: whether life may read this workspace (default off). */
@@ -26,28 +32,6 @@ export interface WorkspaceRow {
   default_permission_mode: string | null;
   created_at: number;
   last_used_at: number;
-}
-
-/** 工作区里的端；P0 只落表与约束，端 CRUD 留到 S2/S3。 */
-export interface EndRow {
-  id: string;
-  workspace_id: string;
-  family: string;
-  kind: string;
-  name: string;
-  /** draft | active | archived | deleted; the life end is always active. */
-  status: string;
-  created_at: number;
-  archived_at: number | null;
-  /** One-line description shown in the end index. */
-  summary: string;
-  /** Longer user notes; injected verbatim for the primary end. */
-  notes: string;
-}
-
-export interface EndRootRow {
-  end_id: string;
-  path: string;
 }
 
 /** Per-workspace memory switches. Missing row = product defaults (life on, dev off). */

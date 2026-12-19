@@ -17,10 +17,6 @@ attachments
 audit_log
 deletion_outbox
 deploy_jobs
-end_roots
-ends
-ends_family_guard_ins
-ends_family_guard_upd
 events
 exposed_agents
 idx_advisor_templates_workspace
@@ -57,7 +53,6 @@ idx_runs_command
 idx_runs_peer_client_run
 idx_runs_task
 idx_session_agents_agent
-idx_session_ends_end
 idx_session_turns_command
 idx_session_turns_session
 idx_sessions_plan
@@ -86,7 +81,6 @@ quick_prompts
 runs
 scheduled_tasks
 session_agents
-session_ends
 session_permission_grants
 session_turns
 sessions
@@ -98,7 +92,6 @@ ux_advisor_templates_name
 ux_advisor_templates_source
 ux_agents_panel_name
 ux_agents_workspace_name
-ux_ends_one_life
 ux_workspaces_builtin_key
 workspace_dirs
 workspace_shortcut_dirs
@@ -361,10 +354,6 @@ describe('daemon schema migrations', () => {
     expect(db.workspaces.getWorkspace('legacy-workspace')).toMatchObject({
       family: 'dev',
       is_builtin: 0,
-    });
-    expect(db.ends.getEnd('legacy-end')).toMatchObject({
-      workspace_id: 'legacy-workspace',
-      status: 'active',
     });
     db.close();
 

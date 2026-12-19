@@ -32,7 +32,6 @@ import { perRunToolServers } from '../mcp/injection.js';
 import { enabledUserToolServers } from '../mcp/user-servers.js';
 import { sessionRunBrief } from '../db/dto.js';
 import { configuredMemoryModel, resolveMemoryModel } from '../memory/model.js';
-import { endsContext } from './end-context.js';
 import { knowledgeContext } from './knowledge-context.js';
 import { memoryContext } from './memory-context.js';
 import { memoryRecall } from './memory-recall.js';
@@ -344,7 +343,6 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     //     cache warm;
     //   otherwise → first-message prelude only (K0 behavior), never on resume.
     const knowledge = knowledgeContext(ctx, session, workspace);
-    const ends = endsContext(ctx, session, workspace);
     const memory = memoryContext(ctx, session, workspace);
     // A session-bound plan is stable context; a turn-level reference is not
     // (the user may point at a different plan next message), so external
@@ -367,7 +365,6 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     const injected = mergePreludes(
       replyStylePrelude(ctx, runtime),
       knowledge,
-      ends,
       memory,
       plan,
       runtime === 'builtin' ? null : agentPrelude(agent, runtime, readOnlyEnforced || input.readOnly === true),
@@ -488,10 +485,10 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
       systemContext: nativeSystemPrompt && injected ? injected.prefix : null,
     });
 
-    // A built-in space may ship commands. The runtime gets them via an
-    // appended PATH entry that exists only for this spawned process; the
+    // A space template or built-in space may ship commands. The runtime gets them
+    // via an appended PATH entry that exists only for this spawned process; the
     // daemon's own environment and every other session stay untouched.
-    const runEnv = spaceRunEnv(ctx.spaces, workspace.builtin_key);
+    const runEnv = spaceRunEnv(ctx.spaces, workspace.template_key ?? workspace.builtin_key);
 
     const images = (input.attachmentIds ?? []).flatMap((id) => {
       const row = ctx.attachments.get(id);
@@ -744,7 +741,6 @@ function scheduleMemoryCapture(
 ): void {
   const memory = ctx.memory;
   if (!memory) return;
-  const ends = ctx.db.ends.listEnds(workspace.id);
   const messages = ctx.db.messages.listMessages(session.id);
   setImmediate(() => {
     try {
@@ -758,12 +754,11 @@ function scheduleMemoryCapture(
         store: memory,
         session: latestSession,
         workspace: latestWorkspace,
-        ends,
         messages,
         runId,
         settings,
       });
-      const scope = resolveRunMemoryScope(latestSession, latestWorkspace, ends, runId, settings);
+      const scope = resolveRunMemoryScope(latestSession, latestWorkspace, runId, settings);
       // A peer run's tool events name files on the *other* machine. Text is
       // already skipped by `source='peer'`, but the mechanical observation would
       // still write those absolute paths into this machine's memory.

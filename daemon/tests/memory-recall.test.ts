@@ -31,7 +31,7 @@ function setup() {
   dbs.push(db);
   const store = new MemoryStore(tmpDir('recall'));
   stores.push(store);
-  const { workspace } = db.ends.ensureLifeWorkspace(tmpDir('life'));
+  const { workspace } = db.workspaces.ensureLifeWorkspace(tmpDir('life'));
   const ctx = { db, memory: store } as unknown as AppContext;
   return { db, store, workspace, ctx };
 }

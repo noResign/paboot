@@ -440,7 +440,6 @@ export class SessionRepo extends DbRepo {
       )
       .run(id);
     this.db.prepare(`DELETE FROM native_threads WHERE session_id = ?`).run(id);
-    this.db.prepare(`DELETE FROM session_ends WHERE session_id = ?`).run(id);
     // A peer thread mapped to this hidden session is recreated on the next
     // remote call (peer/runs.ts), so a dangling mapping has no value.
     this.db.prepare(`DELETE FROM peer_threads WHERE session_id = ?`).run(id);

@@ -57,28 +57,20 @@ export function resolvePathAccess(request: PathAccessRequest): PathAccessResult 
   const allowRead = readLike && matchesAny(request.policy.allowRoots ?? [], absolute, canonical);
   if (allowRead) return { path: canonical };
 
-  // Peer runs deny the whole data dir, but the shared workspace itself lives
-  // there for built-in spaces. `unrestrictedRoots` bypasses that deny for every
-  // capability; grants still decide whether a write is allowed.
-  const denyExempt = matchesAny(
-    request.policy.unrestrictedRoots ?? [],
-    absolute,
-    canonical,
-  );
-
   // Deny roots are absolute: they apply even under `local`, where reads are
-  // otherwise ungated. Peer runs use this to keep `~/.paboot` out of reach.
-  if (!denyExempt) {
-    const lexicalDenied = request.policy.denyRoots.some((root) =>
-      isInside(path.resolve(root), absolute),
-    );
-    if (lexicalDenied) throw new PathPolicyError('path is denied by policy', 'denied_root');
-
-    const resolvedDenied = request.policy.denyRoots.some((root) => {
-      const canonicalRoot = canonicalizeRoot(root);
-      return isInside(canonicalRoot, canonical);
-    });
-    if (resolvedDenied) throw new PathPolicyError('path is denied by policy', 'denied_root');
+  // otherwise ungated. Peer runs use this to keep `~/.paboot` out of reach,
+  // while a more-specific `unrestrictedRoot` (such as a built-in space or the
+  // workspace's own knowledge root) can override an ancestor deny without
+  // disabling deeper denies like `knowledge/.meta.json`.
+  if (
+    isDeniedByRoots(
+      request.policy.denyRoots,
+      request.policy.unrestrictedRoots ?? [],
+      absolute,
+      canonical,
+    )
+  ) {
+    throw new PathPolicyError('path is denied by policy', 'denied_root');
   }
 
   // Local product semantics (`builtin.json` securityProfile=local): reads are not
@@ -149,6 +141,35 @@ function matchesAny(roots: readonly string[], absolute: string, canonical: strin
     const canonicalRoot = canonicalizeRoot(root);
     return isInside(lexicalRoot, absolute) && isInside(canonicalRoot, canonical);
   });
+}
+
+function isDeniedByRoots(
+  denyRoots: readonly string[],
+  unrestrictedRoots: readonly string[],
+  absolute: string,
+  canonical: string,
+): boolean {
+  for (const rawDeny of denyRoots) {
+    const lexicalDeny = path.resolve(rawDeny);
+    const canonicalDeny = canonicalizeRoot(rawDeny);
+    const matchesTarget =
+      isInside(lexicalDeny, absolute) || isInside(canonicalDeny, canonical);
+    if (!matchesTarget) continue;
+
+    // Only an unrestricted root that covers the target AND sits inside (or
+    // equals) this deny root can override it. Deeper denies such as
+    // `<knowledgeRoot>/knowledge/.meta.json` remain strictly enforced.
+    const overridden = unrestrictedRoots.some((rawAllow) => {
+      const lexicalAllow = path.resolve(rawAllow);
+      const canonicalAllow = canonicalizeRoot(rawAllow);
+      const coversTarget =
+        isInside(lexicalAllow, absolute) && isInside(canonicalAllow, canonical);
+      if (!coversTarget) return false;
+      return isInside(lexicalDeny, lexicalAllow) || isInside(canonicalDeny, canonicalAllow);
+    });
+    if (!overridden) return true;
+  }
+  return false;
 }
 
 function isInside(root: string, candidate: string): boolean {

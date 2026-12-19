@@ -16,6 +16,7 @@ export interface PeerToolPolicyInput {
   cwd: string;
   roots: readonly string[];
   dataDir: string;
+  exemptRoots?: readonly string[];
   toolName: string;
   toolInput: unknown;
 }
@@ -42,6 +43,7 @@ export function evaluatePeerTool(input: PeerToolPolicyInput): PeerToolPolicyResu
     dataDir: input.dataDir,
     roots: input.roots,
     pathScope: capabilities.pathScope,
+    exemptRoots: input.exemptRoots,
   });
   if (denied) return { decision: 'deny', reason: denied };
   return decideTool(capabilities, call);

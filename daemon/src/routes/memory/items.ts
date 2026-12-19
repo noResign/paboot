@@ -231,12 +231,7 @@ export function registerMemoryItemRoutes(app: Express, ctx: AppContext): void {
       res.status(400).json({ error: 'message has no capturable content', code: 'empty_content' });
       return;
     }
-    const ends = ctx.db.ends.listEnds(workspace.id);
-    const lifeEnd =
-      workspace.family === 'life'
-        ? ends.find((end) => end.kind === 'life' && end.status === 'active')
-        : undefined;
-    const endId = session.end_id ?? lifeEnd?.id ?? null;
+    const endId = null;
     const scoped = `workspace:${workspace.id}` as const;
     if (ctx.memory!.sources.hasTombstone(scoped, endId, hashContent(content))) {
       res.status(409).json({

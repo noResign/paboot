@@ -17,24 +17,28 @@ daemon 只维护 `.meta.json` 治理状态，**不建 memory.db / FTS**（K2 再
 内置空间：<workspace.path>/
 用户工作区：<dataDir>/workspaces/<workspaceId>/
   WORKSPACE.md
-  conventions/*.md
-  knowledge/*.md
+  conventions/**/*.md
+  knowledge/**/*.md
   knowledge/.meta.json          # daemon 独占写入
-  ends/<endId>/{CONVENTIONS.md,knowledge/*.md}
   requirements/**/*.md
   plans/*.md                    # workspace-level implementation plans
 ```
 
-- 内置空间（含 life）的知识根就是其固定 cwd；用户自建工作区的知识根仍使用稳定的
-  `<dataDir>/workspaces/<workspaceId>/`，避免污染真实代码仓库。
-- 扫描只认上面这些路径；忽略隐藏文件，不跟随 symlink（旧 `_trash/` 也会被忽略）。
+- 内置空间（含 life）的知识根就是其固定 cwd；用户自建工作区（含 `managedCwd` 容器工作区）的知识根
+  使用稳定的 `<dataDir>/workspaces/<workspaceId>/`，避免污染真实代码仓库，且托管容器主目录放在
+  `<dataDir>/managed/<workspaceId>/`（删工作区仅清理知识根，不动托管代码目录）。
+- 扫描只进入 `conventions/`、`knowledge/`、`requirements/`、`plans/` 与根级 `WORKSPACE.md`；
+  忽略隐藏文件、不跟随 symlink，也不遍历无关子目录（如 `archive/`、`_trash/`）。
+- **升级兼容（移除 Ends）**：迁移 v12 移除端概念后，若旧工作区知识根下仍存在 `ends/` 目录，下次
+  `reconcile` 会自动将其无损归档至 `archive/ends/`，并清理 `.meta.json` 中失效的 `ends/...` 条目，
+  不再参与上下文注入。
 - 路径 containment 拒绝 `..`、绝对路径、反斜杠和 symlink 逃逸（`knowledge/paths.ts`）。
 - 用户 `dev` 工作区的知识根会作为该 run 的**附加目录**传给 runtime（见 §5「AI 读写知识」）；
   内置空间的知识根等于 cwd，不会重复加入附加目录。它不是 `workspace_dirs` 里的一行。
 
 ## 2. 治理状态（`.meta.json`）
 
-每篇文档记录 `id / kind / title / summary / endId / origin / authority / reviewStatus /
+每篇文档记录 `id / kind / title / summary / origin / authority / reviewStatus /
 tags / contentHash / createdAt / updatedAt / lastEditedBy`。`kind='plan'` 额外记录
 `planStatus / sourceSessionId / panelId`（只存在 `.meta.json`，不写正文 frontmatter）。
 
@@ -58,11 +62,9 @@ WORKSPACE.md                    # 工作区说明
 
 - 正文是 `# 工作区说明` + 一句描述；`summary` 自动取这句描述；
 - 由 daemon 提供的模板直接标为 `authority=curated`（已核验），并立即参与指针注入；
-- 工作区不一定只用于开发，所以规范 / 知识 / 需求不默认创建，而是在知识页按需新建：
-  - 规范文档：全工作区只有一份（`conventions/`），再次新建返回 `409 knowledge_convention_exists`，
-    客户端应打开已有文档编辑；
-  - 知识 / 需求：在 `knowledge/` 或 `requirements/` 下新建文档，目录不存在时自动创建；
-  - 桌面端「新建」弹窗提供 **规范文档 / 知识 / 需求 / 自定义** 四个入口；移动端只读 + 核验；
+- 工作区不一定只用于开发，所以规范 / 知识 / 需求不默认创建，而在知识库目录树中按需新建：
+  - `conventions/`、`requirements/`、`knowledge/` 均支持多份文档与多级子目录；
+  - 桌面端左侧按目录文件树展示（悬停目录行 `+` 可直接在该目录/子目录下新建），右侧支持 Markdown 编辑与预览切换；移动端按目录分组浏览；
 - 已有工作区不会被回填；后续的「工作区知识智能初始化」会复用
   `knowledge/scaffold.ts` 的 `scaffoldWorkspaceKnowledge`，缺失时补建并调用 AI 生成内容；
 - 只对真实 `dev` 工作区生效；`life` 跳过。
@@ -72,12 +74,10 @@ WORKSPACE.md                    # 工作区说明
 | 路径 | 默认 kind |
 |---|---|
 | `WORKSPACE.md` | `workspace_context` |
-| `conventions/*.md` | `convention` |
-| `knowledge/*.md` | `note` |
-| `ends/<id>/CONVENTIONS.md` | `convention` + endId |
-| `ends/<id>/knowledge/*.md` | `tech_doc` + endId |
+| `conventions/**/*.md` | `convention` |
+| `knowledge/**/*.md` | `note` |
 | `requirements/**/*.md` | `requirement` |
-| `plans/*.md` | `plan`（工作区级，endId 恒为 null） |
+| `plans/*.md` | `plan`（工作区级） |
 
 标题取第一个 markdown 标题，否则用文件名；摘要取第一段非标题 / 非代码块文本（截断 160 字）。
 
@@ -85,13 +85,13 @@ WORKSPACE.md                    # 工作区说明
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/workspaces/:id/knowledge` | `endId` / `kind` / `status` / `planStatus` / `verified` / `q` 过滤 |
+| GET | `/api/workspaces/:id/knowledge` | `kind` / `status` / `planStatus` / `verified` / `q` 过滤 |
 | GET | `/api/workspaces/:id/knowledge/:kid` | 含 `body` 与 `absolutePath` |
 | POST | `/api/workspaces/:id/knowledge` | 人工新建，直接 `confirmed / curated` |
 | PATCH | `/api/workspaces/:id/knowledge/:kid` | 编辑后保持 `confirmed / curated` |
 | POST | `/api/workspaces/:id/knowledge/:kid/verify` | `{verified: boolean}` 切换人工核验标记 |
 | POST | `/api/workspaces/:id/knowledge/:kid/plan-status` | `{status: draft\|implementing\|done\|abandoned}`，只改 meta，不重写正文 |
-| DELETE | `/api/workspaces/:id/knowledge/:kid` | **永久删除**文件（不可恢复），清理空的 end 目录 |
+| DELETE | `/api/workspaces/:id/knowledge/:kid` | **永久删除**文件（不可恢复） |
 | GET | `/api/workspaces/:id/knowledge/export` | ZIP（正文 + `.meta.json`） |
 
 - 写 / verify / delete 由 `requireRolePolicy` 自动限制为 **operator token**；agent token 只读。
@@ -105,12 +105,9 @@ WORKSPACE.md                    # 工作区说明
   `done` / `interrupted` 后首辅再次调用会更新同一份（id/路径不变）；只有 `draft` 状态可改，
   其余状态返回 `409 plan_locked`。
 - 新建按 `kind` 落盘：`requirement → requirements/`、`convention → conventions/`、
-  `plan → plans/`（工作区级，带 `endId` 会被拒绝），其余 → `knowledge/`；端级统一
-  `ends/<endId>/knowledge/`，目录不存在时自动创建。
-- 全工作区只允许一份 `convention`。已存在时新建返回
-  `409 knowledge_convention_exists` 并带回 `document`，客户端应打开已有文档编辑。
-- 客户端新建/编辑表单当前只提交 `title / body / kind / summary`；`endId`、`tags` 保留在数据里，
-  但不再从表单修改。新建的文档直接 `confirmed / curated`。
+  `plan → plans/`，其余 → `knowledge/`；`POST /api/workspaces/:id/knowledge` 支持可选 `folder`
+  相对子目录参数（如 `backend/auth`），目录不存在时自动创建（`plan` 不允许嵌套子目录）。
+- 客户端新建/编辑保存的文档直接 `confirmed / curated`。
 
 ### 方案（plan）列表与实现
 

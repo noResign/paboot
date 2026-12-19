@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { Db, WorkspaceRow } from '../db/db.js';
 import type { ProductPermissionMode } from '../permissions/permission-mode.js';
-import { workspaceContains } from '../workspaces/workspace-service.js';
+import {
+  workspaceContains,
+  workspaceContainsAny,
+  workspaceRoots,
+} from '../workspaces/workspace-service.js';
 import {
   getAgent,
   getLeader,
@@ -93,7 +97,7 @@ export function createAgent(
 
   const summary = normalizeSummary(input.summary);
   const instructions = normalizeInstructions(input.instructions);
-  const paths = normalizePaths(workspace, input.cwd, input.extraDirs);
+  const paths = normalizePaths(db, workspace, input.cwd, input.extraDirs);
   const wiring = normalizeWiring(kind, input.runtime ?? null, input.peerId ?? null, input.remoteAgentId ?? null);
 
   const now = Date.now();
@@ -119,6 +123,7 @@ export function createAgent(
     skills: input.skills ?? null,
     budget: input.budget ?? null,
     historyRetentionDays: normalizeHistoryRetentionDays(input.historyRetentionDays),
+    templateBotKey: input.templateBotKey ?? null,
     heavy: input.heavy ?? false,
     enabled: input.enabled ?? true,
     version: 1,
@@ -149,6 +154,7 @@ export function updateAgent(db: Db, workspace: WorkspaceRow, id: string, patch: 
   const paths =
     patch.cwd !== undefined || patch.extraDirs !== undefined
       ? normalizePaths(
+          db,
           workspace,
           patch.cwd !== undefined ? patch.cwd : current.cwd,
           patch.extraDirs !== undefined ? patch.extraDirs : current.extraDirs,
@@ -447,20 +453,51 @@ function normalizeCeiling(
 }
 
 /**
+ * When a workspace extra directory is removed, reset any Bot whose `cwd` lived
+ * inside that directory back to `null` (workspace primary dir) and strip
+ * affected `extraDirs` so no Bot keeps a dangling root.
+ */
+export function pruneAgentPathsAfterDirRemoved(
+  db: Db,
+  workspace: WorkspaceRow,
+  removedDir: string,
+): void {
+  const remainingRoots = workspaceRoots(db, workspace);
+  for (const agent of listAgents(db, workspace.id)) {
+    const cwdAffected =
+      agent.cwd !== null &&
+      workspaceContains(removedDir, agent.cwd) &&
+      !workspaceContainsAny(remainingRoots, agent.cwd);
+    const nextExtraDirs = agent.extraDirs.filter(
+      (dir) => !workspaceContains(removedDir, dir) || workspaceContainsAny(remainingRoots, dir),
+    );
+    if (!cwdAffected && nextExtraDirs.length === agent.extraDirs.length) continue;
+    updateAgent(db, workspace, agent.id, {
+      ...(cwdAffected ? { cwd: null } : {}),
+      ...(nextExtraDirs.length !== agent.extraDirs.length ? { extraDirs: nextExtraDirs } : {}),
+    });
+  }
+}
+
+/**
  * Validate and normalize the agent's directories.
  *
- * `cwd === null` means "the workspace root", which is what the run uses at
- * execution time. `extraDirs` are stored absolute and must also be inside.
+ * `cwd === null` means "the workspace primary dir", which is what the run uses
+ * at execution time. Both `cwd` and `extraDirs` may live inside the workspace
+ * primary directory OR any granted extra directory (`workspace_dirs`), so
+ * multi-repo workspaces can bind specialized Bots directly to their target repo.
  */
 function normalizePaths(
+  db: Db,
   workspace: WorkspaceRow,
   cwd: string | null | undefined,
   extraDirs: string[] | null | undefined,
 ): { cwd: string | null; extraDirs: string[] } {
+  const roots = workspaceRoots(db, workspace);
   let resolvedCwd: string | null = null;
   if (cwd) {
     const absolute = path.resolve(workspace.path, cwd);
-    if (!workspaceContains(workspace.path, absolute)) {
+    if (!workspaceContainsAny(roots, absolute)) {
       throw new AgentValidationError('cwd_outside_workspace', 'cwd must stay inside the workspace');
     }
     resolvedCwd = absolute === workspace.path ? null : absolute;
@@ -469,7 +506,7 @@ function normalizePaths(
   const dirs: string[] = [];
   for (const entry of extraDirs ?? []) {
     const absolute = path.resolve(workspace.path, entry);
-    if (!workspaceContains(workspace.path, absolute)) {
+    if (!workspaceContainsAny(roots, absolute)) {
       throw new AgentValidationError(
         'extra_dir_outside_workspace',
         `extra dir must stay inside the workspace: ${entry}`,

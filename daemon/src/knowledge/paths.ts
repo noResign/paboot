@@ -3,7 +3,6 @@ import path from 'node:path';
 import { KnowledgeError, type DocumentKind } from './types.js';
 
 const WORKSPACE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-const END_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const MAX_SCAN_DEPTH = 8;
 
 /** `<dataDir>/workspaces/<workspaceId>/` — knowledge is never anchored in the code repo. */
@@ -21,13 +20,6 @@ export function assertWorkspaceId(workspaceId: string): string {
     throw new KnowledgeError(`invalid workspace id: ${workspaceId}`, 'knowledge_path_invalid', 400);
   }
   return workspaceId;
-}
-
-export function assertEndId(endId: string): string {
-  if (!END_ID_PATTERN.test(endId)) {
-    throw new KnowledgeError(`invalid end id: ${endId}`, 'knowledge_path_invalid', 400);
-  }
-  return endId;
 }
 
 /** A manifest key is a POSIX relative path without hidden/traversal segments. */
@@ -82,40 +74,30 @@ export function ensureKnowledgeRoot(root: string): string {
  * unregistered files still need to be one of these shapes before they can
  * be collected.
  */
-export function classifyDocumentPath(relative: string): { kind: DocumentKind; endId: string | null } | null {
+export function classifyDocumentPath(relative: string): { kind: DocumentKind } | null {
   const parts = relative.split('/');
-  if (relative === 'WORKSPACE.md') return { kind: 'workspace_context', endId: null };
-  if (parts.length === 2 && parts[0] === 'conventions' && parts[1]!.endsWith('.md')) {
-    return { kind: 'convention', endId: null };
+  if (relative === 'WORKSPACE.md') return { kind: 'workspace_context' };
+  if (parts.length >= 2 && parts[0] === 'conventions' && relative.endsWith('.md')) {
+    return { kind: 'convention' };
   }
-  if (parts.length === 2 && parts[0] === 'knowledge' && parts[1]!.endsWith('.md')) {
-    return { kind: 'note', endId: null };
+  if (parts.length >= 2 && parts[0] === 'knowledge' && relative.endsWith('.md')) {
+    return { kind: 'note' };
   }
-  if (
-    parts.length === 3 &&
-    parts[0] === 'ends' &&
-    parts[2] === 'CONVENTIONS.md' &&
-    END_ID_PATTERN.test(parts[1]!)
-  ) {
-    return { kind: 'convention', endId: parts[1]! };
-  }
-  if (
-    parts.length === 4 &&
-    parts[0] === 'ends' &&
-    parts[2] === 'knowledge' &&
-    parts[3]!.endsWith('.md') &&
-    END_ID_PATTERN.test(parts[1]!)
-  ) {
-    return { kind: 'tech_doc', endId: parts[1]! };
-  }
-  if (parts[0] === 'requirements' && relative.endsWith('.md')) {
-    return { kind: 'requirement', endId: null };
+  if (parts.length >= 2 && parts[0] === 'requirements' && relative.endsWith('.md')) {
+    return { kind: 'requirement' };
   }
   if (parts.length === 2 && parts[0] === 'plans' && parts[1]!.endsWith('.md')) {
-    return { kind: 'plan', endId: null };
+    return { kind: 'plan' };
   }
   return null;
 }
+
+const RECOGNIZED_TOP_LEVEL_DIRS = new Set([
+  'conventions',
+  'knowledge',
+  'requirements',
+  'plans',
+]);
 
 /** All recognised markdown files under the root, as POSIX relative paths. */
 export function scanDocumentFiles(root: string): string[] {
@@ -139,6 +121,10 @@ function walk(dir: string, relativeDir: string, depth: number, out: string[]): v
     if (entry.name.startsWith('.') || entry.name === '_trash') continue;
     const relative = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
+      // Only descend into recognised top-level knowledge folders so unrelated
+      // directories (legacy `cwd/`, `archive/`, `node_modules/`, etc.) are
+      // never traversed during reconcile.
+      if (depth === 0 && !RECOGNIZED_TOP_LEVEL_DIRS.has(entry.name)) continue;
       walk(path.join(dir, entry.name), relative, depth + 1, out);
       continue;
     }
@@ -158,37 +144,56 @@ export function slugify(title: string): string {
   return slug || 'untitled';
 }
 
-/** Directory a created document belongs to, based on kind and end scope. */
-export function documentDirForKind(kind: DocumentKind, endId: string | null): string {
-  if (kind === 'plan') {
-    if (endId) {
-      throw new KnowledgeError(
-        'plans are workspace-level; endId must be empty',
-        'knowledge_plan_scope',
-        400,
-      );
-    }
-    return 'plans';
-  }
-  if (endId) return `ends/${assertEndId(endId)}/knowledge`;
+/** Directory a created document belongs to, based on kind. */
+export function documentDirForKind(kind: DocumentKind): string {
+  if (kind === 'plan') return 'plans';
   if (kind === 'requirement') return 'requirements';
   if (kind === 'convention') return 'conventions';
   return 'knowledge';
 }
 
-/** Pick a free `knowledge/<slug>.md` or `ends/<id>/knowledge/<slug>.md`. */
-export function allocateDocumentPath(root: string, title: string, endId: string | null): string {
-  return allocateIn(root, endId ? `ends/${assertEndId(endId)}/knowledge` : 'knowledge', title);
+/** Validate and normalize an optional relative subfolder inside a kind root (e.g. `backend/auth`). */
+export function normalizeFolderSubpath(folder?: string | null): string | null {
+  if (folder === undefined || folder === null) return null;
+  const trimmed = folder.trim().replace(/^\/+|\/+$/g, '');
+  if (!trimmed) return null;
+  if (trimmed.includes('\\') || trimmed.includes('\0')) {
+    throw new KnowledgeError(`invalid folder path: ${folder}`, 'knowledge_path_invalid', 400);
+  }
+  const segments = trimmed.split('/').filter(Boolean);
+  if (segments.length === 0 || segments.length > 6) {
+    throw new KnowledgeError(`invalid folder depth: ${folder}`, 'knowledge_path_invalid', 400);
+  }
+  for (const segment of segments) {
+    if (segment === '.' || segment === '..' || segment.startsWith('.') || segment === '_trash') {
+      throw new KnowledgeError(`invalid folder segment: ${segment}`, 'knowledge_path_invalid', 400);
+    }
+    if (segment.length > 80) {
+      throw new KnowledgeError(`folder segment too long: ${segment}`, 'knowledge_path_invalid', 400);
+    }
+  }
+  return segments.join('/');
 }
 
-/** Kind-aware allocation: requirements/conventions land in their scanned dirs. */
+/** Pick a free `knowledge/<slug>.md`. */
+export function allocateDocumentPath(root: string, title: string): string {
+  return allocateIn(root, 'knowledge', title);
+}
+
+/** Kind-aware allocation: requirements/conventions/knowledge support nested subfolders; plans stay flat. */
 export function allocateDocumentPathForKind(
   root: string,
   kind: DocumentKind,
   title: string,
-  endId: string | null,
+  folder?: string | null,
 ): string {
-  return allocateIn(root, documentDirForKind(kind, endId), title);
+  const baseDir = documentDirForKind(kind);
+  const sub = normalizeFolderSubpath(folder);
+  if (sub && kind === 'plan') {
+    throw new KnowledgeError('plans cannot be placed inside nested folders', 'knowledge_path_invalid', 400);
+  }
+  const targetDir = sub ? `${baseDir}/${sub}` : baseDir;
+  return allocateIn(root, targetDir, title);
 }
 
 function allocateIn(root: string, dirRelative: string, title: string): string {

@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
 import fs from 'node:fs';
-import path from 'node:path';import type { DatabaseSync } from 'node:sqlite';
+import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
 import type { WorkspaceSource } from '../../app/config.js';
+import { LIFE_DEFINITION, LIFE_SPACE_KEY, type SpaceDefinition } from '../../types/spaces.js';
 import type { Db } from '../db.js';
 import type { MemorySettingsRow, WorkspaceRow } from '../rows/index.js';
 import { SEEDED_WORKSPACE_KEY, WorkspaceBuiltinLockedError } from '../shared.js';
@@ -163,6 +165,9 @@ export class WorkspaceRepo extends DbRepo {
     defaultPermissionMode?: string | null;
     builtinKey?: string | null;
     builtinHoldDefault?: boolean;
+    templateKey?: string | null;
+    templateVersion?: string | null;
+    managedCwd?: boolean;
   }): WorkspaceRow {
     const now = Date.now();
     const id = input.id ?? randomUUID();
@@ -172,13 +177,17 @@ export class WorkspaceRepo extends DbRepo {
     // Memory v2: life defaults to `portable`; dev isolates by default (`off`).
     const profileMode = input.profileMode ?? (family === 'life' ? 'portable' : 'off');
     const lifeReadable = input.lifeReadable ? 1 : 0;
+    const templateKey = input.templateKey !== undefined ? input.templateKey : (input.builtinKey ?? null);
+    const templateVersion = input.templateVersion ?? null;
+    const isManagedCwd = input.managedCwd ? 1 : 0;
     this.db
       .prepare(
         `INSERT INTO workspaces
            (id, name, path, is_default, is_builtin, enabled, family, profile_mode, life_readable,
             default_runtime, default_permission_mode, builtin_key, builtin_hold_default,
+            template_key, template_version, is_managed_cwd,
             created_at, last_used_at)
-         VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -193,6 +202,9 @@ export class WorkspaceRepo extends DbRepo {
         input.defaultPermissionMode ?? null,
         input.builtinKey ?? null,
         input.builtinHoldDefault ? 1 : 0,
+        templateKey,
+        templateVersion,
+        isManagedCwd,
         now,
         now,
       );
@@ -328,6 +340,22 @@ export class WorkspaceRepo extends DbRepo {
     this.db.prepare(`UPDATE workspaces SET last_used_at = ? WHERE id = ?`).run(Date.now(), id);
   }
 
+  setWorkspaceTemplate(id: string, templateKey: string | null, templateVersion: string | null): void {
+    this.db
+      .prepare(`UPDATE workspaces SET template_key = ?, template_version = ? WHERE id = ?`)
+      .run(templateKey, templateVersion, id);
+  }
+
+  /**
+   * Demote a retired singleton built-in space (whose definition was removed in
+   * a newer daemon) into a normal user workspace so it can be deleted cleanly.
+   */
+  demoteRemovedBuiltinSpace(id: string): void {
+    this.db
+      .prepare(`UPDATE workspaces SET is_builtin = 0, builtin_key = NULL, builtin_hold_default = 0 WHERE id = ?`)
+      .run(id);
+  }
+
   deleteWorkspace(id: string): void {
     const workspace = this.getWorkspace(id);
     if (workspace?.builtin_key) throw new WorkspaceBuiltinLockedError(id);
@@ -341,18 +369,6 @@ export class WorkspaceRepo extends DbRepo {
     this.db.prepare(`DELETE FROM advisor_templates WHERE workspace_id = ?`).run(id);
     this.db.prepare(`DELETE FROM workspace_dirs WHERE workspace_id = ?`).run(id);
     this.db.prepare(`DELETE FROM workspace_shortcut_dirs WHERE workspace_id = ?`).run(id);
-    // Ends are workspace-owned rows (no FK); clean them up with the workspace.
-    this.db
-      .prepare(
-        `DELETE FROM session_ends
-         WHERE end_id IN (SELECT id FROM ends WHERE workspace_id = ?)
-            OR session_id IN (SELECT id FROM sessions WHERE workspace_id = ?)`,
-      )
-      .run(id, id);
-    this.db
-      .prepare(`DELETE FROM end_roots WHERE end_id IN (SELECT id FROM ends WHERE workspace_id = ?)`)
-      .run(id);
-    this.db.prepare(`DELETE FROM ends WHERE workspace_id = ?`).run(id);
     this.db.prepare(`DELETE FROM memory_settings WHERE workspace_id = ?`).run(id);
     this.db.prepare(`DELETE FROM workspaces WHERE id = ?`).run(id);
   }
@@ -460,10 +476,59 @@ export class WorkspaceRepo extends DbRepo {
     return Number(row?.count ?? 0);
   }
 
-  countSessionsByEnd(endId: string): number {
-    const row = this.db
-      .prepare(`SELECT COUNT(*) AS count FROM sessions WHERE end_id = ?`)
-      .get(endId) as unknown as { count: number } | undefined;
-    return Number(row?.count ?? 0);
+  /**
+   * Create or adopt one managed built-in space row in SQLite.
+   *
+   * Idempotent: only touches its own row. Callers (`spaces/ensure.ts`) prepare
+   * and validate `realPath` on disk before calling into the DB layer.
+   */
+  ensureBuiltinWorkspace(def: SpaceDefinition, opts: { realPath: string }): WorkspaceRow {
+    let workspace = this.getWorkspaceByBuiltinKey(def.key);
+    if (!workspace && def.key === LIFE_SPACE_KEY) {
+      workspace = this.db
+        .prepare(`SELECT * FROM workspaces WHERE family = 'life' ORDER BY created_at ASC LIMIT 1`)
+        .get() as unknown as WorkspaceRow | undefined;
+    }
+
+    if (!workspace) {
+      return this.createWorkspace({
+        name: def.name,
+        path: opts.realPath,
+        isBuiltin: true,
+        builtinKey: def.key,
+        builtinHoldDefault: def.holdDefault,
+        templateKey: def.key,
+        templateVersion: def.version,
+        family: def.family,
+        profileMode: def.family === 'life' ? 'portable' : undefined,
+      });
+    }
+
+    const legacyNames = def.legacyNames ?? [];
+    // Never overwrite a name the user chose; only migrate well-known legacy
+    // defaults (life used to be called 生活).
+    const nextName = legacyNames.includes(workspace.name) || !workspace.name ? def.name : workspace.name;
+    this.db
+      .prepare(
+        `UPDATE workspaces
+           SET is_builtin = 1, builtin_key = ?, builtin_hold_default = ?,
+               template_key = ?, template_version = ?, path = ?, name = ?
+         WHERE id = ?`,
+      )
+      .run(def.key, def.holdDefault ? 1 : 0, def.key, def.version, opts.realPath, nextName, workspace.id);
+    return this.getWorkspace(workspace.id) as WorkspaceRow;
+  }
+
+  /**
+   * Single-space helper used by tests and legacy callers: ensures the life
+   * definition under `dataDir`. The runtime home is always
+   * `<dataDir>/spaces/life/workspace` — the argument is not the workspace path.
+   */
+  ensureLifeWorkspace(dataDir: string): { workspace: WorkspaceRow } {
+    const resolvedDataDir = path.resolve(dataDir);
+    const cwd = path.resolve(resolvedDataDir, LIFE_DEFINITION.cwd.path);
+    fs.mkdirSync(cwd, { recursive: true });
+    const realPath = fs.realpathSync(cwd);
+    return { workspace: this.ensureBuiltinWorkspace(LIFE_DEFINITION, { realPath }) };
   }
 }

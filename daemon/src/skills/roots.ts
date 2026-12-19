@@ -8,13 +8,22 @@ export type SkillScope =
   | { kind: 'workspace'; workspacePath: string };
 
 /**
- * Skill roots, highest precedence first: the workspace's own `.paboot/skills`
- * overrides same-id user skills under `<dataDir>/skills`.
+ * Skill roots, highest precedence first:
+ *   1. Workspace `.paboot/skills` (project-specific overrides)
+ *   2. Bound space template read-only `skills/` (zero-copy, live updates)
+ *   3. Global user skills under `<dataDir>/skills`
  */
-export function skillRootsFor(input: { workspacePath: string | null; dataDir: string }): SkillRoot[] {
+export function skillRootsFor(input: {
+  workspacePath: string | null;
+  templateSkillsDir?: string | null;
+  dataDir: string;
+}): SkillRoot[] {
   const roots: SkillRoot[] = [];
   if (input.workspacePath) {
     roots.push({ source: 'workspace', path: path.join(input.workspacePath, '.paboot', 'skills') });
+  }
+  if (input.templateSkillsDir) {
+    roots.push({ source: 'template', path: input.templateSkillsDir });
   }
   roots.push({ source: 'user', path: path.join(input.dataDir, 'skills') });
   return roots;

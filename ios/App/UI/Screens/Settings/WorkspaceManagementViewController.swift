@@ -15,6 +15,8 @@ final class WorkspaceManagementViewController: UIViewController {
     private var emptyStateView: EmptyStateView?
 
     private var workspaces: [WorkspaceDto] = []
+    private var templates: [SpaceTemplateDto] = []
+    private var reusableTemplates: [SpaceTemplateDto] { templates.filter { $0.mode == "reusable" } }
     /// All workspaces are listed; life allows dirs / rename but not delete or disable.
     private var visibleWorkspaces: [WorkspaceDto] { workspaces }
     private var selectedWorkspaceId: String?
@@ -105,6 +107,7 @@ final class WorkspaceManagementViewController: UIViewController {
 
     private func render(_ state: WorkspaceManagementViewModel.State) {
         workspaces = state.workspaces
+        templates = state.templates
         selectedWorkspaceId = state.selectedWorkspaceId
         // Keep the table's row count in sync even when switching to the empty state.
         tableView.reloadData()
@@ -189,10 +192,99 @@ final class WorkspaceManagementViewController: UIViewController {
     }
 
     @objc private func addWorkspace() {
-        presentDirectoryPicker(targetWorkspaceId: nil)
+        let sheet = UIAlertController(
+            title: "新增工作区",
+            message: "选择空间模版或工作目录模式",
+            preferredStyle: .actionSheet
+        )
+        sheet.addAction(UIAlertAction(title: "空白工作区（选择本地目录）", style: .default) { [weak self] _ in
+            self?.presentDirectoryPicker(targetWorkspaceId: nil, templateKey: nil)
+        })
+        for tpl in reusableTemplates {
+            let detail = "\(tpl.bots.count) Bot · \(tpl.skillIds.count) Skill"
+            sheet.addAction(
+                UIAlertAction(title: "\(tpl.name)（绑定本地目录 · \(detail)）", style: .default) { [weak self] _ in
+                    self?.presentDirectoryPicker(targetWorkspaceId: nil, templateKey: tpl.key)
+                }
+            )
+            sheet.addAction(
+                UIAlertAction(title: "\(tpl.name)（多仓库托管目录）", style: .default) { [weak self] _ in
+                    self?.presentManagedWorkspacePrompt(template: tpl)
+                }
+            )
+        }
+        sheet.addAction(UIAlertAction(title: "多仓库空白工作区（托管目录）", style: .default) { [weak self] _ in
+            self?.presentManagedWorkspacePrompt(template: nil)
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.barButtonItem = navigationItem.rightBarButtonItem
+        }
+        present(sheet, animated: true)
     }
 
-    private func presentDirectoryPicker(targetWorkspaceId: String?) {
+    private func presentManagedWorkspacePrompt(template: SpaceTemplateDto?) {
+        let alert = UIAlertController(
+            title: template.map { "新建「\($0.name)」" } ?? "新建多仓库工作区",
+            message: "将自动分配托管主目录，创建后可把多个代码仓库添加为附加目录。",
+            preferredStyle: .alert
+        )
+        alert.addTextField { field in
+            field.placeholder = template?.name ?? "多仓库工作区"
+            field.clearButtonMode = .whileEditing
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "创建", style: .default) { [weak self] _ in
+            let name = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines)
+            Task {
+                await self?.viewModel.createManagedWorkspace(
+                    name: name?.isEmpty == true ? nil : name,
+                    templateKey: template?.key
+                )
+            }
+        })
+        present(alert, animated: true)
+    }
+
+    private func presentTemplatePicker(for workspace: WorkspaceDto) {
+        let sheet = UIAlertController(
+            title: "空间模版",
+            message: "套用模版会自动创建预设 Bot 并挂载只读 Skills；解绑会保留已有的 Bot 和文档。",
+            preferredStyle: .actionSheet
+        )
+        sheet.addAction(
+            UIAlertAction(
+                title: workspace.templateKey == nil ? "✓ 无模版" : "无模版（解绑）",
+                style: .default
+            ) { [weak self] _ in
+                Task { await self?.viewModel.applyTemplate(workspaceId: workspace.id, templateKey: nil) }
+            }
+        )
+        for tpl in reusableTemplates {
+            let prefix = workspace.templateKey == tpl.key ? "✓ " : ""
+            sheet.addAction(
+                UIAlertAction(
+                    title: "\(prefix)\(tpl.name)（\(tpl.bots.count) Bot · \(tpl.skillIds.count) Skill）",
+                    style: .default
+                ) { [weak self] _ in
+                    Task { await self?.viewModel.applyTemplate(workspaceId: workspace.id, templateKey: tpl.key) }
+                }
+            )
+        }
+        if workspace.templateKey != nil {
+            sheet.addAction(UIAlertAction(title: "恢复模版默认规范并补齐缺失 Bot", style: .default) { [weak self] _ in
+                Task { await self?.viewModel.resetTemplate(workspaceId: workspace.id) }
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        }
+        present(sheet, animated: true)
+    }
+
+    private func presentDirectoryPicker(targetWorkspaceId: String?, templateKey: String? = nil) {
         let pickerViewModel = DirectoryPickerViewModel(workspacePaths: workspaces.map(\.path))
         let picker = DirectoryPickerViewController(
             viewModel: pickerViewModel,
@@ -203,7 +295,7 @@ final class WorkspaceManagementViewController: UIViewController {
             if let targetWorkspaceId {
                 return await self.viewModel.addDir(workspaceId: targetWorkspaceId, path: path)
             }
-            return await self.viewModel.createWorkspace(path: path)
+            return await self.viewModel.createWorkspace(path: path, templateKey: templateKey)
         }
 
         let navigation = UINavigationController(rootViewController: picker)
@@ -312,6 +404,9 @@ extension WorkspaceManagementViewController: UITableViewDataSource {
         cell.onAddDir = { [weak self] in
             self?.presentDirectoryPicker(targetWorkspaceId: workspace.id)
         }
+        cell.onManageTemplate = (!workspace.isManagedBuiltinSpace && !reusableTemplates.isEmpty)
+            ? { [weak self] in self?.presentTemplatePicker(for: workspace) }
+            : nil
         cell.onRemoveDir = { [weak self] path in
             self?.confirmRemoveDir(workspace, path: path)
         }
@@ -358,6 +453,7 @@ private final class WorkspaceCell: UITableViewCell {
     var onToggleEnabled: (() -> Void)?
     var onRename: (() -> Void)?
     var onAddDir: (() -> Void)?
+    var onManageTemplate: (() -> Void)?
     var onRemoveDir: ((String) -> Void)?
     var onHeightChange: (() -> Void)?
 
@@ -376,6 +472,7 @@ private final class WorkspaceCell: UITableViewCell {
     private let toggleEnabledButton = UIButton(type: .system)
     private let renameButton = UIButton(type: .system)
     private let addDirButton = UIButton(type: .system)
+    private let templateButton = UIButton(type: .system)
 
     private var workspace: WorkspaceDto?
     private var expandedPath: String?
@@ -542,12 +639,14 @@ private final class WorkspaceCell: UITableViewCell {
         )
         renameButton.addAction(UIAction { [weak self] _ in self?.onRename?() }, for: .touchUpInside)
         addDirButton.addAction(UIAction { [weak self] _ in self?.onAddDir?() }, for: .touchUpInside)
+        configureSmallButton(templateButton, title: "模版")
+        templateButton.addAction(UIAction { [weak self] _ in self?.onManageTemplate?() }, for: .touchUpInside)
 
         actionsStack.axis = .horizontal
         actionsStack.distribution = .fillEqually
         actionsStack.alignment = .center
         actionsStack.spacing = 0
-        for button in [toggleEnabledButton, renameButton, addDirButton] {
+        for button in [toggleEnabledButton, renameButton, addDirButton, templateButton] {
             actionsStack.addArrangedSubview(button)
         }
     }
@@ -572,16 +671,21 @@ private final class WorkspaceCell: UITableViewCell {
         nameLabel.text = workspace.name.isEmpty ? workspace.path : workspace.name
         disabledBadge.text = "未激活"
         disabledBadge.isHidden = workspace.enabled
-        sessionCountLabel.text = "\(workspace.sessionCount) 个会话"
+        let templateSuffix = (workspace.templateMeta != nil && !workspace.isPersonalSpace)
+            ? " · 模版：\(workspace.templateMeta!.name)"
+            : ""
+        sessionCountLabel.text = "\(workspace.sessionCount) 个会话\(templateSuffix)"
         defaultsLabel.text = "新建会话默认：\(workspace.defaultRuntime ?? "跟随全局") · " +
             (workspace.defaultPermissionMode ?? "跟随全局权限")
         // 个人空间的主目录是内部实现细节，不展示它的路径。
         primaryPathButton.isHidden = workspace.displayPath == nil
         if let visiblePath = workspace.displayPath {
-            primaryPathButton.setTitle("主目录 · \(visiblePath)", for: .normal)
+            let prefix = workspace.managedCwd ? "托管主目录" : "主目录"
+            primaryPathButton.setTitle("\(prefix) · \(visiblePath)", for: .normal)
         }
 
         toggleEnabledButton.setTitle(workspace.enabled ? "取消激活" : "激活", for: .normal)
+        templateButton.isHidden = workspace.isManagedBuiltinSpace
 
         rebuildDirs(workspace.dirs)
         updateCardAppearance(selected: selected)

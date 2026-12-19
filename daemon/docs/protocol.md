@@ -14,10 +14,8 @@
 
 | 表 | 内容 |
 |---|---|
-| `sessions` | 会话：`id`、`runtime`、`kind`（`chat` / `command`，后者是命令任务的隐藏会话）、`purpose`（`task_config` / `peer`；后者是跨机运行用的隐藏会话）、`native_session_id`、`workspace_id`、`end_id`（主端，P0 只加列，暂为 `NULL`）、`memory_mode`（默认 `normal`；P0 只加列）、`permission_mode`、`model`（建会话时选择的模型，`NULL` = 沿用 CLI 默认）、`model_parameters`（JSON 对象，通用模型参数如 `{"reasoningEffort":"high"}`）、`cwd`、`title`、时间戳 |
-| `workspaces` | 工作区：`id`、`name`、`path`（主目录）、`is_default`、`is_builtin`、`enabled`、`family`（`dev \| life`，默认 `dev`）、`profile_mode`（`off \| portable \| full`，默认 `portable`，仅 life 有意义）、`life_readable`（dev 专用，默认 `0`）、时间戳 |
-| `ends` | 工作区里的端（P0 只落表与约束，CRUD 留到 S2/S3）：`id`、`workspace_id`、`family`（必须等于所属工作区）、`kind`、`name`、`status`、`archived_at`。DB trigger 拒绝 family 不匹配；partial unique index 保证一个工作区只有一个 `family=life` 的端。`end_roots` 存端与目录的绑定 |
-| `end_roots` | 端引用的目录：`(end_id, path)`；life 端不绑定 end_roots（life 工作区的附加目录仍写 `workspace_dirs`，与 dev 同一套授权） |
+| `sessions` | 会话：`id`、`runtime`、`kind`（`chat` / `command`，后者是命令任务的隐藏会话）、`purpose`（`task_config` / `peer`；后者是跨机运行用的隐藏会话）、`native_session_id`、`workspace_id`、`end_id`（历史遗留列，恒为 `NULL`）、`memory_mode`（默认 `normal`）、`permission_mode`、`model`（建会话时选择的模型，`NULL` = 沿用 CLI 默认）、`model_parameters`（JSON 对象，通用模型参数如 `{"reasoningEffort":"high"}`）、`cwd`、`title`、时间戳 |
+| `workspaces` | 工作区：`id`、`name`、`path`（主目录）、`is_default`、`is_builtin`、`builtin_key`、`template_key`、`template_version`、`is_managed_cwd`（托管多仓库容器目录标志）、`enabled`、`family`（`dev \| life`，默认 `dev`）、`profile_mode`（`off \| portable \| full`，默认 `portable`，仅 life 有意义）、`life_readable`（dev 专用，默认 `0`）、时间戳 |
 | `memory_settings` | 记忆开关按 workspace 一行：`workspace_id`、`enabled`（默认关）、`injection_enabled`、`provider_override`、`updated_at`（M1 使用，P0 建表） |
 | `notification_outbox` / `deletion_outbox` | 提醒 / 删除 outbox（M1/M3 使用，P0 建表；主库仍是唯一通知链路） |
 | `workspace_dirs` | 工作区**附加目录**（agent 可读写、该工作区所有会话继承）：`workspace_id`、`path`、`created_at`；随工作区级联删除 |
@@ -47,20 +45,23 @@
 | `GET /api/health` | 否 | 存活 + 版本 + 默认 workspace 根目录 + `serverId`（见下） |
 | `GET /api/config` | 是 | 全局默认权限模式、默认 Workspace、`replyStyle`、只读/重启级配置；`workspaces` 与 `defaultWorkspaceId` 都只反映可见工作区 |
 | `PATCH /api/config` | 是 | 更新 `defaultPermissionMode` / `defaultWorkspaceId` / `memoryModel` / `replyStyle` |
-| `GET /api/workspaces` | 是 | 工作区列表（含 `builtinKey` / `family` / `profileMode` / `lifeReadable` / `defaultRuntime` / `defaultPermissionMode`、sessionCount 与附加目录 `dirs`）。所有工作区都会返回；存在 `builtinKey` 表示受定义管理的内置空间，`family=life` 渲染成「个人空间」入口 |
-| `POST /api/workspaces` | 是 | 新增工作区，`{name?, path}`，校验目录存在且路径未重复（允许嵌套，如根目录工作区下再建子目录工作区）。第一条真实工作区自动成为默认 |
+| `GET /api/space-templates` | 是 | 已安装的空间模版列表（`mode: 'singleton' \| 'reusable'`、预设 Bot、只读 Skill 列表、UI manifest） |
+| `GET /api/workspaces` | 是 | 工作区列表（含 `builtinKey` / `templateKey` / `templateVersion` / `managedCwd` / `template` / `family` / `profileMode` / `lifeReadable` / `defaultRuntime` / `defaultPermissionMode`、sessionCount 与附加目录 `dirs`）。所有工作区都会返回；存在 `builtinKey` 表示受定义管理的内置单例空间，`family=life` 渲染成「个人空间」入口 |
+| `POST /api/workspaces` | 是 | 新增工作区，`{name?, path?, managedCwd?, templateKey?, dirs?}`；`managedCwd: true` 时在 `<dataDir>/managed/<id>` 创建托管主目录，可附带 `dirs` 挂载多个代码仓库，并按 `templateKey` 套用可复用空间模版。第一条真实工作区自动成为默认 |
+| `PUT /api/workspaces/:id/template` | 是 | 套用 / 切换 / 解绑可复用空间模版，`{templateKey: string \| null}`；切换或解绑保留已有 Bot 与文档；内置单例空间返回 409 `workspace_is_builtin` |
+| `POST /api/workspaces/:id/template/reset` | 是 | 显式恢复所绑定模版的默认规范文档和/或补齐已删预设 Bot，`{docs?, bots?}` |
 | `PATCH /api/workspaces/:id` | 是 | 重命名 / 激活状态 / 设为默认 / 设置新建会话默认 `defaultRuntime` / `defaultPermissionMode`（`null` 清除 = 跟随全局）。所有内置空间都可切换 `enabled`，但不可删除；主目录不可修改（`path` → 409 `workspace_path_locked`）；需要扩大访问范围时添加附加目录 |
 | `DELETE /api/workspaces/:id` | 是 | 删除工作区（只删注册信息，磁盘不动；级联清附加目录与书签）。`?cascade=1` 时连它的 Session 一起删（同单删会话：后台一并删除各 runtime 自身的会话记录，见 [runtimes.md](runtimes.md)），否则有 Session 就 409 `workspace_not_empty`。删除默认工作区时先把默认切给另一个启用的工作区，没有就切给「个人空间」；受定义管理的内置空间不可删（409 `workspace_is_builtin`），因此「零工作区」不可达 |
 | `POST /api/workspaces/:id/dirs` | 是 | 添加附加目录，`{path}`；校验存在 + 是目录，拒绝「等于主目录」/「已存在」。dev / life 都适用 |
 | `DELETE /api/workspaces/:id/dirs` | 是 | 移除附加目录，`{path}`（body；Retrofit 用 `@HTTP` 绕过 `@DELETE` 无 body 的限制） |
 | `POST /api/workspaces/:id/shortcuts` | 是 | 加一个浏览书签，`{path}`；去重（主目录/附加目录/已有书签都算重复 → 409 `shortcut_exists`） |
 | `DELETE /api/workspaces/:id/shortcuts` | 是 | 移除浏览书签，`{path}`；只删书签，不动任何授权 |
-| `GET /api/workspaces/:id/knowledge` | 是 | K0 知识列表；`?endId=&kind=&status=&verified=&q=` 过滤（`endId=workspace` 表示工作区级；`verified=true/false` = 已/未人工核验）。文件自动收录 |
+| `GET /api/workspaces/:id/knowledge` | 是 | K0 知识列表；`?kind=&status=&planStatus=&verified=&q=` 过滤（`verified=true/false` = 已/未人工核验）。文件自动收录 |
 | `GET /api/workspaces/:id/knowledge/:kid` | 是 | 知识详情：元数据 + `body` + `absolutePath`（正文真源仍是磁盘文件） |
-| `POST /api/workspaces/:id/knowledge` | 是 | 人工新建知识，直接 `confirmed/curated`；按 kind 落盘（requirement→`requirements/`、convention→`conventions/`、其余 `knowledge/`）；已存在 workspace convention 时 409 `knowledge_convention_exists`。body `{title,body,kind?,endId?,tags?,summary?}` |
+| `POST /api/workspaces/:id/knowledge` | 是 | 人工新建知识，直接 `confirmed/curated`；按 kind 落盘（requirement→`requirements/`、convention→`conventions/`、plan→`plans/`、其余 `knowledge/`），支持可选 `folder` 相对子目录（`plan` 除外）。body `{title,body,kind?,folder?,tags?,summary?}` |
 | `PATCH /api/workspaces/:id/knowledge/:kid` | 是 | 编辑知识，保存后保持 `confirmed`；body 同上字段可选 |
 | `POST /api/workspaces/:id/knowledge/:kid/verify` | 是 | `{verified:boolean}`；切换人工核验标记（`curated`/`derived`），不改文件、不影响注入 |
-| `DELETE /api/workspaces/:id/knowledge/:kid` | 是 | **永久删除**文件（不可恢复）；同时清理空的 end 目录 |
+| `DELETE /api/workspaces/:id/knowledge/:kid` | 是 | **永久删除**文件（不可恢复） |
 | `GET /api/workspaces/:id/knowledge/export` | 是 | 导出 ZIP（识别到的 markdown + `.meta.json`） |
 | `GET /api/fs/directories` | 是 | 目录选择器，`?path=<abs>&showHidden=`；**只列目录名，不读文件内容**，无工作区限制 |
 | `GET /api/changes` | 是 | 某目录的 Git 未提交改动，`?workspaceId=&root=<abs>` |
@@ -84,8 +85,6 @@
 | `GET /api/runs/:id/events` | 是 | 一次性回放 run 事件，`?after=<seq>` 续传游标 |
 | `GET /api/runs/:id/stream` | 是 | SSE：先回放 `?after=<seq>` 后的事件，再续传直播（重连订阅） |
 | `GET /api/sessions` | 是 | 会话列表（`?workspaceId=` 过滤；含 `running`/`runningRunId`） |
-| `GET /api/sessions/:id/ends` | 是 | 会话端集合（primaryEndId + ends，含 role/summary） |
-| `PUT /api/sessions/:id/ends` | 是 | `{endIds: string[] \| null}`；收窄端集合，空/null 回到工作区默认 |
 | `GET /api/sessions/:id/events` | 是 | SSE：会话级提示流。首帧 `state`（含 `runningRunId`）后推 `run_started` / `run_finished` / `session_updated`（标题变化）/ `panel_updated`（内阁状态）/ `members_changed`（名册变化）。不持久化，重连以 `state` 为准 |
 | `GET /api/sessions/:id` | 是 | 会话 + `roomSeq`（当前房间最大事件序号，客户端据此对齐续传游标）+ 消息 + 运行 |
 | `PATCH /api/sessions/:id` | 是 | 重命名（body `{title}`） |

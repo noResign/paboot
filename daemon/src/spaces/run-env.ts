@@ -12,10 +12,10 @@ import type { SpaceRegistry } from './registry.js';
  */
 export function spaceRunEnv(
   spaces: SpaceRegistry | undefined,
-  builtinKey: string | null,
+  templateKey: string | null | undefined,
   baseEnv: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv | undefined {
-  const bin = spaces?.binFor(builtinKey);
+  const bin = spaces?.binFor(templateKey);
   if (!bin) return undefined;
   const env = { ...baseEnv };
   // Windows commonly spells the key `Path`; update the existing spelling

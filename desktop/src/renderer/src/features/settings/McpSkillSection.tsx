@@ -479,52 +479,68 @@ export function McpSkillSection({ currentWorkspaceId }: { currentWorkspaceId?: s
       </div>
 
       <div className="provider-list">
-        {(skills ?? []).map((skill) => (
-          <div className="provider-card" key={skill.id}>
-            <div className="provider-head">
-              <div className="provider-title">
-                <b>{skill.name}</b>
-                <span className="provider-id mono">{skill.id}</span>
-                <span className="badge subtle">{skill.scope === 'user' ? '全局' : '工作区'}</span>
+        {(skills ?? []).map((skill) => {
+          const isTemplate = skill.source === 'template';
+          const linkedExternals = (skill.runtimes ?? []).length > 0;
+          return (
+            <div className="provider-card" key={skill.id}>
+              <div className="provider-head">
+                <div className="provider-title">
+                  <b>{skill.name}</b>
+                  <span className="provider-id mono">{skill.id}</span>
+                  <span className="badge subtle">
+                    {isTemplate ? '模版（只读）' : skill.scope === 'user' ? '全局' : '工作区'}
+                  </span>
+                </div>
               </div>
-            </div>
-            <div className="provider-meta">{skill.description}</div>
-            {skill.whenToUse && <div className="provider-meta">适用：{skill.whenToUse}</div>}
-            <div className="skill-foot">
-              <div className="skill-sync">
-                <span className="skill-sync-label">同步到</span>
-                {ALL_RUNTIMES.map((runtime) => {
-                  const on = (skill.runtimes ?? ALL_RUNTIMES).includes(runtime);
-                  const label = RUNTIME_LABEL[runtime];
-                  return (
-                    <button
-                      key={runtime}
-                      type="button"
-                      className={`skill-sync-chip${on ? ' on' : ''}`}
-                      aria-pressed={on}
-                      title={on ? `已同步到 ${label}，点击取消` : `未同步到 ${label}，点击同步`}
-                      disabled={skillBusy}
-                      onClick={() => void toggleSkillRuntime(skill, runtime)}
-                    >
-                      <span className="skill-sync-dot" aria-hidden="true">
-                        {on ? '✓' : ''}
-                      </span>
-                      {label}
+              <div className="provider-meta">{skill.description}</div>
+              {skill.whenToUse && <div className="provider-meta">适用：{skill.whenToUse}</div>}
+              <div className="skill-foot">
+                {isTemplate ? (
+                  <div className="hint" style={{ margin: 0 }}>
+                    {linkedExternals
+                      ? '模版只读技能 · 已自动挂载到 Builtin / Claude / Codex / DSH'
+                      : '模版只读技能 · Builtin 自动加载（点击「复制并覆盖」可自定义并同步到 Claude / Codex / DSH）'}
+                  </div>
+                ) : (
+                  <div className="skill-sync">
+                    <span className="skill-sync-label">同步到</span>
+                    {ALL_RUNTIMES.map((runtime) => {
+                      const on = (skill.runtimes ?? ALL_RUNTIMES).includes(runtime);
+                      const label = RUNTIME_LABEL[runtime];
+                      return (
+                        <button
+                          key={runtime}
+                          type="button"
+                          className={`skill-sync-chip${on ? ' on' : ''}`}
+                          aria-pressed={on}
+                          title={on ? `已同步到 ${label}，点击取消` : `未同步到 ${label}，点击同步`}
+                          disabled={skillBusy}
+                          onClick={() => void toggleSkillRuntime(skill, runtime)}
+                        >
+                          <span className="skill-sync-dot" aria-hidden="true">
+                            {on ? '✓' : ''}
+                          </span>
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="skill-foot-actions">
+                  <button className="btn tiny ghost" onClick={() => void openEditSkill(skill)}>
+                    {isTemplate ? '复制并覆盖' : '编辑'}
+                  </button>
+                  {!isTemplate && (
+                    <button className="btn tiny danger" onClick={() => void removeSkill(skill)}>
+                      删除
                     </button>
-                  );
-                })}
-              </div>
-              <div className="skill-foot-actions">
-                <button className="btn tiny ghost" onClick={() => void openEditSkill(skill)}>
-                  编辑
-                </button>
-                <button className="btn tiny danger" onClick={() => void removeSkill(skill)}>
-                  删除
-                </button>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
         {skills !== null && skills.length === 0 && (
           <div className="hint">
             这个作用域还没有技能。技能是一个 SKILL.md + 可选 references/ scripts/ assets/ 的目录包。

@@ -395,4 +395,40 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
       ensureColumn(sql, 'sessions', 'room_seq_floor', 'INTEGER NOT NULL DEFAULT 0');
     },
   },
+  {
+    version: 12,
+    name: 'remove-ends',
+    up(sql: DatabaseSync): void {
+      // The workspace Ends concept is retired in favor of Space Templates and
+      // per-Bot directories/instructions. Drop the end tables and triggers so
+      // both fresh and upgraded databases share the exact same schema contract.
+      sql.exec(`
+        DROP TRIGGER IF EXISTS ends_family_guard_ins;
+        DROP TRIGGER IF EXISTS ends_family_guard_upd;
+        DROP INDEX IF EXISTS ux_ends_one_life;
+        DROP INDEX IF EXISTS idx_session_ends_end;
+        DROP TABLE IF EXISTS session_ends;
+        DROP TABLE IF EXISTS end_roots;
+        DROP TABLE IF EXISTS ends;
+      `);
+    },
+  },
+  {
+    version: 13,
+    name: 'space-templates',
+    up(sql: DatabaseSync): void {
+      // Decouple reusable space templates (1:N across workspaces) from
+      // singleton managed spaces (`builtin_key`), add managed multi-repo cwd
+      // flag, and tag template-seeded Bots so user edits/deletions are respected.
+      ensureColumn(sql, 'workspaces', 'template_key', 'TEXT');
+      ensureColumn(sql, 'workspaces', 'template_version', 'TEXT');
+      ensureColumn(sql, 'workspaces', 'is_managed_cwd', 'INTEGER NOT NULL DEFAULT 0');
+      ensureColumn(sql, 'agents', 'template_bot_key', 'TEXT');
+      sql.exec(`
+        UPDATE workspaces
+        SET template_key = builtin_key
+        WHERE builtin_key IS NOT NULL AND template_key IS NULL;
+      `);
+    },
+  },
 ];

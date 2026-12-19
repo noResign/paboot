@@ -21,7 +21,6 @@
 
 export type * from './api/agents.js';
 export type * from './api/common.js';
-export type * from './api/ends.js';
 export type * from './api/events.js';
 export type * from './api/files.js';
 export type * from './api/health.js';
@@ -36,4 +35,5 @@ export type * from './api/runs.js';
 export type * from './api/scheduled-tasks.js';
 export type * from './api/sessions.js';
 export type * from './api/skills.js';
+export type * from './api/spaces.js';
 export type * from './api/todos.js';

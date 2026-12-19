@@ -77,14 +77,12 @@ provider 的 HTTP 接口，自带工具 / MCP / Skill）。
 | `platform/` | 无领域依赖的共享原语：`log`、`network`（监听地址翻译）、`paths`、`executable`（跨平台 spawn / `.cmd` 解析）、`shell`（命令任务 shell）、`process-tree`（进程树终止） |
 | `db/` | 持久化：`db.ts`（`node:sqlite`）、`dto.ts`（run DTO 映射）、`model-selection.ts`、`server-id.ts` |
 | `workspaces/` | 工作区领域：`workspace` / `workspace-service`（路径校验、目录选择）、`changes`（git 改动/diff）、`file-browser`（目录懒加载与文件读取） |
-| `spaces/` | 内置空间：`load`（`space.json` 校验，含 `bin`）、`ensure`（启动 ensure + seed）、`seed`（一次性落盘 / 版本标记）、`registry`（运行期定义表）、`run-env`（空间 `bin` 的 per-run PATH）、`identity` |
+| `spaces/` | 内置空间与空间模版：`load`（`space.json` / `bots/*.json` / `skills/` / `bin/` / `ui`）、`ensure`（单例启动 ensure 与下线降级）、`seed`（按 SHA-256 hash 落盘与平滑升级）、`apply`（套用 / 切换 / 解绑 / 重置）、`registry`（运行期模版表）、`run-env`（per-run `bin` PATH）、`identity` |
 | `runs/` | run / session 领域：`run-service`（chat/scheduler/command 共用生命周期）、`run-notifier`（SSE fan-out）、`session-runs`（在跑 run 按 session 索引）、`session-title`、`session-destroy`（会话删除唯一入口：取消 run → 关房间流 / 拒审批 → 事务删库 → 清 spill 与附件；`db/` 以外不得直接调 `db.sessions.deleteSession`，覆盖面由 `tests/session-delete.test.ts` 守护）、`native-session-cleanup`（删会话后在后台删除各 runtime 自身的会话记录） |
 | `rooms/` | 房间流与 turn 派发：`session-events`（订阅者 fan-out、帧落库、回放游标）、`dispatch-turn`（`/turns` 与「建会话带首条 prompt」共用的校验 + `createTurn` + 启动 run） |
 | `permissions/` | 权限领域：`permissions`（`PermissionManager`）、`permission-mode`（产品模式 ↔ CLI 模式）、`tool-grants`（grant key 映射）、`command-safety`（Bash 只读白名单） |
-| `context/` | 上下文装配：`types`（section / 排序 / 预算）、`assembler`（合并 / 去重 / 整段裁剪）、`prelude`（`<paboot-memory-context>` 包装）、`semantic`（runtime 无关的语义上下文收集层：knowledge / end / plan / memory index） |
+| `context/` | 上下文装配：`types`（section / 排序 / 预算）、`assembler`（合并 / 去重 / 整段裁剪）、`prelude`（`<paboot-memory-context>` 包装）、`semantic`（runtime 无关的语义上下文收集层：knowledge / plan / memory index） |
 | `memory/` | Memory M0 – M2：`memory.db` schema / store、`settings`（workspace 开关）、`read-policy`（dev / life 跨读）、scope 解析、捕获过滤与 ingest、LLM 抽取 worker、observation / summary、去重与冲突 / 实体、brief / 按轮召回 / 检索阶梯；见 [memory.md](memory.md) |
-| `ends/` | 端领域：`scope`（`session_ends` 收窄、主端选择、cwd 归属） |
-| `domains/` | 领域模板：端激活时种入的约定（`kind → conventions`） |
 | `llm/` | 共享 LLM 层：`types`（request / chunk / completion / usage）、`catalog`（provider / 模型 id）、`credentials`（env / providers.json，密钥只写不读）、`registry`（含 `none`）；adapter 在 P3.1 |
 | `knowledge/` | K0 curated 知识：`paths`（根 / slug / containment）、`manifest`（`.meta.json` 原子读写 / hash）、`store`（扫描 / 读写 / verify / 永久删除 / export）、`index`（confirmed → ContextSection）、`zip`（无依赖导出） |
 | `scheduling/` | 定时任务领域：`scheduler`（30s tick + 启动对账）、`schedule`（cron 校验/求值）、`task-config`（AI 配置会话 prompt） |
@@ -109,9 +107,7 @@ daemon/
 │  ├─ platform/           log / executable / shell / process-tree / network / paths（无领域依赖）
 │  ├─ db/                 db / dto / model-selection / server-id
 │  ├─ workspaces/         workspace / workspace-service / changes / file-browser
-│  ├─ spaces/             内置空间：load / ensure / seed / registry / run-env / identity
-│  ├─ ends/               端作用域：session_ends 收窄 / 主端选择 / cwd 归属
-│  ├─ domains/            端领域模板（kind → 激活时种入的约定）
+│  ├─ spaces/             内置空间与模版：load / ensure / seed / apply / registry / run-env / identity
 │  ├─ runs/               run-service / run-notifier / session-runs / session-title / session-destroy / native-session-cleanup
 │  ├─ permissions/        permissions / permission-mode / tool-grants / command-safety
 │  ├─ context/            ContextAssembler 契约 + 纯函数（顺序 / 去重 / 预算）+ semantic 语义上下文收集层

@@ -1,5 +1,6 @@
 package com.noresign.paboot.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,20 +12,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -32,8 +30,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.activity.compose.BackHandler
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,44 +42,63 @@ import com.noresign.paboot.viewmodel.KnowledgeListUiState
 import com.noresign.paboot.viewmodel.KnowledgeViewModel
 import kotlinx.coroutines.delay
 
-private data class KnowledgeFilter(
-    val label: String,
-    val status: String? = null,
-    val verified: Boolean? = null,
+private data class KnowledgeDirectoryGroup(
+    val key: String,
+    val title: String,
+    val documents: List<KnowledgeDocDto>,
 )
 
-private val KNOWLEDGE_FILTERS = listOf(
-    KnowledgeFilter("全部"),
-    KnowledgeFilter("未核验", verified = false),
-    KnowledgeFilter("已核验", verified = true),
-    KnowledgeFilter("缺失", status = "missing"),
+private val DIRECTORY_ORDER = listOf(
+    "" to "工作区总览",
+    "conventions" to "conventions/ · 规范",
+    "requirements" to "requirements/ · 需求",
+    "knowledge" to "knowledge/ · 资料",
+    "plans" to "plans/ · 方案",
 )
 
-private fun isVerified(doc: KnowledgeDocDto): Boolean = doc.authority == "curated"
-
-private fun verificationLabel(doc: KnowledgeDocDto): String = when {
-    doc.reviewStatus == "missing" -> "文件缺失"
-    isVerified(doc) -> "已核验"
-    else -> "未核验"
+private fun topDirOf(path: String): String {
+    val slash = path.indexOf('/')
+    return if (slash < 0) "" else path.substring(0, slash)
 }
 
-private fun kindLabel(kind: String): String = when (kind) {
-    "workspace_context" -> "工作区总览"
-    "convention" -> "规范"
-    "requirement" -> "需求"
-    "tech_doc" -> "技术文档"
-    "adr" -> "ADR"
-    "decision" -> "决策"
-    "gotcha" -> "踩坑"
-    "contract" -> "契约"
-    "runbook" -> "Runbook"
-    "note" -> "笔记"
-    else -> kind
+private fun relativeInDir(path: String, topDir: String): String {
+    if (topDir.isEmpty()) return path
+    val prefix = "$topDir/"
+    return if (path.startsWith(prefix)) path.removePrefix(prefix) else path
+}
+
+private fun groupByDirectory(documents: List<KnowledgeDocDto>): List<KnowledgeDirectoryGroup> {
+    val visible = documents.filter { it.reviewStatus != "missing" }
+    val buckets = linkedMapOf<String, MutableList<KnowledgeDocDto>>()
+    for (doc in visible) {
+        val key = topDirOf(doc.path)
+        buckets.getOrPut(key) { mutableListOf() }.add(doc)
+    }
+    val ordered = mutableListOf<KnowledgeDirectoryGroup>()
+    for ((key, title) in DIRECTORY_ORDER) {
+        val docs = buckets.remove(key) ?: continue
+        ordered.add(
+            KnowledgeDirectoryGroup(
+                key = key,
+                title = title,
+                documents = docs.sortedBy { it.path },
+            ),
+        )
+    }
+    for ((key, docs) in buckets) {
+        ordered.add(
+            KnowledgeDirectoryGroup(
+                key = key,
+                title = "$key/",
+                documents = docs.sortedBy { it.path },
+            ),
+        )
+    }
+    return ordered
 }
 
 /**
- * K0 知识（Android：自动收录，移动端只做核验标记；编辑留在桌面端）。
- * 未核验的条目仍会注入，但指针里会带「未核验」标记。
+ * K0 知识库（Android：按目录层级浏览文档正文；编辑留在桌面端）。
  *
  * Full navigation destination: top-bar back returns detail → list → previous.
  */
@@ -97,18 +112,14 @@ fun KnowledgeScreen(
     val listState by viewModel.listState.collectAsState()
     val detail by viewModel.detail.collectAsState()
     val detailLoading by viewModel.detailLoading.collectAsState()
-    val submitting by viewModel.submitting.collectAsState()
     val message by viewModel.message.collectAsState()
 
-    var filter by remember { mutableStateOf(KNOWLEDGE_FILTERS[0]) }
     var query by remember { mutableStateOf("") }
 
-    LaunchedEffect(workspaceId, filter, query) {
+    LaunchedEffect(workspaceId, query) {
         if (query.isNotBlank()) delay(200)
         viewModel.load(
             workspaceId = workspaceId,
-            status = filter.status,
-            verified = filter.verified,
             q = query.trim().ifEmpty { null },
         )
     }
@@ -124,7 +135,7 @@ fun KnowledgeScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (detail != null) "知识详情" else "知识") },
+                title = { Text(if (detail != null) "文档详情" else "知识库") },
                 navigationIcon = {
                     IconButton(
                         onClick = {
@@ -145,11 +156,6 @@ fun KnowledgeScreen(
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                "知识会自动收录并进入新会话的指针；未核验的条目会标注。移动端只做核验标记。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             message?.let {
                 Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             }
@@ -159,24 +165,13 @@ fun KnowledgeScreen(
                 KnowledgeDetail(
                     detail = current,
                     loading = detailLoading,
-                    submitting = submitting,
-                    onSetVerified = { verified -> viewModel.setVerified(verified) },
                 )
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    KNOWLEDGE_FILTERS.forEach { option ->
-                        FilterChip(
-                            selected = filter == option,
-                            onClick = { filter = option },
-                            label = { Text(option.label, style = MaterialTheme.typography.labelSmall) },
-                        )
-                    }
-                }
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("搜索标题、摘要、标签、正文") },
+                    placeholder = { Text("搜索标题、路径或正文") },
                     singleLine = true,
                 )
                 when (val state = listState) {
@@ -189,16 +184,29 @@ fun KnowledgeScreen(
                         style = MaterialTheme.typography.bodySmall,
                     )
                     is KnowledgeListUiState.Content -> {
-                        if (state.documents.isEmpty()) {
+                        val groups = remember(state.documents) { groupByDirectory(state.documents) }
+                        if (groups.isEmpty()) {
                             Text(
-                                "没有匹配的知识文档。",
+                                "暂无知识文档。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                state.documents.forEach { doc ->
-                                    KnowledgeRow(doc) { viewModel.open(doc.id) }
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                groups.forEach { group ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            group.title,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        group.documents.forEach { doc ->
+                                            KnowledgeRow(
+                                                doc = doc,
+                                                subPath = relativeInDir(doc.path, group.key),
+                                            ) { viewModel.open(doc.id) }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -210,7 +218,11 @@ fun KnowledgeScreen(
 }
 
 @Composable
-private fun KnowledgeRow(doc: KnowledgeDocDto, onClick: () -> Unit) {
+private fun KnowledgeRow(
+    doc: KnowledgeDocDto,
+    subPath: String,
+    onClick: () -> Unit,
+) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -221,33 +233,30 @@ private fun KnowledgeRow(doc: KnowledgeDocDto, onClick: () -> Unit) {
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Text(
-                doc.title,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
-                    verificationLabel(doc),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = when {
-                        doc.reviewStatus == "missing" -> MaterialTheme.colorScheme.error
-                        isVerified(doc) -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.tertiary
-                    },
+                    doc.title,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    kindLabel(doc.kind) + (doc.endId?.let { " · $it" } ?: ""),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (doc.origin == "agent") {
+                    Text(
+                        "AI",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
             Text(
-                doc.path,
+                subPath,
                 style = CodeBody,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -258,56 +267,22 @@ private fun KnowledgeRow(doc: KnowledgeDocDto, onClick: () -> Unit) {
 private fun KnowledgeDetail(
     detail: KnowledgeDocDetailDto,
     loading: Boolean,
-    submitting: Boolean,
-    onSetVerified: (Boolean) -> Unit,
 ) {
     if (loading) {
         CircularProgressIndicator(modifier = Modifier.padding(vertical = 24.dp))
         return
     }
-    val verified = detail.authority == "curated"
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(detail.title, style = MaterialTheme.typography.titleMedium)
         Text(
-            (if (detail.reviewStatus == "missing") "文件缺失" else if (verified) "已核验" else "未核验") +
-                " · " + kindLabel(detail.kind) +
-                (detail.endId?.let { " · $it" } ?: ""),
-            style = MaterialTheme.typography.labelSmall,
-            color = when {
-                detail.reviewStatus == "missing" -> MaterialTheme.colorScheme.error
-                verified -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.tertiary
-            },
-        )
-        Text(
-            detail.path,
+            detail.path.replace("/", " / "),
             style = CodeBody,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (!verified && detail.reviewStatus != "missing") {
-            Text(
-                "未核验：这条知识是自动收录的，会被注入但会带「未核验」标记；看完可以标记核验。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.tertiary,
-            )
-        }
         Text(
             detail.body.ifEmpty { "（正文为空）" },
             style = MaterialTheme.typography.bodyMedium,
             fontFamily = FontFamily.Monospace,
         )
-        if (detail.reviewStatus != "missing") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (verified) {
-                    OutlinedButton(enabled = !submitting, onClick = { onSetVerified(false) }) {
-                        Text("取消核验")
-                    }
-                } else {
-                    Button(enabled = !submitting, onClick = { onSetVerified(true) }) {
-                        Text("标记已核验")
-                    }
-                }
-            }
-        }
     }
 }

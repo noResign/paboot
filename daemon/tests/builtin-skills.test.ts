@@ -94,7 +94,7 @@ function context(allowedSkills?: string[]): RuntimeContextCollectContext {
   return {
     agent,
     profile,
-    session: { id: 'session-1', workspaceId: 'ws-1', agentId: 'builtin', endId: null },
+    session: { id: 'session-1', workspaceId: 'ws-1', agentId: 'builtin' },
     model: {
       provider: 'anthropic',
       model: 'claude-sonnet-4-6',

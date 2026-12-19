@@ -33,8 +33,11 @@ export const ROUTES = {
     `/api/sessions/${encodeURIComponent(id)}/agents/${encodeURIComponent(agentId)}`,
   sessionAgentReset: (id: string, agentId: string) =>
     `/api/sessions/${encodeURIComponent(id)}/agents/${encodeURIComponent(agentId)}/reset-context`,
+  spaceTemplates: '/api/space-templates',
   workspaces: '/api/workspaces',
   workspace: (id: string) => `/api/workspaces/${encodeURIComponent(id)}`,
+  workspaceTemplate: (id: string) => `/api/workspaces/${encodeURIComponent(id)}/template`,
+  workspaceTemplateReset: (id: string) => `/api/workspaces/${encodeURIComponent(id)}/template/reset`,
   workspaceDirs: (id: string) => `/api/workspaces/${encodeURIComponent(id)}/dirs`,
   workspaceShortcuts: (id: string) => `/api/workspaces/${encodeURIComponent(id)}/shortcuts`,
   workspaceInstructions: (id: string) => `/api/workspaces/${encodeURIComponent(id)}/instructions`,
@@ -93,22 +96,6 @@ export const ROUTES = {
   memorySearch: '/api/memory/search',
   memorySource: (id: string) => `/api/memory/sources/${encodeURIComponent(id)}`,
   workspaceMemory: (id: string) => `/api/workspaces/${encodeURIComponent(id)}/memory`,
-  workspaceEnds: (id: string) => `/api/workspaces/${encodeURIComponent(id)}/ends`,
-  workspaceEndSuggestions: (id: string) =>
-    `/api/workspaces/${encodeURIComponent(id)}/end-suggestions`,
-  workspaceEnd: (id: string, endId: string) =>
-    `/api/workspaces/${encodeURIComponent(id)}/ends/${encodeURIComponent(endId)}`,
-  workspaceEndRoots: (id: string, endId: string) =>
-    `/api/workspaces/${encodeURIComponent(id)}/ends/${encodeURIComponent(endId)}/roots`,
-  workspaceEndActivate: (id: string, endId: string) =>
-    `/api/workspaces/${encodeURIComponent(id)}/ends/${encodeURIComponent(endId)}/activate`,
-  sessionEnds: (id: string) => `/api/sessions/${encodeURIComponent(id)}/ends`,
-  workspaceEndImpact: (id: string, endId: string) =>
-    `/api/workspaces/${encodeURIComponent(id)}/ends/${encodeURIComponent(endId)}/impact`,
-  workspaceEndArchive: (id: string, endId: string) =>
-    `/api/workspaces/${encodeURIComponent(id)}/ends/${encodeURIComponent(endId)}/archive`,
-  workspaceEndRestore: (id: string, endId: string) =>
-    `/api/workspaces/${encodeURIComponent(id)}/ends/${encodeURIComponent(endId)}/restore`,
   directories: '/api/fs/directories',
   config: '/api/config',
   files: '/api/files',

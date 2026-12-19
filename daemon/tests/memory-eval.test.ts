@@ -34,7 +34,7 @@ function setup(): { db: Db; store: MemoryStore; workspace: WorkspaceRow } {
   dbs.push(db);
   const store = new MemoryStore(tmpDir('memory-eval'));
   stores.push(store);
-  const { workspace } = db.ends.ensureLifeWorkspace(tmpDir('life'));
+  const { workspace } = db.workspaces.ensureLifeWorkspace(tmpDir('life'));
   return { db, store, workspace };
 }
 
@@ -132,7 +132,6 @@ describe('Memory v2 evaluation pipeline', () => {
         store,
         session,
         workspace,
-        ends: db.ends.listEnds(workspace.id),
         messages: db.messages.listMessages(session.id),
         runId: `r-eval-${index}`,
       });
@@ -187,7 +186,6 @@ describe('Memory v2 evaluation pipeline', () => {
       store,
       session,
       workspace,
-      ends: db.ends.listEnds(workspace.id),
       messages: db.messages.listMessages(session.id),
       runId: 'r-none',
     });

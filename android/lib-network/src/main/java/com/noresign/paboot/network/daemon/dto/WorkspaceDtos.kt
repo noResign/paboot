@@ -22,6 +22,14 @@ data class WorkspaceDto(
     val isBuiltin: Boolean = false,
     /** 内置空间定义的身份；null = 用户自建工作区。 */
     val builtinKey: String? = null,
+    /** 绑定的空间模版 key（可被多个工作区复用）。 */
+    val templateKey: String? = null,
+    /** 最近一次套用的模版版本。 */
+    val templateVersion: String? = null,
+    /** 为 true 时表示主目录是 daemon 托管的多仓库容器目录。 */
+    val managedCwd: Boolean = false,
+    /** 已绑定空间模版的只读元信息（UI 清单、能力摘要）。 */
+    val templateMeta: WorkspaceTemplateMetaDto? = null,
     /** `dev` | `life`；旧 daemon 不发时按 dev 处理。 */
     val family: String = "dev",
     /** `off` | `portable` | `full`；只有 life 有意义。 */
@@ -63,7 +71,10 @@ data class WorkspacesResponse(
 @Serializable
 data class CreateWorkspaceRequest(
     val name: String? = null,
-    val path: String,
+    val path: String? = null,
+    val managedCwd: Boolean? = null,
+    val templateKey: String? = null,
+    val dirs: List<String>? = null,
 )
 
 @Serializable
@@ -96,43 +107,90 @@ data class DirectoriesResponse(
 )
 
 @Serializable
-data class EndDto(
+data class SpaceUiQuickActionDto(
     val id: String = "",
-    val workspaceId: String = "",
-    val family: String = "dev",
-    val kind: String = "android",
+    val label: String = "",
+    val description: String? = null,
+    val botKey: String? = null,
+    val prompt: String = "",
+)
+
+@Serializable
+data class SpaceUiManifestDto(
+    val icon: String? = null,
+    val accent: String? = null,
+    val tagline: String? = null,
+    val modules: List<String> = emptyList(),
+    val uiProfile: String? = null,
+    val quickActions: List<SpaceUiQuickActionDto> = emptyList(),
+)
+
+@Serializable
+data class SpaceTemplateBotPreviewDto(
+    val key: String = "",
     val name: String = "",
-    val status: String = "draft",
-    val roots: List<String> = emptyList(),
-    val createdAt: Long = 0L,
-    val archivedAt: Long? = null,
     val summary: String = "",
-    val notes: String = "",
+    val avatar: String? = null,
+    val readOnly: Boolean = false,
 )
 
 @Serializable
-data class SessionEndDto(
-    val id: String = "",
-    val workspaceId: String = "",
-    val family: String = "dev",
-    val kind: String = "android",
+data class SpaceTemplateDto(
+    val key: String = "",
     val name: String = "",
-    val status: String = "active",
-    val roots: List<String> = emptyList(),
-    val createdAt: Long = 0L,
-    val archivedAt: Long? = null,
-    val summary: String = "",
-    val notes: String = "",
-    val role: String = "active",
+    val description: String = "",
+    val mode: String = "reusable",
+    val family: String = "dev",
+    val order: Int = 1000,
+    val version: String = "1.0.0",
+    val hasBin: Boolean = false,
+    val hasSkills: Boolean = false,
+    val skillIds: List<String> = emptyList(),
+    val bots: List<SpaceTemplateBotPreviewDto> = emptyList(),
+    val ui: SpaceUiManifestDto? = null,
 )
 
 @Serializable
-data class SessionEndsResponse(
-    val primaryEndId: String? = null,
-    val ends: List<SessionEndDto> = emptyList(),
+data class WorkspaceTemplateMetaDto(
+    val key: String = "",
+    val name: String = "",
+    val description: String = "",
+    val mode: String = "reusable",
+    val version: String = "1.0.0",
+    val hasBin: Boolean = false,
+    val hasSkills: Boolean = false,
+    val botCount: Int = 0,
+    val ui: SpaceUiManifestDto? = null,
 )
 
 @Serializable
-data class EndsResponse(
-    val ends: List<EndDto> = emptyList(),
+data class SpaceTemplatesResponse(
+    val templates: List<SpaceTemplateDto> = emptyList(),
+)
+
+@Serializable
+data class ApplyWorkspaceTemplateRequest(
+    val templateKey: String? = null,
+)
+
+@Serializable
+data class ApplyWorkspaceTemplateResponse(
+    val ok: Boolean = false,
+    val workspace: WorkspaceDto? = null,
+    val seededDocs: List<String> = emptyList(),
+    val seededBots: List<String> = emptyList(),
+)
+
+@Serializable
+data class ResetWorkspaceTemplateRequest(
+    val docs: Boolean = true,
+    val bots: Boolean = true,
+)
+
+@Serializable
+data class ResetWorkspaceTemplateResponse(
+    val ok: Boolean = false,
+    val workspace: WorkspaceDto? = null,
+    val restoredDocs: List<String> = emptyList(),
+    val restoredBots: List<String> = emptyList(),
 )

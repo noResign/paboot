@@ -85,6 +85,8 @@ export function startPeerRun(
     ...workspaceRoots(ctx.db, workspace),
     ...agent.extraDirs,
   ];
+  const exemptRoots =
+    workspace.builtin_key || workspace.is_managed_cwd === 1 ? [workspace.path] : [];
   // Re-read the live exposure on every tool call so pause and access changes
   // take effect on runs that are already in flight.
   const peerToolPolicy = (toolName: string, toolInput: unknown) => {
@@ -96,6 +98,7 @@ export function startPeerRun(
       cwd: agent.cwd ?? workspace.path,
       roots,
       dataDir: ctx.config.dataDir ?? '',
+      exemptRoots,
       toolName,
       toolInput,
     }).decision;

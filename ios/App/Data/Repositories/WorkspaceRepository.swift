@@ -47,15 +47,6 @@ final class WorkspaceRepository {
         }
     }
 
-    func listEnds(workspaceId: String) async throws -> [EndDto] {
-        let client = try clientOrThrow()
-        do {
-            return try await client.api.workspaceEnds(id: workspaceId).ends
-        } catch {
-            throw map(error)
-        }
-    }
-
     func config() async throws -> ConfigResponse {
         let client = try clientOrThrow()
         do {
@@ -85,12 +76,31 @@ final class WorkspaceRepository {
         }
     }
 
+    func listSpaceTemplates() async throws -> [SpaceTemplateDto] {
+        let client = try clientOrThrow()
+        do {
+            return try await client.api.spaceTemplates().templates
+        } catch {
+            throw map(error)
+        }
+    }
+
     /// Creates a workspace. Returns the created workspace or an error message for the caller.
-    func createWorkspace(path: String, name: String? = nil) async throws -> WorkspaceDto {
+    func createWorkspace(
+        path: String? = nil,
+        name: String? = nil,
+        managedCwd: Bool = false,
+        templateKey: String? = nil
+    ) async throws -> WorkspaceDto {
         let client = try clientOrThrow()
         do {
             let response = try await client.api.createWorkspace(
-                CreateWorkspaceRequest(name: name, path: path)
+                CreateWorkspaceRequest(
+                    name: name?.isEmpty == true ? nil : name,
+                    path: managedCwd ? nil : path,
+                    managedCwd: managedCwd ? true : nil,
+                    templateKey: templateKey?.isEmpty == true ? nil : templateKey
+                )
             )
             guard let workspace = response.workspace else {
                 throw WorkspaceRepositoryError.failed("daemon 未返回工作区信息")
@@ -98,6 +108,24 @@ final class WorkspaceRepository {
             return workspace
         } catch let error as WorkspaceRepositoryError {
             throw error
+        } catch {
+            throw map(error)
+        }
+    }
+
+    func applyWorkspaceTemplate(id: String, templateKey: String?) async throws {
+        let client = try clientOrThrow()
+        do {
+            _ = try await client.api.applyWorkspaceTemplate(id: id, templateKey: templateKey)
+        } catch {
+            throw map(error)
+        }
+    }
+
+    func resetWorkspaceTemplate(id: String, docs: Bool = true, bots: Bool = true) async throws {
+        let client = try clientOrThrow()
+        do {
+            _ = try await client.api.resetWorkspaceTemplate(id: id, docs: docs, bots: bots)
         } catch {
             throw map(error)
         }

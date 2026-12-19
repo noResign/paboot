@@ -73,11 +73,6 @@ import type {
   PlanVersionsResponse,
   PlansResponse,
   SessionPanelResponse,
-  EndImpactResponse,
-  EndResponse,
-  EndSuggestionsResponse,
-  SessionEndsResponse,
-  EndsResponse,
   CreateMemoryItemRequest,
   MemoryBriefDto,
   MemoryEpisodesResponse,
@@ -126,6 +121,10 @@ import type {
   SetSessionLeaderResponse,
   UpdateSessionModelResponse,
   SseFrame,
+  ApplyWorkspaceTemplateResponse,
+  ResetWorkspaceTemplateRequest,
+  ResetWorkspaceTemplateResponse,
+  SpaceTemplatesResponse,
   WorkspaceDirsResponse,
   WorkspaceInstructionsDto,
   WorkspaceResponse,
@@ -257,6 +256,8 @@ export const api = {
       path: ROUTES.sessionModel(id),
       body: { model, modelParameters },
     }),
+  spaceTemplates: () =>
+    request<SpaceTemplatesResponse>({ method: 'GET', path: ROUTES.spaceTemplates }),
   workspaces: () => request<WorkspacesResponse>({ method: 'GET', path: ROUTES.workspaces }),
   config: () => request<ConfigResponse>({ method: 'GET', path: ROUTES.config }),
   updateConfig: (patch: {
@@ -266,11 +267,47 @@ export const api = {
     replyStyle?: { mode?: ReplyStyleMode; custom?: string | null };
   }) =>
     request<{ ok: boolean; config: ConfigResponse }>({ method: 'PATCH', path: ROUTES.config, body: patch }),
-  createWorkspace: (path: string, name?: string) =>
-    request<WorkspaceResponse>({
+  createWorkspace: (
+    pathOrInput:
+      | string
+      | {
+          path?: string;
+          name?: string;
+          managedCwd?: boolean;
+          templateKey?: string | null;
+          dirs?: string[];
+        },
+    name?: string,
+  ) => {
+    const body =
+      typeof pathOrInput === 'string'
+        ? name?.trim()
+          ? { path: pathOrInput, name }
+          : { path: pathOrInput }
+        : {
+            ...(pathOrInput.path?.trim() ? { path: pathOrInput.path.trim() } : {}),
+            ...(pathOrInput.name?.trim() ? { name: pathOrInput.name.trim() } : {}),
+            ...(pathOrInput.managedCwd ? { managedCwd: true } : {}),
+            ...(pathOrInput.templateKey ? { templateKey: pathOrInput.templateKey } : {}),
+            ...(pathOrInput.dirs && pathOrInput.dirs.length > 0 ? { dirs: pathOrInput.dirs } : {}),
+          };
+    return request<WorkspaceResponse>({
       method: 'POST',
       path: ROUTES.workspaces,
-      body: name?.trim() ? { path, name } : { path },
+      body,
+    });
+  },
+  applyWorkspaceTemplate: (id: string, templateKey: string | null) =>
+    request<ApplyWorkspaceTemplateResponse>({
+      method: 'PUT',
+      path: ROUTES.workspaceTemplate(id),
+      body: { templateKey },
+    }),
+  resetWorkspaceTemplate: (id: string, body: ResetWorkspaceTemplateRequest = {}) =>
+    request<ResetWorkspaceTemplateResponse>({
+      method: 'POST',
+      path: ROUTES.workspaceTemplateReset(id),
+      body,
     }),
   updateWorkspace: (
     id: string,
@@ -656,7 +693,7 @@ export const api = {
     }),
   knowledge: (
     workspaceId: string,
-    filter?: { endId?: string; kind?: string; status?: string; verified?: boolean; q?: string },
+    filter?: { kind?: string; status?: string; verified?: boolean; q?: string },
   ) =>
     request<KnowledgeDocsResponse>({
       method: 'GET',
@@ -845,65 +882,6 @@ export const api = {
     }),
   workspaceMemory: (id: string) =>
     request<WorkspaceMemoryDto>({ method: 'GET', path: ROUTES.workspaceMemory(id) }),
-  workspaceEnds: (id: string) =>
-    request<EndsResponse>({ method: 'GET', path: ROUTES.workspaceEnds(id) }),
-  endSuggestions: (id: string) =>
-    request<EndSuggestionsResponse>({ method: 'GET', path: ROUTES.workspaceEndSuggestions(id) }),
-  /**
-   * `kind` is an internal tag and no longer sent by the UI; `summary` / `notes`
-   * are the same fields the detail pane edits, so an end can be described at
-   * creation instead of only afterwards.
-   */
-  createWorkspaceEnd: (
-    id: string,
-    name: string,
-    extra?: { kind?: string; summary?: string; notes?: string },
-  ) =>
-    request<EndResponse>({
-      method: 'POST',
-      path: ROUTES.workspaceEnds(id),
-      body: {
-        name,
-        ...(extra?.kind ? { kind: extra.kind } : {}),
-        ...(extra?.summary ? { summary: extra.summary } : {}),
-        ...(extra?.notes ? { notes: extra.notes } : {}),
-      },
-    }),
-  bindEndRoot: (id: string, endId: string, root: string) =>
-    request<EndResponse>({
-      method: 'POST',
-      path: ROUTES.workspaceEndRoots(id, endId),
-      body: { path: root },
-    }),
-  unbindEndRoot: (id: string, endId: string, root: string) =>
-    request<EndResponse>({
-      method: 'DELETE',
-      path: ROUTES.workspaceEndRoots(id, endId),
-      body: { path: root },
-    }),
-  deleteWorkspaceEnd: (id: string, endId: string) =>
-    request<{ ok: boolean }>({ method: 'DELETE', path: ROUTES.workspaceEnd(id, endId) }),
-  activateEnd: (id: string, endId: string) =>
-    request<EndResponse>({ method: 'POST', path: ROUTES.workspaceEndActivate(id, endId) }),
-  updateEnd: (
-    id: string,
-    endId: string,
-    body: { name?: string; summary?: string; notes?: string },
-  ) => request<EndResponse>({ method: 'PATCH', path: ROUTES.workspaceEnd(id, endId), body }),
-  sessionEnds: (sessionId: string) =>
-    request<SessionEndsResponse>({ method: 'GET', path: ROUTES.sessionEnds(sessionId) }),
-  setSessionEnds: (sessionId: string, endIds: string[] | null) =>
-    request<SessionEndsResponse>({
-      method: 'PUT',
-      path: ROUTES.sessionEnds(sessionId),
-      body: { endIds },
-    }),
-  endImpact: (id: string, endId: string) =>
-    request<EndImpactResponse>({ method: 'GET', path: ROUTES.workspaceEndImpact(id, endId) }),
-  archiveEnd: (id: string, endId: string) =>
-    request<EndResponse>({ method: 'POST', path: ROUTES.workspaceEndArchive(id, endId) }),
-  restoreEnd: (id: string, endId: string) =>
-    request<EndResponse>({ method: 'POST', path: ROUTES.workspaceEndRestore(id, endId) }),
   updateWorkspaceMemory: (
     id: string,
     patch: {

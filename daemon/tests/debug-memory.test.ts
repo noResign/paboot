@@ -34,7 +34,7 @@ function setup() {
   dbs.push(db);
   const store = new MemoryStore(tmpDir('debug-memory'));
   stores.push(store);
-  const { workspace } = db.ends.ensureLifeWorkspace(tmpDir('life'));
+  const { workspace } = db.workspaces.ensureLifeWorkspace(tmpDir('life'));
   const session = db.sessions.createSession({
     id: 's-debug',
     runtime: 'claude',

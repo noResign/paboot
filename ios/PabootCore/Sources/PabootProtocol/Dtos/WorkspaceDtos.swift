@@ -13,6 +13,14 @@ public struct WorkspaceDto: Decodable, Equatable, Sendable {
     public let isBuiltin: Bool
     /// 内置空间定义的身份；nil = 用户自建工作区。
     public let builtinKey: String?
+    /// 绑定的空间模版 key（支持 1:N 多目录复用）。
+    public let templateKey: String?
+    /// 最近一次套用的模版版本。
+    public let templateVersion: String?
+    /// 为 true 时表示主目录是 daemon 托管的多仓库容器目录。
+    public let managedCwd: Bool
+    /// 已绑定模版的只读元信息。
+    public let templateMeta: WorkspaceTemplateMetaDto?
     /// `dev` | `life`；旧 daemon 不发时按 dev 处理。
     public let family: String
     /// `off` | `portable` | `full`；只有 life 有意义。
@@ -44,6 +52,10 @@ public struct WorkspaceDto: Decodable, Equatable, Sendable {
         isDefault = try container.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
         isBuiltin = try container.decodeIfPresent(Bool.self, forKey: .isBuiltin) ?? false
         builtinKey = try container.decodeIfPresent(String.self, forKey: .builtinKey)
+        templateKey = try container.decodeIfPresent(String.self, forKey: .templateKey)
+        templateVersion = try container.decodeIfPresent(String.self, forKey: .templateVersion)
+        managedCwd = try container.decodeIfPresent(Bool.self, forKey: .managedCwd) ?? false
+        templateMeta = try container.decodeIfPresent(WorkspaceTemplateMetaDto.self, forKey: .templateMeta)
         family = try container.decodeIfPresent(String.self, forKey: .family) ?? "dev"
         profileMode = try container.decodeIfPresent(String.self, forKey: .profileMode) ?? "portable"
         lifeReadable = try container.decodeIfPresent(Bool.self, forKey: .lifeReadable) ?? false
@@ -57,6 +69,7 @@ public struct WorkspaceDto: Decodable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, path, dirs, shortcutDirs, isDefault, isBuiltin, builtinKey, enabled
+        case templateKey, templateVersion, managedCwd, templateMeta
         case family, profileMode, lifeReadable, defaultRuntime, defaultPermissionMode
         case sessionCount, createdAt, lastUsedAt
     }
@@ -77,11 +90,23 @@ public struct WorkspacesResponse: Decodable, Equatable, Sendable {
 
 public struct CreateWorkspaceRequest: Encodable, Equatable, Sendable {
     public let name: String?
-    public let path: String
+    public let path: String?
+    public let managedCwd: Bool?
+    public let templateKey: String?
+    public let dirs: [String]?
 
-    public init(name: String? = nil, path: String) {
+    public init(
+        name: String? = nil,
+        path: String? = nil,
+        managedCwd: Bool? = nil,
+        templateKey: String? = nil,
+        dirs: [String]? = nil
+    ) {
         self.name = name
         self.path = path
+        self.managedCwd = managedCwd
+        self.templateKey = templateKey
+        self.dirs = dirs
     }
 }
 
@@ -174,40 +199,136 @@ public struct DirectoriesResponse: Decodable, Equatable, Sendable {
     }
 }
 
-public struct EndDto: Decodable, Equatable, Sendable {
+public struct SpaceUiQuickActionDto: Decodable, Equatable, Sendable {
     public let id: String
-    public let workspaceId: String
-    public let family: String
-    public let kind: String
+    public let label: String
+    public let description: String?
+    public let botKey: String?
+    public let prompt: String
+}
+
+public struct SpaceUiManifestDto: Decodable, Equatable, Sendable {
+    public let icon: String?
+    public let accent: String?
+    public let tagline: String?
+    public let modules: [String]?
+    public let uiProfile: String?
+    public let quickActions: [SpaceUiQuickActionDto]?
+}
+
+public struct SpaceTemplateBotPreviewDto: Decodable, Equatable, Sendable {
+    public let key: String
     public let name: String
-    public let status: String
-    public let roots: [String]
-    public let createdAt: Int
-    public let archivedAt: Int?
     public let summary: String
-    public let notes: String
+    public let avatar: String?
+    public let readOnly: Bool
 }
 
-public struct SessionEndDto: Decodable, Equatable, Sendable {
-    public let id: String
-    public let workspaceId: String
-    public let family: String
-    public let kind: String
+public struct SpaceTemplateDto: Decodable, Equatable, Sendable {
+    public let key: String
     public let name: String
-    public let status: String
-    public let roots: [String]
-    public let createdAt: Int
-    public let archivedAt: Int?
-    public let summary: String
-    public let notes: String
-    public let role: String
+    public let description: String
+    public let mode: String
+    public let family: String
+    public let order: Int
+    public let version: String
+    public let hasBin: Bool
+    public let hasSkills: Bool
+    public let skillIds: [String]
+    public let bots: [SpaceTemplateBotPreviewDto]
+    public let ui: SpaceUiManifestDto?
 }
 
-public struct SessionEndsResponse: Decodable, Equatable, Sendable {
-    public let primaryEndId: String?
-    public let ends: [SessionEndDto]
+public struct WorkspaceTemplateMetaDto: Decodable, Equatable, Sendable {
+    public let key: String
+    public let name: String
+    public let description: String
+    public let mode: String
+    public let version: String
+    public let hasBin: Bool
+    public let hasSkills: Bool
+    public let botCount: Int
+    public let ui: SpaceUiManifestDto?
 }
 
-public struct EndsResponse: Decodable, Equatable, Sendable {
-    public let ends: [EndDto]
+public struct SpaceTemplatesResponse: Decodable, Equatable, Sendable {
+    public let templates: [SpaceTemplateDto]
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        templates = try container.decodeIfPresent([SpaceTemplateDto].self, forKey: .templates) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case templates
+    }
+}
+
+public struct ApplyWorkspaceTemplateRequest: Encodable, Equatable, Sendable {
+    public let templateKey: String?
+
+    public init(templateKey: String?) {
+        self.templateKey = templateKey
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        if let templateKey {
+            try container.encode(templateKey, forKey: .templateKey)
+        } else {
+            try container.encodeNil(forKey: .templateKey)
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case templateKey
+    }
+}
+
+public struct ApplyWorkspaceTemplateResponse: Decodable, Equatable, Sendable {
+    public let ok: Bool
+    public let workspace: WorkspaceDto?
+    public let seededDocs: [String]
+    public let seededBots: [String]
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try container.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        workspace = try container.decodeIfPresent(WorkspaceDto.self, forKey: .workspace)
+        seededDocs = try container.decodeIfPresent([String].self, forKey: .seededDocs) ?? []
+        seededBots = try container.decodeIfPresent([String].self, forKey: .seededBots) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case ok, workspace, seededDocs, seededBots
+    }
+}
+
+public struct ResetWorkspaceTemplateRequest: Encodable, Equatable, Sendable {
+    public let docs: Bool
+    public let bots: Bool
+
+    public init(docs: Bool = true, bots: Bool = true) {
+        self.docs = docs
+        self.bots = bots
+    }
+}
+
+public struct ResetWorkspaceTemplateResponse: Decodable, Equatable, Sendable {
+    public let ok: Bool
+    public let workspace: WorkspaceDto?
+    public let restoredDocs: [String]
+    public let restoredBots: [String]
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try container.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        workspace = try container.decodeIfPresent(WorkspaceDto.self, forKey: .workspace)
+        restoredDocs = try container.decodeIfPresent([String].self, forKey: .restoredDocs) ?? []
+        restoredBots = try container.decodeIfPresent([String].self, forKey: .restoredBots) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case ok, workspace, restoredDocs, restoredBots
+    }
 }

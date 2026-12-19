@@ -1,8 +1,5 @@
 import type { AppContext } from '../app/context.js';
 import type { SessionRow, WorkspaceRow } from '../db/db.js';
-import { resolveSessionEnd, resolveSessionEndsScope } from '../ends/scope.js';
-import type { SessionEndsScope } from '../ends/scope.js';
-import { renderEndContext } from '../ends/render.js';
 import { buildKnowledgeSections } from '../knowledge/index.js';
 import { renderPlanContext } from '../knowledge/plan-context.js';
 import type { KnowledgeDocument, KnowledgeDocumentDetail } from '../knowledge/types.js';
@@ -100,16 +97,15 @@ export interface KnowledgeContextResult {
 
 export interface KnowledgeContextReader {
   root(workspaceId: string): string;
-  confirmed(workspaceId: string, endId: string | null): KnowledgeDocument[];
+  confirmed(workspaceId: string): KnowledgeDocument[];
 }
 
 export function buildKnowledgeContextBlocks(input: {
   knowledge: KnowledgeContextReader;
   workspaceId: string;
-  endId: string | null;
 }): KnowledgeContextResult | null {
   const documents = input.knowledge
-    .confirmed(input.workspaceId, input.endId)
+    .confirmed(input.workspaceId)
     .filter((doc) => doc.kind !== 'plan');
   if (documents.length === 0) return null;
   const sections = buildKnowledgeSections(
@@ -118,18 +114,12 @@ export function buildKnowledgeContextBlocks(input: {
   );
   const blocks: SemanticContextBlock[] = sections.map((section) => ({
     source: section.source,
-    kind:
-      section.kind === 'requirements'
-        ? 'requirements'
-        : section.kind === 'end'
-          ? 'end'
-          : 'workspace',
+    kind: section.kind === 'requirements' ? 'requirements' : 'workspace',
     scope: section.scope,
     content: section.content,
     stability: 'dynamic',
     trust: 'workspace',
-    priority:
-      section.kind === 'requirements' ? 15 : section.kind === 'end' ? 12 : 10,
+    priority: section.kind === 'requirements' ? 15 : 10,
   }));
   return { blocks, documents: documents.length };
 }
@@ -143,11 +133,9 @@ export function collectKnowledgeContextBlocks(
   // Partial test harnesses omit the store; production always wires it.
   if (!ctx.knowledge) return null;
   try {
-    // Archived ends stop contributing end-scoped knowledge; workspace docs stay.
     return buildKnowledgeContextBlocks({
       knowledge: ctx.knowledge,
       workspaceId: workspace.id,
-      endId: resolveSessionEnd(ctx.db, session)?.id ?? null,
     });
   } catch (err) {
     // Injection is an optimisation: a broken knowledge store must never stop
@@ -155,53 +143,6 @@ export function collectKnowledgeContextBlocks(
     log.warn(`knowledge context failed for workspace ${workspace.id}: ${String(err)}`);
     return null;
   }
-}
-
-// ---- ends ----
-
-export function buildEndsContextBlocks(input: {
-  workspaceFamily: string;
-  scope: SessionEndsScope;
-}): SemanticContextBlock[] {
-  if (input.workspaceFamily !== 'dev') return [];
-  const { ends, primary } = input.scope;
-  if (ends.length === 0 || !primary) return [];
-
-  const rendered = renderEndContext(ends, primary);
-  const blocks: SemanticContextBlock[] = [];
-  if (rendered.primary) {
-    blocks.push({
-      source: 'end:primary',
-      kind: 'end',
-      scope: 'end',
-      content: rendered.primary,
-      stability: 'dynamic',
-      trust: 'workspace',
-      priority: 14,
-    });
-  }
-  blocks.push({
-    source: 'end:index',
-    kind: 'end',
-    scope: 'end',
-    content: rendered.index,
-    stability: 'dynamic',
-    trust: 'workspace',
-    priority: 13,
-  });
-  return blocks;
-}
-
-export function collectEndsContextBlocks(
-  ctx: AppContext,
-  session: SessionRow,
-  workspace: WorkspaceRow,
-): SemanticContextBlock[] {
-  if (session.runtime === 'command') return [];
-  return buildEndsContextBlocks({
-    workspaceFamily: workspace.family,
-    scope: resolveSessionEndsScope(ctx.db, session),
-  });
 }
 
 // ---- plan ----
@@ -397,7 +338,6 @@ export function collectSharedRunContextBlocks(
   },
 ): SemanticContextBlock[] {
   const blocks: SemanticContextBlock[] = [];
-  blocks.push(...collectEndsContextBlocks(ctx, input.session, input.workspace));
 
   const knowledge = collectKnowledgeContextBlocks(ctx, input.session, input.workspace);
   if (knowledge) blocks.push(...knowledge.blocks);

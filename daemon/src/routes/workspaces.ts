@@ -1,5 +1,8 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import type { Express } from 'express';
+import { pruneAgentPathsAfterDirRemoved } from '../agents/index.js';
 import type { AppContext } from '../app/context.js';
 import { WorkspaceBuiltinLockedError, type WorkspaceRow } from '../db/db.js';
 import { canonicalizeExistingDirectory, existingDirs, WorkspaceValidationError } from '../workspaces/workspace-service.js';
@@ -10,17 +13,35 @@ import { isProductPermissionMode } from '../permissions/permission-mode.js';
 import {
   resolveEffectivePermissionMode,
   resolveEffectiveStoredPermissionMode,
-  type SecurityProfileConfig,
 } from '../permissions/security-profile.js';
+import { applyWorkspaceTemplate, unbindWorkspaceTemplate } from '../spaces/apply.js';
+import { isBuiltinSpace } from '../spaces/identity.js';
+import { isGeneratedSpaceInstructionStub } from '../spaces/seed.js';
+import { syncTemplateSkills } from '../skills/apply.js';
 import { log } from '../platform/log.js';
+
+function syncManagedWorkspaceTemplateSkills(ctx: AppContext, workspace: WorkspaceRow): void {
+  if (workspace.is_managed_cwd !== 1 || !ctx.spaces) return;
+  try {
+    syncTemplateSkills({
+      workspacePath: workspace.path,
+      templateSkillsDir: ctx.spaces.skillsDirFor(workspace.template_key ?? workspace.builtin_key),
+      knownTemplateRoots: ctx.spaces.allSkillsDirs(),
+      homes: ctx.config.runtimeHomes,
+    });
+  } catch (err) {
+    log.warn(`failed to sync template skills for managed workspace ${workspace.id}: ${String(err)}`);
+  }
+}
 
 function workspaceDto(
   w: WorkspaceRow,
-  securityProfile: SecurityProfileConfig | undefined,
+  ctx: AppContext,
   sessionCount = 0,
   dirs: string[] = [],
   shortcutDirs: string[] = [],
 ) {
+  const templateKey = w.template_key ?? w.builtin_key ?? null;
   return {
     id: w.id,
     name: w.name,
@@ -28,14 +49,18 @@ function workspaceDto(
     dirs,
     shortcutDirs,
     isDefault: w.is_default === 1,
-    isBuiltin: w.is_builtin === 1,
+    isBuiltin: isBuiltinSpace(w),
     builtinKey: w.builtin_key ?? null,
+    templateKey,
+    templateVersion: w.template_version ?? null,
+    managedCwd: w.is_managed_cwd === 1,
+    templateMeta: ctx.spaces?.toWorkspaceTemplateMeta(templateKey) ?? null,
     family: w.family === 'life' ? 'life' : 'dev',
     profileMode: w.profile_mode,
     lifeReadable: w.life_readable === 1,
     defaultRuntime: w.default_runtime ?? null,
     defaultPermissionMode: w.default_permission_mode
-      ? resolveEffectiveStoredPermissionMode(w.default_permission_mode, securityProfile)
+      ? resolveEffectiveStoredPermissionMode(w.default_permission_mode, ctx.builtinConfig)
       : null,
     enabled: w.enabled === 1,
     sessionCount,
@@ -53,6 +78,13 @@ function sendValidationError(res: import('express').Response, err: unknown): voi
 }
 
 export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
+  app.get('/api/space-templates', (_req, res) => {
+    const definitions = ctx.spaces?.list() ?? [];
+    res.json({
+      templates: definitions.map((def) => ctx.spaces!.toTemplateDto(def)),
+    });
+  });
+
   app.get('/api/workspaces', (_req, res) => {
     const counts = ctx.db.workspaces.countSessionsByWorkspace();
     const dirsByWorkspace = ctx.db.workspaces.listAllWorkspaceDirs();
@@ -63,7 +95,7 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
         .map((w) =>
           workspaceDto(
             w,
-            ctx.builtinConfig,
+            ctx,
             counts.get(w.id) ?? 0,
             dirsByWorkspace.get(w.id) ?? [],
             shortcutsByWorkspace.get(w.id) ?? [],
@@ -73,40 +105,267 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
   });
 
   app.post('/api/workspaces', (req, res) => {
-    const body = (req.body ?? {}) as { name?: unknown; path?: unknown };
+    const body = (req.body ?? {}) as {
+      name?: unknown;
+      path?: unknown;
+      managedCwd?: unknown;
+      templateKey?: unknown;
+      dirs?: unknown;
+    };
+    const managedCwd = body.managedCwd === true;
     const rawPath = typeof body.path === 'string' ? body.path.trim() : '';
-    if (!rawPath) {
-      res.status(400).json({ error: 'path is required', code: 'bad_request' });
+    if (!managedCwd && !rawPath) {
+      res.status(400).json({ error: 'path is required unless managedCwd is true', code: 'bad_request' });
       return;
     }
+    const rawTemplateKey =
+      typeof body.templateKey === 'string' && body.templateKey.trim()
+        ? body.templateKey.trim()
+        : null;
+    const templateDef = rawTemplateKey ? ctx.spaces?.get(rawTemplateKey) : undefined;
+    if (rawTemplateKey && (!templateDef || templateDef.mode !== 'reusable')) {
+      res.status(400).json({
+        error: `unknown or non-reusable space template: ${rawTemplateKey}`,
+        code: 'template_not_found',
+      });
+      return;
+    }
+
     try {
-      const realPath = canonicalizeExistingDirectory(rawPath);
+      const requestedDirs: string[] = [];
+      if (body.dirs !== undefined) {
+        if (!Array.isArray(body.dirs) || !body.dirs.every((item) => typeof item === 'string')) {
+          res.status(400).json({ error: 'dirs must be an array of directory paths', code: 'bad_request' });
+          return;
+        }
+        for (const item of body.dirs) {
+          const trimmed = (item as string).trim();
+          if (!trimmed) continue;
+          const real = canonicalizeExistingDirectory(trimmed);
+          if (!requestedDirs.includes(real)) requestedDirs.push(real);
+        }
+      }
+
+      const workspaceId = randomUUID();
+      let realPath: string;
+      if (managedCwd) {
+        // Keep managed container cwds outside `<dataDir>/workspaces/<id>` (the
+        // knowledge root) so deleting a workspace never deletes code written
+        // inside its managed cwd and knowledge scans never walk user repos.
+        const managedDir = path.join(ctx.config.dataDir, 'managed', workspaceId);
+        fs.mkdirSync(managedDir, { recursive: true });
+        realPath = fs.realpathSync(managedDir);
+      } else {
+        realPath = canonicalizeExistingDirectory(rawPath);
+      }
+
       const workspaces = ctx.db.workspaces.listWorkspaces();
       const duplicate = workspaces.find((w) => w.path === realPath);
       if (duplicate) {
-        res.status(409).json({ error: 'workspace already exists', code: 'workspace_exists', workspace: workspaceDto(duplicate, ctx.builtinConfig) });
+        res.status(409).json({
+          error: 'workspace already exists',
+          code: 'workspace_exists',
+          workspace: workspaceDto(duplicate, ctx),
+        });
         return;
       }
-      const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : path.basename(realPath) || realPath;
+      const fallbackName = managedCwd
+        ? (templateDef?.name ?? '多仓库工作区')
+        : path.basename(realPath) || realPath;
+      const name =
+        typeof body.name === 'string' && body.name.trim()
+          ? body.name.trim().slice(0, 80)
+          : fallbackName;
       // The first real workspace becomes the default. Built-in spaces are the
       // fallback before that, unless the current default explicitly holds it.
       const hasUserWorkspace = workspaces.some((w) => w.builtin_key == null && w.enabled === 1);
       const currentDefault = ctx.db.workspaces.getDefaultWorkspace();
       const heldDefault =
         currentDefault?.builtin_key != null && currentDefault.builtin_hold_default === 1;
-      const created = ctx.db.workspaces.createWorkspace({
+      let created = ctx.db.workspaces.createWorkspace({
+        id: workspaceId,
         name,
         path: realPath,
         isDefault: !hasUserWorkspace && !heldDefault,
+        family: templateDef?.family ?? 'dev',
+        managedCwd,
       });
-      ctx.db.misc.audit('create_workspace', JSON.stringify({ id: created.id, path: created.path }));
-      // Universal docs (description / hard rules / knowledge) start as editable
-      // placeholders; they are not injected until the user gives them content.
-      scaffoldWorkspaceKnowledge(ctx.knowledge, created.id);
-      res.status(201).json({ ok: true, workspace: workspaceDto(created, ctx.builtinConfig, 0) });
+      for (const extraDir of requestedDirs) {
+        if (extraDir !== realPath) {
+          ctx.db.workspaces.addWorkspaceDir(created.id, extraDir);
+        }
+      }
+      ctx.db.misc.audit(
+        'create_workspace',
+        JSON.stringify({
+          id: created.id,
+          path: created.path,
+          managedCwd,
+          ...(templateDef ? { templateKey: templateDef.key } : {}),
+        }),
+      );
+
+      let seededDocs: string[] = [];
+      let seededBots: string[] = [];
+      if (templateDef) {
+        const applied = applyWorkspaceTemplate({
+          db: ctx.db,
+          knowledge: ctx.knowledge,
+          registry: ctx.registry,
+          definition: templateDef,
+          workspace: created,
+        });
+        created = applied.workspace;
+        seededDocs = applied.seededDocs;
+        seededBots = applied.seededBots;
+        syncManagedWorkspaceTemplateSkills(ctx, created);
+      } else {
+        // Universal docs (description / hard rules / knowledge) start as editable
+        // placeholders; they are not injected until the user gives them content.
+        scaffoldWorkspaceKnowledge(ctx.knowledge, created.id);
+      }
+
+      const dirs = ctx.db.workspaces.listWorkspaceDirs(created.id);
+      res.status(201).json({
+        ok: true,
+        workspace: workspaceDto(created, ctx, 0, dirs),
+        ...(templateDef ? { seededDocs, seededBots } : {}),
+      });
     } catch (err) {
       sendValidationError(res, err);
     }
+  });
+
+  app.put('/api/workspaces/:id/template', (req, res) => {
+    const workspace = ctx.db.workspaces.getWorkspace(req.params.id);
+    if (!workspace) {
+      res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
+      return;
+    }
+    if (isBuiltinSpace(workspace)) {
+      res.status(409).json({
+        error: 'singleton built-in space template cannot be changed',
+        code: 'workspace_is_builtin',
+      });
+      return;
+    }
+    const body = (req.body ?? {}) as { templateKey?: unknown };
+    const rawKey = body.templateKey;
+    if (rawKey !== null && (typeof rawKey !== 'string' || !rawKey.trim())) {
+      res.status(400).json({ error: 'templateKey must be a non-empty string or null', code: 'bad_request' });
+      return;
+    }
+
+    const counts = ctx.db.workspaces.countSessionsByWorkspace();
+    if (rawKey === null) {
+      const updated = unbindWorkspaceTemplate(ctx.db, workspace);
+      syncManagedWorkspaceTemplateSkills(ctx, updated);
+      ctx.db.misc.audit('unbind_workspace_template', JSON.stringify({ id: workspace.id }));
+      res.json({
+        ok: true,
+        workspace: workspaceDto(
+          updated,
+          ctx,
+          counts.get(updated.id) ?? 0,
+          ctx.db.workspaces.listWorkspaceDirs(updated.id),
+          ctx.db.workspaces.listWorkspaceShortcuts(updated.id),
+        ),
+        seededDocs: [],
+        seededBots: [],
+      });
+      return;
+    }
+
+    const key = rawKey.trim();
+    const definition = ctx.spaces?.get(key);
+    if (!definition || definition.mode !== 'reusable') {
+      res.status(404).json({ error: `space template not found: ${key}`, code: 'template_not_found' });
+      return;
+    }
+
+    const applied = applyWorkspaceTemplate({
+      db: ctx.db,
+      knowledge: ctx.knowledge,
+      registry: ctx.registry,
+      definition,
+      workspace,
+    });
+    syncManagedWorkspaceTemplateSkills(ctx, applied.workspace);
+    ctx.db.misc.audit(
+      'apply_workspace_template',
+      JSON.stringify({
+        id: workspace.id,
+        templateKey: definition.key,
+        seededDocs: applied.seededDocs.length,
+        seededBots: applied.seededBots.length,
+      }),
+    );
+    res.json({
+      ok: true,
+      workspace: workspaceDto(
+        applied.workspace,
+        ctx,
+        counts.get(applied.workspace.id) ?? 0,
+        ctx.db.workspaces.listWorkspaceDirs(applied.workspace.id),
+        ctx.db.workspaces.listWorkspaceShortcuts(applied.workspace.id),
+      ),
+      seededDocs: applied.seededDocs,
+      seededBots: applied.seededBots,
+    });
+  });
+
+  app.post('/api/workspaces/:id/template/reset', (req, res) => {
+    const workspace = ctx.db.workspaces.getWorkspace(req.params.id);
+    if (!workspace) {
+      res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
+      return;
+    }
+    const templateKey = workspace.template_key ?? workspace.builtin_key ?? null;
+    const definition = ctx.spaces?.get(templateKey);
+    if (!definition) {
+      res.status(409).json({
+        error: 'workspace is not bound to an installed space template',
+        code: 'template_not_bound',
+      });
+      return;
+    }
+    const body = (req.body ?? {}) as { docs?: unknown; bots?: unknown };
+    const resetDocs = body.docs !== false;
+    const resetBots = body.bots !== false;
+    const applied = applyWorkspaceTemplate({
+      db: ctx.db,
+      knowledge: ctx.knowledge,
+      registry: ctx.registry,
+      definition,
+      workspace,
+      seedDocs: resetDocs,
+      overwriteDocs: resetDocs,
+      seedBots: resetBots,
+      restoreMissingBots: resetBots,
+    });
+    syncManagedWorkspaceTemplateSkills(ctx, applied.workspace);
+    ctx.db.misc.audit(
+      'reset_workspace_template',
+      JSON.stringify({
+        id: workspace.id,
+        templateKey: definition.key,
+        docs: resetDocs,
+        bots: resetBots,
+      }),
+    );
+    const counts = ctx.db.workspaces.countSessionsByWorkspace();
+    res.json({
+      ok: true,
+      workspace: workspaceDto(
+        applied.workspace,
+        ctx,
+        counts.get(applied.workspace.id) ?? 0,
+        ctx.db.workspaces.listWorkspaceDirs(applied.workspace.id),
+        ctx.db.workspaces.listWorkspaceShortcuts(applied.workspace.id),
+      ),
+      restoredDocs: applied.seededDocs,
+      restoredBots: applied.seededBots,
+    });
   });
 
   app.patch('/api/workspaces/:id', (req, res) => {
@@ -205,7 +464,7 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
       ok: true,
       workspace: workspaceDto(
         updated,
-        ctx.builtinConfig,
+        ctx,
         counts.get(updated.id) ?? 0,
         ctx.db.workspaces.listWorkspaceDirs(updated.id),
         ctx.db.workspaces.listWorkspaceShortcuts(updated.id),
@@ -263,6 +522,7 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
     // still be cleaned out of the list.
     const stored = existingDirs([rawPath])[0] ?? path.resolve(rawPath);
     ctx.db.workspaces.removeWorkspaceDir(workspace.id, stored);
+    pruneAgentPathsAfterDirRemoved(ctx.db, workspace, stored);
     ctx.db.misc.audit('remove_workspace_dir', JSON.stringify({ workspaceId: workspace.id, path: stored }));
     res.json({ ok: true, dirs: ctx.db.workspaces.listWorkspaceDirs(workspace.id) });
   });
@@ -322,7 +582,29 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
       return;
     }
     try {
-      res.json(readWorkspaceInstructions(workspace.path));
+      const current = readWorkspaceInstructions(workspace.path);
+      // For managed built-in spaces and multi-repo containers, the seeded
+      // CLAUDE.md/AGENTS.md is just a pointer stub to WORKSPACE.md. Surface the
+      // actual WORKSPACE.md so users edit the real space description in-place.
+      if (
+        (isBuiltinSpace(workspace) || workspace.is_managed_cwd === 1) &&
+        ctx.knowledge &&
+        (!current.source || isGeneratedSpaceInstructionStub(current.content))
+      ) {
+        const wsDoc = path.join(ctx.knowledge.root(workspace.id), 'WORKSPACE.md');
+        if (fs.existsSync(wsDoc)) {
+          const stat = fs.statSync(wsDoc);
+          res.json({
+            files: current.files,
+            source: current.source ?? 'CLAUDE.md',
+            content: fs.readFileSync(wsDoc, 'utf8'),
+            updatedAt: Math.round(stat.mtimeMs),
+            diverged: false,
+          });
+          return;
+        }
+      }
+      res.json(current);
     } catch (err) {
       sendValidationError(res, err);
     }
@@ -336,6 +618,38 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
     }
     const body = (req.body ?? {}) as { content?: unknown };
     try {
+      // Keep WORKSPACE.md as the single source of truth for managed/built-in
+      // spaces whose CLAUDE.md/AGENTS.md are auto-generated pointer stubs.
+      if ((isBuiltinSpace(workspace) || workspace.is_managed_cwd === 1) && ctx.knowledge) {
+        const current = readWorkspaceInstructions(workspace.path);
+        if (!current.source || isGeneratedSpaceInstructionStub(current.content)) {
+          if (typeof body.content !== 'string') {
+            throw new WorkspaceValidationError('content must be a string', 'invalid_content');
+          }
+          const root = ctx.knowledge.root(workspace.id);
+          fs.mkdirSync(root, { recursive: true });
+          const wsDoc = path.join(root, 'WORKSPACE.md');
+          fs.writeFileSync(wsDoc, body.content, 'utf8');
+          ctx.knowledge.markAuthority(workspace.id, ['WORKSPACE.md'], 'curated');
+          const stat = fs.statSync(wsDoc);
+          ctx.db.misc.audit(
+            'update_workspace_instructions',
+            JSON.stringify({
+              workspaceId: workspace.id,
+              files: ['WORKSPACE.md'],
+              bytes: Buffer.byteLength(body.content, 'utf8'),
+            }),
+          );
+          res.json({
+            files: current.files,
+            source: current.source ?? 'CLAUDE.md',
+            content: body.content,
+            updatedAt: Math.round(stat.mtimeMs),
+            diverged: false,
+          });
+          return;
+        }
+      }
       const result = writeWorkspaceInstructions(workspace.path, body.content);
       ctx.db.misc.audit(
         'update_workspace_instructions',
@@ -361,12 +675,11 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
       res.status(404).json({ error: 'workspace not found', code: 'workspace_not_found' });
       return;
     }
-    if (workspace.family === 'life') {
-      res.status(409).json({ error: 'life workspace is reset-only', code: 'workspace_is_life' });
-      return;
-    }
-    if (workspace.is_builtin === 1) {
-      res.status(409).json({ error: 'built-in workspace cannot be deleted', code: 'workspace_is_builtin' });
+    if (isBuiltinSpace(workspace)) {
+      res.status(409).json({
+        error: workspace.family === 'life' ? 'life workspace is reset-only' : 'built-in workspace cannot be deleted',
+        code: workspace.family === 'life' ? 'workspace_is_life' : 'workspace_is_builtin',
+      });
       return;
     }
     const cascade = req.query.cascade === '1' || req.query.cascade === 'true';

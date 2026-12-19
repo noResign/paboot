@@ -6,7 +6,7 @@ import { loadConfig, type Config } from './app/config.js';
 import type { AppContext } from './app/context.js';
 import { acquireDataDirLock, lockPath } from './app/data-dir-lock.js';
 import { log } from './platform/log.js';
-import { syncAllSkills } from './skills/apply.js';
+import { syncAllSkills, syncTemplateSkills } from './skills/apply.js';
 import { listLocalAddresses } from './platform/network.js';
 import { createKnowledgeStore } from './knowledge/store.js';
 import { scaffoldWorkspaceKnowledge } from './knowledge/scaffold.js';
@@ -331,11 +331,23 @@ async function main(): Promise<void> {
   // Re-link every managed skill into the runtimes' own skill roots, and drop
   // links whose paboot source was removed while the daemon was stopped.
   try {
+    const allWorkspaces = db.workspaces.listWorkspaces();
+    const knownTemplateRoots = ctx.spaces?.allSkillsDirs() ?? [];
     syncAllSkills({
       dataDir: config.dataDir,
-      workspacePaths: db.workspaces.listWorkspaces().map((workspace) => workspace.path),
+      workspacePaths: allWorkspaces.map((workspace) => workspace.path),
       homes: config.runtimeHomes,
+      extraManagedRoots: knownTemplateRoots,
     });
+    for (const workspace of allWorkspaces) {
+      if (workspace.is_managed_cwd !== 1) continue;
+      syncTemplateSkills({
+        workspacePath: workspace.path,
+        templateSkillsDir: ctx.spaces?.skillsDirFor(workspace.template_key ?? workspace.builtin_key) ?? null,
+        knownTemplateRoots,
+        homes: config.runtimeHomes,
+      });
+    }
   } catch (err) {
     log.warn('skill sync to runtimes failed', err);
   }

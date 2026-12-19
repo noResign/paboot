@@ -54,21 +54,18 @@
 | `PABOOT_ALLOW_DEPLOY` | 关闭 | 允许 `POST /api/deploy` 触发部署（`1` / `true` 开启） |
 | `PABOOT_DEPLOY_SCRIPT` | `<cwd>/../.claude/skills/deploy/scripts/deploy.sh` | 部署脚本路径 |
 
-### 内置「个人空间」工作区
+### 内置空间与空间模版
 
 不带 `--workspace` / `PABOOT_WORKSPACE` 时，daemon 默认进入
-`<dataDir>/spaces/life/workspace`（即 `~/.paboot/spaces/life/workspace`）的内置「个人空间」工作区。
-客户端始终把它渲染为「个人空间」；
-不可删除，但可以激活 / 取消激活、设为默认、改名和管理附加目录。所有内置空间都可以取消激活；
-若全部取消，默认工作区为空，需要先激活一个或新建工作区。个人空间本身也是第一个随包分发的内置
-空间；其他内置空间的定义、规则和文档也随 daemon 包分发，安装后自动加载。dev 空间主目录位于
-用户可写的 `<dataDir>/spaces/<key>/` 并由定义固定，用户只能添加附加目录。
-内置空间的规则首次 seed 为 cwd 下可编辑的 `WORKSPACE.md`；`CLAUDE.md` 与
-`AGENTS.md` 写入一句「完整规则在 `<相对路径>`，需要时自行读取」，不依赖各 runtime 的 `@` 导入语义。
-定义还可以随包带一个 `bin/` 命令目录（`space.json` 的 `bin`）：该空间会话的 run 会把它**追加**到
-子进程 `PATH`，系统命令优先、只对该 run 生效、结束即消失，daemon 自身环境不变。
-用户工作区的知识根仍是 `<dataDir>/workspaces/<id>/`；内置空间的知识根就是自己的 cwd，
-因此不需要跨目录读取。
+`<dataDir>/spaces/life/workspace`（即 `~/.paboot/spaces/life/workspace`）的内置「个人空间」工作区（`mode: "singleton"`）。
+客户端始终把它渲染为「个人空间」；不可删除，但可以激活 / 取消激活、设为默认、改名和管理附加目录。
+
+除单例内置空间外，`daemon/spaces/` 还随包分发可复用的**空间模版**（`mode: "reusable"`，如 `fullstack` 全栈开发空间）：
+- 可复用模版不会在启动时自动建行，而是由用户在新建工作区时选用，或对已有工作区随时套用 / 切换 / 解绑 / 重置；
+- 支持 **1 个模版 → N 个工作区**：新建时既可绑定已有代码目录（适合单仓 / Monorepo），也可开启「多仓库模式（`managedCwd: true`）」由 daemon 分配 `<dataDir>/workspaces/<id>/cwd` 作托管主目录并把多个代码仓挂为附加目录；
+- 模版内的 `skills/`（只读优先级 `workspace > template > user`）、`bin/`（per-run 追加到子进程 `PATH`）和 `ui` 清单按 `template_key` 实时挂载，不污染用户代码仓库；
+- 模版内的 `bots/*.json` 在套用时全部自动创建，允许用户修改或删除（不会在后续重启或升级时复活）；`content/` 文档记录 SHA-256 hash，未修改的模板文档随版本平滑升级，用户改动永不被覆盖；
+- 若某历史单例内置空间从新版本 `spaces/` 中移除，启动时自动降级为普通工作区以便清理。
 旧的 `<dataDir>/defaultworkspace`
 fallback 已移除：启动时若发现空的历史行会清理，若该行仍有会话则降级为普通 dev 工作区以保留历史。
 

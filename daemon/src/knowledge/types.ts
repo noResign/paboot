@@ -43,8 +43,6 @@ export interface KnowledgeDocumentMeta {
   kind: DocumentKind;
   title: string;
   summary: string | null;
-  /** `null` means workspace-level; otherwise the owning end. */
-  endId: string | null;
   origin: DocumentOrigin;
   authority: DocumentAuthority;
   reviewStatus: ReviewStatus;
@@ -86,7 +84,8 @@ export interface CreateKnowledgeInput {
   title: string;
   body: string;
   kind?: DocumentKind;
-  endId?: string | null;
+  /** Optional relative subfolder under the kind's top-level dir (e.g. `backend/auth`). */
+  folder?: string | null;
   tags?: string[];
   summary?: string | null;
 }
@@ -95,7 +94,6 @@ export interface UpdateKnowledgeInput {
   title?: string;
   body?: string;
   kind?: DocumentKind;
-  endId?: string | null;
   tags?: string[];
   /** `null` clears the summary; omit to keep it. */
   summary?: string | null;
@@ -114,8 +112,6 @@ export interface CreateAgentDocumentInput extends CreateKnowledgeInput {
 }
 
 export interface ListKnowledgeFilter {
-  /** `'workspace'` selects `endId === null`; omit for all. */
-  endId?: string;
   kind?: DocumentKind;
   status?: ReviewStatus;
   /** Plan lifecycle filter; non-plan documents never match. */

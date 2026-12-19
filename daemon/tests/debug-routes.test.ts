@@ -39,7 +39,7 @@ function tmpDir(name: string): string {
 async function setup(): Promise<{ base: string; ctx: AppContext; recorder: DebugRecorder; snapshotId: number }> {
   const db = new Db(':memory:');
   dbs.push(db);
-  const { workspace } = db.ends.ensureLifeWorkspace(tmpDir('life'));
+  const { workspace } = db.workspaces.ensureLifeWorkspace(tmpDir('life'));
   const session = db.sessions.createSession({
     id: 's-debug',
     runtime: 'builtin',

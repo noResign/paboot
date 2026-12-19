@@ -38,6 +38,8 @@ export interface AgentProfileDto {
   historyRetentionDays?: number | null;
   /** Synthesized room leader ("默认"): shown in the roster, not an @ candidate. */
   isImplicit?: boolean;
+  /** Set when seeded from a space template's preset bot definition. */
+  templateBotKey?: string | null;
 }
 
 export interface AgentProfilesResponse {

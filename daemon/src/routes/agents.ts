@@ -111,6 +111,7 @@ function agentSummaryDto(agent: Agent, availability: AgentAvailability): AgentPr
     ...(agent.kind === 'peer' ? { peerAccess: agent.peerAccess } : {}),
     historyRetentionDays: agent.historyRetentionDays,
     isImplicit: agent.isImplicit,
+    templateBotKey: agent.templateBotKey,
   };
 }
 

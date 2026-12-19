@@ -28,14 +28,13 @@ function setup(): {
   db: Db;
   store: MemoryStore;
   workspace: WorkspaceRow;
-  lifeEndId: string;
 } {
   const db = new Db(':memory:');
   dbs.push(db);
   const store = new MemoryStore(tmpDir('memory'));
   stores.push(store);
-  const { workspace, end } = db.ends.ensureLifeWorkspace(tmpDir('life'));
-  return { db, store, workspace, lifeEndId: end.id };
+  const { workspace } = db.workspaces.ensureLifeWorkspace(tmpDir('life'));
+  return { db, store, workspace };
 }
 
 function lifeSession(db: Db, workspace: WorkspaceRow, id = 's-life'): SessionRow {
@@ -59,7 +58,6 @@ function capture(
     store,
     session,
     workspace,
-    ends: db.ends.listEnds(workspace.id),
     messages: db.messages.listMessages(session.id),
     runId,
   });
@@ -89,15 +87,15 @@ describe('capture filter', () => {
 });
 
 describe('memory scope resolver', () => {
-  it('writes life chats to the life workspace scope and tags the life end', () => {
-    const { db, workspace, lifeEndId } = setup();
+  it('writes life chats to the life workspace scope', () => {
+    const { db, workspace } = setup();
     const session = lifeSession(db, workspace);
-    const scope = resolveRunMemoryScope(session, workspace, db.ends.listEnds(workspace.id), 'run-1');
+    const scope = resolveRunMemoryScope(session, workspace, 'run-1');
 
     expect(scope).toMatchObject({
       scope: `workspace:${workspace.id}`,
       workspaceId: workspace.id,
-      endId: lifeEndId,
+      endId: null,
       sessionId: session.id,
       runId: 'run-1',
     });
@@ -115,7 +113,7 @@ describe('memory scope resolver', () => {
       permissionMode: 'ask',
       cwd: dev.path,
     });
-    expect(resolveRunMemoryScope(session, dev, db.ends.listEnds(dev.id))).toBeNull();
+    expect(resolveRunMemoryScope(session, dev)).toBeNull();
   });
 
   it('skips command and task-config sessions, and off-mode chats', () => {
@@ -170,7 +168,7 @@ describe('memory scope resolver', () => {
     const { db, workspace } = setup();
     const session = lifeSession(db, workspace);
     db.sessions.setSessionMemoryMode(session.id, 'no_injection');
-    expect(resolveRunMemoryScope(session, workspace, db.ends.listEnds(workspace.id))).not.toBeNull();
+    expect(resolveRunMemoryScope(session, workspace)).not.toBeNull();
   });
 });
 
@@ -231,7 +229,7 @@ describe('run ingest', () => {
 
     store.sources.addTombstone({
       scope: `workspace:${workspace.id}`,
-      endId: db.ends.listEnds(workspace.id)[0]?.id ?? null,
+      endId: null,
       contentHash: hashContent('我不吃香菜'),
       reason: 'forget',
     });

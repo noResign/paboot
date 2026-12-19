@@ -7,9 +7,11 @@ import type { KnowledgeDocument } from './types.js';
 // wins over a cached-but-stale answer.
 const VERSION_NOTE =
   '每条末尾的 v= 是该文件的正文版本；需要正文细节时请按路径 Read；版本变化时请重新读取。';
-const WORKSPACE_HEADER = `## 工作区知识（按需读取；正文不在上下文里）\n${VERSION_NOTE}`;
-const END_HEADER = `## 当前端知识（按需读取；正文不在上下文里）\n${VERSION_NOTE}`;
 const REQUIREMENTS_HEADER = `## 关联需求（按需读取；正文不在上下文里）\n${VERSION_NOTE}`;
+
+function workspaceHeader(root: string): string {
+  return `## 工作区知识（按需读取；正文不在上下文里）\n知识库根目录：${root}\n${VERSION_NOTE}`;
+}
 
 /**
  * Turn confirmed documents into assembler sections.
@@ -26,7 +28,6 @@ export function buildKnowledgeSections(
 ): ContextSection[] {
   const workspaceDocs: KnowledgeDocument[] = [];
   const requirementDocs: KnowledgeDocument[] = [];
-  const endDocs = new Map<string, KnowledgeDocument[]>();
 
   for (const doc of documents) {
     // Plans are task inputs, not always-on project context. They are injected
@@ -36,20 +37,11 @@ export function buildKnowledgeSections(
       requirementDocs.push(doc);
       continue;
     }
-    if (doc.endId) {
-      const list = endDocs.get(doc.endId) ?? [];
-      list.push(doc);
-      endDocs.set(doc.endId, list);
-      continue;
-    }
     workspaceDocs.push(doc);
   }
 
   const sections: ContextSection[] = [];
-  appendSection(sections, 'workspace', 'knowledge:workspace', WORKSPACE_HEADER, root, workspaceDocs);
-  for (const [endId, docs] of [...endDocs.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    appendSection(sections, 'end', `knowledge:end:${endId}`, END_HEADER, root, docs);
-  }
+  appendSection(sections, 'workspace', 'knowledge:workspace', workspaceHeader(root), root, workspaceDocs);
   appendSection(
     sections,
     'requirements',
@@ -84,7 +76,7 @@ function appendSection(
     });
   sections.push({
     kind,
-    scope: kind === 'end' ? 'end' : 'workspace',
+    scope: 'workspace',
     priority: 0,
     content: [header, ...lines].join('\n'),
     source,

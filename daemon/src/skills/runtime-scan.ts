@@ -79,6 +79,17 @@ function parseFile(file: string, id: string, layout: 'dir' | 'file'): ParsedEntr
   };
 }
 
+function resolveManagedRoots(scope: SkillScope, extraManagedRoots?: readonly string[]): string[] {
+  const roots: string[] = [];
+  const scopeReal = realOrNull(skillScopeDir(scope));
+  if (scopeReal) roots.push(scopeReal);
+  for (const dir of extraManagedRoots ?? []) {
+    const real = realOrNull(dir);
+    if (real && !roots.includes(real)) roots.push(real);
+  }
+  return roots;
+}
+
 /**
  * Every skill each runtime would discover in its own root, including skills
  * installed by other tools. paboot-created links are flagged so the UI can
@@ -87,8 +98,9 @@ function parseFile(file: string, id: string, layout: 'dir' | 'file'): ParsedEntr
 export function listRuntimeSkills(
   scope: SkillScope,
   homes: RuntimeHomes,
+  extraManagedRoots?: readonly string[],
 ): RuntimeSkillEntry[] {
-  const scopeReal = realOrNull(skillScopeDir(scope));
+  const managedRoots = resolveManagedRoots(scope, extraManagedRoots);
   const out: RuntimeSkillEntry[] = [];
 
   for (const root of runtimeSkillRoots(scope, homes)) {
@@ -117,7 +129,7 @@ export function listRuntimeSkills(
         layout: parsed.layout,
         symlink: entry.isSymbolicLink(),
         managedByPaboot:
-          resolved !== null && scopeReal !== null && isInside(scopeReal, resolved),
+          resolved !== null && managedRoots.some((managed) => isInside(managed, resolved)),
       });
     }
   }
@@ -137,6 +149,7 @@ export function deleteRuntimeSkill(
   homes: RuntimeHomes,
   runtime: SkillRuntime,
   id: string,
+  extraManagedRoots?: readonly string[],
 ): void {
   if (!RUNTIMES.includes(runtime)) {
     throw new SkillError(`unknown runtime: ${String(runtime)}`, 'invalid_skill_runtime', 400);
@@ -162,9 +175,9 @@ export function deleteRuntimeSkill(
 
   const stat = fs.lstatSync(target);
   if (stat.isSymbolicLink()) {
-    const scopeReal = realOrNull(skillScopeDir(scope));
+    const managedRoots = resolveManagedRoots(scope, extraManagedRoots);
     const resolved = realOrNull(target) ?? linkTarget(target);
-    if (resolved !== null && scopeReal !== null && isInside(scopeReal, resolved)) {
+    if (resolved !== null && managedRoots.some((managed) => isInside(managed, resolved))) {
       throw new SkillError(
         'this skill is linked by paboot; delete it from the paboot list instead',
         'skill_managed_by_paboot',

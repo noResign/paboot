@@ -9,6 +9,7 @@ import com.noresign.paboot.ui.identity.clampPermissionMode
 import com.noresign.paboot.util.friendlyError
 import com.noresign.paboot.network.daemon.dto.DirectoryEntryDto
 import com.noresign.paboot.network.daemon.dto.ReplyStyleDto
+import com.noresign.paboot.network.daemon.dto.SpaceTemplateDto
 import com.noresign.paboot.network.daemon.dto.UpdateConfigRequest
 import com.noresign.paboot.network.daemon.dto.WorkspaceDto
 import com.noresign.paboot.network.http.NetworkResult
@@ -35,6 +36,7 @@ sealed class SettingsUiState {
     data class Ready(
         val version: String,
         val workspaces: List<WorkspaceDto>,
+        val templates: List<SpaceTemplateDto> = emptyList(),
         val defaultWorkspaceId: String?,
         val defaultPermissionMode: String,
         val bypassAllowed: Boolean = true,
@@ -62,6 +64,9 @@ class SettingsViewModel(
     /** 目录选择器的落点：null = 新增工作区；非空 = 给该工作区加一个附加目录。 */
     private val _dirTargetWorkspaceId = MutableStateFlow<String?>(null)
     val dirTargetWorkspaceId = _dirTargetWorkspaceId.asStateFlow()
+
+    /** 新增工作区时用户选中的模版 key（供目录选择确认后传给 daemon）。 */
+    private var pendingTemplateKey: String? = null
 
     /** 改默认权限失败的提示：选项已乐观选中，失败时回滚，这里说明为什么弹回去了。 */
     private val _permissionModeError = MutableStateFlow<String?>(null)
@@ -117,9 +122,12 @@ class SettingsViewModel(
             _selectedWorkspaceId.value = selected
             val selectedWorkspace = workspaceList.find { it.id == selected }
             WorkspaceSelection.select(selected, selectedWorkspace?.path, selectedWorkspace?.family)
+            val templatesResult = workspaceRepository.listSpaceTemplates()
+            val templates = (templatesResult as? NetworkResult.Success)?.data ?: emptyList()
             _uiState.value = SettingsUiState.Ready(
                 version = (health as NetworkResult.Success).data.version ?: "unknown",
                 workspaces = workspaceList,
+                templates = templates,
                 defaultWorkspaceId = configData.defaultWorkspaceId,
                 defaultPermissionMode = clampPermissionMode(
                     configData.defaultPermissionMode,
@@ -233,8 +241,9 @@ class SettingsViewModel(
     }
 
     /** [workspaceId] 为 null 时是「新增工作区」，否则是给该工作区添加附加目录。 */
-    fun openDirectoryPicker(workspaceId: String? = null) {
+    fun openDirectoryPicker(workspaceId: String? = null, templateKey: String? = null) {
         _dirTargetWorkspaceId.value = workspaceId
+        pendingTemplateKey = if (workspaceId == null) templateKey else null
         // 先把状态清空，等第一层列表回来再显示弹窗：先弹骨架再换列表会闪一下。
         _directoryPicker.value = null
         loadDirectories(null, false)
@@ -243,6 +252,7 @@ class SettingsViewModel(
     fun closeDirectoryPicker() {
         _directoryPicker.value = null
         _dirTargetWorkspaceId.value = null
+        pendingTemplateKey = null
     }
 
     /** 目录选择器确认：按落点分派到「新增工作区」或「添加附加目录」。 */
@@ -250,7 +260,9 @@ class SettingsViewModel(
         val current = _directoryPicker.value as? DirectoryPickerUiState.Ready ?: return
         val target = _dirTargetWorkspaceId.value
         if (target == null) {
-            createWorkspaceFromCurrentDirectory()
+            val tpl = pendingTemplateKey
+            pendingTemplateKey = null
+            createWorkspaceFromCurrentDirectory(tpl)
         } else {
             addWorkspaceDir(target, current.path)
         }
@@ -308,10 +320,10 @@ class SettingsViewModel(
         loadDirectories(current.path, !current.showHidden)
     }
 
-    fun createWorkspaceFromCurrentDirectory() {
+    fun createWorkspaceFromCurrentDirectory(templateKey: String? = null) {
         val current = _directoryPicker.value as? DirectoryPickerUiState.Ready ?: return
         viewModelScope.launch {
-            when (val r = workspaceRepository.createWorkspace(current.path)) {
+            when (val r = workspaceRepository.createWorkspace(path = current.path, templateKey = templateKey)) {
                 is NetworkResult.Success -> {
                     _selectedWorkspaceId.value = r.data.id
                     WorkspaceSelection.select(r.data.id, r.data.path, r.data.family)
@@ -321,6 +333,43 @@ class SettingsViewModel(
                 is NetworkResult.Error -> {
                     _directoryPicker.value = DirectoryPickerUiState.Error(friendlyError(r))
                 }
+            }
+        }
+    }
+
+    fun createManagedWorkspace(name: String?, templateKey: String?) {
+        viewModelScope.launch {
+            when (val r = workspaceRepository.createWorkspace(
+                name = name,
+                managedCwd = true,
+                templateKey = templateKey,
+            )) {
+                is NetworkResult.Success -> {
+                    _selectedWorkspaceId.value = r.data.id
+                    WorkspaceSelection.select(r.data.id, r.data.path, r.data.family)
+                    load()
+                }
+                is NetworkResult.Error -> {
+                    _uiState.value = SettingsUiState.Error(friendlyError(r))
+                }
+            }
+        }
+    }
+
+    fun applyWorkspaceTemplate(workspaceId: String, templateKey: String?) {
+        viewModelScope.launch {
+            when (val r = workspaceRepository.applyWorkspaceTemplate(workspaceId, templateKey)) {
+                is NetworkResult.Success -> load()
+                is NetworkResult.Error -> _uiState.value = SettingsUiState.Error(friendlyError(r))
+            }
+        }
+    }
+
+    fun resetWorkspaceTemplate(workspaceId: String) {
+        viewModelScope.launch {
+            when (val r = workspaceRepository.resetWorkspaceTemplate(workspaceId, docs = true, bots = true)) {
+                is NetworkResult.Success -> load()
+                is NetworkResult.Error -> _uiState.value = SettingsUiState.Error(friendlyError(r))
             }
         }
     }

@@ -1,7 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, exportKnowledge } from '../../ipc/client';
 import { Icon } from '../../ui/Icon';
+import { Markdown } from '../chat/Markdown';
 import { PLAN_STATUS_LABELS } from '../cabinet/planStatus';
+import {
+  TOP_FOLDERS,
+  basenameOf,
+  buildKnowledgeTree,
+  topFolderForKind,
+  type KnowledgeTreeFolder,
+  type TopFolderKey,
+} from './knowledgeTree';
 import type {
   KnowledgeDocDetailDto,
   KnowledgeDocDto,
@@ -15,33 +24,23 @@ interface Props {
   onClose(): void;
 }
 
-const KINDS: Array<{ id: KnowledgeDocumentKind; label: string }> = [
-  { id: 'workspace_context', label: '工作区总览' },
-  { id: 'convention', label: '规范' },
-  { id: 'requirement', label: '需求' },
+const KNOWLEDGE_SUBKINDS: Array<{ id: KnowledgeDocumentKind; label: string }> = [
+  { id: 'note', label: '笔记' },
   { id: 'tech_doc', label: '技术文档' },
   { id: 'adr', label: 'ADR' },
   { id: 'decision', label: '决策' },
   { id: 'gotcha', label: '踩坑' },
   { id: 'contract', label: '契约' },
   { id: 'runbook', label: 'Runbook' },
-  { id: 'note', label: '笔记' },
-  { id: 'plan', label: '方案' },
 ];
 
-type KnowledgeFilter = 'all' | 'unverified' | 'verified' | 'missing';
-
-const FILTERS: Array<{ id: KnowledgeFilter; label: string }> = [
-  { id: 'all', label: '全部' },
-  { id: 'unverified', label: '未核验' },
-  { id: 'verified', label: '已核验' },
-  { id: 'missing', label: '缺失' },
-];
+const CREATABLE_ROOTS = TOP_FOLDERS.filter((item) => item.creatable);
 
 interface FormState {
   title: string;
   kind: KnowledgeDocumentKind;
-  endId: string;
+  rootDir: TopFolderKey;
+  subFolder: string;
   tags: string;
   summary: string;
   body: string;
@@ -50,7 +49,8 @@ interface FormState {
 const EMPTY_FORM: FormState = {
   title: '',
   kind: 'note',
-  endId: '',
+  rootDir: 'knowledge',
+  subFolder: '',
   tags: '',
   summary: '',
   body: '',
@@ -60,7 +60,8 @@ function formFrom(detail: KnowledgeDocDetailDto): FormState {
   return {
     title: detail.title,
     kind: detail.kind,
-    endId: detail.endId ?? '',
+    rootDir: topFolderForKind(detail.kind),
+    subFolder: '',
     tags: detail.tags.join(', '),
     summary: detail.summary ?? '',
     body: detail.body,
@@ -76,41 +77,41 @@ function errorMessage(data: unknown, status: number): string {
   return `请求失败（HTTP ${status}）`;
 }
 
-function isVerified(doc: KnowledgeDocDto): boolean {
-  return doc.authority === 'curated';
+function renderPathBreadcrumb(posixPath: string): string {
+  return posixPath.split('/').join(' / ');
 }
 
 /**
- * K0 knowledge manager. Knowledge is collected automatically; the only
- * governance state is the human-verification marker. Editing or verifying marks
- * a document verified; an external content change resets it to unverified.
+ * K0 knowledge explorer & Markdown editor.
+ *
+ * Mirrors the workspace knowledge directory tree (`WORKSPACE.md`,
+ * `conventions/`, `requirements/`, `knowledge/`, `plans/`). Files are
+ * auto-collected from disk; saving from the UI marks the document curated
+ * silently without exposing verification workflow chrome.
  */
 export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
-  const [filter, setFilter] = useState<KnowledgeFilter>('all');
   const [query, setQuery] = useState('');
   const [documents, setDocuments] = useState<KnowledgeDocDto[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<KnowledgeDocDetailDto | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [creating, setCreating] = useState(false);
-  const [customKind, setCustomKind] = useState(false);
-  const [showCreateMenu, setShowCreateMenu] = useState(false);
+  const [viewMode, setViewMode] = useState<'edit' | 'preview'>('edit');
+  const [showProps, setShowProps] = useState(false);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Tab switches keep the previous list visible and only swap it when the new
-  // result lands. Sequence numbers also drop responses from a stale filter, so
-  // a slow request cannot overwrite the tab the user is looking at now.
   const requestSeq = useRef(0);
+  const autoOpenedRef = useRef(false);
+
   const load = useCallback(async () => {
     const seq = ++requestSeq.current;
     setLoading(true);
     const res = await api.knowledge(workspaceId, {
-      verified: filter === 'unverified' ? false : filter === 'verified' ? true : undefined,
-      status: filter === 'missing' ? 'missing' : undefined,
       q: query.trim() || undefined,
     });
     if (seq !== requestSeq.current) return;
@@ -121,85 +122,84 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
       return;
     }
     setError(null);
-    setDocuments((res.data as { documents: KnowledgeDocDto[] }).documents);
-  }, [workspaceId, filter, query]);
+    const docs = ((res.data as { documents: KnowledgeDocDto[] }).documents ?? []).filter(
+      (doc) => doc.reviewStatus !== 'missing',
+    );
+    setDocuments(docs);
+  }, [workspaceId, query]);
 
   useEffect(() => {
-    const timer = setTimeout(() => void load(), 200);
+    const timer = setTimeout(() => void load(), query.trim() ? 180 : 0);
     return () => clearTimeout(timer);
-  }, [load]);
+  }, [load, query]);
 
-  useEffect(() => {
-    function onKey(event: KeyboardEvent): void {
-      if (event.key !== 'Escape') return;
-      if (showCreateMenu) {
-        setShowCreateMenu(false);
+  const open = useCallback(
+    async (doc: KnowledgeDocDto): Promise<void> => {
+      setCreating(false);
+      setSelectedId(doc.id);
+      setError(null);
+      const res = await api.knowledgeDoc(workspaceId, doc.id);
+      if (!res.ok) {
+        setError(errorMessage(res.data, res.status));
         return;
       }
-      onClose();
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, showCreateMenu]);
+      const loaded = (res.data as { document: KnowledgeDocDetailDto }).document;
+      setDetail(loaded);
+      setForm(formFrom(loaded));
+    },
+    [workspaceId],
+  );
+
+  // Open the workspace overview (or first doc) automatically on first load.
+  useEffect(() => {
+    if (autoOpenedRef.current || !loadedOnce || creating || selectedId) return;
+    if (documents.length === 0) return;
+    autoOpenedRef.current = true;
+    const overview = documents.find((doc) => doc.path === 'WORKSPACE.md') ?? documents[0]!;
+    void open(overview);
+  }, [loadedOnce, creating, selectedId, documents, open]);
 
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), 2600);
+    const timer = setTimeout(() => setNotice(null), 2400);
     return () => clearTimeout(timer);
   }, [notice]);
 
-  async function open(doc: KnowledgeDocDto): Promise<void> {
-    setCreating(false);
-    setSelectedId(doc.id);
-    setError(null);
-    const res = await api.knowledgeDoc(workspaceId, doc.id);
-    if (!res.ok) {
-      setError(errorMessage(res.data, res.status));
-      return;
-    }
-    const loaded = (res.data as { document: KnowledgeDocDetailDto }).document;
-    setDetail(loaded);
-    setForm(formFrom(loaded));
-  }
+  const tree = useMemo(() => buildKnowledgeTree(documents), [documents]);
 
-  function openCreateMenu(): void {
-    setShowCreateMenu(true);
-  }
-
-  function startCreate(
-    kind: KnowledgeDocumentKind,
-    options: { custom?: boolean; title?: string } = {},
-  ): void {
+  function startCreateIn(rootDir: TopFolderKey, subFolder = ''): void {
+    const meta = TOP_FOLDERS.find((item) => item.key === rootDir) ?? TOP_FOLDERS[2]!;
     setCreating(true);
-    setCustomKind(options.custom === true);
-    setShowCreateMenu(false);
     setSelectedId(null);
     setDetail(null);
-    setForm({ ...EMPTY_FORM, kind, title: options.title ?? '' });
+    setViewMode('edit');
+    setShowProps(false);
     setError(null);
-  }
-
-  async function startWithPreset(
-    kind: 'convention' | 'note' | 'requirement',
-  ): Promise<void> {
-    if (kind === 'convention') {
-      const res = await api.knowledge(workspaceId, {});
-      if (res.ok) {
-        const existing = (res.data as { documents: KnowledgeDocDto[] }).documents.find(
-          (doc) => doc.kind === 'convention' && doc.endId === null,
-        );
-        if (existing) {
-          setShowCreateMenu(false);
-          setNotice('规范文档已存在，已打开现有文档');
-          void open(existing);
-          return;
-        }
-      }
+    setForm({
+      ...EMPTY_FORM,
+      rootDir: meta.key,
+      kind: meta.defaultKind,
+      subFolder,
+    });
+    // Ensure the target folder branch is expanded so the user sees where it lands.
+    if (collapsed[rootDir]) {
+      setCollapsed((prev) => ({ ...prev, [rootDir]: false }));
     }
-    startCreate(kind, kind === 'convention' ? { title: '开发约定' } : {});
   }
 
-  async function save(): Promise<void> {
+  function changeCreateRoot(nextRoot: TopFolderKey): void {
+    const meta = TOP_FOLDERS.find((item) => item.key === nextRoot);
+    if (!meta) return;
+    setForm((prev) => ({
+      ...prev,
+      rootDir: nextRoot,
+      kind: nextRoot === 'knowledge' && KNOWLEDGE_SUBKINDS.some((k) => k.id === prev.kind)
+        ? prev.kind
+        : meta.defaultKind,
+    }));
+  }
+
+  const save = useCallback(async (): Promise<void> => {
     const title = form.title.trim();
     if (!title) {
       setError('标题不能为空');
@@ -207,32 +207,33 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
     }
     setBusy(true);
     setError(null);
-    const body = {
-      title,
-      body: form.body,
-      kind: form.kind,
-      endId: form.endId.trim() || null,
-      tags: form.tags
-        .split(',')
-        .map((tag) => tag.trim())
-        .filter(Boolean),
-      summary: form.summary.trim() || null,
-    };
+    const tags = form.tags
+      .split(',')
+      .map((tag) => tag.trim())
+      .filter(Boolean);
+    const summary = form.summary.trim() || null;
+
     const res = creating
-      ? await api.createKnowledgeDoc(workspaceId, body)
+      ? await api.createKnowledgeDoc(workspaceId, {
+          title,
+          body: form.body,
+          kind: form.kind,
+          folder: form.subFolder.trim() || null,
+          tags,
+          summary,
+        })
       : selectedId
-        ? await api.updateKnowledgeDoc(workspaceId, selectedId, body)
+        ? await api.updateKnowledgeDoc(workspaceId, selectedId, {
+            title,
+            body: form.body,
+            kind: form.kind,
+            tags,
+            summary,
+          })
         : null;
     setBusy(false);
     if (!res) return;
     if (!res.ok) {
-      const data = res.data as { code?: unknown; document?: KnowledgeDocDto } | null;
-      if (data && data.code === 'knowledge_convention_exists' && data.document) {
-        setCreating(false);
-        setNotice('规范文档已存在，已打开现有文档');
-        void open(data.document);
-        return;
-      }
       setError(errorMessage(res.data, res.status));
       return;
     }
@@ -241,25 +242,27 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
     setSelectedId(saved.id);
     setDetail(saved);
     setForm(formFrom(saved));
-    setNotice(creating ? '已创建（已核验）' : '已保存（已核验）');
+    setNotice(creating ? `已创建 ${saved.path}` : '已保存');
     void load();
-  }
+  }, [creating, form, load, selectedId, workspaceId]);
 
-  async function setVerified(verified: boolean): Promise<void> {
-    if (!selectedId) return;
-    setBusy(true);
-    setError(null);
-    const res = await api.verifyKnowledgeDoc(workspaceId, selectedId, verified);
-    setBusy(false);
-    if (!res.ok) {
-      setError(errorMessage(res.data, res.status));
-      return;
+  // Keyboard shortcuts: Esc closes modal; Cmd/Ctrl+S saves active document.
+  useEffect(() => {
+    function onKey(event: KeyboardEvent): void {
+      if (event.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        if (creating || detail !== null) {
+          event.preventDefault();
+          if (!busy) void save();
+        }
+      }
     }
-    setNotice(verified ? '已标记为人工核验' : '已取消核验');
-    const doc = (res.data as { document: KnowledgeDocDto }).document;
-    void open(doc);
-    void load();
-  }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [busy, creating, detail, onClose, save]);
 
   async function changePlanStatus(status: KnowledgePlanStatus): Promise<void> {
     if (!selectedId) return;
@@ -272,7 +275,6 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
       setError(errorMessage(res.data, res.status));
       return;
     }
-    // Patch local state in place (do not re-open) so unsaved body edits survive.
     setDetail((prev) => (prev && prev.id === id ? { ...prev, planStatus: status } : prev));
     setDocuments((prev) =>
       prev.map((doc) => (doc.id === id ? { ...doc, planStatus: status } : doc)),
@@ -282,7 +284,7 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
 
   async function remove(): Promise<void> {
     if (!selectedId) return;
-    if (!window.confirm(`删除「${form.title || detail?.title || '这篇知识'}」？此操作不可恢复。`)) return;
+    if (!window.confirm(`删除「${form.title || detail?.title || '这篇文档'}」？此操作不可恢复。`)) return;
     setBusy(true);
     const res = await api.deleteKnowledgeDoc(workspaceId, selectedId);
     setBusy(false);
@@ -293,7 +295,7 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
     setSelectedId(null);
     setDetail(null);
     setForm(EMPTY_FORM);
-    setNotice('已永久删除');
+    setNotice('已删除');
     void load();
   }
 
@@ -308,20 +310,113 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
     else if (res.code !== 'canceled') setError(res.message);
   }
 
+  function toggleFolder(folderPath: string): void {
+    setCollapsed((prev) => ({ ...prev, [folderPath]: !prev[folderPath] }));
+  }
+
+  function renderFileRow(doc: KnowledgeDocDto, depth: number, showFullPath = false) {
+    const active = !creating && selectedId === doc.id;
+    const fileName = basenameOf(doc.path);
+    const isAi = doc.origin === 'agent';
+    const isDerived = doc.authority === 'derived' && !isAi;
+    return (
+      <button
+        key={doc.id}
+        type="button"
+        className={`kn-tree-file${active ? ' is-active' : ''}`}
+        style={{ paddingLeft: 10 + depth * 14 }}
+        title={doc.path}
+        onClick={() => void open(doc)}
+      >
+        <Icon name="file" size={13} className="kn-tree-icon" />
+        <span className="kn-tree-file-main">
+          <span className="kn-tree-file-title">{doc.title}</span>
+          {showFullPath ? (
+            <span className="kn-tree-file-sub mono">{doc.path}</span>
+          ) : (
+            fileName.toLowerCase() !== `${doc.title.toLowerCase()}.md` && (
+              <span className="kn-tree-file-sub mono">{fileName}</span>
+            )
+          )}
+        </span>
+        {doc.kind === 'plan' && doc.planStatus && (
+          <span className={`kn-status plan-${doc.planStatus}`}>
+            {PLAN_STATUS_LABELS[doc.planStatus]}
+          </span>
+        )}
+        {isAi && <span className="kn-ai-pill" title="由 Bot 生成">AI</span>}
+        {isDerived && <span className="kn-derived-dot" title="外部新增或修改，保存后自动确认" />}
+      </button>
+    );
+  }
+
+  function renderFolder(folder: KnowledgeTreeFolder, depth: number) {
+    const isCollapsed = collapsed[folder.path] === true;
+    return (
+      <div key={folder.path} className="kn-tree-group">
+        <div
+          className="kn-tree-folder-row"
+          style={{ paddingLeft: 6 + depth * 14 }}
+        >
+          <button
+            type="button"
+            className="kn-tree-folder-btn"
+            onClick={() => toggleFolder(folder.path)}
+          >
+            <Icon
+              name={isCollapsed ? 'chevron-right' : 'chevron-down'}
+              size={12}
+              className="kn-tree-chevron"
+            />
+            <Icon name="folder" size={13} className="kn-tree-icon" />
+            <span className="kn-tree-folder-name mono">{folder.name}</span>
+            {folder.alias && <span className="kn-tree-folder-alias">{folder.alias}</span>}
+            {folder.totalCount > 0 && (
+              <span className="kn-tree-folder-count">{folder.totalCount}</span>
+            )}
+          </button>
+          {folder.creatable && (
+            <button
+              type="button"
+              className="kn-tree-add"
+              title={`在 ${folder.path}/ 下新建文档`}
+              aria-label={`在 ${folder.path}/ 下新建文档`}
+              disabled={busy}
+              onClick={(event) => {
+                event.stopPropagation();
+                startCreateIn(folder.rootDir, folder.subFolder);
+              }}
+            >
+              <Icon name="plus" size={12} />
+            </button>
+          )}
+        </div>
+        {!isCollapsed && (
+          <div className="kn-tree-children">
+            {folder.folders.map((child) => renderFolder(child, depth + 1))}
+            {folder.files.map((doc) => renderFileRow(doc, depth + 1))}
+            {folder.folders.length === 0 && folder.files.length === 0 && (
+              <div
+                className="kn-tree-empty-folder"
+                style={{ paddingLeft: 28 + depth * 14 }}
+              >
+                空目录
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   const editing = creating || detail !== null;
   const initialLoading = loading && !loadedOnce;
-  const emptyTitle = initialLoading
-    ? '加载中…'
-    : documents.length === 0
-      ? filter === 'all'
-        ? '还没有知识文档'
-        : '没有匹配的知识'
-      : '选择一篇知识';
-  const emptyHint = documents.length === 0
-    ? filter === 'all'
-      ? '把 Markdown 放进知识目录会自动收录；也可以直接新建一篇。'
-      : '当前筛选没有文档，换个筛选或新建一篇。'
-    : '从左侧选择一篇查看、编辑和核验。';
+  const isSearching = query.trim().length > 0;
+  const isKnowledgeKind =
+    form.kind !== 'workspace_context' &&
+    form.kind !== 'convention' &&
+    form.kind !== 'requirement' &&
+    form.kind !== 'plan';
 
   return (
     <div
@@ -337,17 +432,21 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
         <header className="kn-head">
           <div className="kn-head-copy">
             <div className="kn-head-title">
-              <h2>知识</h2>
+              <h2>知识库</h2>
               <span className="kn-workspace-chip">{workspaceName}</span>
             </div>
             <p className="hint">
-              文件自动收录，按指针注入；规范/知识/需求可按需新建，未核验条目可人工核验。
+              与工作区知识目录实时同步，按目录组织总览、规范、需求与资料（支持多级子目录）。
             </p>
           </div>
           <div className="kn-head-actions">
-            <button className="btn primary" onClick={openCreateMenu} disabled={busy}>
+            <button
+              className="btn primary"
+              onClick={() => startCreateIn('knowledge')}
+              disabled={busy}
+            >
               <Icon name="plus" size={14} />
-              新建
+              新建文档
             </button>
             <button className="btn" onClick={() => void doExport()} disabled={busy}>
               导出 ZIP
@@ -357,28 +456,18 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
             </button>
           </div>
         </header>
+
         <div className="kn-body">
           <aside className="kn-list">
             <div className="kn-sidebar-head">
-              <span className="kn-sidebar-title">知识文档</span>
-              <span className="kn-sidebar-count">{documents.length}</span>
-            </div>
-            <div className="kn-tabs">
-              {FILTERS.map((tab) => (
-                <button
-                  key={tab.id}
-                  className={`kn-tab${filter === tab.id ? ' is-active' : ''}`}
-                  onClick={() => setFilter(tab.id)}
-                >
-                  {tab.label}
-                </button>
-              ))}
+              <span className="kn-sidebar-title">目录</span>
+              <span className="kn-sidebar-count">{tree.totalDocs}</span>
             </div>
             <div className="kn-search-wrap">
               <Icon name="search" size={14} />
               <input
                 className="kn-search"
-                placeholder="搜索标题、摘要、标签、正文"
+                placeholder="搜索标题、路径或正文…"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
@@ -386,43 +475,23 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
             <div className="kn-items">
               {initialLoading ? (
                 <p className="kn-list-hint">加载中…</p>
-              ) : documents.length === 0 ? (
-                <div className="kn-list-empty">
-                  <Icon name="folder" size={18} />
-                  <span>{filter === 'all' ? '暂无知识' : '没有匹配的知识'}</span>
-                  <span className="hint">放到知识目录会自动收录</span>
-                </div>
+              ) : isSearching ? (
+                documents.length === 0 ? (
+                  <div className="kn-list-empty">
+                    <Icon name="search" size={18} />
+                    <span>没有匹配的文档</span>
+                  </div>
+                ) : (
+                  <div className="kn-tree-search-list">
+                    {documents.map((doc) => renderFileRow(doc, 0, true))}
+                  </div>
+                )
               ) : (
-                documents.map((doc) => (
-                  <button
-                    key={doc.id}
-                    className={`kn-item${selectedId === doc.id ? ' is-active' : ''}`}
-                    onClick={() => void open(doc)}
-                  >
-                    <span className="kn-item-title">{doc.title}</span>
-                    <span className="kn-item-meta">
-                      <span
-                        className={`kn-status ${
-                          doc.reviewStatus === 'missing'
-                            ? 'missing'
-                            : isVerified(doc)
-                              ? 'verified'
-                              : 'unverified'
-                        }`}
-                      >
-                        {doc.reviewStatus === 'missing' ? '文件缺失' : isVerified(doc) ? '已核验' : '未核验'}
-                      </span>
-                      {doc.kind === 'plan' && doc.planStatus && (
-                        <span className={`kn-status plan-${doc.planStatus}`}>
-                          {PLAN_STATUS_LABELS[doc.planStatus]}
-                        </span>
-                      )}
-                      <span>{KINDS.find((kind) => kind.id === doc.kind)?.label ?? doc.kind}</span>
-                      {doc.endId && <span>· {doc.endId}</span>}
-                    </span>
-                    <span className="kn-item-path mono">{doc.path}</span>
-                  </button>
-                ))
+                <div className="kn-tree">
+                  {tree.rootFiles.map((doc) => renderFileRow(doc, 0))}
+                  {tree.rootFiles.length > 0 && <div className="kn-tree-divider" />}
+                  {tree.folders.map((folder) => renderFolder(folder, 0))}
+                </div>
               )}
             </div>
           </aside>
@@ -433,214 +502,205 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
                 <div className="kn-empty-icon">
                   <Icon name={documents.length === 0 ? 'folder' : 'file'} size={26} />
                 </div>
-                <h3>{emptyTitle}</h3>
-                <p className="hint">{emptyHint}</p>
+                <h3>{initialLoading ? '加载中…' : documents.length === 0 ? '还没有知识文档' : '选择一篇文档'}</h3>
+                <p className="hint">
+                  {documents.length === 0
+                    ? '点击左侧任意目录旁的 + 号新建文档，或直接把 Markdown 放入知识目录。'
+                    : '从左侧目录树选择一篇文档阅读或编辑。'}
+                </p>
                 <div className="kn-empty-actions">
-                  <button className="btn primary" onClick={openCreateMenu} disabled={busy}>
+                  <button
+                    className="btn primary"
+                    onClick={() => startCreateIn('knowledge')}
+                    disabled={busy}
+                  >
                     <Icon name="plus" size={14} />
-                    新建
+                    新建文档
                   </button>
                   <button className="btn" onClick={() => void doExport()} disabled={busy}>
                     导出 ZIP
                   </button>
                 </div>
-                <div className="kn-empty-steps">
-                  <span>自动收录</span>
-                  <span>指针注入</span>
-                  <span>未核验标注</span>
-                </div>
               </div>
             ) : (
               <>
-                <div className="kn-detail-head">
-                  <h3>{creating ? '新建文档' : '编辑文档'}</h3>
-                  {detail && (
-                    <div className="kn-detail-badges">
-                      {detail.kind === 'plan' && detail.planStatus && (
-                        <span className={`kn-status plan-${detail.planStatus}`}>
-                          {PLAN_STATUS_LABELS[detail.planStatus]}
-                        </span>
-                      )}
-                      <span
-                        className={`kn-status ${
-                          detail.reviewStatus === 'missing'
-                            ? 'missing'
-                            : isVerified(detail)
-                              ? 'verified'
-                              : 'unverified'
-                        }`}
-                      >
-                        {detail.reviewStatus === 'missing'
-                          ? '文件缺失'
-                          : isVerified(detail)
-                            ? '已核验'
-                            : '未核验'}
-                      </span>
-                    </div>
-                  )}
-                </div>
-                <div className="kn-fields">
-                  <label>
-                    <span>标题</span>
-                    <input
-                      value={form.title}
-                      onChange={(event) => setForm({ ...form, title: event.target.value })}
-                      disabled={busy}
-                    />
-                  </label>
-                  {(!creating || customKind) && (
-                    <label>
-                      <span>类型</span>
-                      <select
-                        value={form.kind}
-                        onChange={(event) =>
-                          setForm({ ...form, kind: event.target.value as KnowledgeDocumentKind })
-                        }
-                        disabled={busy}
-                      >
-                        {(creating
-                          ? KINDS.filter((kind) => kind.id !== 'workspace_context')
-                          : KINDS
-                        ).map((kind) => (
-                          <option key={kind.id} value={kind.id}>
-                            {kind.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                  {detail?.kind === 'plan' && (
-                    <label>
-                      <span>方案状态</span>
-                      <select
-                        value={detail.planStatus ?? 'draft'}
-                        onChange={(event) =>
-                          void changePlanStatus(event.target.value as KnowledgePlanStatus)
-                        }
-                        disabled={busy || detail.reviewStatus === 'missing'}
-                        title={
-                          detail.reviewStatus === 'missing' ? '文件缺失，无法修改状态' : undefined
-                        }
-                      >
-                        {(Object.keys(PLAN_STATUS_LABELS) as KnowledgePlanStatus[]).map(
-                          (status) => (
-                            <option key={status} value={status}>
-                              {PLAN_STATUS_LABELS[status]}
+                <div className="kn-detail-bar">
+                  <div className="kn-detail-loc">
+                    {creating ? (
+                      <div className="kn-create-path">
+                        <select
+                          className="kn-path-select mono"
+                          value={form.rootDir}
+                          onChange={(event) => changeCreateRoot(event.target.value as TopFolderKey)}
+                          disabled={busy}
+                          aria-label="目标目录"
+                        >
+                          {CREATABLE_ROOTS.map((root) => (
+                            <option key={root.key} value={root.key}>
+                              {root.key}/ ({root.alias})
                             </option>
-                          ),
+                          ))}
+                        </select>
+                        <span className="kn-path-sep">/</span>
+                        <input
+                          className="kn-path-sub mono"
+                          value={form.subFolder}
+                          onChange={(event) => setForm({ ...form, subFolder: event.target.value })}
+                          placeholder="子目录（可选，如 backend/auth）"
+                          disabled={busy}
+                        />
+                      </div>
+                    ) : (
+                      <div className="kn-breadcrumb-wrap">
+                        <span className="kn-breadcrumb mono" title={detail?.path}>
+                          {detail ? renderPathBreadcrumb(detail.path) : ''}
+                        </span>
+                        {detail?.kind === 'plan' && (
+                          <select
+                            className="kn-plan-select"
+                            value={detail.planStatus ?? 'draft'}
+                            onChange={(event) =>
+                              void changePlanStatus(event.target.value as KnowledgePlanStatus)
+                            }
+                            disabled={busy}
+                            aria-label="方案状态"
+                          >
+                            {(Object.keys(PLAN_STATUS_LABELS) as KnowledgePlanStatus[]).map(
+                              (status) => (
+                                <option key={status} value={status}>
+                                  {PLAN_STATUS_LABELS[status]}
+                                </option>
+                              ),
+                            )}
+                          </select>
                         )}
-                      </select>
-                    </label>
-                  )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="kn-detail-tools">
+                    <div className="kn-mode-toggle" role="tablist" aria-label="视图模式">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={viewMode === 'edit'}
+                        className={`kn-mode-btn${viewMode === 'edit' ? ' is-active' : ''}`}
+                        onClick={() => setViewMode('edit')}
+                      >
+                        <Icon name="pencil" size={12} />
+                        编辑
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={viewMode === 'preview'}
+                        className={`kn-mode-btn${viewMode === 'preview' ? ' is-active' : ''}`}
+                        onClick={() => setViewMode('preview')}
+                      >
+                        <Icon name="eye" size={12} />
+                        预览
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className={`btn tiny ghost${showProps ? ' is-active' : ''}`}
+                      onClick={() => setShowProps((prev) => !prev)}
+                      title="展开或收起文档属性（摘要、分类、标签）"
+                    >
+                      <Icon name="sliders" size={12} />
+                      属性
+                    </button>
+                    <button
+                      type="button"
+                      className="btn tiny primary"
+                      onClick={() => void save()}
+                      disabled={busy}
+                    >
+                      {creating ? '创建' : '保存'}
+                    </button>
+                    {detail && (
+                      <button
+                        type="button"
+                        className="btn tiny danger"
+                        onClick={() => void remove()}
+                        disabled={busy}
+                        title="永久删除该文档"
+                      >
+                        删除
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <label className="kn-summary">
-                  <span>摘要（留空自动取第一段）</span>
-                  <input
-                    value={form.summary}
-                    onChange={(event) => setForm({ ...form, summary: event.target.value })}
-                    disabled={busy}
-                  />
-                </label>
-                {detail && (
-                  <div className="kn-meta mono">
-                    <span>{detail.path}</span>
-                    <span>
-                      {isVerified(detail) ? '已核验' : '未核验'} · {detail.lastEditedBy} ·{' '}
-                      {detail.contentHash.slice(0, 19)}…
-                    </span>
-                  </div>
-                )}
-                {detail && !isVerified(detail) && (
-                  <div className="kn-warn">
-                    未核验：这条知识是自动收录的，会被注入但会带「未核验」标记；建议看一眼再人工核验。
-                  </div>
-                )}
-                <textarea
-                  className="kn-editor mono"
-                  value={form.body}
-                  onChange={(event) => setForm({ ...form, body: event.target.value })}
+
+                <input
+                  className="kn-title-input"
+                  value={form.title}
+                  onChange={(event) => setForm({ ...form, title: event.target.value })}
+                  placeholder="文档标题…"
                   disabled={busy}
-                  spellCheck={false}
-                  wrap="off"
                 />
-                <div className="kn-actions">
-                  <button className="btn primary" onClick={() => void save()} disabled={busy}>
-                    {creating ? '创建（已核验）' : '保存（已核验）'}
-                  </button>
-                  {detail && (
-                    <button className="btn" onClick={() => void setVerified(!isVerified(detail))} disabled={busy}>
-                      {isVerified(detail) ? '取消核验' : '标记已核验'}
-                    </button>
-                  )}
-                  {detail && (
-                    <button className="btn danger" onClick={() => void remove()} disabled={busy}>
-                      删除
-                    </button>
-                  )}
-                  <span className="kn-hint-inline">
-                    知识更新只对新会话生效；已注入文档的正文更新在 agent 读取路径时自然生效。
-                  </span>
-                </div>
+
+                {showProps && (
+                  <div className="kn-props">
+                    <label className="kn-prop-field kn-prop-wide">
+                      <span>摘要（留空自动提取首段）</span>
+                      <input
+                        value={form.summary}
+                        onChange={(event) => setForm({ ...form, summary: event.target.value })}
+                        placeholder="一句话概述，供 Agent 检索指针展示"
+                        disabled={busy}
+                      />
+                    </label>
+                    {isKnowledgeKind && (
+                      <label className="kn-prop-field">
+                        <span>资料分类</span>
+                        <select
+                          value={form.kind}
+                          onChange={(event) =>
+                            setForm({ ...form, kind: event.target.value as KnowledgeDocumentKind })
+                          }
+                          disabled={busy}
+                        >
+                          {KNOWLEDGE_SUBKINDS.map((kind) => (
+                            <option key={kind.id} value={kind.id}>
+                              {kind.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    <label className="kn-prop-field">
+                      <span>标签（逗号分隔）</span>
+                      <input
+                        value={form.tags}
+                        onChange={(event) => setForm({ ...form, tags: event.target.value })}
+                        placeholder="api, auth"
+                        disabled={busy}
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {viewMode === 'edit' ? (
+                  <textarea
+                    className="kn-editor mono"
+                    value={form.body}
+                    onChange={(event) => setForm({ ...form, body: event.target.value })}
+                    placeholder="输入 Markdown 正文…（支持 Cmd/Ctrl + S 快捷保存）"
+                    disabled={busy}
+                    spellCheck={false}
+                  />
+                ) : (
+                  <div className="kn-preview">
+                    <Markdown text={form.body.trim() ? form.body : '*（正文为空）*'} />
+                  </div>
+                )}
               </>
             )}
             {error && <div className="kn-error">{error}</div>}
           </section>
         </div>
-        {showCreateMenu && (
-          <div
-            className="kn-create-overlay"
-            role="dialog"
-            aria-modal="true"
-            aria-label="新建文档"
-            onMouseDown={(event) => {
-              if (event.target === event.currentTarget) setShowCreateMenu(false);
-            }}
-          >
-            <div className="kn-create-dialog">
-              <h3>新建文档</h3>
-              <p className="hint">先选一个常用类型，或完全自定义。</p>
-              <div className="kn-create-options">
-                <button
-                  type="button"
-                  className="btn kn-create-option"
-                  onClick={() => void startWithPreset('convention')}
-                >
-                  <strong>规范文档</strong>
-                  <span>全工作区一份，写硬规矩与约束</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn kn-create-option"
-                  onClick={() => void startWithPreset('note')}
-                >
-                  <strong>知识</strong>
-                  <span>知识目录下的普通文档</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn kn-create-option"
-                  onClick={() => void startWithPreset('requirement')}
-                >
-                  <strong>需求</strong>
-                  <span>需求目录下的文档</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn kn-create-option"
-                  onClick={() => startCreate('note', { custom: true })}
-                >
-                  <strong>自定义</strong>
-                  <span>类型、标题和内容全部自己填</span>
-                </button>
-              </div>
-              <div className="kn-create-actions">
-                <button className="btn" onClick={() => setShowCreateMenu(false)}>
-                  取消
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+
         {notice && <div className="ws-notice kn-notice">{notice}</div>}
       </div>
     </div>

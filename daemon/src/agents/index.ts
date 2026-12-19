@@ -36,6 +36,7 @@ export {
   MAX_HISTORY_RETENTION_DAYS,
   MAX_SUMMARY_CHARS,
   MIN_HISTORY_RETENTION_DAYS,
+  pruneAgentPathsAfterDirRemoved,
   removeAgent,
   ROOM_MAX_MEMBERS,
   sessionRoster,

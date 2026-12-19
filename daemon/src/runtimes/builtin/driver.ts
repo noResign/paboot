@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import type { AppContext } from '../../app/context.js';
-import { resolveSessionEnd } from '../../ends/scope.js';
 import { collectSharedRunContextBlocks } from '../../context/semantic.js';
 import type { SessionRow, WorkspaceRow } from '../../db/db.js';
 import { log } from '../../platform/log.js';
@@ -104,23 +103,37 @@ async function runBuiltin(
     const resolved = await resolveBuiltinModel(req.model, process.env);
     const builtinConfig = ctx.builtinConfig ?? DEFAULT_BUILTIN_CONFIG;
     const budget = resolveContextBudget(builtinConfig, resolved.snapshot.contextWindow);
+    const ownKnowledgeRoot = ctx.knowledge ? ctx.knowledge.root(workspace.id) : null;
     const denyRoots = [
       // Daemon internals are off-limits under every profile. Memory goes through
-      // its MCP server; knowledge is injected, but the agent may still follow a
-      // pointer and read its own knowledge root, so that one root is allowed.
+      // its MCP server; own knowledge root is exempted below for local runs,
+      // while daemon-owned metadata files inside it stay strictly denied.
       ...hardDenyRoots(ctx.config.dataDir),
+      ...(ownKnowledgeRoot
+        ? [
+            path.join(ownKnowledgeRoot, 'knowledge', '.meta.json'),
+            path.join(ownKnowledgeRoot, '.paboot-space.json'),
+          ]
+        : []),
       // Peer runs must not read the daemon's own secrets even under `local`.
       ...(req.denyRoots ?? []),
     ];
     // The agent may follow a pointer into its own workspace data root
-    // (`<dataDir>/workspaces/<id>`: WORKSPACE.md, conventions, knowledge, ends).
-    // Read/list only — writes still require a grant.
-    const allowRoots = ctx.knowledge ? [ctx.knowledge.root(workspace.id)] : [];
-    // Peer runs deny the whole data dir, but a shared built-in space lives
-    // there. Exempt only built-in spaces (validated under `dataDir/spaces/`);
-    // never widen a user workspace that happens to sit inside the data dir.
-    const unrestrictedRoots =
-      req.peerToolPolicy && workspace.builtin_key ? [workspace.path] : [];
+    // (`<dataDir>/workspaces/<id>`: WORKSPACE.md, conventions, knowledge).
+    const allowRoots = ownKnowledgeRoot ? [ownKnowledgeRoot] : [];
+    // Exempt daemon-owned roots from ancestor denies while keeping write grants
+    // and deeper metadata denies enforced:
+    // - Peer runs: only the shared built-in space / managed container root.
+    // - Local runs: the workspace's own knowledge root so Builtin matches
+    //   Claude / Codex in being able to write workspace knowledge docs.
+    const unrestrictedRoots: string[] = [];
+    if (req.peerToolPolicy) {
+      if (workspace.builtin_key || workspace.is_managed_cwd === 1) {
+        unrestrictedRoots.push(workspace.path);
+      }
+    } else if (ownKnowledgeRoot) {
+      unrestrictedRoots.push(ownKnowledgeRoot);
+    }
     const calibrator = createTokenCalibrator(resolved.modelId);
     const measure = calibrator.measure;
     const attachments = (req.attachmentIds ?? []).map((id) => {
@@ -428,7 +441,6 @@ async function runBuiltin(
           id: session.id,
           workspaceId: workspace.id,
           agentId,
-          endId: resolveSessionEnd(ctx.db, session)?.id ?? null,
           memoryMode: session.memory_mode,
           purpose: session.purpose,
           planId: req.planId ?? session.plan_id ?? null,
@@ -660,7 +672,12 @@ function makeAgentContext(input: {
 
 
 function skillRoots(ctx: AppContext, workspace: WorkspaceRow) {
-  return skillRootsFor({ workspacePath: workspace.path, dataDir: ctx.config.dataDir });
+  const templateSkillsDir = ctx.spaces?.skillsDirFor(workspace.template_key ?? workspace.builtin_key) ?? null;
+  return skillRootsFor({
+    workspacePath: workspace.path,
+    templateSkillsDir,
+    dataDir: ctx.config.dataDir,
+  });
 }
 
 function unique(values: readonly string[]): string[] {

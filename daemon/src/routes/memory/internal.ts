@@ -233,7 +233,7 @@ export function registerInternalMemoryRoutes(app: Express, ctx: AppContext): voi
           ? 'private'
           : 'normal';
 
-    const endId = writeScope === 'user' ? null : (session.end_id ?? null);
+    const endId = null;
     const sourceResult = ctx.memory!.sources.insertSource({
       scope: writeScope,
       workspaceId: writeScope === 'user' ? null : target.workspace.id,

@@ -38,7 +38,7 @@ function tmpDir(name: string): string {
 
 /** Seed the built-in life workspace and make it the first-run default. */
 function seedLife(db: Db) {
-  const life = db.ends.ensureLifeWorkspace(tmpDir('life')).workspace;
+  const life = db.workspaces.ensureLifeWorkspace(tmpDir('life')).workspace;
   db.workspaces.finalizeWorkspaceDefaults('ask');
   return life;
 }

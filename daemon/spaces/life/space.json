@@ -2,23 +2,29 @@
   "schemaVersion": 1,
   "key": "life",
   "name": "个人空间",
+  "description": "保存跨项目的偏好、计划、资料和长期上下文的个人空间。",
+  "mode": "singleton",
   "order": 0,
   "family": "life",
   "cwd": "workspace",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "holdDefault": false,
   "legacyNames": [
     "",
     "生活"
   ],
   "content": {
-    "workspace": "content/WORKSPACE.md",
-    "conventions": "content/conventions",
-    "knowledge": "content/knowledge"
+    "workspace": "content/WORKSPACE.md"
   },
-  "end": {
-    "kind": "life",
-    "name": "个人空间",
-    "status": "active"
+  "ui": {
+    "icon": "person",
+    "tagline": "跨项目偏好、计划与长期上下文",
+    "modules": [
+      "overview-doc",
+      "directories",
+      "memory",
+      "knowledge",
+      "recent"
+    ]
   }
 }

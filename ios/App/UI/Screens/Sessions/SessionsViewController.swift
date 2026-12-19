@@ -1104,7 +1104,6 @@ private final class WorkspaceOverviewViewController: UIViewController {
 
         if workspace.family != "life" {
             contentStack.addArrangedSubview(knowledgeCard())
-            contentStack.addArrangedSubview(endsCard())
         }
         contentStack.addArrangedSubview(memoryCard())
     }
@@ -1374,73 +1373,6 @@ private final class WorkspaceOverviewViewController: UIViewController {
             row.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: Spacing.md),
             row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -Spacing.md),
         ])
-        return card
-    }
-
-    private func endsCard() -> UIView {
-        let card = makeCard()
-        let iconBox = makeIconBox(systemName: "folder", boxSize: 38, iconSize: 19)
-        let title = UILabel()
-        title.text = "端（只读）"
-        title.font = Typography.cardTitle
-        title.textColor = Theme.Colors.textPrimary
-        let detail = UILabel()
-        detail.text = "检查中…"
-        detail.font = Typography.caption
-        detail.textColor = Theme.Colors.textSecondary
-        detail.numberOfLines = 4
-        let archivedLabel = UILabel()
-        archivedLabel.font = Typography.caption
-        archivedLabel.textColor = Theme.Colors.textSecondary
-        archivedLabel.numberOfLines = 2
-        archivedLabel.isHidden = true
-        let hint = UILabel()
-        hint.text = "端的增删与目录调整请在桌面端操作。"
-        hint.font = Typography.caption
-        hint.textColor = Theme.Colors.textMuted
-        hint.numberOfLines = 2
-
-        let textStack = UIStackView(arrangedSubviews: [title, detail, archivedLabel, hint])
-        textStack.axis = .vertical
-        textStack.spacing = 2
-
-        let row = UIStackView(arrangedSubviews: [iconBox, textStack])
-        row.axis = .horizontal
-        row.alignment = .center
-        row.spacing = Spacing.sm
-        row.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(row)
-        NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: card.topAnchor, constant: Spacing.md),
-            row.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -Spacing.md),
-            row.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: Spacing.md),
-            row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -Spacing.md),
-        ])
-
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                let ends = try await repository.listEnds(workspaceId: workspace.id)
-                let archived = ends.filter { $0.status == "archived" }.map(\.name)
-                if !archived.isEmpty {
-                    archivedLabel.text = "已归档：\(archived.joined(separator: "、"))"
-                    archivedLabel.isHidden = false
-                }
-                let activeEnds = ends.filter { $0.status == "active" }
-                guard !activeEnds.isEmpty else {
-                    detail.text = archived.isEmpty
-                        ? "尚未添加端；请在桌面端添加。"
-                        : "没有启用的端；已归档的端可在桌面端恢复。"
-                    return
-                }
-                // 领域（kind）不再是界面概念，只作内部标签，这里只显示名称与摘要。
-                detail.text = activeEnds.map { end in
-                    end.summary.isEmpty ? end.name : "\(end.name) · \(end.summary)"
-                }.joined(separator: "\n")
-            } catch {
-                detail.text = "端状态不可用"
-            }
-        }
         return card
     }
 

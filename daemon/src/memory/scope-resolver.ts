@@ -1,11 +1,11 @@
-import type { EndRow, MemorySettingsRow, SessionRow, WorkspaceRow } from '../db/db.js';
+import type { MemorySettingsRow, SessionRow, WorkspaceRow } from '../db/db.js';
 import { isMemoryEnabled } from './settings.js';
 import type { MemoryScope } from './types.js';
 
 export interface MemoryRunScope {
   scope: MemoryScope;
   workspaceId: string;
-  endId: string | null;
+  endId: null;
   sessionId: string;
   runId: string | null;
 }
@@ -37,21 +37,16 @@ export function shouldCaptureSession(session: SessionRow): boolean {
 export function resolveRunMemoryScope(
   session: SessionRow,
   workspace: WorkspaceRow,
-  ends: readonly EndRow[],
   runId: string | null = null,
   settings?: MemorySettingsRow,
 ): MemoryRunScope | null {
   if (!shouldCaptureSession(session)) return null;
   if (!isMemoryEnabled(workspace, settings)) return null;
 
-  const lifeEnd =
-    workspace.family === 'life'
-      ? ends.find((end) => end.kind === 'life' && end.status === 'active')
-      : undefined;
   return {
     scope: `workspace:${workspace.id}`,
     workspaceId: workspace.id,
-    endId: session.end_id ?? lifeEnd?.id ?? null,
+    endId: null,
     sessionId: session.id,
     runId,
   };

@@ -1,6 +1,7 @@
 import express, { type Express, type Response } from 'express';
 import type { AppContext } from '../app/context.js';
 import type { WorkspaceRow } from '../db/db.js';
+import { SkillRegistry } from '../skills/registry.js';
 import {
   deleteSkill,
   getSkill,
@@ -12,7 +13,7 @@ import {
   type SkillWriteInput,
 } from '../skills/service.js';
 import type { LoadedSkill, SkillManifest } from '../skills/types.js';
-import { applySkill, unapplySkill } from '../skills/apply.js';
+import { applySkill, syncTemplateSkills, unapplySkill } from '../skills/apply.js';
 import { importSkillZip } from '../skills/import.js';
 import { readSkillRuntimes, writeSkillRuntimes } from '../skills/sync-targets.js';
 import {
@@ -72,12 +73,23 @@ function readRuntime(value: string): SkillRuntime {
 /** Link one skill into Claude / Codex / DSH; conflicts are warnings, not errors. */
 function applyToRuntimes(ctx: AppContext, scope: SkillScope, id: string): void {
   try {
-    for (const warning of applySkill(scope, id, ctx.config.runtimeHomes).warnings) {
+    const extraManagedRoots = ctx.spaces?.allSkillsDirs();
+    for (const warning of applySkill(scope, id, ctx.config.runtimeHomes, extraManagedRoots).warnings) {
       log.warn(`skill ${id}: ${warning}`);
     }
   } catch (err) {
     log.warn(`skill ${id}: could not apply to runtimes`, err);
   }
+}
+
+function hasTemplateSkill(ctx: AppContext, workspace: WorkspaceRow, id: string): boolean {
+  const dir = ctx.spaces?.skillsDirFor(workspace.template_key ?? workspace.builtin_key);
+  if (!dir) return false;
+  return new SkillRegistry([{ source: 'template', path: dir }]).load(id) !== null;
+}
+
+function templateSkillRuntimes(workspace: WorkspaceRow): SkillRuntime[] {
+  return workspace.is_managed_cwd === 1 ? ['claude', 'codex', 'dsh'] : [];
 }
 
 function removeFromRuntimes(ctx: AppContext, scope: SkillScope, id: string): void {
@@ -284,10 +296,19 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
     if (!workspace) return;
     try {
       const scope = scopeFor(workspace, ctx);
-      const skills = listSkills(scope).map((skill) =>
+      const workspaceSkills = listSkills(scope).map((skill) =>
         skillDto(skill, 'workspace', workspace.id, readSkillRuntimes(scope, skill.id)),
       );
-      res.json({ skills });
+      const seen = new Set(workspaceSkills.map((skill) => skill.id));
+      const templateSkillsDir = ctx.spaces?.skillsDirFor(workspace.template_key ?? workspace.builtin_key);
+      const templateRuntimes = templateSkillRuntimes(workspace);
+      const templateSkills = templateSkillsDir
+        ? new SkillRegistry([{ source: 'template', path: templateSkillsDir }])
+            .list()
+            .filter((skill) => !seen.has(skill.id))
+            .map((skill) => skillDto(skill, 'workspace', workspace.id, templateRuntimes))
+        : [];
+      res.json({ skills: [...workspaceSkills, ...templateSkills] });
     } catch (err) {
       sendSkillError(res, err);
     }
@@ -299,18 +320,28 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
     try {
       const scope = scopeFor(workspace, ctx);
       const skill = getSkill(scope, req.params.sid!);
-      if (!skill) {
+      if (skill) {
+        res.json({
+          skill: skillDetailDto(
+            skill,
+            'workspace',
+            workspace.id,
+            listSkillFiles(scope, skill.id),
+            readSkillRuntimes(scope, skill.id),
+          ),
+        });
+        return;
+      }
+      const templateSkillsDir = ctx.spaces?.skillsDirFor(workspace.template_key ?? workspace.builtin_key);
+      const templateSkill = templateSkillsDir
+        ? new SkillRegistry([{ source: 'template', path: templateSkillsDir }]).load(req.params.sid!)
+        : null;
+      if (!templateSkill) {
         res.status(404).json({ error: 'skill not found', code: 'skill_not_found' });
         return;
       }
       res.json({
-        skill: skillDetailDto(
-          skill,
-          'workspace',
-          workspace.id,
-          listSkillFiles(scope, skill.id),
-          readSkillRuntimes(scope, skill.id),
-        ),
+        skill: skillDetailDto(templateSkill, 'workspace', workspace.id, [], templateSkillRuntimes(workspace)),
       });
     } catch (err) {
       sendSkillError(res, err);
@@ -345,10 +376,25 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
       const id = req.params.sid!;
       const scope = scopeFor(workspace, ctx);
       if (!deleteSkill(scope, id)) {
+        if (hasTemplateSkill(ctx, workspace, id)) {
+          res.status(409).json({
+            error: 'template skill is read-only; create a workspace override to customize it',
+            code: 'template_skill_readonly',
+          });
+          return;
+        }
         res.status(404).json({ error: 'skill not found', code: 'skill_not_found' });
         return;
       }
       removeFromRuntimes(ctx, scope, id);
+      if (workspace.is_managed_cwd === 1) {
+        syncTemplateSkills({
+          workspacePath: workspace.path,
+          templateSkillsDir: ctx.spaces?.skillsDirFor(workspace.template_key ?? workspace.builtin_key) ?? null,
+          knownTemplateRoots: ctx.spaces?.allSkillsDirs() ?? [],
+          homes: ctx.config.runtimeHomes,
+        });
+      }
       res.json({ ok: true, id });
     } catch (err) {
       sendSkillError(res, err);
@@ -362,6 +408,13 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
       const id = req.params.sid!;
       const scope = scopeFor(workspace, ctx);
       if (!getSkill(scope, id)) {
+        if (hasTemplateSkill(ctx, workspace, id)) {
+          res.status(409).json({
+            error: 'template skill is read-only; save a workspace override before changing runtime sync targets',
+            code: 'template_skill_readonly',
+          });
+          return;
+        }
         res.status(404).json({ error: 'skill not found', code: 'skill_not_found' });
         return;
       }
@@ -400,7 +453,10 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
     if (!workspace) return;
     try {
       const scope = scopeFor(workspace, ctx);
-      res.json({ skills: listRuntimeSkills(scope, ctx.config.runtimeHomes).map(runtimeSkillDto) });
+      const extraManagedRoots = ctx.spaces?.allSkillsDirs();
+      res.json({
+        skills: listRuntimeSkills(scope, ctx.config.runtimeHomes, extraManagedRoots).map(runtimeSkillDto),
+      });
     } catch (err) {
       sendSkillError(res, err);
     }
@@ -412,7 +468,8 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
     try {
       const scope = scopeFor(workspace, ctx);
       const runtime = readRuntime(req.params.runtime!);
-      deleteRuntimeSkill(scope, ctx.config.runtimeHomes, runtime, req.params.sid!);
+      const extraManagedRoots = ctx.spaces?.allSkillsDirs();
+      deleteRuntimeSkill(scope, ctx.config.runtimeHomes, runtime, req.params.sid!, extraManagedRoots);
       res.json({ ok: true, runtime, id: req.params.sid! });
     } catch (err) {
       sendSkillError(res, err);

@@ -54,10 +54,26 @@ export function runtimeSkillRoots(scope: SkillScope, homes: RuntimeHomes): Runti
   ];
 }
 
+function resolveManagedRoots(extraManagedRoots?: readonly string[]): string[] {
+  if (!extraManagedRoots || extraManagedRoots.length === 0) return [];
+  const out: string[] = [];
+  for (const root of extraManagedRoots) {
+    const real = realOrNull(root);
+    if (real && !out.includes(real)) out.push(real);
+  }
+  return out;
+}
+
+function isManagedTarget(targetPath: string | null, realRoots: readonly string[]): boolean {
+  if (targetPath === null) return false;
+  return realRoots.some((root) => isInside(root, targetPath));
+}
+
 export function applySkill(
   scope: SkillScope,
   id: string,
   homes: RuntimeHomes,
+  extraManagedRoots?: readonly string[],
 ): SkillApplyResult {
   const result: SkillApplyResult = { applied: [], warnings: [] };
   if (!SKILL_ID_PATTERN.test(id)) return result;
@@ -67,6 +83,7 @@ export function applySkill(
   if (!fs.existsSync(path.join(source, 'SKILL.md'))) return result;
   const realScope = realOrNull(scopeDir);
   if (realScope === null) return result;
+  const managedRoots = [realScope, ...resolveManagedRoots(extraManagedRoots)];
   const realSource = fs.realpathSync(source);
   const enabled = new Set(readSkillRuntimes(scope, id));
 
@@ -93,10 +110,10 @@ export function applySkill(
           result.applied.push(target.runtime);
           continue;
         }
-        // A broken link, or one pointing into our own scope (an older id/path):
-        // safe to replace. A link pointing anywhere else belongs to the user.
+        // A broken link, or one pointing into our own scope or a template skill
+        // root: safe to replace. A link pointing anywhere else belongs to the user.
         const targetPath = current ?? linkTarget(link);
-        if (targetPath === null || !isInside(realScope, targetPath)) {
+        if (!isManagedTarget(targetPath, managedRoots)) {
           result.warnings.push(`${target.runtime}: ${link} points outside paboot and was left alone`);
           continue;
         }
@@ -142,14 +159,18 @@ export function unapplySkill(scope: SkillScope, id: string, homes: RuntimeHomes)
  * Apply every existing skill of one scope and drop stale links whose source
  * disappeared outside the API. Best-effort: individual failures are logged.
  */
-export function syncScope(scope: SkillScope, homes: RuntimeHomes): void {
+export function syncScope(
+  scope: SkillScope,
+  homes: RuntimeHomes,
+  extraManagedRoots?: readonly string[],
+): void {
   const scopeDir = skillScopeDir(scope);
   const registry = new SkillRegistry([
     { source: scope.kind === 'workspace' ? 'workspace' : 'user', path: scopeDir },
   ]);
   const valid = new Set(registry.list().map((skill) => skill.id));
   for (const id of valid) {
-    const { warnings } = applySkill(scope, id, homes);
+    const { warnings } = applySkill(scope, id, homes, extraManagedRoots);
     for (const warning of warnings) log.warn(`skill ${id}: ${warning}`);
   }
 
@@ -181,9 +202,90 @@ export function syncAllSkills(input: {
   dataDir: string;
   workspacePaths: readonly string[];
   homes: RuntimeHomes;
+  extraManagedRoots?: readonly string[];
 }): void {
-  syncScope({ kind: 'user', dataDir: input.dataDir }, input.homes);
+  syncScope({ kind: 'user', dataDir: input.dataDir }, input.homes, input.extraManagedRoots);
   for (const workspacePath of input.workspacePaths) {
-    syncScope({ kind: 'workspace', workspacePath }, input.homes);
+    syncScope({ kind: 'workspace', workspacePath }, input.homes, input.extraManagedRoots);
+  }
+}
+
+/**
+ * Link read-only template skills into Claude / Codex / DSH skill roots for
+ * daemon-managed container workspaces (`managedCwd: true`). Never called for
+ * user git repositories so we never leave untracked dot-dirs in user repos.
+ */
+export function syncTemplateSkills(input: {
+  workspacePath: string;
+  templateSkillsDir: string | null;
+  knownTemplateRoots: readonly string[];
+  homes: RuntimeHomes;
+}): void {
+  const scope: SkillScope = { kind: 'workspace', workspacePath: input.workspacePath };
+  const overrideIds = new Set(
+    new SkillRegistry([{ source: 'workspace', path: skillScopeDir(scope) }])
+      .list()
+      .map((skill) => skill.id),
+  );
+  const activeSkills = input.templateSkillsDir
+    ? new SkillRegistry([{ source: 'template', path: input.templateSkillsDir }])
+        .list()
+        .filter((skill) => !overrideIds.has(skill.id))
+    : [];
+  const activeMap = new Map(activeSkills.map((skill) => [skill.id, path.dirname(skill.path)]));
+  const managedTemplateRoots = resolveManagedRoots([
+    ...input.knownTemplateRoots,
+    ...(input.templateSkillsDir ? [input.templateSkillsDir] : []),
+  ]);
+
+  for (const target of runtimeSkillRoots(scope, input.homes)) {
+    // 1. Ensure active template skill symlinks exist.
+    for (const [id, sourceDir] of activeMap) {
+      if (!SKILL_ID_PATTERN.test(id)) continue;
+      const realSource = realOrNull(sourceDir);
+      if (!realSource) continue;
+      const link = path.join(target.dir, id);
+      try {
+        let stat: fs.Stats | null = null;
+        try {
+          stat = fs.lstatSync(link);
+        } catch {
+          stat = null;
+        }
+        if (stat) {
+          if (!stat.isSymbolicLink()) continue;
+          const current = realOrNull(link);
+          if (current === realSource) continue;
+          const targetPath = current ?? linkTarget(link);
+          if (!isManagedTarget(targetPath, managedTemplateRoots)) continue;
+          removeLink(link);
+        }
+        fs.mkdirSync(target.dir, { recursive: true });
+        fs.symlinkSync(realSource, link, process.platform === 'win32' ? 'junction' : 'dir');
+      } catch (err) {
+        log.warn(`template skill ${id}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    // 2. Remove stale template symlinks (unbound, switched template, or overridden).
+    if (managedTemplateRoots.length === 0) continue;
+    let entries: string[];
+    try {
+      entries = fs.readdirSync(target.dir);
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (activeMap.has(entry) || !SKILL_ID_PATTERN.test(entry)) continue;
+      const link = path.join(target.dir, entry);
+      try {
+        if (!fs.lstatSync(link).isSymbolicLink()) continue;
+        const targetPath = realOrNull(link) ?? linkTarget(link);
+        if (!isManagedTarget(targetPath, managedTemplateRoots)) continue;
+        removeLink(link);
+      } catch {
+        // Ignore races / already gone.
+      }
+    }
   }
 }

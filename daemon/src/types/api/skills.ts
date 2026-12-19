@@ -9,7 +9,7 @@ export interface SkillDto {
   name: string;
   description: string;
   whenToUse?: string;
-  source: 'workspace' | 'user';
+  source: 'workspace' | 'template' | 'user';
   scope: SkillScope;
   /** Set for workspace scope; `null` for global user skills. */
   workspaceId: string | null;

@@ -138,6 +138,7 @@ function synthesize(
     skills: null,
     budget: null,
     historyRetentionDays: null,
+    templateBotKey: null,
     heavy: false,
     enabled: true,
     version: 1,

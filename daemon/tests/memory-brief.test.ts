@@ -79,7 +79,7 @@ describe('L1 Core Profile & Session-Frozen Snapshot', () => {
     dbs.push(db);
     const store = new MemoryStore(tmpDir('frozen'));
     stores.push(store);
-    const { workspace } = db.ends.ensureLifeWorkspace(tmpDir('life'));
+    const { workspace } = db.workspaces.ensureLifeWorkspace(tmpDir('life'));
     const ctx = { db, memory: store } as unknown as AppContext;
 
     store.items.upsertItem({

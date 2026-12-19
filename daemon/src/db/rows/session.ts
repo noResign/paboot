@@ -26,8 +26,6 @@ export interface SessionRow {
   room_seq_floor?: number;
   /** Implementation session bound to a `kind='plan'` knowledge document. */
   plan_id?: string | null;
-  /** Primary end; P0 only adds the column, so it stays NULL until S1/S2. */
-  end_id: string | null;
   /** `normal` | `no_injection` | `off`; capture/injection policy. */
   memory_mode: string;
   /**

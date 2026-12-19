@@ -48,6 +48,7 @@ export function toAgent(row: AgentRow): Agent {
       row.history_retention_days >= 1
         ? row.history_retention_days
         : null,
+    templateBotKey: row.template_bot_key ?? null,
     heavy: row.heavy === 1,
     enabled: row.enabled === 1,
     version: row.version,
@@ -101,6 +102,7 @@ export function toAgentRow(agent: Agent): AgentRow {
     skills: agent.skills ? JSON.stringify(agent.skills) : null,
     budget_json: agent.budget ? JSON.stringify(agent.budget) : null,
     history_retention_days: agent.historyRetentionDays,
+    template_bot_key: agent.templateBotKey,
     heavy: agent.heavy ? 1 : 0,
     is_implicit: agent.isImplicit ? 1 : 0,
     enabled: agent.enabled ? 1 : 0,
