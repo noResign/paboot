@@ -826,6 +826,9 @@ input.mono {
   /* The conversation is the canvas the white chrome frames, not another sheet. */
   background: var(--page-bg);
 }
+.main.is-collapsed {
+  flex: none;
+}
 
 .main-head {
   padding: 12px 18px;

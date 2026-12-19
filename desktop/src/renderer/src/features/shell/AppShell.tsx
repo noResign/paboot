@@ -769,10 +769,13 @@ export function AppShell() {
     : undefined;
 
   const canToggleAside =
-    page === 'chat' &&
-    (mainShowsOverview
-      ? Boolean(selectedWorkspace)
-      : Boolean(activeChat && (activeChat.sessionId || activeChat.pendingNew)));
+    page === 'chat'
+      ? mainShowsOverview
+        ? Boolean(selectedWorkspace)
+        : Boolean(activeChat && (activeChat.sessionId || activeChat.pendingNew))
+      : page !== 'settings' && Boolean(selectedWorkspace);
+  const showAside = asideVisible && canToggleAside;
+  const asideFill = page === 'chat' && !chatVisible && showAside;
 
   const canRenameInTopbar = page === 'chat' && !mainShowsOverview && Boolean(activeChat?.sessionId);
   const inOverview = page === 'chat' && mainShowsOverview;
@@ -960,7 +963,7 @@ export function AppShell() {
         </aside>
       )}
 
-      <main className="main">
+      <main className={`main${asideFill ? ' is-collapsed' : ''}`}>
         {page === 'settings' ? (
           <SettingsPage
             section={settingsSection}
@@ -1036,19 +1039,20 @@ export function AppShell() {
                 </button>
               </div>
             )}
-            {asideVisible && (mainShowsOverview ? Boolean(selectedWorkspace) : Boolean(activeChat)) && (
-              // Remount per connection: the browser's tree, root and open file
-              // are all host-specific state that must not survive a host switch.
-              <ChatAside
-                key={connectionId ?? 'none'}
-                workspaceId={workspaceId || null}
-                onCollapse={toggleAside}
-                maxWidth={maxAsideWidth}
-              />
-            )}
           </div>
         )}
       </main>
+      {showAside && (
+        // Remount per connection: the browser's tree, root and open file
+        // are all host-specific state that must not survive a host switch.
+        <ChatAside
+          key={connectionId ?? 'none'}
+          workspaceId={workspaceId || null}
+          fill={asideFill}
+          onCollapse={toggleAside}
+          maxWidth={maxAsideWidth}
+        />
+      )}
       </div>
 
       {newSessionOpen && (

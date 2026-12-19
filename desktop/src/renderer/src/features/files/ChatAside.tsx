@@ -47,17 +47,19 @@ let lastAside: AsideSnapshot | null = null;
  */
 export function ChatAside({
   workspaceId,
+  fill = false,
   onCollapse,
   maxWidth,
 }: {
   workspaceId: string | null;
+  /** True when the adjacent chat column is collapsed so the aside takes the remainder. */
+  fill?: boolean;
   onCollapse(): void;
-  /** Width cap from the shell, so the chat always keeps its floor. */
+  /** Width cap from the shell, so the main area always keeps its floor. */
   maxWidth: number;
 }) {
   const width = useAppearance((state) => state.asideWidth);
   const setWidth = useAppearance((state) => state.setAsideWidth);
-  const chatVisible = useAppearance((state) => state.chatVisible);
   const connectionId = useConnection((state) => state.activeId);
   const panelKey = `${connectionId ?? ''}:${workspaceId ?? ''}`;
   const restored = lastAside?.key === panelKey ? lastAside : null;
@@ -149,10 +151,10 @@ export function ChatAside({
     // the panel takes the whole remainder instead of its pinned width.
     <aside
       ref={asideRef}
-      className={`chat-aside${chatVisible ? '' : ' fill'}`}
-      style={chatVisible ? { width: renderedWidth } : undefined}
+      className={`chat-aside${fill ? ' fill' : ''}`}
+      style={fill ? undefined : { width: renderedWidth }}
     >
-      {chatVisible && <div className="aside-resize" onMouseDown={startResize} title="拖拽调整宽度" />}
+      {!fill && <div className="aside-resize" onMouseDown={startResize} title="拖拽调整宽度" />}
       <div className={`aside-body${split ? ' split' : ''}`}>
         {/* Hidden, not unmounted, while a file fills the panel: the list keeps its
             scroll, its expanded directories and its listing cache for the way back. */}
