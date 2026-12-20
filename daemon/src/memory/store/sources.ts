@@ -84,14 +84,24 @@ export class MemorySourceRepo {
       .all(scope) as unknown as MemorySource[];
   }
 
-  listPendingSources(limit = 20, scope?: MemoryScope): MemorySource[] {
-    if (scope) {
+  listPendingSources(limit = 20, scope?: MemoryScope | readonly MemoryScope[]): MemorySource[] {
+    if (typeof scope === 'string') {
       return this.sql
         .prepare(
           `SELECT ${SOURCE_COLUMNS} FROM mem_sources
            WHERE scope = ? AND status = 'pending' ORDER BY rowid ASC LIMIT ?`,
         )
         .all(scope, limit) as unknown as MemorySource[];
+    }
+    if (scope !== undefined) {
+      if (scope.length === 0) return [];
+      const placeholders = scope.map(() => '?').join(', ');
+      return this.sql
+        .prepare(
+          `SELECT ${SOURCE_COLUMNS} FROM mem_sources
+           WHERE status = 'pending' AND scope IN (${placeholders}) ORDER BY rowid ASC LIMIT ?`,
+        )
+        .all(...scope, limit) as unknown as MemorySource[];
     }
     return this.sql
       .prepare(

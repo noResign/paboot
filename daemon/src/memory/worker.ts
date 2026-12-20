@@ -50,6 +50,11 @@ export interface MemoryWorkerOptions {
   resolveModel: () => Promise<MemoryModelSelection | null>;
   /** Resolve whether a scope belongs to a `life` or `dev` workspace. */
   resolveFamily?: (scope: MemoryScope) => WorkspaceFamily;
+  /**
+   * Gate consolidation by workspace memory switch: disabled workspaces must not
+   * trigger LLM extraction even if legacy pending sources remain in the DB.
+   */
+  isScopeEnabled?: (scope: MemoryScope) => boolean;
   intervalMs?: number;
   debounceMs?: number;
   minBatchSources?: number;
@@ -98,6 +103,7 @@ export class MemoryWorker {
   private readonly store: MemoryStore;
   private readonly resolveModel: () => Promise<MemoryModelSelection | null>;
   private readonly resolveFamily: (scope: MemoryScope) => WorkspaceFamily;
+  private readonly isScopeEnabled: (scope: MemoryScope) => boolean;
   private readonly intervalMs: number;
   private readonly debounceMs: number;
   private readonly minBatchSources: number;
@@ -120,6 +126,7 @@ export class MemoryWorker {
     this.store = options.store;
     this.resolveModel = options.resolveModel;
     this.resolveFamily = options.resolveFamily ?? (() => 'life');
+    this.isScopeEnabled = options.isScopeEnabled ?? (() => true);
     this.intervalMs = options.intervalMs ?? 30_000;
     this.debounceMs = options.debounceMs ?? 30_000;
     this.minBatchSources = options.minBatchSources ?? 6;
@@ -193,7 +200,9 @@ export class MemoryWorker {
     if (this.stopped) return;
     try {
       this.clearDebounce();
-      const stats = this.store.sources.pendingSessionStats();
+      const stats = this.store.sources
+        .pendingSessionStats()
+        .filter((session) => this.isScopeEnabled(session.scope));
       if (stats.length === 0) return;
       if (stats.some((session) => session.count >= this.minBatchSources)) {
         setImmediate(() => this.safeRun());
@@ -211,7 +220,9 @@ export class MemoryWorker {
 
   tick(): void {
     if (this.running) return;
-    const stats = this.store.sources.pendingSessionStats();
+    const stats = this.store.sources
+      .pendingSessionStats()
+      .filter((session) => this.isScopeEnabled(session.scope));
     if (stats.length === 0) return;
     const now = this.now();
     const ready = stats.some(
@@ -227,7 +238,18 @@ export class MemoryWorker {
     this.running = true;
     this.clearDebounce();
     try {
-      const pending = this.store.sources.listPendingSources(this.batchSize);
+      // Filter scopes before applying LIMIT in SQL so a disabled workspace with
+      // >= batchSize stale pending rows can never starve enabled workspaces.
+      const enabledScopes = [
+        ...new Set(
+          this.store.sources
+            .pendingSessionStats()
+            .map((session) => session.scope)
+            .filter((scope) => this.isScopeEnabled(scope)),
+        ),
+      ];
+      if (enabledScopes.length === 0) return BUSY;
+      const pending = this.store.sources.listPendingSources(this.batchSize, enabledScopes);
       if (pending.length === 0) return BUSY;
 
       const model = await this.resolveModel().catch((err: unknown) => {

@@ -17,6 +17,8 @@ final class ProviderViewModel {
     struct State {
         var isLoading = true
         var providers: [ProviderDto] = []
+        var defaultModel: String?
+        var memoryModel: String?
         var busy = false
         var error: String?
         var notice: String?
@@ -25,10 +27,15 @@ final class ProviderViewModel {
     @Published private(set) var state = State()
 
     private let repository: ProviderRepository
+    private let workspaceRepository: WorkspaceRepository
     private var generation = 0
 
-    init(repository: ProviderRepository = ProviderRepository()) {
+    init(
+        repository: ProviderRepository = ProviderRepository(),
+        workspaceRepository: WorkspaceRepository = WorkspaceRepository()
+    ) {
         self.repository = repository
+        self.workspaceRepository = workspaceRepository
     }
 
     func load() async {
@@ -38,12 +45,47 @@ final class ProviderViewModel {
         state.error = nil
         do {
             let providers = try await repository.list()
+            let config = try? await workspaceRepository.config()
             guard current == generation else { return }
             state.isLoading = false
             state.providers = providers
+            if let config {
+                state.defaultModel = config.defaultModel
+                state.memoryModel = config.memoryModel
+            }
         } catch {
             guard current == generation else { return }
             state.isLoading = false
+            state.error = message(error)
+        }
+    }
+
+    func setDefaultModel(_ modelId: String?) async {
+        state.busy = true
+        state.error = nil
+        state.notice = nil
+        do {
+            let response = try await workspaceRepository.updateDefaultModel(modelId)
+            state.busy = false
+            state.defaultModel = response.config?.defaultModel ?? modelId
+            state.notice = modelId == nil ? "已恢复自动选择默认模型" : "已更新默认模型"
+        } catch {
+            state.busy = false
+            state.error = message(error)
+        }
+    }
+
+    func setMemoryModel(_ modelId: String?) async {
+        state.busy = true
+        state.error = nil
+        state.notice = nil
+        do {
+            let response = try await workspaceRepository.updateMemoryModel(modelId)
+            state.busy = false
+            state.memoryModel = response.config?.memoryModel
+            state.notice = modelId == nil ? "已关闭记忆模型" : "已更新记忆模型"
+        } catch {
+            state.busy = false
             state.error = message(error)
         }
     }

@@ -111,6 +111,10 @@ export function friendlyMessage(
       return '还没有可用的模型：到设置 →「模型」配置一个 Provider 后重试';
     case 'model_unavailable':
       return `模型不可用：${message}`;
+    case 'invalid_default_model':
+      return '默认模型不可用，请确认该 Provider 已配置 Key 且模型已启用';
+    case 'invalid_memory_model':
+      return '记忆模型不可用，请确认该 Provider 已配置 Key 且模型已启用';
     case 'generation_timeout':
       return '生成超时了，稍后再试（模型可能较慢）';
 

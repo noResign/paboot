@@ -344,7 +344,9 @@ describe('Read tool', () => {
     );
 
     expect(result.isError).toBe(false);
-    expect(result.content).toBe('     2→two\n     3→three');
+    expect(result.content).toBe(
+      '     2→two\n     3→three\n[showing lines 2-3 of 4; use offset=4 to continue]',
+    );
     expect(result.meta).toMatchObject({ lines: 4, offset: 2, limit: 2, truncated: false });
   });
 

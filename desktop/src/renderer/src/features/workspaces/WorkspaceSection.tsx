@@ -365,9 +365,9 @@ export function WorkspaceSection() {
                       : '读取中…'
                     : memory[workspace.id]!.enabled
                       ? memory[workspace.id]!.injectionEnabled
-                        ? '已启用：捕获并注入到新会话'
-                        : '已启用：只记录，不注入'
-                      : '默认关闭；开启后捕获整理，并注入到新会话'}
+                        ? '已启用：自动整理并带入新会话'
+                        : '已启用：仅整理，不自动带入新会话'
+                      : '默认关闭；关闭时不记录原话也不后台整理'}
                 </span>
               </div>
 

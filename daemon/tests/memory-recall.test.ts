@@ -32,6 +32,7 @@ function setup() {
   const store = new MemoryStore(tmpDir('recall'));
   stores.push(store);
   const { workspace } = db.workspaces.ensureLifeWorkspace(tmpDir('life'));
+  db.workspaces.putMemorySettings(workspace.id, { enabled: true, injectionEnabled: true, providerOverride: null });
   const ctx = { db, memory: store } as unknown as AppContext;
   return { db, store, workspace, ctx };
 }

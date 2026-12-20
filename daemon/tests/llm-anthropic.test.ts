@@ -306,4 +306,73 @@ describe('Anthropic provider', () => {
       toolCalls: [],
     });
   });
+
+  it('keeps thinking enabled across tool-use continuation when signed thinking block is present', () => {
+    const withSigned = buildAnthropicBody({
+      ...request(),
+      reasoningEffort: 'medium',
+      messages: [
+        { role: 'user', content: 'check file' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: 'let me inspect', signature: 'sig-abc' },
+            { type: 'tool_use', id: 'tu-1', name: 'Read', input: { file_path: 'a.ts' } },
+          ],
+        },
+        {
+          role: 'user',
+          content: [{ type: 'tool_result', toolUseId: 'tu-1', content: 'ok' }],
+        },
+      ],
+    });
+    expect(withSigned['thinking']).toEqual({ type: 'enabled', budget_tokens: 8_192 });
+    const assistant = (withSigned['messages'] as Array<{ content: unknown[] }>)[1]!;
+    expect(assistant.content[0]).toEqual({
+      type: 'thinking',
+      thinking: 'let me inspect',
+      signature: 'sig-abc',
+    });
+
+    const withoutSigned = buildAnthropicBody({
+      ...request(),
+      reasoningEffort: 'medium',
+      messages: [
+        { role: 'user', content: 'check file' },
+        {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 'tu-1', name: 'Read', input: { file_path: 'a.ts' } }],
+        },
+        {
+          role: 'user',
+          content: [{ type: 'tool_result', toolUseId: 'tu-1', content: 'ok' }],
+        },
+      ],
+    });
+    expect(withoutSigned).not.toHaveProperty('thinking');
+
+    // Downgrade path (`includeThinking: false`) must strip historical thinking
+    // blocks as well so retry requests never fail again with 400.
+    const downgraded = buildAnthropicBody(
+      {
+        ...request(),
+        reasoningEffort: 'medium',
+        messages: [
+          { role: 'user', content: 'check file' },
+          {
+            role: 'assistant',
+            content: [
+              { type: 'thinking', thinking: 'secret', signature: 'sig-abc' },
+              { type: 'text', text: 'done' },
+            ],
+          },
+          { role: 'user', content: 'next' },
+        ],
+      },
+      { includeThinking: false },
+    );
+    expect(downgraded).not.toHaveProperty('thinking');
+    const downgradedAssistant = (downgraded['messages'] as Array<{ content: unknown[] }>)[1]!;
+    expect(downgradedAssistant.content).toEqual([{ type: 'text', text: 'done' }]);
+  });
 });

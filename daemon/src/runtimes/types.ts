@@ -24,6 +24,8 @@ export interface ModelParameter {
 export interface ModelOption {
   id: string;
   label: string;
+  /** Display name of the upstream provider (e.g. "Anthropic", "DeepSeek", custom gateway). */
+  providerLabel?: string;
   /** Knobs this specific model accepts. Absent/empty = none. */
   parameters?: ModelParameter[];
   /** False when the model cannot accept image input. Absent = unknown. */

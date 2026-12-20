@@ -183,3 +183,26 @@ describe('TodoWrite tool', () => {
     ).toThrow(/invalid status/);
   });
 });
+
+describe('Grep context_lines & max_results', () => {
+  it('returns surrounding context lines and caps matches via max_results', async () => {
+    const root = tempDir();
+    fs.writeFileSync(
+      path.join(root, 'sample.txt'),
+      ['line1', 'target-one', 'line3', 'line4', 'target-two', 'line6'].join('\n'),
+    );
+    const agent = makeAgent(root);
+    const grep = createGrepTool({ preferRg: false });
+
+    const withCtx = await grep.call(
+      { pattern: 'target-', output_mode: 'content', context_lines: 1, max_results: 1 },
+      callContext(agent),
+    );
+    expect(withCtx.isError).toBe(false);
+    expect(withCtx.content).toContain(':1- line1');
+    expect(withCtx.content).toContain(':2: target-one');
+    expect(withCtx.content).toContain(':3- line3');
+    expect(withCtx.content).not.toContain('target-two');
+    expect(withCtx.meta).toMatchObject({ matches: 1, truncated: true });
+  });
+});

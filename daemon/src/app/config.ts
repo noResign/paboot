@@ -67,9 +67,11 @@ export interface Config {
   /** 部署脚本绝对路径（PABOOT_DEPLOY_SCRIPT 可覆盖）。 */
   deployScript: string;
   /**
-   * `<provider>:<model>` used only for background memory extraction.
-   * Unset = record-only (`none`): sources stay pending until configured.
-   * This is separate from the agent model on purpose (D35).
+   * Optional env fallback (`PABOOT_MEMORY_MODEL`, `<provider>:<model>`) for
+   * background memory extraction in headless deployments. When unset, the
+   * first usable provider model auto-populates `settings.memory_model` on
+   * setup; users can point it to another model or explicitly disable it
+   * (`'off'`, disabling automatic extraction).
    */
   memoryModel: string | null;
   /**

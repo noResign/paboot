@@ -140,4 +140,24 @@ describe('memory model setting', () => {
       ((await cleared.json()) as { config: { memoryModel: string | null } }).config.memoryModel,
     ).toBe('fake:m1');
   });
+
+  it('validates, persists, and clears defaultModel through /api/config', async () => {
+    const { url, db } = await setup();
+    const before = (await (await fetch(`${url}/api/config`)).json()) as { defaultModel: string | null };
+    expect(before.defaultModel).toBeNull();
+
+    const invalid = await patch(url, { defaultModel: 'fake:off' });
+    expect(invalid.status).toBe(400);
+    expect(((await invalid.json()) as { code: string }).code).toBe('invalid_default_model');
+
+    const saved = await patch(url, { defaultModel: 'fake:m1' });
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as { config: { defaultModel: string | null } }).config.defaultModel).toBe('fake:m1');
+    expect(db.misc.getSetting('default_model')).toBe('fake:m1');
+
+    const cleared = await patch(url, { defaultModel: null });
+    expect(cleared.status).toBe(200);
+    expect(db.misc.getSetting('default_model')).toBeNull();
+    expect(((await cleared.json()) as { config: { defaultModel: string | null } }).config.defaultModel).toBeNull();
+  });
 });

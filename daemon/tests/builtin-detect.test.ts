@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { writeProvidersFile } from '../src/llm/credentials';
 import { detectBuiltin } from '../src/runtimes/builtin/detect';
+import { resolveBuiltinModel } from '../src/runtimes/builtin/models';
 import { createRegistry } from '../src/runtimes/registry';
 
 const tempDirs: string[] = [];
@@ -93,5 +94,26 @@ describe('builtin detection', () => {
         bin: 'builtin',
       }),
     );
+  });
+
+  it('exposes providerLabel and marks configured defaultModel as isDefault', async () => {
+    const runtimeEnv = await env({ ANTHROPIC_API_KEY: 'sk-a', DEEPSEEK_API_KEY: 'sk-d' });
+    const detection = await detectBuiltin(runtimeEnv, 'deepseek:deepseek-reasoner');
+    const anthropicModel = detection.models.find((m) => m.id === 'anthropic:claude-sonnet-4-6');
+    const reasonerModel = detection.models.find((m) => m.id === 'deepseek:deepseek-reasoner');
+    expect(anthropicModel?.providerLabel).toBe('Anthropic');
+    expect(anthropicModel?.isDefault).toBeUndefined();
+    expect(reasonerModel?.providerLabel).toBe('DeepSeek');
+    expect(reasonerModel?.isDefault).toBe(true);
+
+    const registry = createRegistry({ getDefaultBuiltinModel: () => 'deepseek:deepseek-reasoner' });
+    const models = await registry.listModels('builtin', runtimeEnv);
+    expect(models?.find((m) => m.isDefault)?.id).toBe('deepseek:deepseek-reasoner');
+
+    const resolved = await resolveBuiltinModel(undefined, runtimeEnv, 'deepseek:deepseek-reasoner');
+    expect(resolved.modelId).toBe('deepseek:deepseek-reasoner');
+
+    const fallback = await resolveBuiltinModel(undefined, runtimeEnv, 'missing:model');
+    expect(fallback.modelId).toBe('anthropic:claude-sonnet-4-6');
   });
 });

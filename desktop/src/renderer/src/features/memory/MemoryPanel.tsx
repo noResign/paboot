@@ -134,6 +134,7 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
   const [notice, setNotice] = useState<string | null>(null);
 
   const [showBriefPreview, setShowBriefPreview] = useState(false);
+  const [showAdvancedControls, setShowAdvancedControls] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ItemDraft | null>(null);
   const [forgetId, setForgetId] = useState<string | null>(null);
@@ -440,10 +441,10 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
     : statusUnavailable
       ? '状态暂不可用'
       : modelAvailable
-        ? '自动提炼中'
+        ? '自动整理中'
         : model
-          ? '模型配置不可用'
-          : '仅手动 / 对话指令记录';
+          ? '记忆模型不可用'
+          : '未配置记忆模型';
 
   const primaryCategoryOptions = isLife
     ? MEMORY_CATEGORY_SPECS.filter((s) => s.family === 'life')
@@ -474,14 +475,21 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
               <span
                 className="mem-state-pill"
                 title={
-                  !memoryDisabled && !model
-                    ? '可在「设置 → 模型」勾选「用于记忆」开启对话后自动提炼'
-                    : undefined
+                  memoryDisabled
+                    ? '工作区记忆默认关闭，开启后才会捕获、整理和注入记忆'
+                    : !modelAvailable
+                      ? '未配置可用记忆模型，不会记录待整理原话；请前往「设置 → 模型」配置 Key 并选择记忆模型'
+                      : status?.lastSuccessAt
+                        ? `最近整理：${relativeTime(status.lastSuccessAt)}`
+                        : undefined
                 }
               >
                 <span className={`mem-dot${statusDotClass}`} />
                 <span>{statusText}</span>
                 {!memoryDisabled && model && <span className="mem-model mono">· {model}</span>}
+                {!memoryDisabled && modelAvailable && status?.lastSuccessAt && (
+                  <span>· 上次整理 {relativeTime(status.lastSuccessAt)}</span>
+                )}
                 {!memoryDisabled && pending > 0 && <span>· {pending} 待整理</span>}
               </span>
             </div>
@@ -558,58 +566,84 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
                 checked={settings.enabled}
                 disabled={busy}
                 label="启用记忆"
-                onChange={(checked) => void updateSettings({ enabled: checked })}
+                title="总开关：关闭后不捕获原话、不后台整理、不注入对话，也不消耗整理 token"
+                onChange={(checked) => {
+                  if (!checked) setShowAdvancedControls(false);
+                  void updateSettings({ enabled: checked });
+                }}
               />
               {settings.enabled && (
-                <>
-                  <span className="mem-vsep" />
-                  <MemToggle
-                    checked={settings.injectionEnabled}
-                    disabled={busy}
-                    label="新对话自动带入"
-                    title="开启后，新会话首轮自动带入核心记忆，并在每轮对话按需检索相关历史"
-                    onChange={(checked) => void updateSettings({ injectionEnabled: checked })}
-                  />
-                  {isLife ? (
-                    <select
-                      className="mem-select"
-                      value={settings.profileMode ?? 'portable'}
-                      disabled={busy}
-                      onChange={(event) =>
-                        void updateSettings({
-                          profileMode: event.target.value as 'off' | 'portable' | 'full',
-                        })
-                      }
-                    >
-                      <option value="portable">全局画像：便携</option>
-                      <option value="full">全局画像：完整</option>
-                      <option value="off">全局画像：不带入</option>
-                    </select>
-                  ) : (
-                    <>
+                <div className="mem-advanced-wrap">
+                  <button
+                    type="button"
+                    className={`btn ghost tiny mem-advanced-trigger${showAdvancedControls ? ' is-open' : ''}`}
+                    onClick={() => setShowAdvancedControls((open) => !open)}
+                  >
+                    高级选项
+                    <Icon name="chevron-down" size={12} className="mem-advanced-caret" />
+                  </button>
+                  {showAdvancedControls && (
+                    <div className="mem-advanced-popover" role="group" aria-label="高级记忆选项">
                       <MemToggle
-                        checked={settings.profileMode === 'portable'}
+                        checked={settings.injectionEnabled}
                         disabled={busy}
-                        label="带入通用偏好"
-                        title="开启后将全局便携偏好（如回复风格、通用编码习惯）带入当前项目，不含个人隐私"
-                        onChange={(checked) =>
-                          void updateSettings({ profileMode: checked ? 'portable' : 'off' })
-                        }
+                        label="新对话自动带入"
+                        title="开启后，新会话首轮自动带入核心记忆，并在每轮对话按需检索相关历史"
+                        onChange={(checked) => void updateSettings({ injectionEnabled: checked })}
                       />
-                      <MemToggle
-                        checked={settings.lifeReadable === true}
-                        disabled={busy}
-                        label="个人空间可查"
-                        title="允许在「个人空间」对话中只读检索此项目的公开工程记忆"
-                        onChange={(checked) => void updateSettings({ lifeReadable: checked })}
-                      />
-                    </>
+                      {isLife ? (
+                        <label className="mem-advanced-field">
+                          <span>全局画像</span>
+                          <select
+                            className="mem-select"
+                            value={settings.profileMode ?? 'portable'}
+                            disabled={busy}
+                            onChange={(event) =>
+                              void updateSettings({
+                                profileMode: event.target.value as 'off' | 'portable' | 'full',
+                              })
+                            }
+                          >
+                            <option value="portable">跨空间共享</option>
+                            <option value="full">完整（含个人）</option>
+                            <option value="off">不带入</option>
+                          </select>
+                        </label>
+                      ) : (
+                        <>
+                          <MemToggle
+                            checked={settings.profileMode === 'portable'}
+                            disabled={busy}
+                            label="带入跨空间记忆"
+                            title="将你在「个人空间」里提升为跨空间共享的记忆（如常用工具、技术背景、工作习惯）带入当前项目，不含个人隐私"
+                            onChange={(checked) =>
+                              void updateSettings({ profileMode: checked ? 'portable' : 'off' })
+                            }
+                          />
+                          <MemToggle
+                            checked={settings.lifeReadable === true}
+                            disabled={busy}
+                            label="个人空间可查"
+                            title="允许在「个人空间」对话中只读检索此项目的公开工程记忆"
+                            onChange={(checked) => void updateSettings({ lifeReadable: checked })}
+                          />
+                        </>
+                      )}
+                    </div>
                   )}
-                </>
+                </div>
               )}
             </div>
           )}
         </div>
+
+        {!memoryDisabled && !statusUnavailable && !modelAvailable && (
+          <div className="mem-model-banner">
+            {model
+              ? `当前记忆模型（${model}）不可用，不会记录待整理原话；请前往「设置 → 模型」检查 Key 与启用状态。`
+              : '尚未配置记忆模型，当前不会记录待整理原话（仍可手动新建记忆）；请前往「设置 → 模型」选择用于记忆的模型。'}
+          </div>
+        )}
 
         <div className="mem-layout">
           <aside className="mem-sidebar">
@@ -1185,7 +1219,7 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
                         <div className="mem-promote-card">
                           <div className="mem-promote-copy">
                             <b>提升为全局记忆</b>
-                            <span>让其他开启了「带入通用偏好」的工作区也能共享这条记忆</span>
+                            <span>让其他开启了「带入跨空间记忆」的工作区也能共享这条记忆</span>
                           </div>
                           <div className="mem-promote-controls">
                             <select
@@ -1196,8 +1230,8 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
                                 setPromoteClass(e.target.value as MemoryShareClassDto)
                               }
                             >
-                              <option value="portable">便携（开发项目可按需带入）</option>
-                              <option value="personal">个人（仅完整画像可见）</option>
+                              <option value="portable">跨空间共享（开发项目可按需带入）</option>
+                              <option value="personal">仅个人（仅完整画像可见）</option>
                               <option value="life_only">仅个人空间</option>
                             </select>
                             <button

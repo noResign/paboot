@@ -100,6 +100,7 @@ export function createReadTool(options: ReadToolOptions = {}): ToolImplementatio
       const output: string[] = [];
       let outputTokens = 0;
       let truncatedOutput = false;
+      let lastLine = args.offset - 1;
       for (let index = 0; index < selected.length; index += 1) {
         const lineNumber = args.offset + index;
         let line = selected[index]!;
@@ -112,8 +113,20 @@ export function createReadTool(options: ReadToolOptions = {}): ToolImplementatio
         }
         output.push(rendered);
         outputTokens += tokens;
+        lastLine = lineNumber;
       }
-      if (truncatedOutput) output.push(`[output truncated at ${maxOutputTokens} tokens]`);
+      if (truncatedOutput) {
+        output.push(`[output truncated at ${maxOutputTokens} tokens]`);
+        if (lastLine < lines.length) {
+          output.push(
+            `[showing lines ${args.offset}-${lastLine} of ${lines.length}; use offset=${lastLine + 1} to continue]`,
+          );
+        }
+      } else if (lastLine < lines.length) {
+        output.push(
+          `[showing lines ${args.offset}-${lastLine} of ${lines.length}; use offset=${lastLine + 1} to continue]`,
+        );
+      }
       options.recordRead?.(access.path);
       return {
         content: output.join('\n'),

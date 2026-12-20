@@ -76,6 +76,32 @@ final class WorkspaceRepository {
         }
     }
 
+    func updateDefaultModel(_ modelId: String?) async throws -> ConfigUpdateResponse {
+        let client = try clientOrThrow()
+        do {
+            let trimmed = modelId?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = (trimmed == nil || trimmed?.isEmpty == true)
+                ? UpdateConfigRequest(clearDefaultModel: true)
+                : UpdateConfigRequest(defaultModel: trimmed)
+            return try await client.api.updateConfig(body)
+        } catch {
+            throw map(error)
+        }
+    }
+
+    func updateMemoryModel(_ modelId: String?) async throws -> ConfigUpdateResponse {
+        let client = try clientOrThrow()
+        do {
+            let trimmed = modelId?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = (trimmed == nil || trimmed?.isEmpty == true)
+                ? UpdateConfigRequest(clearMemoryModel: true)
+                : UpdateConfigRequest(memoryModel: trimmed)
+            return try await client.api.updateConfig(body)
+        } catch {
+            throw map(error)
+        }
+    }
+
     func listSpaceTemplates() async throws -> [SpaceTemplateDto] {
         let client = try clientOrThrow()
         do {
@@ -256,6 +282,10 @@ final class WorkspaceRepository {
             return "该目录已经在附加目录里"
         case "shortcut_exists":
             return "该目录已经在标签栏上"
+        case "invalid_default_model":
+            return "默认模型不可用，请确认该 Provider 已配置 Key 且模型已启用"
+        case "invalid_memory_model":
+            return "记忆模型不可用，请确认该 Provider 已配置 Key 且模型已启用"
         case "bad_request":
             return apiError?.message ?? apiError?.error ?? "请求参数不正确"
         default:

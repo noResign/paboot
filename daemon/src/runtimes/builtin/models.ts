@@ -1,8 +1,16 @@
-import { formatModelId, parseModelId, type ProviderModel } from '../../llm/catalog.js';
+import type { ProviderModel } from '../../llm/catalog.js';
 import { loadProviders, type ResolvedProvider } from '../../llm/credentials.js';
-import { createLlmProvider } from '../../llm/providers.js';
+import {
+  collectUsableCandidates,
+  configuredDefaultModel,
+  instantiateCandidate,
+  matchUsableCandidate,
+  SETTING_DEFAULT_MODEL,
+} from '../../llm/model-selection.js';
 import type { LlmProvider } from '../../llm/types.js';
 import type { ModelSnapshot } from './types.js';
+
+export { SETTING_DEFAULT_MODEL, configuredDefaultModel };
 
 export class BuiltinModelError extends Error {
   constructor(
@@ -27,69 +35,39 @@ export interface ResolvedBuiltinModel {
 export async function resolveBuiltinModel(
   requestedModel: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
+  defaultModel?: string | null,
 ): Promise<ResolvedBuiltinModel> {
   const { providers } = await loadProviders({ env });
-  const candidates = configuredCandidates(providers);
+  const candidates = collectUsableCandidates(providers);
   if (candidates.length === 0) {
     throw new BuiltinModelError('no configured provider with an API key and model', 'no_provider');
   }
 
-  const selected = selectCandidate(candidates, requestedModel);
+  const selected = requestedModel
+    ? matchUsableCandidate(candidates, requestedModel)
+    : ((defaultModel ? matchUsableCandidate(candidates, defaultModel) : null) ?? candidates[0] ?? null);
+
   if (!selected) {
     throw new BuiltinModelError(`model is not configured: ${requestedModel ?? '(default)'}`, 'model_not_found');
   }
-  if (!selected.provider.apiKey) {
-    throw new BuiltinModelError(`provider has no API key: ${selected.provider.id}`, 'no_api_key');
-  }
-  const adapter = createLlmProvider(selected.provider);
-  if (!adapter) {
+  const resolved = instantiateCandidate(selected);
+  if (!resolved) {
     throw new BuiltinModelError(`provider cannot be initialized: ${selected.provider.id}`, 'no_api_key');
   }
   return {
-    modelId: formatModelId(selected.provider.id, selected.model.id),
-    provider: adapter,
-    providerConfig: selected.provider,
-    model: selected.model.id,
-    modelConfig: selected.model,
+    modelId: resolved.modelId,
+    provider: resolved.provider,
+    providerConfig: resolved.providerConfig,
+    model: resolved.model,
+    modelConfig: resolved.modelConfig,
     snapshot: {
-      provider: selected.provider.id,
-      model: selected.model.id,
-      supportsTools: selected.model.supportsTools ?? true,
-      supportsImages: selected.model.supportsImages ?? false,
-      ...(selected.model.contextWindow === undefined ? {} : { contextWindow: selected.model.contextWindow }),
-      ...(selected.model.maxOutput === undefined ? {} : { maxOutput: selected.model.maxOutput }),
-      ...(selected.model.price === undefined ? {} : { price: selected.model.price }),
+      provider: resolved.providerId,
+      model: resolved.model,
+      supportsTools: resolved.modelConfig.supportsTools ?? true,
+      supportsImages: resolved.modelConfig.supportsImages ?? false,
+      ...(resolved.modelConfig.contextWindow === undefined ? {} : { contextWindow: resolved.modelConfig.contextWindow }),
+      ...(resolved.modelConfig.maxOutput === undefined ? {} : { maxOutput: resolved.modelConfig.maxOutput }),
+      ...(resolved.modelConfig.price === undefined ? {} : { price: resolved.modelConfig.price }),
     },
   };
-}
-
-interface Candidate {
-  provider: ResolvedProvider;
-  model: ProviderModel;
-}
-
-function configuredCandidates(providers: readonly ResolvedProvider[]): Candidate[] {
-  const candidates: Candidate[] = [];
-  for (const provider of providers) {
-    if (!provider.apiKey) continue;
-    for (const model of provider.models) {
-      if (model.enabled === false) continue;
-      candidates.push({ provider, model });
-    }
-  }
-  return candidates;
-}
-
-function selectCandidate(
-  candidates: readonly Candidate[],
-  requested: string | undefined,
-): Candidate | null {
-  if (!requested) return candidates[0] ?? null;
-  if (requested.includes(':')) {
-    const parsed = parseModelId(requested);
-    return candidates.find(
-      (candidate) => candidate.provider.id === parsed.provider && candidate.model.id === parsed.model,
-    ) ?? null;
-  }
-  return candidates.find((candidate) => candidate.model.id === requested) ?? null;
 }

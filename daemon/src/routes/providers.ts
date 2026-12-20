@@ -3,7 +3,7 @@ import type { AppContext } from '../app/context.js';
 import { parseModelPrice, type ProviderModel, type RealProviderKind } from '../llm/catalog.js';
 import { LlmError } from '../llm/types.js';
 import { ProviderManagerError, type ProviderCreateInput, type ProviderUpdateInput } from '../providers/provider-manager.js';
-import { normalizeMemoryModelSelection, SETTING_MEMORY_MODEL } from '../memory/model.js';
+import { syncModelDefaults } from '../llm/model-selection.js';
 import { log } from '../platform/log.js';
 
 export function registerProviderRoutes(app: Express, ctx: AppContext): void {
@@ -20,6 +20,7 @@ export function registerProviderRoutes(app: Express, ctx: AppContext): void {
       const input = parseCreate(req.body);
       const provider = await ctx.providers.create(input);
       ctx.registry.invalidate('builtin');
+      await syncProviderModelDefaults(ctx);
       res.status(201).json({ ok: true, provider });
     } catch (error) {
       sendProviderError(res, error);
@@ -34,7 +35,7 @@ export function registerProviderRoutes(app: Express, ctx: AppContext): void {
       }
       const provider = await ctx.providers.update(req.params.id, input);
       ctx.registry.invalidate('builtin');
-      await clearInvalidMemoryModelSetting(ctx);
+      await syncProviderModelDefaults(ctx);
       res.json({ ok: true, provider });
     } catch (error) {
       sendProviderError(res, error);
@@ -45,7 +46,7 @@ export function registerProviderRoutes(app: Express, ctx: AppContext): void {
     try {
       await ctx.providers.delete(req.params.id);
       ctx.registry.invalidate('builtin');
-      await clearInvalidMemoryModelSetting(ctx);
+      await syncProviderModelDefaults(ctx);
       res.json({ ok: true, id: req.params.id });
     } catch (error) {
       sendProviderError(res, error);
@@ -65,7 +66,7 @@ export function registerProviderRoutes(app: Express, ctx: AppContext): void {
     try {
       const provider = await ctx.providers.refreshModels(req.params.id);
       ctx.registry.invalidate('builtin');
-      await clearInvalidMemoryModelSetting(ctx);
+      await syncProviderModelDefaults(ctx);
       res.json({ ok: true, provider });
     } catch (error) {
       sendProviderError(res, error);
@@ -74,24 +75,28 @@ export function registerProviderRoutes(app: Express, ctx: AppContext): void {
 }
 
 /**
- * Provider edits can invalidate the configured memory model (deleted provider,
- * disabled model, cleared API key). Drop that setting so the env fallback can
- * take over and `/api/memory/status` stops claiming extraction is available.
- * This is best-effort: a provider write already succeeded and must not be
- * reported as failed because the cleanup setting could not be read.
+ * Keep `default_model` and `memory_model` consistent after any provider write:
+ * - First usable model auto-populates both `default_model` and `memory_model`.
+ * - Stale `default_model` advances to the next usable model (or clears).
+ * - Stale `memory_model` is cleared; an explicit user disable (`'off'`) stays off.
+ * Best-effort: the provider write already succeeded.
  */
-async function clearInvalidMemoryModelSetting(ctx: AppContext): Promise<void> {
+async function syncProviderModelDefaults(ctx: AppContext): Promise<void> {
   if (!ctx.db) return;
   try {
-    const configured = ctx.db.misc.getSetting(SETTING_MEMORY_MODEL)?.trim();
-    if (!configured) return;
     const providers = await ctx.providers.list();
-    if (normalizeMemoryModelSelection(configured, providers) === null) {
-      ctx.db.misc.deleteSetting(SETTING_MEMORY_MODEL);
-      log.info('memory: cleared stale model setting after provider change');
+    const result = syncModelDefaults(ctx.db.misc, providers, {
+      envMemoryModel: ctx.config?.memoryModel ?? null,
+    });
+    if (result.defaultModelChanged) {
+      ctx.registry?.invalidate('builtin');
+      log.info(`builtin: synced default model setting -> ${result.defaultModel ?? '(none)'}`);
+    }
+    if (result.memoryModelChanged) {
+      log.info(`memory: synced model setting -> ${result.memoryModel ?? '(none)'}`);
     }
   } catch (err) {
-    log.warn('memory: could not revalidate model setting after provider change', err);
+    log.warn('providers: could not sync model defaults after provider change', err);
   }
 }
 

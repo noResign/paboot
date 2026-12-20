@@ -95,6 +95,9 @@ function measureMessage(
       case 'text':
         tokens += measure(block.text);
         break;
+      case 'thinking':
+        tokens += measure(block.thinking);
+        break;
       case 'image':
         hasImages = true;
         break;

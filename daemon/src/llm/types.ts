@@ -52,6 +52,7 @@ export type ImageMediaType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/
  */
 export type LlmContentBlock =
   | { type: 'text'; text: string }
+  | { type: 'thinking'; thinking: string; signature: string }
   | { type: 'image'; mediaType: ImageMediaType; data: string }
   | { type: 'tool_use'; id: string; name: string; input: unknown }
   | { type: 'tool_result'; toolUseId: string; content: string; isError?: boolean };
@@ -91,7 +92,8 @@ export interface LlmRequest {
 
 export type LlmChunk =
   | { type: 'text_delta'; text: string }
-  | { type: 'reasoning_delta'; text: string }
+  | { type: 'reasoning_delta'; text: string; index?: number }
+  | { type: 'reasoning_signature'; signature: string; index?: number }
   | { type: 'tool_call_start'; index: number; id: string; name: string }
   | { type: 'tool_call_delta'; index: number; argsDelta: string }
   | { type: 'usage'; usage: Usage; contextTokens: number }

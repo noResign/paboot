@@ -50,6 +50,8 @@ fun friendlyMessage(
     "cwd_not_allowed" -> "会话目录不在当前工作区内"
     "claude_session_not_found" -> "找不到该 Claude 本机会话"
     "prompt_required" -> "请输入内容"
+    "invalid_default_model" -> "默认模型不可用，请确认该 Provider 已配置 Key 且模型已启用"
+    "invalid_memory_model" -> "记忆模型不可用，请确认该 Provider 已配置 Key 且模型已启用"
     "internal_error" -> "daemon 内部错误，请查看 daemon 日志"
     // 审批
     "bad_response" -> "回答不符合要求：$message"

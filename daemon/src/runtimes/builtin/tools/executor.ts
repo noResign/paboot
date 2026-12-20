@@ -42,7 +42,7 @@ export class ToolExecutor {
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? 30_000;
     this.maxResultTokens = options.maxResultTokens;
     this.measure = options.measure;
-    this.maxParallel = options.maxParallel ?? 4;
+    this.maxParallel = options.maxParallel ?? 8;
   }
 
   async execute(call: ToolCallRequest, agent: AgentRunContext): Promise<ToolResult> {
@@ -77,17 +77,18 @@ export class ToolExecutor {
   }
 
   /**
-   * Run one step's tool calls. A batch runs concurrently only when every
-   * descriptor is `concurrencySafe`; otherwise the whole batch stays ordered
-   * (a write or shell command must not race a read). Results keep the model's
-   * call order regardless of completion order.
+   * Run one step's tool calls while preserving call order.
+   *
+   * Consecutive `concurrencySafe` calls (e.g. multiple Read/Grep/Glob calls)
+   * run in parallel chunks up to `maxParallel`; any write / execute / control
+   * tool acts as a serial barrier so reads and writes never race.
    */
   async executeBatch(
     calls: readonly ToolCallRequest[],
     agent: AgentRunContext,
   ): Promise<ToolResult[]> {
     if (calls.length === 0) return [];
-    let descriptors: Awaited<ReturnType<ToolRegistry['get']>>[];
+    let descriptors: (ToolDescriptor | undefined)[];
     try {
       descriptors = await Promise.all(
         calls.map((call) => this.options.registry.get({ agent, signal: agent.signal }, call.name)),
@@ -95,27 +96,70 @@ export class ToolExecutor {
     } catch {
       // Registry lookup failures must not skip results; the serial path turns
       // them into per-call error results.
-      descriptors = [];
-    }
-    const parallel =
-      descriptors.length === calls.length &&
-      descriptors.every((descriptor) => descriptor?.concurrencySafe === true);
-    if (!parallel) {
-      const results: ToolResult[] = [];
-      for (const call of calls) results.push(await this.execute(call, agent));
-      return results;
+      descriptors = new Array<ToolDescriptor | undefined>(calls.length).fill(undefined);
     }
 
     const results = new Array<ToolResult>(calls.length);
-    for (let start = 0; start < calls.length; start += this.maxParallel) {
-      const chunk = calls.slice(start, start + this.maxParallel);
-      await Promise.all(
-        chunk.map(async (call, offset) => {
-          results[start + offset] = await this.execute(call, agent);
-        }),
-      );
+    let stopped = false;
+    let index = 0;
+    while (index < calls.length) {
+      if (stopped || agent.signal.aborted) {
+        results[index] = this.emitInterrupted(calls[index]!, agent);
+        index += 1;
+        continue;
+      }
+
+      if (descriptors[index]?.concurrencySafe === true) {
+        let end = index + 1;
+        while (end < calls.length && descriptors[end]?.concurrencySafe === true) {
+          end += 1;
+        }
+        for (let start = index; start < end; start += this.maxParallel) {
+          const chunkEnd = Math.min(start + this.maxParallel, end);
+          if (stopped || agent.signal.aborted) {
+            for (let i = start; i < chunkEnd; i += 1) {
+              results[i] = this.emitInterrupted(calls[i]!, agent);
+            }
+            continue;
+          }
+          const chunk = calls.slice(start, chunkEnd);
+          await Promise.all(
+            chunk.map(async (call, offset) => {
+              results[start + offset] = await this.execute(call, agent);
+            }),
+          );
+          for (let i = start; i < chunkEnd; i += 1) {
+            if (results[i]?.interrupted) stopped = true;
+          }
+        }
+        index = end;
+        continue;
+      }
+
+      const result = await this.execute(calls[index]!, agent);
+      results[index] = result;
+      if (result.interrupted) stopped = true;
+      index += 1;
     }
     return results;
+  }
+
+  private emitInterrupted(call: ToolCallRequest, agent: AgentRunContext): ToolResult {
+    agent.eventSink.emit({
+      type: 'tool_use',
+      id: call.id,
+      name: call.name,
+      input: call.input,
+    });
+    const result = interruptedResult('run cancelled before tool start');
+    agent.eventSink.emit({
+      type: 'tool_result',
+      toolUseId: call.id,
+      content: result.content,
+      isError: true,
+      interrupted: true,
+    });
+    return result;
   }
 
   async close(): Promise<void> {

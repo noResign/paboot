@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../ipc/client';
 import { apiErrorOf, friendlyMessage } from '../../../../shared/errors';
 import { Icon } from '../../ui/Icon';
@@ -72,25 +72,73 @@ function editDraft(provider: ProviderDto): ProviderDraft {
   };
 }
 
+interface TestStatus {
+  tone: 'info' | 'ok' | 'error';
+  text: string;
+}
+
 /**
  * Provider management for the builtin runtime and Memory. The daemon's provider
  * catalog is global: one key set and one model catalog feed both consumers.
  */
 export function ProviderSection() {
   const [providers, setProviders] = useState<ProviderDto[]>([]);
-  /** Persisted global setting from /api/config. */
+  /** Persisted global settings from /api/config. */
+  const [defaultModel, setDefaultModel] = useState<string | null>(null);
   const [memoryModel, setMemoryModel] = useState<string | null>(null);
-  /** Checkbox state inside the currently open provider editor. */
+  /** Checkbox states inside the currently open provider editor. */
+  const [draftDefaultModel, setDraftDefaultModel] = useState<string | null>(null);
   const [draftMemoryModel, setDraftMemoryModel] = useState<string | null>(null);
+  /** True only when the user explicitly clicked the role buttons in this editor session. */
+  const [defaultModelTouched, setDefaultModelTouched] = useState(false);
+  const [memoryModelTouched, setMemoryModelTouched] = useState(false);
   const [draft, setDraft] = useState<ProviderDraft | null>(null);
   const [editing, setEditing] = useState(false);
+  const [focusKeyOnOpen, setFocusKeyOnOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [testResults, setTestResults] = useState<Record<string, string>>({});
+  const [testResults, setTestResults] = useState<Record<string, TestStatus>>({});
+  const apiKeyInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     void refresh();
   }, []);
+
+  useEffect(() => {
+    if (draft && focusKeyOnOpen) {
+      apiKeyInputRef.current?.focus();
+      setFocusKeyOnOpen(false);
+    }
+  }, [draft, focusKeyOnOpen]);
+
+  const configuredProviders = useMemo(
+    () => providers.filter((provider) => provider.hasApiKey),
+    [providers],
+  );
+  const unconfiguredProviders = useMemo(
+    () => providers.filter((provider) => !provider.hasApiKey),
+    [providers],
+  );
+
+  function resolveModelLabel(qualifiedId: string | null): string | null {
+    if (!qualifiedId) return null;
+    const colon = qualifiedId.indexOf(':');
+    if (colon <= 0) return qualifiedId;
+    const pid = qualifiedId.slice(0, colon);
+    const mid = qualifiedId.slice(colon + 1);
+    const p = providers.find((item) => item.id === pid);
+    const m = p?.models.find((item) => item.id === mid);
+    return m?.label?.trim() || mid;
+  }
+
+  const defaultModelLabel = useMemo(
+    () => resolveModelLabel(defaultModel),
+    [defaultModel, providers],
+  );
+  const memoryModelLabel = useMemo(
+    () => resolveModelLabel(memoryModel),
+    [memoryModel, providers],
+  );
 
   const title = useMemo(
     () => (draft ? (editing ? `编辑 ${draft.label || draft.id}` : '新增 Provider') : ''),
@@ -109,7 +157,10 @@ export function ProviderSection() {
   function closeEditor(): void {
     if (busy) return;
     setDraft(null);
+    setDraftDefaultModel(defaultModel);
     setDraftMemoryModel(memoryModel);
+    setDefaultModelTouched(false);
+    setMemoryModelTouched(false);
     setError(null);
   }
 
@@ -122,21 +173,30 @@ export function ProviderSection() {
     }
     setProviders(res.data.providers);
     if (configRes.ok) {
-      setMemoryModel((configRes.data as ConfigResponse).memoryModel ?? null);
+      const cfg = configRes.data as ConfigResponse;
+      setDefaultModel(cfg.defaultModel ?? null);
+      setMemoryModel(cfg.memoryModel ?? null);
     }
   }
 
   function openCreate(): void {
     setEditing(false);
     setDraft({ ...EMPTY_DRAFT, models: [] });
+    setDraftDefaultModel(defaultModel);
     setDraftMemoryModel(memoryModel);
+    setDefaultModelTouched(false);
+    setMemoryModelTouched(false);
     setError(null);
   }
 
-  function openEdit(provider: ProviderDto): void {
+  function openEdit(provider: ProviderDto, focusKey = false): void {
     setEditing(true);
     setDraft(editDraft(provider));
+    setDraftDefaultModel(defaultModel);
     setDraftMemoryModel(memoryModel);
+    setDefaultModelTouched(false);
+    setMemoryModelTouched(false);
+    setFocusKeyOnOpen(focusKey);
     setError(null);
   }
 
@@ -189,19 +249,28 @@ export function ProviderSection() {
       setError(friendlyMessage(apiCode, res.status, message, '保存 Provider 失败'));
       return;
     }
-    if (editing && draftMemoryModel !== memoryModel) {
-      // Only persist an explicit selection change. Unrelated provider edits
-      // must not overwrite a setting that failed to load or was not touched.
-      // The daemon separately clears the setting if this provider edit made it
-      // invalid (removed/disabled model, cleared key, deleted provider).
-      const configRes = await api.updateConfig({ memoryModel: draftMemoryModel });
+    const patch: { defaultModel?: string | null; memoryModel?: string | null } = {};
+    if (editing && defaultModelTouched && draftDefaultModel !== defaultModel) {
+      patch.defaultModel = draftDefaultModel;
+    }
+    if (editing && memoryModelTouched && draftMemoryModel !== memoryModel) {
+      patch.memoryModel = draftMemoryModel;
+    }
+    if (Object.keys(patch).length > 0) {
+      // Only persist explicit clicks on the role toggle buttons. Disabling or
+      // deleting a model leaves role reconciliation to the daemon's
+      // `syncModelDefaults` (so auto-advancing `default_model` is never clobbered).
+      const configRes = await api.updateConfig(patch);
       if (!configRes.ok) {
         const { apiCode, message } = apiErrorOf(configRes.data);
-        setError(friendlyMessage(apiCode, configRes.status, message, '保存记忆模型失败'));
+        setError(friendlyMessage(apiCode, configRes.status, message, '保存模型设置失败'));
       } else {
-        setMemoryModel(draftMemoryModel);
+        if ('defaultModel' in patch) setDefaultModel(draftDefaultModel);
+        if ('memoryModel' in patch) setMemoryModel(draftMemoryModel);
       }
     }
+    setDefaultModelTouched(false);
+    setMemoryModelTouched(false);
     setDraft(null);
     await refresh();
   }
@@ -220,36 +289,39 @@ export function ProviderSection() {
   }
 
   async function test(provider: ProviderDto): Promise<void> {
-    setTestResults((current) => ({ ...current, [provider.id]: '测试中…' }));
+    setTestResults((current) => ({ ...current, [provider.id]: { tone: 'info', text: '测试中…' } }));
     const res = await api.testProvider(provider.id);
     if (!res.ok) {
       const { apiCode, message } = apiErrorOf(res.data);
       setTestResults((current) => ({
         ...current,
-        [provider.id]: friendlyMessage(apiCode, res.status, message, '连接失败'),
+        [provider.id]: { tone: 'error', text: friendlyMessage(apiCode, res.status, message, '连接失败') },
       }));
       return;
     }
     setTestResults((current) => ({
       ...current,
-      [provider.id]: `连接成功 · ${res.data.latencyMs}ms · ${res.data.modelCount ?? 0} 个模型`,
+      [provider.id]: {
+        tone: 'ok',
+        text: `连接成功 · ${res.data.latencyMs}ms · ${res.data.modelCount ?? 0} 个模型`,
+      },
     }));
   }
 
   async function refreshModels(provider: ProviderDto): Promise<void> {
-    setTestResults((current) => ({ ...current, [provider.id]: '刷新模型…' }));
+    setTestResults((current) => ({ ...current, [provider.id]: { tone: 'info', text: '刷新模型…' } }));
     const res = await api.refreshProviderModels(provider.id);
     if (!res.ok) {
       const { apiCode, message } = apiErrorOf(res.data);
       setTestResults((current) => ({
         ...current,
-        [provider.id]: friendlyMessage(apiCode, res.status, message, '刷新模型失败'),
+        [provider.id]: { tone: 'error', text: friendlyMessage(apiCode, res.status, message, '刷新模型失败') },
       }));
       return;
     }
     setTestResults((current) => ({
       ...current,
-      [provider.id]: `已刷新 · ${res.data.provider.models.length} 个模型`,
+      [provider.id]: { tone: 'ok', text: `已刷新 · ${res.data.provider.models.length} 个模型` },
     }));
     await refresh();
   }
@@ -261,54 +333,121 @@ export function ProviderSection() {
     });
   }
 
+  function renderConfiguredCard(provider: ProviderDto) {
+    const enabledModels = provider.models.filter((model) => model.enabled !== false);
+    const visibleModels = enabledModels.slice(0, 6);
+    const hiddenCount = enabledModels.length - visibleModels.length;
+    const status = testResults[provider.id];
+    return (
+      <div className="provider-card configured" key={provider.id}>
+        <div className="provider-head">
+          <div className="provider-title">
+            <b>{provider.label || provider.id}</b>
+            {showProviderId(provider) && <span className="provider-id mono">{provider.id}</span>}
+            <span className="badge subtle">{PROVIDER_KIND_LABEL[provider.kind]}</span>
+          </div>
+          <span className="provider-key ok">
+            <span className="provider-key-dot" />
+            已配置{provider.apiKeySource ? ` · ${provider.apiKeySource}` : ''}
+          </span>
+        </div>
+        <div className="provider-meta mono">{provider.baseUrl}</div>
+        <div className="provider-model-chips">
+          {visibleModels.length > 0 ? (
+            <>
+              {visibleModels.map((model) => {
+                const qualified = `${provider.id}:${model.id}`;
+                const isDefault = defaultModel === qualified;
+                const isMemory = memoryModel === qualified;
+                return (
+                  <span
+                    className={`provider-chip${isDefault ? ' is-default' : ''}${isMemory ? ' is-memory' : ''}`}
+                    key={model.id}
+                    title={model.id}
+                  >
+                    <span>{model.label?.trim() || model.id}</span>
+                    {isDefault && <span className="provider-chip-tag is-default">默认</span>}
+                    {isMemory && <span className="provider-chip-tag">记忆</span>}
+                  </span>
+                );
+              })}
+              {hiddenCount > 0 && <span className="provider-chip more">+{hiddenCount}</span>}
+            </>
+          ) : (
+            <span className="provider-empty-models">未启用模型</span>
+          )}
+        </div>
+        <div className="provider-foot">
+          <div className="settings-actions">
+            <button className="btn" onClick={() => openEdit(provider)}>编辑</button>
+            <button className="btn" onClick={() => void test(provider)}>测试连接</button>
+            <button className="btn" onClick={() => void refreshModels(provider)}>刷新模型</button>
+            {!provider.builtin && (
+              <button className="btn danger" onClick={() => void remove(provider)}>删除</button>
+            )}
+          </div>
+          {status && <span className={`provider-status ${status.tone}`}>{status.text}</span>}
+        </div>
+      </div>
+    );
+  }
+
+  function renderUnconfiguredRow(provider: ProviderDto) {
+    return (
+      <div className="provider-card unconfigured" key={provider.id}>
+        <div className="provider-compact-info">
+          <div className="provider-title">
+            <b>{provider.label || provider.id}</b>
+            {showProviderId(provider) && <span className="provider-id mono">{provider.id}</span>}
+            <span className="badge subtle">{PROVIDER_KIND_LABEL[provider.kind]}</span>
+          </div>
+          <div className="provider-meta mono">{provider.baseUrl}</div>
+        </div>
+        <div className="provider-compact-actions">
+          <button className="btn soft" onClick={() => openEdit(provider, true)}>配置 Key</button>
+          {!provider.builtin && (
+            <button className="btn danger" onClick={() => void remove(provider)}>删除</button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <section className="settings-section">
       <div className="section-head">
-        <h3>模型</h3>
+        <div className="provider-section-title">
+          <h3>模型</h3>
+          {defaultModelLabel && (
+            <span className="provider-default-pill" title={`当前默认模型：${defaultModel}`}>
+              默认 · {defaultModelLabel}
+            </span>
+          )}
+          {memoryModelLabel && (
+            <span className="provider-memory-pill" title={`当前记忆模型：${memoryModel}`}>
+              记忆 · {memoryModelLabel}
+            </span>
+          )}
+        </div>
         <button className="btn soft" disabled={busy} onClick={openCreate}>新增 Provider</button>
       </div>
-      <div className="hint">
-        builtin runtime 与 Memory 共用这份配置。API key 只写入 daemon 本机的 providers.json，
-        不会回传客户端，也不会出现在日志里。
-      </div>
-      <div className="hint">
-        内置 Provider 点击「编辑」即可覆盖 Base URL、Key 和模型；「新增」用于自定义网关或额外 Provider。
-      </div>
-      <div className="hint">
-        在模型目录里勾选「用于记忆」，该模型会负责后台整理个人空间里的会话；只能勾选一个。
-        未勾选时只记录消息，不调用模型。勾选后保存 Provider 生效。
-      </div>
 
-      <div className="provider-list">
-        {providers.map((provider) => (
-          <div className="provider-card" key={provider.id}>
-            <div className="provider-head">
-              <div className="provider-title">
-                <b>{provider.label || provider.id}</b>
-                {showProviderId(provider) && <span className="provider-id mono">{provider.id}</span>}
-                <span className="badge subtle">{PROVIDER_KIND_LABEL[provider.kind]}</span>
-                {provider.builtin && <span className="badge subtle">内置</span>}
-              </div>
-              <span className={`provider-key ${provider.hasApiKey ? 'ok' : 'missing'}`}>
-                <span className="provider-key-dot" />
-                {provider.hasApiKey ? `Key 已配置 · ${provider.apiKeySource ?? 'unknown'}` : '未配置 Key'}
-              </span>
-            </div>
-            <div className="provider-meta mono">{provider.baseUrl}</div>
-            <div className="provider-meta">
-              {provider.models.length} 个模型 · 已启用 {provider.models.filter((model) => model.enabled !== false).length} 个
-              {provider.models.some((model) => model.supportsImages) ? ' · 支持图片' : ''}
-            </div>
-            <div className="settings-actions">
-              <button className="btn" onClick={() => openEdit(provider)}>编辑</button>
-              <button className="btn" onClick={() => void test(provider)} disabled={!provider.hasApiKey}>测试连接</button>
-              <button className="btn" onClick={() => void refreshModels(provider)} disabled={!provider.hasApiKey}>刷新模型</button>
-              {!provider.builtin && <button className="btn danger" onClick={() => void remove(provider)}>删除</button>}
-            </div>
-            {testResults[provider.id] && <div className="hint">{testResults[provider.id]}</div>}
+      {configuredProviders.length > 0 && (
+        <div className="provider-list">
+          {configuredProviders.map(renderConfiguredCard)}
+        </div>
+      )}
+
+      {unconfiguredProviders.length > 0 && (
+        <>
+          {configuredProviders.length > 0 && (
+            <div className="provider-group-label">未配置 ({unconfiguredProviders.length})</div>
+          )}
+          <div className="provider-list">
+            {unconfiguredProviders.map(renderUnconfiguredRow)}
           </div>
-        ))}
-      </div>
+        </>
+      )}
 
       {draft && (
         <div className="modal-scrim" onClick={closeEditor}>
@@ -365,6 +504,7 @@ export function ProviderSection() {
           <div className="field">
             <label>API Key</label>
             <input
+              ref={apiKeyInputRef}
               type="password"
               autoComplete="new-password"
               value={draft.apiKey}
@@ -394,78 +534,127 @@ export function ProviderSection() {
           </div>
           <div className="provider-model-list">
             {draft.models.length === 0 && <div className="hint">还没有模型。至少添加一个模型后 builtin 才会显示为可用。</div>}
-            {draft.models.map((model, index) => (
-              <div className="provider-model-row" key={model.rowKey}>
-                <div className="provider-model-identity">
-                  <label className="provider-model-field">
-                    <span>模型 ID</span>
-                    <input
-                      value={model.id}
-                      placeholder="model id"
-                      onChange={(event) => patchModel(index, { id: event.target.value })}
-                    />
-                  </label>
-                  <label className="provider-model-field">
-                    <span>显示名称</span>
-                    <input
-                      value={model.label ?? ''}
-                      placeholder="显示名称"
-                      onChange={(event) => patchModel(index, { label: event.target.value })}
-                    />
-                  </label>
-                </div>
-                <div className="provider-model-params">
-                  <label className="provider-model-number">
-                    <span>上下文</span>
-                    <input
-                      type="number"
-                      value={model.contextWindow ?? ''}
-                      placeholder="128000"
-                      onChange={(event) => patchModel(index, {
-                        contextWindow: event.target.value ? Number(event.target.value) : undefined,
-                      })}
-                    />
-                  </label>
-                  <label className="provider-model-number">
-                    <span>最大输出</span>
-                    <input
-                      type="number"
-                      value={model.maxOutput ?? ''}
-                      placeholder="8192"
-                      onChange={(event) => patchModel(index, {
-                        maxOutput: event.target.value ? Number(event.target.value) : undefined,
-                      })}
-                    />
-                  </label>
-                  <div className="provider-model-flags">
-                    <label><input type="checkbox" checked={model.supportsTools !== false} onChange={(event) => patchModel(index, { supportsTools: event.target.checked })} /> Tools</label>
-                    <label><input type="checkbox" checked={model.supportsImages === true} onChange={(event) => patchModel(index, { supportsImages: event.target.checked })} /> 图片</label>
-                    <label><input type="checkbox" checked={model.enabled !== false} onChange={(event) => patchModel(index, { enabled: event.target.checked })} /> 启用</label>
-                    {editing && (
-                      <label title="负责后台整理个人空间里的会话；只能勾选一个">
-                        <input
-                          type="checkbox"
-                          checked={draftMemoryModel === `${draft.id}:${model.id.trim()}`}
-                          disabled={!model.id.trim() || model.enabled === false || (!draft.hasApiKey && !draft.apiKey.trim())}
-                          onChange={(event) => {
-                            const id = `${draft.id}:${model.id.trim()}`;
-                            if (event.target.checked) setDraftMemoryModel(id);
-                            else if (draftMemoryModel === id) setDraftMemoryModel(null);
-                          }}
-                        />{' '}
-                        用于记忆
-                      </label>
-                    )}
+            {draft.models.map((model, index) => {
+              const isEnabled = model.enabled !== false;
+              const qualifiedId = model.id.trim() ? `${draft.id}:${model.id.trim()}` : '';
+              const canAssignRole = Boolean(qualifiedId) && isEnabled && (draft.hasApiKey || Boolean(draft.apiKey.trim()));
+              const isDefault = Boolean(qualifiedId) && draftDefaultModel === qualifiedId;
+              const isMemory = Boolean(qualifiedId) && draftMemoryModel === qualifiedId;
+              return (
+                <div className={`provider-model-row${isEnabled ? '' : ' is-disabled'}`} key={model.rowKey}>
+                  <div className="provider-model-row-bar">
+                    <label
+                      className="provider-switch"
+                      title={isEnabled ? '已启用；关闭后全局不可选用此模型' : '已停用；开启后才能在全局选用此模型'}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isEnabled}
+                        onChange={(event) => {
+                          const nextEnabled = event.target.checked;
+                          patchModel(index, { enabled: nextEnabled });
+                          if (!nextEnabled && qualifiedId) {
+                            if (draftDefaultModel === qualifiedId) setDraftDefaultModel(null);
+                            if (draftMemoryModel === qualifiedId) setDraftMemoryModel(null);
+                          }
+                        }}
+                      />
+                      <span className="provider-switch-track" aria-hidden="true" />
+                      <span className="provider-switch-label">{isEnabled ? '已启用' : '已停用'}</span>
+                    </label>
+                    <div className="provider-model-row-actions">
+                      {editing && (
+                        <>
+                          <button
+                            type="button"
+                            className={`provider-role-btn${isDefault ? ' is-default' : ''}`}
+                            disabled={!canAssignRole}
+                            title="Builtin 默认模型及 AI 生成 Bot / 内阁时优先使用"
+                            onClick={() => {
+                              setDraftDefaultModel(isDefault ? null : qualifiedId);
+                              setDefaultModelTouched(true);
+                            }}
+                          >
+                            {isDefault ? '✓ 默认' : '设为默认'}
+                          </button>
+                          <button
+                            type="button"
+                            className={`provider-role-btn${isMemory ? ' is-memory' : ''}`}
+                            disabled={!canAssignRole}
+                            title="负责后台整理个人空间里的会话"
+                            onClick={() => {
+                              setDraftMemoryModel(isMemory ? null : qualifiedId);
+                              setMemoryModelTouched(true);
+                            }}
+                          >
+                            {isMemory ? '✓ 记忆' : '用于记忆'}
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className="btn danger provider-model-delete"
+                        onClick={() => {
+                          if (qualifiedId) {
+                            if (draftDefaultModel === qualifiedId) setDraftDefaultModel(null);
+                            if (draftMemoryModel === qualifiedId) setDraftMemoryModel(null);
+                          }
+                          setDraft({ ...draft, models: draft.models.filter((_, i) => i !== index) });
+                        }}
+                      >
+                        删除
+                      </button>
+                    </div>
                   </div>
-                  <button
-                    className="btn danger provider-model-delete"
-                    onClick={() => setDraft({ ...draft, models: draft.models.filter((_, i) => i !== index) })}
-                  >
-                    删除
-                  </button>
+                  <div className="provider-model-identity">
+                    <label className="provider-model-field">
+                      <span>模型 ID</span>
+                      <input
+                        value={model.id}
+                        placeholder="model id"
+                        onChange={(event) => patchModel(index, { id: event.target.value })}
+                      />
+                    </label>
+                    <label className="provider-model-field">
+                      <span>显示名称</span>
+                      <input
+                        value={model.label ?? ''}
+                        placeholder="显示名称"
+                        onChange={(event) => patchModel(index, { label: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <div className="provider-model-params">
+                    <label className="provider-model-number">
+                      <span>上下文</span>
+                      <input
+                        type="number"
+                        value={model.contextWindow ?? ''}
+                        placeholder="128000"
+                        onChange={(event) => patchModel(index, {
+                          contextWindow: event.target.value ? Number(event.target.value) : undefined,
+                        })}
+                      />
+                    </label>
+                    <label className="provider-model-number">
+                      <span>最大输出</span>
+                      <input
+                        type="number"
+                        value={model.maxOutput ?? ''}
+                        placeholder="8192"
+                        onChange={(event) => patchModel(index, {
+                          maxOutput: event.target.value ? Number(event.target.value) : undefined,
+                        })}
+                      />
+                    </label>
+                    <div className="provider-model-flags">
+                      <label><input type="checkbox" checked={model.supportsTools !== false} onChange={(event) => patchModel(index, { supportsTools: event.target.checked })} /> Tools</label>
+                      <label><input type="checkbox" checked={model.supportsImages === true} onChange={(event) => patchModel(index, { supportsImages: event.target.checked })} /> 图片</label>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
             {error && <div className="error-text">{error}</div>}

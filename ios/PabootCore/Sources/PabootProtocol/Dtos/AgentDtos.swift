@@ -72,6 +72,8 @@ public struct ModelParameterDto: Decodable, Equatable, Sendable {
 public struct ModelOptionDto: Decodable, Equatable, Sendable {
     public let id: String
     public let label: String
+    /// Display name of the upstream provider (used to group multi-provider models).
+    public let providerLabel: String?
     public let parameters: [ModelParameterDto]
     public let supportsImages: Bool?
     public let isDefault: Bool
@@ -80,13 +82,14 @@ public struct ModelOptionDto: Decodable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
         label = try container.decodeIfPresent(String.self, forKey: .label) ?? ""
+        providerLabel = try container.decodeIfPresent(String.self, forKey: .providerLabel)
         parameters = try container.decodeIfPresent([ModelParameterDto].self, forKey: .parameters) ?? []
         supportsImages = try container.decodeIfPresent(Bool.self, forKey: .supportsImages)
         isDefault = try container.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, label, parameters, supportsImages, isDefault
+        case id, label, providerLabel, parameters, supportsImages, isDefault
     }
 }
 

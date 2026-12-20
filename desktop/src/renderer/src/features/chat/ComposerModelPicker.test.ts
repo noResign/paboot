@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { ModelOptionDto } from '../../../../shared/contract';
 import {
   compatibleModelParameters,
+  groupModelsByProvider,
   isMovingTowardSubmenu,
   modelParameterHeading,
+  modelProviderLabel,
   primaryParameterValueLabel,
   resolveActiveModel,
 } from './ComposerModelPicker';
@@ -86,5 +88,40 @@ describe('ComposerModelPicker helpers', () => {
     expect(isMovingTowardSubmenu({ x: 180, y: 120 }, { x: 180, y: 165 }, submenu)).toBe(false);
     // Moving leftward away from the submenu switches immediately.
     expect(isMovingTowardSubmenu({ x: 220, y: 140 }, { x: 190, y: 160 }, submenu)).toBe(false);
+  });
+
+  it('keeps single-provider models flat and groups multi-provider models by providerLabel', () => {
+    expect(groupModelsByProvider(MODELS)).toEqual([
+      {
+        provider: null,
+        items: MODELS.map((option, flatIndex) => ({ option, flatIndex })),
+      },
+    ]);
+
+    const singleProvider: ModelOptionDto[] = [
+      { id: 'deepseek:deepseek-chat', label: 'DeepSeek Chat', providerLabel: 'DeepSeek' },
+      { id: 'deepseek:deepseek-reasoner', label: 'DeepSeek Reasoner', providerLabel: 'DeepSeek' },
+    ];
+    expect(groupModelsByProvider(singleProvider)).toHaveLength(1);
+    expect(groupModelsByProvider(singleProvider)[0]?.provider).toBeNull();
+
+    const multiProvider: ModelOptionDto[] = [
+      { id: 'anthropic:claude-sonnet-4-6', label: 'Claude Sonnet 4.6', providerLabel: 'Anthropic' },
+      { id: 'corp:claude-sonnet-4-6', label: 'Claude Sonnet 4.6', providerLabel: '公司网关' },
+      { id: 'anthropic:claude-opus-4-6', label: 'Claude Opus 4.6', providerLabel: 'Anthropic' },
+    ];
+    const grouped = groupModelsByProvider(multiProvider);
+    expect(grouped.map((g) => g.provider)).toEqual(['Anthropic', '公司网关']);
+    expect(grouped[0]?.items.map((item) => [item.option.id, item.flatIndex])).toEqual([
+      ['anthropic:claude-sonnet-4-6', 0],
+      ['anthropic:claude-opus-4-6', 1],
+    ]);
+    expect(grouped[1]?.items.map((item) => [item.option.id, item.flatIndex])).toEqual([
+      ['corp:claude-sonnet-4-6', 2],
+    ]);
+
+    // Falls back to the prefix before `:` when older daemons omit providerLabel.
+    expect(modelProviderLabel({ id: 'openai:gpt-5', label: 'GPT-5' })).toBe('openai');
+    expect(modelProviderLabel({ id: 'sonnet', label: 'Sonnet' })).toBeNull();
   });
 });

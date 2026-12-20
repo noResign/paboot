@@ -5,7 +5,8 @@
 | 文件 | 章节 |
 |---|---|
 | 本文 | 概述 · 总体架构 · 核心模块 · 目录结构 · 安装使用 · 构建 / 运行 · 已知限制 |
-| [runtimes.md](runtimes.md) | 运行时接入（两条路径） |
+| [runtimes.md](runtimes.md) | 运行时接入（三条路径 · DeepSeek / Antigravity · 会话清理 · MCP · 图片 · 模型参数） |
+| [builtin-runtime.md](builtin-runtime.md) | 内置运行时（Builtin）：提示词双通道 · AgentKernel 循环/缓存/护栏 · Compaction · 原生工具 · 安全边界 |
 | [protocol.md](protocol.md) | 数据模型 · HTTP/SSE 协议 · 会话与跨端续接 · 运行信息文件 |
 | [context.md](context.md) | 上下文装配契约（ContextAssembler）：顺序 / 归属 / 去重 / 预算 / runtime 规则 |
 | [debug.md](debug.md) | 实时上下文监控 `/debug`：使用方式 / 采集与内存 / 页面字段 / API（纯内存） |

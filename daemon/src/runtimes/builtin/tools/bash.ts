@@ -1,10 +1,12 @@
 import type { ChildProcess } from 'node:child_process';
+import fs from 'node:fs/promises';
 import os from 'node:os';
 
 import { spawnExecutable } from '../../../platform/executable.js';
 import { killProcessGroup } from '../../../platform/process-tree.js';
 import { resolveShell, type ShellSpec } from '../../../platform/shell.js';
 import { isReadOnlyBash } from '../../../permissions/command-safety.js';
+import { resolvePathAccess } from '../security/path-policy.js';
 import type { ToolDescriptor } from '../types.js';
 import { isRecord } from './file-utils.js';
 import type { SpillStore, SpillWriter } from './spill.js';
@@ -25,6 +27,12 @@ const BASE_ENV = new Set(
     'SHELL',
     'TERM',
     'LANG',
+    'USER',
+    'LOGNAME',
+    'EDITOR',
+    'CI',
+    'NO_COLOR',
+    'FORCE_COLOR',
     'TMPDIR',
     'TMP',
     'TEMP',
@@ -40,6 +48,33 @@ const BASE_ENV = new Set(
     'PROGRAMFILES(X86)',
     'NUMBER_OF_PROCESSORS',
     'PROCESSOR_ARCHITECTURE',
+    // Network / TLS proxy settings needed by package managers & git.
+    'HTTP_PROXY',
+    'HTTPS_PROXY',
+    'ALL_PROXY',
+    'NO_PROXY',
+    'NODE_EXTRA_CA_CERTS',
+    'SSL_CERT_FILE',
+    // Standard toolchain homes (no credentials).
+    'GOPATH',
+    'GOMODCACHE',
+    'GOCACHE',
+    'CARGO_HOME',
+    'RUSTUP_HOME',
+    'JAVA_HOME',
+    'ANDROID_HOME',
+    'ANDROID_SDK_ROOT',
+    'GRADLE_USER_HOME',
+    'NVM_DIR',
+    'PNPM_HOME',
+    'VOLTA_HOME',
+    'PYENV_ROOT',
+    'VIRTUAL_ENV',
+    'HOMEBREW_PREFIX',
+    'XDG_CONFIG_HOME',
+    'XDG_CACHE_HOME',
+    'XDG_DATA_HOME',
+    'SSH_AUTH_SOCK',
   ].map((key) => key.toUpperCase()),
 );
 
@@ -71,6 +106,7 @@ export interface BashToolOptions {
 interface BashArgs {
   command: string;
   timeoutMs: number;
+  cwd?: string;
 }
 
 interface Capture {
@@ -107,6 +143,15 @@ export function createBashTool(options: BashToolOptions = {}): ToolImplementatio
       type: 'object',
       properties: {
         command: { type: 'string', description: 'Shell command to run.' },
+        cwd: {
+          type: 'string',
+          description: 'Optional working directory inside the workspace (defaults to session cwd).',
+        },
+        description: {
+          type: 'string',
+          description:
+            'Optional short human-readable summary of this command (shown in UI tool cards; ignored by shell execution).',
+        },
         timeout: {
           type: 'integer',
           minimum: 1,
@@ -175,11 +220,31 @@ export function createBashTool(options: BashToolOptions = {}): ToolImplementatio
         if (tailLimit > 0) target.tail = (target.tail + chunk).slice(-tailLimit);
       };
 
+      let runCwd = context.agent.cwd;
+      if (args.cwd !== undefined) {
+        const access = resolvePathAccess({
+          policy: context.agent.pathPolicy,
+          cwd: context.agent.cwd,
+          requestedPath: args.cwd,
+          capability: 'read',
+        });
+        let stat;
+        try {
+          stat = await fs.stat(access.path);
+        } catch {
+          throw new ToolError(`cwd not found: ${args.cwd}`, 'bash_invalid_cwd');
+        }
+        if (!stat.isDirectory()) {
+          throw new ToolError(`cwd is not a directory: ${args.cwd}`, 'bash_invalid_cwd');
+        }
+        runCwd = access.path;
+      }
+
       const startedAt = Date.now();
       let child: ChildProcess;
       try {
         child = spawnExecutable(shell.command, shell.args(args.command), {
-          cwd: context.agent.cwd,
+          cwd: runCwd,
           env: sanitizeEnv(options.env ?? process.env, envAllow),
           stdio: ['ignore', 'pipe', 'pipe'],
           detached: platform !== 'win32',
@@ -306,8 +371,22 @@ function parseBashArgs(input: unknown, defaultTimeout: number, maxTimeout: numbe
   ) {
     throw new ToolError('timeout must be a positive integer', 'bash_invalid_input');
   }
+  const cwd = input['cwd'];
+  if (cwd !== undefined && (typeof cwd !== 'string' || cwd.trim() === '')) {
+    throw new ToolError('cwd must be a non-empty string', 'bash_invalid_input');
+  }
+  // `description` is validated for UI tool-card display (`tool_use.input.description`)
+  // and intentionally ignored by shell execution.
+  const description = input['description'];
+  if (description !== undefined && typeof description !== 'string') {
+    throw new ToolError('description must be a string', 'bash_invalid_input');
+  }
   const timeoutMs = Math.min((requested as number | undefined) ?? defaultTimeout, maxTimeout);
-  return { command, timeoutMs };
+  return {
+    command,
+    timeoutMs,
+    ...(typeof cwd === 'string' ? { cwd } : {}),
+  };
 }
 
 /** Best-effort check: shells make absolute sandboxing impossible at this layer. */

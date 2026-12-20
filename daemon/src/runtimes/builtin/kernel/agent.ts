@@ -1,4 +1,5 @@
 import { sanitizeErrorMessage } from '../../../llm/errors.js';
+import { isReadOnlyBash } from '../../../permissions/command-safety.js';
 import type { ModelPrice } from '../../../llm/catalog.js';
 import type {
   FinishReason,
@@ -107,6 +108,9 @@ export class AgentKernel {
 
   async run(agent: AgentRunContext): Promise<AgentKernelResult> {
     const usage = createBudgetUsage();
+    const descriptorByName = new Map(
+      this.deps.toolDescriptors.map((descriptor) => [descriptor.name, descriptor]),
+    );
     const toolSchemas = this.deps.modelSnapshot.supportsTools
       ? this.deps.toolDescriptors.map(toToolSchema)
       : [];
@@ -118,6 +122,13 @@ export class AgentKernel {
     let hasUsage = false;
     let lastContextTokens: number | null = null;
     let lastContextWindow: number | null = null;
+    // Reuse assembled context across pure-read steps so the system prompt prefix
+    // stays byte-identical for KV caching and we skip repeated disk scans.
+    let cachedContext: AgentContextAssembly | null = null;
+    let contextDirty = true;
+    // Doom-loop detector: track repeated identical failing calls and error streaks.
+    const exactFailureCounts = new Map<string, number>();
+    let consecutiveErrorSteps = 0;
 
     try {
       for (;;) {
@@ -126,21 +137,38 @@ export class AgentKernel {
           return { status: 'cancelled', error: 'cancelled' };
         }
         const exhausted = budgetExhaustedReason(agent.budget, usage);
-        if (exhausted) {
+        // If only `tool_calls` ran out while at least one step remains, give the
+        // model a tool-free final step to wrap up instead of hard-failing.
+        const toolBudgetWrapUp =
+          exhausted === 'tool_calls' && usage.steps < agent.budget.maxSteps;
+        if (exhausted && !toolBudgetWrapUp) {
           emitTurnEnd(agent.eventSink, `budget_exceeded:${exhausted}`);
           return { status: 'failed', error: `agent budget exceeded: ${exhausted}` };
         }
+        const finalStepWrapUp =
+          toolBudgetWrapUp ||
+          (usage.steps > 0 &&
+            agent.budget.maxSteps >= 2 &&
+            usage.steps === agent.budget.maxSteps - 1);
 
-        const context = await this.deps.assembleContext(this.deps.toolDescriptors);
+        if (!cachedContext || contextDirty) {
+          cachedContext = await this.deps.assembleContext(this.deps.toolDescriptors);
+          contextDirty = false;
+        }
+        const context = cachedContext;
+        const activeTools = finalStepWrapUp ? [] : toolSchemas;
         const loaded = await this.loadMessages(
           context,
-          toolSchemas,
+          activeTools,
           lastContextTokens,
           agent.signal,
         );
         const messages = loaded.messages;
-        const systemText = withRuntimeContext(context, loaded.summary);
-        const systemParts = buildSystemParts(context, loaded.summary);
+        const wrapUpNote = finalStepWrapUp
+          ? 'Step/tool budget reached. Do not call any tools; provide a concise final answer summarizing completed work and anything remaining.'
+          : null;
+        const systemText = withRuntimeContext(context, loaded.summary, wrapUpNote);
+        const systemParts = buildSystemParts(context, loaded.summary, wrapUpNote);
 
         if (loaded.compacted) {
           agent.eventSink.emit({
@@ -164,7 +192,8 @@ export class AgentKernel {
           system: systemText,
           ...(systemParts.length > 0 ? { systemParts } : {}),
           messages,
-          tools: toolSchemas,
+          tools: activeTools,
+          promptCache: true,
           ...(this.deps.modelSnapshot.maxOutput ? { maxTokens: this.deps.modelSnapshot.maxOutput } : {}),
           ...(this.deps.reasoningEffort ? { reasoningEffort: this.deps.reasoningEffort } : {}),
           signal: agent.signal,
@@ -172,7 +201,7 @@ export class AgentKernel {
         const requestEstimate = estimateRequestTokens({
           system: systemText,
           messages,
-          tools: toolSchemas,
+          tools: activeTools,
         });
         // [debug] snapshot the exact model request for the live page
         const stepNumber = usage.steps + 1;
@@ -246,6 +275,7 @@ export class AgentKernel {
             usage.costUsd += stepCostUsd;
             sawCost = true;
           }
+          const factorBefore = this.deps.tokenCalibrator.currentFactor;
           this.deps.tokenCalibrator.observe(
             step.contextTokens ??
               step.usage.inputTokens +
@@ -253,6 +283,9 @@ export class AgentKernel {
                 (step.usage.cacheWriteTokens ?? 0),
             requestEstimate,
           );
+          if (Math.abs(this.deps.tokenCalibrator.currentFactor - factorBefore) > 1e-6) {
+            contextDirty = true;
+          }
           // Mid-run we refresh only the context indicator. The usage line is the
           // run's final total, emitted once when the turn ends — the same timing
           // as Claude (result frame) and Codex (turn/completed), so the token
@@ -269,10 +302,15 @@ export class AgentKernel {
         }
 
         const assistantBlocks = [
+          // Keep per-block reasoning first so signed Anthropic thinking blocks
+          // precede text/tool_use with their original individual signatures.
+          ...step.reasoningBlocks.map((block) => ({
+            type: 'reasoning' as const,
+            text: block.text,
+            provider: this.deps.provider.id,
+            ...(block.signature ? { signature: block.signature } : {}),
+          })),
           ...(step.text ? [{ type: 'text' as const, text: step.text }] : []),
-          ...(step.reasoning
-            ? [{ type: 'reasoning' as const, text: step.reasoning, provider: this.deps.provider.id }]
-            : []),
           ...step.toolCalls.map((call) => ({
             type: 'tool_call' as const,
             id: call.id,
@@ -323,8 +361,8 @@ export class AgentKernel {
         }
 
         // Fast path: a fully parsed batch that fits the budget goes through the
-        // executor once. Concurrency-safe reads run in parallel; any write /
-        // execute call keeps the whole batch ordered inside executeBatch.
+        // executor once. Consecutive concurrency-safe reads run in parallel;
+        // writes and shell commands act as serial barriers inside executeBatch.
         const parsedCalls = step.toolCalls.map((call) => parseToolInput(call.arguments));
         const batchFitsBudget =
           agent.budget.maxToolCalls - usage.toolCalls >= step.toolCalls.length;
@@ -336,9 +374,27 @@ export class AgentKernel {
             input: (parsedCalls[index] as { ok: true; input: unknown }).input,
           }));
           const results = await this.deps.toolExecutor.executeBatch(calls, agent);
+          let stepHadSuccess = false;
           for (let index = 0; index < results.length; index += 1) {
-            this.appendToolResult(agent, calls[index]!.id, results[index]!, usage.steps);
+            const rawCall = step.toolCalls[index]!;
+            const parsedCall = calls[index]!;
+            const result = this.applyDoomLoopNote(
+              rawCall.name,
+              rawCall.arguments,
+              results[index]!,
+              exactFailureCounts,
+              consecutiveErrorSteps,
+            );
+            if (!result.isError) stepHadSuccess = true;
+            if (
+              !result.interrupted &&
+              mayMutateContext(descriptorByName.get(rawCall.name), rawCall.name, parsedCall.input)
+            ) {
+              contextDirty = true;
+            }
+            this.appendToolResult(agent, parsedCall.id, result, usage.steps);
           }
+          consecutiveErrorSteps = stepHadSuccess ? 0 : consecutiveErrorSteps + 1;
           if (agent.signal.aborted || results.some((result) => result.interrupted)) {
             emitTurnEnd(agent.eventSink, 'cancelled');
             return { status: 'cancelled', error: 'cancelled' };
@@ -346,6 +402,7 @@ export class AgentKernel {
           continue;
         }
 
+        let serialHadSuccess = false;
         for (let index = 0; index < step.toolCalls.length; index += 1) {
           const call = step.toolCalls[index]!;
           if (agent.signal.aborted) {
@@ -365,6 +422,9 @@ export class AgentKernel {
               'agent budget exceeded before tool execution: tool_calls',
               usage.steps,
             );
+            if (usage.steps < agent.budget.maxSteps) {
+              break;
+            }
             emitTurnEnd(agent.eventSink, 'budget_exceeded:tool_calls');
             return { status: 'failed', error: 'agent budget exceeded: tool_calls' };
           }
@@ -394,6 +454,21 @@ export class AgentKernel {
               agent,
             );
           }
+          result = this.applyDoomLoopNote(
+            call.name,
+            call.arguments,
+            result,
+            exactFailureCounts,
+            consecutiveErrorSteps,
+          );
+          if (!result.isError) serialHadSuccess = true;
+          if (
+            parsed.ok &&
+            !result.interrupted &&
+            mayMutateContext(descriptorByName.get(call.name), call.name, parsed.input)
+          ) {
+            contextDirty = true;
+          }
           this.appendToolResult(agent, call.id, result, usage.steps);
           if (result.interrupted || agent.signal.aborted) {
             // The assistant message already contains every tool call in this
@@ -409,6 +484,7 @@ export class AgentKernel {
             return { status: 'cancelled', error: 'cancelled' };
           }
         }
+        consecutiveErrorSteps = serialHadSuccess ? 0 : consecutiveErrorSteps + 1;
       }
     } catch (error) {
       if (agent.signal.aborted) {
@@ -438,6 +514,7 @@ export class AgentKernel {
   }): Parameters<typeof renderTranscriptMessages>[1] {
     return {
       supportsImages: this.deps.modelSnapshot.supportsImages,
+      provider: this.deps.provider.id,
       ...(this.deps.resolveImage ? { resolveImage: this.deps.resolveImage } : {}),
       ...(prune ?? {}),
     };
@@ -542,6 +619,39 @@ export class AgentKernel {
     };
   }
 
+  private applyDoomLoopNote(
+    toolName: string,
+    rawArgs: string,
+    result: ToolResult,
+    exactFailureCounts: Map<string, number>,
+    consecutiveErrorSteps: number,
+  ): ToolResult {
+    const key = `${toolName}:${rawArgs.trim()}`;
+    if (!result.isError || result.interrupted) {
+      exactFailureCounts.delete(key);
+      return result;
+    }
+    const count = (exactFailureCounts.get(key) ?? 0) + 1;
+    exactFailureCounts.set(key, count);
+    if (count >= 3) {
+      return {
+        ...result,
+        content:
+          `${result.content}\n\n` +
+          `[system note: This exact ${toolName} call has failed ${count} times in a row. Stop repeating the same arguments — inspect the error or surrounding files, or try a different approach.]`,
+      };
+    }
+    if (consecutiveErrorSteps >= 4) {
+      return {
+        ...result,
+        content:
+          `${result.content}\n\n` +
+          '[system note: Multiple consecutive tool steps failed. Pause and re-check your assumptions or read the relevant context before retrying.]',
+      };
+    }
+    return result;
+  }
+
   private appendToolResult(
     agent: AgentRunContext,
     callId: string,
@@ -606,34 +716,104 @@ function withSummary(system: string, summary: string | null): string {
 function withRuntimeContext(
   context: AgentContextAssembly,
   summary: string | null,
+  extraNote: string | null = null,
 ): string {
-  const combined = [context.system.text, context.runtimeContext.text.trim()]
-    .filter((text) => text.length > 0)
+  // Only fall back to `system.text` for legacy test mocks that populate `text`
+  // without `stableText`/`tailText`; otherwise a tail-only prompt would duplicate `tailText`.
+  const head = context.system.stableText || (context.system.tailText ? '' : context.system.text);
+  const combined = [
+    head,
+    context.runtimeContext.text.trim(),
+    context.system.tailText ?? '',
+    context.system.dynamicText,
+    extraNote ?? '',
+  ]
+    .filter((text) => text.trim().length > 0)
     .join('\n\n');
   return withSummary(combined, summary);
 }
 
 /**
- * Split system text into stable/dynamic parts, but do NOT mark a cache
- * breakpoint for now (explicit prompt caching is intentionally opt-in later).
+ * Split system text into a cacheable stable block (policy + runtime context +
+ * tail style rules) and a dynamic block (compaction summary / wrap-up notice).
+ * Placing tail sections (e.g. reply style) after runtime context preserves the
+ * full stable cache prefix while keeping them at the end for recency attention.
  */
 function buildSystemParts(
   context: AgentContextAssembly,
   summary: string | null,
+  extraNote: string | null = null,
 ): LlmSystemPart[] {
   const parts: LlmSystemPart[] = [];
-  const stable = [context.system.stableText, context.runtimeContext.text.trim()]
+  const head = context.system.stableText || (context.system.tailText ? '' : context.system.text);
+  const stable = [
+    head,
+    context.runtimeContext.text.trim(),
+    context.system.tailText ?? '',
+  ]
     .filter((text) => text.trim().length > 0)
     .join('\n\n');
-  if (stable) parts.push({ text: stable });
+  if (stable) parts.push({ text: stable, cache: true });
   const dynamic = [
     context.system.dynamicText,
     summary ? `## Earlier conversation summary\n${summary}` : '',
+    extraNote ?? '',
   ]
     .filter((text) => text.trim().length > 0)
     .join('\n\n');
   if (dynamic) parts.push({ text: dynamic });
   return parts;
+}
+
+const CONTEXT_READONLY_MEMORY_TOOLS = new Set([
+  'mcp__paboot_memory__search_memory',
+  'mcp__paboot_memory__memory_timeline',
+  'mcp__paboot_memory__memory_source',
+]);
+
+const CONTEXT_MUTATING_PLAN_TOOLS = new Set([
+  'mcp__paboot_plans__save_plan',
+  'mcp__paboot_plans__update_plan',
+  'mcp__paboot_plans__delete_plan',
+]);
+
+/**
+ * Decide whether executing this tool may have mutated any source backing
+ * `runtimeContext` (workspace files, project docs, skills, plans, or memory).
+ * Unrelated MCP servers (such as `paboot_tasks`, `paboot_todos`, or custom
+ * external MCP tools) do not invalidate the assembled prompt context cache.
+ */
+function mayMutateContext(
+  descriptor: ToolDescriptor | undefined,
+  toolName: string,
+  input: unknown,
+): boolean {
+  if (!descriptor) return false;
+  if (descriptor.mutatesContext !== undefined) return descriptor.mutatesContext;
+  switch (descriptor.sideEffect) {
+    case 'read':
+    case 'network':
+    case 'control':
+      return false;
+    case 'write':
+      return true;
+    case 'execute': {
+      const cmd =
+        typeof input === 'object' && input !== null && 'command' in input
+          ? (input as { command?: unknown }).command
+          : undefined;
+      return !(typeof cmd === 'string' && isReadOnlyBash(cmd));
+    }
+    case 'mcp': {
+      if (toolName.startsWith('mcp__paboot_memory__')) {
+        return !CONTEXT_READONLY_MEMORY_TOOLS.has(toolName);
+      }
+      if (toolName.startsWith('mcp__paboot_plans__')) {
+        return CONTEXT_MUTATING_PLAN_TOOLS.has(toolName);
+      }
+      return false;
+    }
+  }
 }
 
 function readErrorCode(error: unknown): string | undefined {

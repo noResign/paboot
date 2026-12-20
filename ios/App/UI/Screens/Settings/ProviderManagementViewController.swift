@@ -60,13 +60,6 @@ final class ProviderManagementViewController: UIViewController {
             view.removeFromSuperview()
         }
 
-        let hint = UILabel()
-        hint.text = "builtin runtime 与 Memory 共用这份配置。API Key 只写入 daemon 本机，不会回传客户端。"
-        hint.font = Typography.caption
-        hint.textColor = Theme.Colors.textSecondary
-        hint.numberOfLines = 0
-        contentStack.addArrangedSubview(hint)
-
         if let error = state.error {
             contentStack.addArrangedSubview(messageLabel(error, color: Theme.Colors.error))
         }
@@ -88,8 +81,27 @@ final class ProviderManagementViewController: UIViewController {
             empty.heightAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
             contentStack.addArrangedSubview(empty)
         } else {
-            for provider in state.providers {
-                contentStack.addArrangedSubview(makeProviderCard(provider, busy: state.busy))
+            let ordered = state.providers.filter(\.hasApiKey) + state.providers.filter { !$0.hasApiKey }
+            let choices = availableDefaultChoices(ordered)
+            if !choices.isEmpty {
+                contentStack.addArrangedSubview(
+                    makeGlobalModelRolesCard(
+                        defaultModel: state.defaultModel,
+                        memoryModel: state.memoryModel,
+                        choices: choices,
+                        busy: state.busy
+                    )
+                )
+            }
+            for provider in ordered {
+                contentStack.addArrangedSubview(
+                    makeProviderCard(
+                        provider,
+                        defaultModel: state.defaultModel,
+                        memoryModel: state.memoryModel,
+                        busy: state.busy
+                    )
+                )
             }
         }
 
@@ -209,7 +221,174 @@ final class ProviderManagementViewController: UIViewController {
         render(viewModel.state)
     }
 
-    private func makeProviderCard(_ provider: ProviderDto, busy: Bool) -> UIView {
+    private struct DefaultModelChoice {
+        let qualifiedId: String
+        let modelLabel: String
+        let providerLabel: String
+    }
+
+    private func availableDefaultChoices(_ providers: [ProviderDto]) -> [DefaultModelChoice] {
+        var choices: [DefaultModelChoice] = []
+        for provider in providers where provider.hasApiKey {
+            let providerName = provider.label.isEmpty ? provider.id : provider.label
+            for model in provider.models where model.enabled != false {
+                let modelName = (model.label?.isEmpty == false ? model.label! : model.id)
+                choices.append(
+                    DefaultModelChoice(
+                        qualifiedId: "\(provider.id):\(model.id)",
+                        modelLabel: modelName,
+                        providerLabel: providerName
+                    )
+                )
+            }
+        }
+        return choices
+    }
+
+    private func makeGlobalModelRolesCard(
+        defaultModel: String?,
+        memoryModel: String?,
+        choices: [DefaultModelChoice],
+        busy: Bool
+    ) -> UIView {
+        let card = UIView()
+        card.backgroundColor = Theme.Colors.surface
+        card.layer.cornerRadius = Radius.card
+        card.layer.borderWidth = 1
+        card.layer.borderColor = Theme.Colors.border.resolvedColor(with: traitCollection).cgColor
+
+        let container = UIStackView()
+        container.axis = .vertical
+        container.spacing = 0
+        container.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(container)
+        NSLayoutConstraint.activate([
+            container.topAnchor.constraint(equalTo: card.topAnchor),
+            container.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            container.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            container.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+        ])
+
+        func displayText(for current: String?, emptyLabel: String) -> String {
+            guard let current, !current.isEmpty else { return emptyLabel }
+            if let match = choices.first(where: { $0.qualifiedId == current }) {
+                return "\(match.modelLabel) · \(match.providerLabel)"
+            }
+            return current
+        }
+
+        func makeRoleRow(titleText: String, valueText: String, onTap: @escaping () -> Void) -> UIView {
+            let wrapper = UIView()
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.alignment = .center
+            row.spacing = Spacing.sm
+            row.translatesAutoresizingMaskIntoConstraints = false
+            wrapper.addSubview(row)
+            NSLayoutConstraint.activate([
+                row.topAnchor.constraint(equalTo: wrapper.topAnchor, constant: Spacing.sm),
+                row.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor, constant: -Spacing.sm),
+                row.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor, constant: Spacing.md),
+                row.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor, constant: -Spacing.md),
+            ])
+            let textStack = UIStackView()
+            textStack.axis = .vertical
+            textStack.spacing = 2
+            let title = UILabel()
+            title.text = titleText
+            title.font = Typography.cardTitle
+            title.textColor = Theme.Colors.textPrimary
+            let value = UILabel()
+            value.text = valueText
+            value.font = Typography.caption
+            value.textColor = Theme.Colors.textSecondary
+            value.numberOfLines = 1
+            textStack.addArrangedSubview(title)
+            textStack.addArrangedSubview(value)
+
+            let pick = makeActionButton("选择", color: Theme.Colors.primary)
+            pick.isEnabled = !busy
+            pick.addAction(UIAction { _ in onTap() }, for: .touchUpInside)
+
+            row.addArrangedSubview(textStack)
+            row.addArrangedSubview(pick)
+            return wrapper
+        }
+
+        container.addArrangedSubview(
+            makeRoleRow(
+                titleText: "默认模型",
+                valueText: displayText(for: defaultModel, emptyLabel: "自动（首个已配置模型）")
+            ) { [weak self] in
+                self?.presentModelRolePicker(isMemory: false, current: defaultModel, choices: choices)
+            }
+        )
+        let divider = UIView()
+        divider.backgroundColor = Theme.Colors.border
+        divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        container.addArrangedSubview(divider)
+        container.addArrangedSubview(
+            makeRoleRow(
+                titleText: "记忆模型",
+                valueText: displayText(for: memoryModel, emptyLabel: "关闭（不自动整理）")
+            ) { [weak self] in
+                self?.presentModelRolePicker(isMemory: true, current: memoryModel, choices: choices)
+            }
+        )
+        return card
+    }
+
+    private func presentModelRolePicker(
+        isMemory: Bool,
+        current: String?,
+        choices: [DefaultModelChoice]
+    ) {
+        let sheet = UIAlertController(
+            title: isMemory ? "记忆模型" : "默认模型",
+            message: nil,
+            preferredStyle: .actionSheet
+        )
+        let multiProvider = Set(choices.map(\.providerLabel)).count >= 2
+        let emptyLabel = isMemory ? "关闭（不自动整理）" : "自动（首个已配置模型）"
+        let emptyTitle = (current == nil || current?.isEmpty == true)
+            ? "✓ \(emptyLabel)"
+            : emptyLabel
+        sheet.addAction(UIAlertAction(title: emptyTitle, style: .default) { [weak self] _ in
+            Task {
+                if isMemory {
+                    await self?.viewModel.setMemoryModel(nil)
+                } else {
+                    await self?.viewModel.setDefaultModel(nil)
+                }
+            }
+        })
+        for choice in choices {
+            let prefix = current == choice.qualifiedId ? "✓ " : ""
+            let suffix = multiProvider ? "（\(choice.providerLabel)）" : ""
+            sheet.addAction(UIAlertAction(title: "\(prefix)\(choice.modelLabel)\(suffix)", style: .default) { [weak self] _ in
+                Task {
+                    if isMemory {
+                        await self?.viewModel.setMemoryModel(choice.qualifiedId)
+                    } else {
+                        await self?.viewModel.setDefaultModel(choice.qualifiedId)
+                    }
+                }
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        }
+        present(sheet, animated: true)
+    }
+
+    private func makeProviderCard(
+        _ provider: ProviderDto,
+        defaultModel: String?,
+        memoryModel: String?,
+        busy: Bool
+    ) -> UIView {
         let card = UIView()
         card.backgroundColor = Theme.Colors.surface
         card.layer.cornerRadius = Radius.card
@@ -274,10 +453,20 @@ final class ProviderManagementViewController: UIViewController {
 
         let enabledModels = provider.models.filter { $0.enabled != false }.count
         let supportsImages = provider.models.contains { $0.supportsImages == true }
+        let defaultMatch = provider.models.first { "\(provider.id):\($0.id)" == defaultModel }
+        let memoryMatch = provider.models.first { "\(provider.id):\($0.id)" == memoryModel }
         var meta = "\(providerKindLabel(provider.kind))"
         if provider.builtin { meta += " · 内置" }
         meta += " · \(provider.models.count) 个模型 · 已启用 \(enabledModels) 个"
         if supportsImages { meta += " · 支持图片" }
+        if let defaultMatch {
+            let name = defaultMatch.label?.isEmpty == false ? defaultMatch.label! : defaultMatch.id
+            meta += " · 默认 \(name)"
+        }
+        if let memoryMatch {
+            let name = memoryMatch.label?.isEmpty == false ? memoryMatch.label! : memoryMatch.id
+            meta += " · 记忆 \(name)"
+        }
         let metaLabel = UILabel()
         metaLabel.text = meta
         metaLabel.font = Typography.caption
@@ -294,24 +483,26 @@ final class ProviderManagementViewController: UIViewController {
         actions.axis = .horizontal
         actions.alignment = .center
         actions.spacing = 2
-        let edit = makeActionButton("编辑", color: Theme.Colors.primary)
+        let edit = makeActionButton(provider.hasApiKey ? "编辑" : "配置 Key", color: Theme.Colors.primary)
         edit.addAction(UIAction { [weak self] _ in
             self?.viewModel.clearMessages()
             self?.presentEditor(provider: provider)
         }, for: .touchUpInside)
-        let test = makeActionButton("测试", color: Theme.Colors.textPrimary)
-        test.isEnabled = provider.hasApiKey && !busy
-        test.addAction(UIAction { [weak self] _ in
-            Task { await self?.viewModel.test(provider) }
-        }, for: .touchUpInside)
-        let refresh = makeActionButton("刷新", color: Theme.Colors.textPrimary)
-        refresh.isEnabled = provider.hasApiKey && !busy
-        refresh.addAction(UIAction { [weak self] _ in
-            Task { await self?.viewModel.refreshModels(provider) }
-        }, for: .touchUpInside)
         actions.addArrangedSubview(edit)
-        actions.addArrangedSubview(test)
-        actions.addArrangedSubview(refresh)
+        if provider.hasApiKey {
+            let test = makeActionButton("测试", color: Theme.Colors.textPrimary)
+            test.isEnabled = !busy
+            test.addAction(UIAction { [weak self] _ in
+                Task { await self?.viewModel.test(provider) }
+            }, for: .touchUpInside)
+            let refresh = makeActionButton("刷新", color: Theme.Colors.textPrimary)
+            refresh.isEnabled = !busy
+            refresh.addAction(UIAction { [weak self] _ in
+                Task { await self?.viewModel.refreshModels(provider) }
+            }, for: .touchUpInside)
+            actions.addArrangedSubview(test)
+            actions.addArrangedSubview(refresh)
+        }
         let spacer = UIView()
         actions.addArrangedSubview(spacer)
         if !provider.builtin {

@@ -46,6 +46,24 @@ export function mergePreludes(
   };
 }
 
+/**
+ * Append two independently wrapped preludes (e.g. `<paboot-memory-context>`
+ * followed by `<paboot-response-style>`) without merging their wrapper tags.
+ */
+export function appendPrelude(
+  base: ContextPrelude | null | undefined,
+  extra: ContextPrelude | null | undefined,
+): ContextPrelude | null {
+  if (!base) return extra ?? null;
+  if (!extra) return base;
+  return {
+    prefix: `${base.prefix}\n\n${extra.prefix}`,
+    used: base.used + extra.used,
+    overBudget: base.overBudget || extra.overBudget,
+    omitted: base.omitted + extra.omitted,
+  };
+}
+
 function unwrap(prefix: string): string {
   const trimmed = prefix.trim();
   if (trimmed.startsWith(MEMORY_CONTEXT_OPEN) && trimmed.endsWith(MEMORY_CONTEXT_CLOSE)) {

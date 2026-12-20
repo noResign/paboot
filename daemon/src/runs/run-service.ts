@@ -22,6 +22,7 @@ import { captureRunMessages } from '../memory/ingest.js';
 import { captureRunObservation } from '../memory/observe.js';
 import { resolveRunMemoryScope } from '../memory/scope-resolver.js';
 import {
+  appendPrelude,
   mergePreludes,
   MEMORY_CONTEXT_CLOSE,
   MEMORY_CONTEXT_OPEN,
@@ -31,7 +32,7 @@ import { resolveReplyStyleInstruction } from '../context/reply-style.js';
 import { perRunToolServers } from '../mcp/injection.js';
 import { enabledUserToolServers } from '../mcp/user-servers.js';
 import { sessionRunBrief } from '../db/dto.js';
-import { configuredMemoryModel, resolveMemoryModel } from '../memory/model.js';
+import { configuredDefaultModel, configuredMemoryModel, resolveLlmModel } from '../llm/model-selection.js';
 import { knowledgeContext } from './knowledge-context.js';
 import { memoryContext } from './memory-context.js';
 import { memoryRecall } from './memory-recall.js';
@@ -361,8 +362,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     // same every turn for this agent, so it stays cacheable. Builtin renders it
     // as a system section from `agentInstructions` instead — sending it twice
     // would put an unused copy in the debug systemContext.
-    const injected = mergePreludes(
-      replyStylePrelude(ctx, runtime),
+    const memoryBlock = mergePreludes(
       knowledge,
       memory,
       plan,
@@ -376,6 +376,11 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
           ),
       roomPrelude(input.roomSystem),
     );
+    // Keep response style outside `<paboot-memory-context>` and at the very end
+    // of the stable block so external runtimes treat it as a top-priority output
+    // rule rather than background memory.
+    const replyStyleBlock = runtime === 'builtin' ? null : replyStylePrelude(ctx, runtime);
+    const injected = appendPrelude(memoryBlock, replyStyleBlock);
     // Per-turn context (room projection, memory recall, referenced plan) rides
     // the user message and is rebuilt for every run — never the cacheable
     // system block.
@@ -685,9 +690,12 @@ function maybeGenerateTitle(
   timer.unref?.();
   void (async () => {
     try {
-      const selection = await resolveMemoryModel(
-        configuredMemoryModel((key) => ctx.db.misc.getSetting(key), ctx.config.memoryModel),
-      );
+      const getSetting = (key: string): string | null => ctx.db.misc.getSetting(key);
+      const preferred =
+        configuredDefaultModel(getSetting) ??
+        configuredMemoryModel(getSetting, ctx.config.memoryModel);
+      if (!preferred) return;
+      const selection = await resolveLlmModel({ modelId: preferred });
       if (!selection || !selection.provider.available) return;
       const title = await generateSessionTitle({
         provider: selection.provider,
@@ -747,48 +755,62 @@ function scheduleMemoryCapture(
   if (!memory) return;
   const messages = ctx.db.messages.listMessages(session.id);
   setImmediate(() => {
-    try {
-      // Re-read policy at capture time: if the user turned memory off while the
-      // run was finishing, the stale run-start snapshot must not win.
-      const latestSession = ctx.db.sessions.getSession(session.id);
-      const latestWorkspace = ctx.db.workspaces.getWorkspace(workspace.id);
-      if (!latestSession || !latestWorkspace) return;
-      const settings = ctx.db.workspaces.getMemorySettings(latestWorkspace.id);
-      const captured = captureRunMessages({
-        store: memory,
-        session: latestSession,
-        workspace: latestWorkspace,
-        messages,
-        runId,
-        settings,
-      });
-      const scope = resolveRunMemoryScope(latestSession, latestWorkspace, runId, settings);
-      // A peer run's tool events name files on the *other* machine. Text is
-      // already skipped by `source='peer'`, but the mechanical observation would
-      // still write those absolute paths into this machine's memory.
-      const peerRun = ctx.db.runs.getRun(runId)?.trigger === 'peer';
-      if (scope && !peerRun) {
-        const observed = captureRunObservation({
-          store: memory,
-          scope,
-          sessionTitle: latestSession.title,
-          messages,
-          toolEvents: ctx.db.runs.listToolEvents(runId),
-        });
-        if (observed.episode) {
-          log.info(
-            `run ${runId}: episode ${observed.episode.id.slice(0, 8)}, ` +
-              `${observed.episode.filesRead.length} read / ` +
-              `${observed.episode.filesModified.length} modified file(s)`,
-          );
+    void (async () => {
+      try {
+        // Re-read policy at capture time: if the user turned memory off while the
+        // run was finishing, the stale run-start snapshot must not win.
+        const latestSession = ctx.db.sessions.getSession(session.id);
+        const latestWorkspace = ctx.db.workspaces.getWorkspace(workspace.id);
+        if (!latestSession || !latestWorkspace) return;
+        const settings = ctx.db.workspaces.getMemorySettings(latestWorkspace.id);
+        const scope = resolveRunMemoryScope(latestSession, latestWorkspace, runId, settings);
+        if (!scope) return;
+
+        // A peer run's tool events name files on the *other* machine. Text is
+        // already skipped by `source='peer'`, but the mechanical observation would
+        // still write those absolute paths into this machine's memory.
+        const peerRun = ctx.db.runs.getRun(runId)?.trigger === 'peer';
+        if (!peerRun) {
+          const observed = captureRunObservation({
+            store: memory,
+            scope,
+            sessionTitle: latestSession.title,
+            messages,
+            toolEvents: ctx.db.runs.listToolEvents(runId),
+          });
+          if (observed.episode) {
+            log.info(
+              `run ${runId}: episode ${observed.episode.id.slice(0, 8)}, ` +
+                `${observed.episode.filesRead.length} read / ` +
+                `${observed.episode.filesModified.length} modified file(s)`,
+            );
+          }
         }
+
+        // Never pile up pending raw sources when no usable memory model is
+        // configured or available — skip capture until extraction can actually run.
+        const memoryModel = await resolveLlmModel({
+          slot: 'memory',
+          getSetting: (key) => ctx.db.misc.getSetting(key),
+          envMemoryModel: ctx.config.memoryModel,
+        });
+        if (!memoryModel || !memoryModel.provider.available) return;
+
+        const captured = captureRunMessages({
+          store: memory,
+          session: latestSession,
+          workspace: latestWorkspace,
+          messages,
+          runId,
+          settings,
+        });
+        if (captured > 0) {
+          log.info(`run ${runId}: captured ${captured} memory source(s)`);
+          ctx.memoryWorker?.kick();
+        }
+      } catch (err) {
+        log.warn(`memory capture failed for run ${runId}`, err);
       }
-      if (captured > 0) {
-        log.info(`run ${runId}: captured ${captured} memory source(s)`);
-        ctx.memoryWorker?.kick();
-      }
-    } catch (err) {
-      log.warn(`memory capture failed for run ${runId}`, err);
-    }
+    })();
   });
 }

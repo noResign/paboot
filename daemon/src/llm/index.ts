@@ -8,3 +8,5 @@ export * from './complete.js';
 export * from './anthropic.js';
 export * from './openai.js';
 export * from './providers.js';
+export * from './model-selection.js';
+export * from './tasks.js';

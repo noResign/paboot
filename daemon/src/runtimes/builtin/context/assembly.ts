@@ -4,7 +4,6 @@ import type { PromptSectionSpec } from '../prompt.js';
 import {
   compilePromptSections,
   mergePromptSections,
-  renderToolGuidance,
   resolvePromptPreset,
   type AgentPromptPreset,
   type PromptBuildContext,
@@ -51,23 +50,13 @@ export async function assembleAgentContext(
   const preset = input.presets.has(input.profile.promptPreset.id)
     ? resolvePromptPreset(input.presets, input.profile.promptPreset.id)
     : input.profile.promptPreset;
-  const toolGuidance: PromptSectionSpec[] =
-    input.promptContext.toolSet.length > 0
-      ? [
-          {
-            id: 'generated.tool-guidance',
-            order: 900,
-            stability: 'stable',
-            trust: 'system',
-            template: `## Available tools\n${renderToolGuidance(input.promptContext.toolSet)}`,
-          },
-        ]
-      : [];
+  // Tool schemas (names, descriptions, parameters) are already passed through
+  // the provider API's `tools` field; duplicating them as a plain-text list
+  // wastes system tokens and dilutes attention on behavioral instructions.
   const systemSections = mergePromptSections([
     input.globalSections,
     preset.sections ?? [],
     input.profile.systemSections ?? [],
-    toolGuidance,
   ]);
   const system = compilePromptSections(
     systemSections,

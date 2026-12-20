@@ -120,12 +120,17 @@
 
 ### 6.6.4 模型 Provider（Provider 管理）🟢
 
-**目的**：配置 builtin runtime 与 Memory 共用的模型 provider。
+**目的**：配置 builtin runtime、AI 生成能力与 Memory 共用的模型 provider 与全局模型角色。
 
 **关键元素**：
 1. 顶栏：标题「模型 Provider」+ 右上「+ 新增」。
-2. 说明：API Key 只写入 daemon 本机，不回传客户端。
-3. Provider 卡片：名称 / id / baseURL / 模型数 / Key 状态；操作「编辑 · 测试 · 刷新 · 删除」。
+2. **全局模型角色卡片（存在已配 Key 且有启用模型时置顶）**：
+   - **默认模型**：展示当前全局 `defaultModel`（或「自动（首个已配置模型）」），点击弹出选择器（多 Provider 时附带 Provider 名称）更新 `PATCH /api/config`。
+   - **记忆模型**：展示当前全局 `memoryModel`（或「关闭（不自动整理）」），点击弹出选择器切换模型或显式关闭记忆提取（`PATCH /api/config { memoryModel: null / "" }`）。
+   - 首次配置出可用模型时，daemon 会自动将第一个可用模型同时设为默认模型和记忆模型。
+3. **Provider 列表（已配置 Key 的排在前面）**：
+   - 已配置卡片：名称 / 类型 / 内置徽标 / `baseURL` / Key 状态 / 模型统计芯片（含 `默认 · <模型>`、`记忆 · <模型>` 标记）；操作「编辑 · 测试 · 刷新 · 删除（非内置）」。
+   - 未配置卡片：精简展示，主操作为「配置 Key」（非内置附「删除」）。
 4. **语音识别（列表末尾，独立一张卡）**：DeepSeek ASR 的 API Key。
    - **这一项不属于上面的 provider 目录**：provider 的 Key 写在 daemon、由 daemon 调用；
      语音识别的 Key 留在手机（Android 加密存储 / iOS Keychain），识别请求由手机直连 DeepSeek。

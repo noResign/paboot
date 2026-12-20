@@ -2,9 +2,16 @@ import { LlmRequestError } from '../../../llm/errors.js';
 import type { FinishReason, LlmChunk, LlmToolCall, Usage } from '../../../llm/types.js';
 import type { AgentEventSink } from '../types.js';
 
+export interface AssistantReasoningBlock {
+  text: string;
+  signature?: string;
+}
+
 export interface AssistantStreamResult {
   text: string;
   reasoning: string;
+  /** Per-block reasoning paired with its own cryptographic signature (never concatenated across blocks). */
+  reasoningBlocks: AssistantReasoningBlock[];
   toolCalls: LlmToolCall[];
   usage: Usage | null;
   contextTokens: number | null;
@@ -25,6 +32,16 @@ export async function consumeAssistantStream(
   let finishReason: FinishReason | null = null;
   let rawFinishReason: string | undefined;
   const tools = new Map<number, LlmToolCall>();
+  const reasoningByIndex = new Map<number, { text: string; signature: string }>();
+  const getReasoningSlot = (index: number | undefined): { text: string; signature: string } => {
+    const key = index ?? 0;
+    let slot = reasoningByIndex.get(key);
+    if (!slot) {
+      slot = { text: '', signature: '' };
+      reasoningByIndex.set(key, slot);
+    }
+    return slot;
+  };
 
   for await (const chunk of chunks) {
     switch (chunk.type) {
@@ -38,7 +55,11 @@ export async function consumeAssistantStream(
           events.emit({ type: 'thinking_start' });
         }
         reasoning += chunk.text;
+        getReasoningSlot(chunk.index).text += chunk.text;
         events.emit({ type: 'thinking_delta', delta: chunk.text });
+        break;
+      case 'reasoning_signature':
+        getReasoningSlot(chunk.index).signature += chunk.signature;
         break;
       case 'tool_call_start':
         tools.set(chunk.index, { id: chunk.id, name: chunk.name, arguments: '' });
@@ -64,9 +85,17 @@ export async function consumeAssistantStream(
       retryable: false,
     });
   }
+  const reasoningBlocks: AssistantReasoningBlock[] = [...reasoningByIndex.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([, slot]) => ({
+      text: slot.text,
+      ...(slot.signature ? { signature: slot.signature } : {}),
+    }))
+    .filter((block) => block.text.length > 0 || Boolean(block.signature));
   return {
     text,
     reasoning,
+    reasoningBlocks,
     toolCalls: [...tools.entries()]
       .sort(([a], [b]) => a - b)
       .map(([, tool]) => tool),

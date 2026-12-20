@@ -7,7 +7,11 @@ import {
   MEMORY_CONTEXT_OPEN,
   type ContextPrelude,
 } from '../context/prelude.js';
-import { resolveReplyStyleInstruction } from '../context/reply-style.js';
+import {
+  resolveReplyStyleInstruction,
+  RESPONSE_STYLE_CLOSE,
+  RESPONSE_STYLE_OPEN,
+} from '../context/reply-style.js';
 import { ensureKnowledgeRoot } from '../knowledge/paths.js';
 import { log } from '../platform/log.js';
 import { existingDirs, workspaceRoots } from '../workspaces/workspace-service.js';
@@ -69,7 +73,7 @@ export function replyStylePrelude(
   const text = resolveReplyStyleInstruction((key) => ctx.db.misc.getSetting(key));
   if (!text) return null;
   return {
-    prefix: `${MEMORY_CONTEXT_OPEN}\n${text}\n${MEMORY_CONTEXT_CLOSE}`,
+    prefix: `${RESPONSE_STYLE_OPEN}\n${text}\n${RESPONSE_STYLE_CLOSE}`,
     used: text.length,
     overBudget: false,
     omitted: 0,

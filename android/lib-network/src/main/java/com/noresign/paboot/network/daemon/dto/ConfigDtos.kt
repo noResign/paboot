@@ -39,7 +39,9 @@ data class ConfigResponse(
     /** Whether the active profile honors `permissionMode=bypass`. */
     val bypassAllowed: Boolean = true,
     val defaultWorkspaceId: String? = null,
-    /** `<provider>:<model>`；null = 仅记录。 */
+    /** `<provider>:<model>`；Builtin 运行和 AI 生成 Bot/内阁的默认模型，null = 首个已配置模型。 */
+    val defaultModel: String? = null,
+    /** `<provider>:<model>`；null = 关闭自动整理。 */
     val memoryModel: String? = null,
     /** 全局回复风格；旧 daemon 不返回时视为 brief。 */
     val replyStyle: ReplyStyleDto? = null,
@@ -51,6 +53,10 @@ data class ConfigResponse(
 data class UpdateConfigRequest(
     val defaultPermissionMode: String? = null,
     val defaultWorkspaceId: String? = null,
+    /** 传空字符串 `""` 清除默认模型（回退首个已配置模型）；null 省略该字段。 */
+    val defaultModel: String? = null,
+    /** 传空字符串 `""` 关闭记忆提取（不自动整理）；null 省略该字段。 */
+    val memoryModel: String? = null,
     val replyStyle: ReplyStyleDto? = null,
 )
 

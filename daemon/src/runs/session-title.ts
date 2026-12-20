@@ -1,3 +1,4 @@
+import { completeText } from '../llm/tasks.js';
 import type { LlmProvider } from '../llm/types.js';
 
 /**
@@ -40,17 +41,17 @@ export async function generateSessionTitle(
 ): Promise<string | null> {
   const prompt = input.prompt.trim().slice(0, input.maxPromptChars ?? 2_000);
   if (prompt.length === 0) return null;
-  const completion = await input.provider.complete({
-    provider: input.provider.id,
-    model: input.model,
+  const text = await completeText({
+    target: { provider: input.provider, model: input.model },
     system: TITLE_SYSTEM,
-    messages: [{ role: 'user', content: prompt }],
-    tools: [],
+    user: prompt,
     maxTokens: 48,
     temperature: 0,
+    timeoutMs: 20_000,
     signal: input.signal,
+    allowEmpty: true,
   });
-  return cleanTitle(completion.text, input.maxTitleChars ?? 60);
+  return cleanTitle(text, input.maxTitleChars ?? 60);
 }
 
 /** Strip the flourishes models add around a one-line title. */

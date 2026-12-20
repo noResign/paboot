@@ -31,7 +31,7 @@ export interface OpenAIProviderOptions {
   maxTokensField?: 'max_tokens' | 'max_completion_tokens';
 }
 
-const DEFAULT_MAX_TOKENS = 4_096;
+const DEFAULT_MAX_TOKENS = 16_384;
 
 interface PendingToolCall {
   index: number;
@@ -346,9 +346,10 @@ function renderOpenAIUserBlock(block: LlmContentBlock): Record<string, unknown> 
         type: 'image_url',
         image_url: { url: `data:${block.mediaType};base64,${block.data}` },
       };
+    case 'thinking':
     case 'tool_use':
     case 'tool_result':
-      // Handled by the assistant/tool-result branches above.
+      // Handled by the assistant/tool-result branches above (OpenAI ignores Anthropic thinking blocks).
       return { type: 'text', text: '' };
   }
 }

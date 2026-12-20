@@ -25,7 +25,7 @@ private func memoryCategoryLabel(_ category: String) -> String {
 private func profileModeLabel(_ mode: String) -> String {
     switch mode {
     case "off": return "不继承全局画像"
-    case "portable": return "便携画像"
+    case "portable": return "跨空间共享"
     case "full": return "完整画像"
     default: return "画像 \(mode)"
     }
@@ -248,18 +248,18 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
 
     private func updateStatusLabel() {
         let base: String
-        if settings?.enabled == false {
-            base = "记忆未启用；请在桌面端启用后使用。"
+        if settings?.enabled == false || status?.enabled == false {
+            base = "记忆默认关闭，不记录原话也不后台整理；请在桌面端开启后使用。"
         } else if statusUnavailable {
             base = "记忆状态暂不可用；列表仍可正常浏览。"
         } else {
             let pending = status?.pendingSources ?? 0
             if let model = status?.extractionModel, !model.isEmpty {
                 base = status?.modelAvailable == true
-                    ? "自动整理（\(model)）· 已记 \(items.count) 条 · \(pending) 条待整理"
-                    : "记忆模型配置不可用（\(model)）：请检查 Provider 的 Key、启用状态和模型目录。"
+                    ? "自动整理（\(model)）· 已记 \(items.count) 条\(pending > 0 ? " · \(pending) 条待整理" : "")"
+                    : "记忆模型不可用（\(model)），当前不记录待整理原话；请检查 Provider 配置。"
             } else {
-                base = "仅记录，未整理：在桌面设置 → 模型 Provider 里勾选「用于记忆」后会自动补齐。"
+                base = "未配置记忆模型，当前不记录待整理原话；在「设置 → 模型 Provider」选择记忆模型后自动整理。"
             }
         }
         statusLabel.text = base + settingsSummary()
@@ -283,9 +283,7 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
         groups = groupedMemory(items, query: query)
         emptyLabel.isHidden = !groups.isEmpty || showsBrief || showsEpisodes
         emptyLabel.text = query.isEmpty
-            ? (family == "life"
-                ? "还没有记忆。在「个人空间」里正常聊天即可，消息会在后台归纳。"
-                : "还没有记忆。先在桌面端启用这个工作区的记忆，再正常聊天。")
+            ? "还没有记忆。开启当前工作区的记忆并配置记忆模型后，对话会自动归纳。"
             : "没有匹配的记忆。"
         UIView.performWithoutAnimation { tableView.reloadData() }
     }

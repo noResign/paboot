@@ -3,8 +3,10 @@ package com.noresign.paboot.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.noresign.paboot.data.repository.ProviderRepository
+import com.noresign.paboot.data.repository.WorkspaceRepository
 import com.noresign.paboot.network.daemon.dto.ProviderDto
 import com.noresign.paboot.network.daemon.dto.ProviderModelDto
+import com.noresign.paboot.network.daemon.dto.UpdateConfigRequest
 import com.noresign.paboot.network.http.NetworkResult
 import com.noresign.paboot.util.friendlyError
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +31,8 @@ data class ProviderDraft(
 data class ProviderUiState(
     val loading: Boolean = true,
     val providers: List<ProviderDto> = emptyList(),
+    val defaultModel: String? = null,
+    val memoryModel: String? = null,
     val busy: Boolean = false,
     val error: String? = null,
     val notice: String? = null,
@@ -37,6 +41,7 @@ data class ProviderUiState(
 /** Provider CRUD/test state for the settings screen. */
 class ProviderViewModel(
     private val repository: ProviderRepository = ProviderRepository(),
+    private val workspaceRepository: WorkspaceRepository = WorkspaceRepository(),
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(ProviderUiState())
     val uiState = _uiState.asStateFlow()
@@ -48,15 +53,64 @@ class ProviderViewModel(
     fun load() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(loading = true, error = null)
-            when (val result = repository.list()) {
+            val providersResult = repository.list()
+            val configResult = workspaceRepository.config()
+            val configData = (configResult as? NetworkResult.Success)?.data
+            when (providersResult) {
                 is NetworkResult.Success -> {
                     _uiState.value = _uiState.value.copy(
                         loading = false,
-                        providers = result.data,
+                        providers = providersResult.data,
+                        defaultModel = if (configResult is NetworkResult.Success) {
+                            configData?.defaultModel
+                        } else {
+                            _uiState.value.defaultModel
+                        },
+                        memoryModel = if (configResult is NetworkResult.Success) {
+                            configData?.memoryModel
+                        } else {
+                            _uiState.value.memoryModel
+                        },
                     )
                 }
                 is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(loading = false, error = friendlyError(result))
+                    _uiState.value = _uiState.value.copy(loading = false, error = friendlyError(providersResult))
+                }
+            }
+        }
+    }
+
+    fun setDefaultModel(modelId: String?) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(busy = true, error = null, notice = null)
+            when (val result = workspaceRepository.updateConfig(UpdateConfigRequest(defaultModel = modelId ?: ""))) {
+                is NetworkResult.Success -> {
+                    _uiState.value = _uiState.value.copy(
+                        busy = false,
+                        defaultModel = result.data?.defaultModel ?: modelId,
+                        notice = if (modelId == null) "已恢复自动选择默认模型" else "已更新默认模型",
+                    )
+                }
+                is NetworkResult.Error -> {
+                    _uiState.value = _uiState.value.copy(busy = false, error = friendlyError(result))
+                }
+            }
+        }
+    }
+
+    fun setMemoryModel(modelId: String?) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(busy = true, error = null, notice = null)
+            when (val result = workspaceRepository.updateConfig(UpdateConfigRequest(memoryModel = modelId ?: ""))) {
+                is NetworkResult.Success -> {
+                    _uiState.value = _uiState.value.copy(
+                        busy = false,
+                        memoryModel = result.data?.memoryModel,
+                        notice = if (modelId == null) "已关闭记忆模型" else "已更新记忆模型",
+                    )
+                }
+                is NetworkResult.Error -> {
+                    _uiState.value = _uiState.value.copy(busy = false, error = friendlyError(result))
                 }
             }
         }

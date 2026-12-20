@@ -236,10 +236,28 @@ fun ChatScreen(
     val activeParameterLabel = primaryParam?.let { param ->
         activeParamId?.let { id -> param.values.find { it.id == id }?.label?.ifBlank { id } ?: id }
     }
-    val modelDisplayLabel = listOfNotNull(
+    val distinctProviders = remember(models) {
+        models.mapNotNull { option ->
+            option.providerLabel?.takeIf { it.isNotBlank() }
+                ?: option.id.substringBefore(':', "").takeIf { it.isNotEmpty() && option.id.contains(':') }
+        }.distinct()
+    }
+    val hasMultipleProviders = distinctProviders.size >= 2
+    val activeProviderName = if (hasMultipleProviders && activeModelOption != null) {
+        activeModelOption.providerLabel?.takeIf { it.isNotBlank() }
+            ?: activeModelOption.id.substringBefore(':', "").takeIf { it.isNotEmpty() && activeModelOption.id.contains(':') }
+    } else {
+        null
+    }
+    val baseModelLabel = listOfNotNull(
         activeModelOption?.let { it.label.ifBlank { it.id } } ?: sessionModel ?: "模型",
         activeParameterLabel,
     ).joinToString(" ")
+    val modelDisplayLabel = if (activeProviderName != null) {
+        "$activeProviderName · $baseModelLabel"
+    } else {
+        baseModelLabel
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -1040,6 +1058,45 @@ fun ChatScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    } else if (hasMultipleProviders) {
+                        val grouped = linkedMapOf<String, MutableList<com.noresign.paboot.network.daemon.dto.ModelOptionDto>>()
+                        models.forEach { option ->
+                            val key = option.providerLabel?.takeIf { it.isNotBlank() }
+                                ?: option.id.substringBefore(':', "").takeIf { it.isNotEmpty() && option.id.contains(':') }
+                                ?: "其他"
+                            grouped.getOrPut(key) { mutableListOf() }.add(option)
+                        }
+                        grouped.entries.forEachIndexed { groupIndex, (providerName, groupModels) ->
+                            if (groupIndex > 0) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                            }
+                            Text(
+                                providerName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 4.dp),
+                            )
+                            groupModels.forEach { option ->
+                                val isSelected = activeModelId == option.id
+                                val effortBadge = option.parameters.firstOrNull()?.let { param ->
+                                    val id = if (isSelected) {
+                                        sessionModelParameters[param.id] ?: param.defaultId
+                                    } else {
+                                        param.defaultId
+                                    }
+                                    id?.let { v -> param.values.find { it.id == v }?.label?.ifBlank { v } ?: v }
+                                }
+                                SelectionRadioRow(
+                                    label = listOfNotNull(
+                                        option.label.ifBlank { option.id },
+                                        effortBadge,
+                                    ).joinToString("  "),
+                                    description = option.id,
+                                    selected = isSelected,
+                                    onClick = { viewModel.selectSessionModel(option.id) },
+                                )
+                            }
+                        }
                     } else {
                         models.forEach { option ->
                             val isSelected = activeModelId == option.id

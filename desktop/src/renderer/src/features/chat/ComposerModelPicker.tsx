@@ -97,6 +97,66 @@ export function isMovingTowardSubmenu(
   return !(hasNeg && hasPos);
 }
 
+/** Display name of a model's upstream provider, if present or encoded in `provider:model`. */
+export function modelProviderLabel(option: ModelOptionDto): string | null {
+  const explicit = option.providerLabel?.trim();
+  if (explicit) return explicit;
+  const colon = option.id.indexOf(':');
+  return colon > 0 ? option.id.slice(0, colon) : null;
+}
+
+export interface ModelProviderGroup {
+  provider: string | null;
+  items: Array<{ option: ModelOptionDto; flatIndex: number }>;
+}
+
+/**
+ * Group models by provider when at least two distinct providers are present.
+ * Single-provider lists stay flat with `provider: null` so non-builtin runtimes
+ * and single-key setups have zero extra chrome.
+ */
+export function groupModelsByProvider(models: readonly ModelOptionDto[]): ModelProviderGroup[] {
+  if (models.length === 0) return [];
+  const providerOrder: string[] = [];
+  const buckets = new Map<string, ModelOptionDto[]>();
+  for (const option of models) {
+    const label = modelProviderLabel(option);
+    if (!label) continue;
+    let bucket = buckets.get(label);
+    if (!bucket) {
+      bucket = [];
+      buckets.set(label, bucket);
+      providerOrder.push(label);
+    }
+    bucket.push(option);
+  }
+  if (providerOrder.length < 2) {
+    return [
+      {
+        provider: null,
+        items: models.map((option, flatIndex) => ({ option, flatIndex })),
+      },
+    ];
+  }
+  let cursor = 0;
+  const groups: ModelProviderGroup[] = [];
+  for (const provider of providerOrder) {
+    const items = (buckets.get(provider) ?? []).map((option) => ({
+      option,
+      flatIndex: cursor++,
+    }));
+    groups.push({ provider, items });
+  }
+  const ungrouped = models.filter((option) => !modelProviderLabel(option));
+  if (ungrouped.length > 0) {
+    groups.push({
+      provider: '其他',
+      items: ungrouped.map((option) => ({ option, flatIndex: cursor++ })),
+    });
+  }
+  return groups;
+}
+
 const HOVER_GRACE_MS = 220;
 
 export function ComposerModelPicker({
@@ -122,6 +182,9 @@ export function ComposerModelPicker({
 
   const activeModel = resolveActiveModel(model, models);
   const activeModelId = model ?? activeModel?.id ?? null;
+  const providerGroups = groupModelsByProvider(models);
+  const hasMultipleProviders = providerGroups.length > 1;
+  const orderedModels = providerGroups.flatMap((group) => group.items.map((item) => item.option));
 
   function clearSwitchTimer(): void {
     if (switchTimerRef.current !== null) {
@@ -188,6 +251,7 @@ export function ComposerModelPicker({
   const triggerName = activeModel
     ? activeModel.label || activeModel.id
     : model || (modelsError ? '模型加载失败' : '暂无模型');
+  const triggerProvider = hasMultipleProviders && activeModel ? modelProviderLabel(activeModel) : null;
   const triggerEffort = activeModel
     ? primaryParameterValueLabel(activeModel, modelParameters)
     : null;
@@ -241,15 +305,15 @@ export function ComposerModelPicker({
     index: number,
     option: ModelOptionDto,
   ): void {
-    if (event.key === 'ArrowDown' && models.length > 0) {
+    if (event.key === 'ArrowDown' && orderedModels.length > 0) {
       event.preventDefault();
-      const next = models[(index + 1) % models.length];
+      const next = orderedModels[(index + 1) % orderedModels.length];
       if (next) rowRefs.current[next.id]?.focus();
       return;
     }
-    if (event.key === 'ArrowUp' && models.length > 0) {
+    if (event.key === 'ArrowUp' && orderedModels.length > 0) {
       event.preventDefault();
-      const prev = models[(index - 1 + models.length) % models.length];
+      const prev = orderedModels[(index - 1 + orderedModels.length) % orderedModels.length];
       if (prev) rowRefs.current[prev.id]?.focus();
       return;
     }
@@ -314,9 +378,15 @@ export function ComposerModelPicker({
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
-        title={modelsError ?? '切换模型或推理强度（从下一轮开始生效）'}
+        title={
+          modelsError ??
+          (triggerProvider
+            ? `${triggerProvider} · ${triggerName}（从下一轮开始生效）`
+            : '切换模型或推理强度（从下一轮开始生效）')
+        }
         onClick={() => setOpen((wasOpen) => !wasOpen)}
       >
+        {triggerProvider && <span className="composer-model-provider">{triggerProvider}</span>}
         <span className="composer-model-name">{triggerName}</span>
         {triggerEffort && <span className="composer-model-effort">{triggerEffort}</span>}
         <Icon name="chevron-down" size={12} className="composer-model-caret" />
@@ -353,42 +423,54 @@ export function ComposerModelPicker({
                 {modelsError ?? '当前 Runtime 暂无可选模型'}
               </div>
             ) : (
-              models.map((option, index) => {
-                const isSelected = activeModelId === option.id;
-                const hasParams = (option.parameters?.length ?? 0) > 0;
-                const isHovered = hoveredOption?.id === option.id;
-                const effortLabel = primaryParameterValueLabel(
-                  option,
-                  isSelected ? modelParameters : null,
-                );
-                return (
-                  <button
-                    key={option.id}
-                    ref={(el) => {
-                      rowRefs.current[option.id] = el;
-                    }}
-                    type="button"
-                    role="menuitem"
-                    className={`composer-model-row${isSelected ? ' is-selected' : ''}${isHovered ? ' is-hovered' : ''}`}
-                    onMouseEnter={(event) => handleRowPointerEnter(option, event)}
-                    onFocus={() => activateHover(hasParams ? option.id : null)}
-                    onKeyDown={(event) => handleRowKeyDown(event, index, option)}
-                    onClick={() => pickModel(option)}
-                  >
-                    <span className="composer-model-row-main">
-                      <span className="composer-model-row-name">{option.label || option.id}</span>
-                      {effortLabel && (
-                        <span className="composer-model-row-effort">{effortLabel}</span>
-                      )}
-                    </span>
-                    {hasParams ? (
-                      <Icon name="chevron-right" size={13} className="composer-model-arrow" />
-                    ) : isSelected ? (
-                      <Icon name="check" size={14} className="composer-model-check" />
-                    ) : null}
-                  </button>
-                );
-              })
+              providerGroups.map((group, groupIndex) => (
+                <div className="composer-model-group" key={group.provider ?? '__flat__'}>
+                  {group.provider && (
+                    <div
+                      className={`composer-model-group-label${groupIndex > 0 ? ' has-sep' : ''}`}
+                      onMouseEnter={() => activateHover(null)}
+                    >
+                      {group.provider}
+                    </div>
+                  )}
+                  {group.items.map(({ option, flatIndex }) => {
+                    const isSelected = activeModelId === option.id;
+                    const hasParams = (option.parameters?.length ?? 0) > 0;
+                    const isHovered = hoveredOption?.id === option.id;
+                    const effortLabel = primaryParameterValueLabel(
+                      option,
+                      isSelected ? modelParameters : null,
+                    );
+                    return (
+                      <button
+                        key={option.id}
+                        ref={(el) => {
+                          rowRefs.current[option.id] = el;
+                        }}
+                        type="button"
+                        role="menuitem"
+                        className={`composer-model-row${isSelected ? ' is-selected' : ''}${isHovered ? ' is-hovered' : ''}`}
+                        onMouseEnter={(event) => handleRowPointerEnter(option, event)}
+                        onFocus={() => activateHover(hasParams ? option.id : null)}
+                        onKeyDown={(event) => handleRowKeyDown(event, flatIndex, option)}
+                        onClick={() => pickModel(option)}
+                      >
+                        <span className="composer-model-row-main">
+                          <span className="composer-model-row-name">{option.label || option.id}</span>
+                          {effortLabel && (
+                            <span className="composer-model-row-effort">{effortLabel}</span>
+                          )}
+                        </span>
+                        {hasParams ? (
+                          <Icon name="chevron-right" size={13} className="composer-model-arrow" />
+                        ) : isSelected ? (
+                          <Icon name="check" size={14} className="composer-model-check" />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))
             )}
           </div>
 

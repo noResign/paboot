@@ -35,6 +35,7 @@ function setup() {
   const store = new MemoryStore(tmpDir('debug-memory'));
   stores.push(store);
   const { workspace } = db.workspaces.ensureLifeWorkspace(tmpDir('life'));
+  db.workspaces.putMemorySettings(workspace.id, { enabled: true, injectionEnabled: true, providerOverride: null });
   const session = db.sessions.createSession({
     id: 's-debug',
     runtime: 'claude',

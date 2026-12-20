@@ -120,14 +120,27 @@ final class ChatViewModel {
         let name = activeOption?.label.isEmpty == false
             ? activeOption!.label
             : (activeOption?.id ?? state.model ?? "模型")
+        let distinctProviders = Set(state.models.compactMap(Self.providerLabel(for:)))
+        let providerPrefix = (distinctProviders.count >= 2 ? activeOption.flatMap(Self.providerLabel(for:)) : nil)
+            .map { "\($0) · " } ?? ""
         if let param = activeOption?.parameters.first {
             let valueId = state.modelParameters[param.id] ?? param.defaultId
             if let valueId, !valueId.isEmpty {
                 let valueLabel = param.values.first(where: { $0.id == valueId })?.label ?? valueId
-                return "\(name) \(valueLabel)"
+                return "\(providerPrefix)\(name) \(valueLabel)"
             }
         }
-        return name
+        return "\(providerPrefix)\(name)"
+    }
+
+    static func providerLabel(for option: ModelOptionDto) -> String? {
+        if let explicit = option.providerLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            return explicit
+        }
+        guard let colon = option.id.firstIndex(of: ":"), colon > option.id.startIndex else {
+            return nil
+        }
+        return String(option.id[..<colon])
     }
 
     func start() {

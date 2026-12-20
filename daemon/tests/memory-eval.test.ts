@@ -111,6 +111,7 @@ function model(provider: LlmProvider): MemoryModelSelection {
 describe('Memory v2 evaluation pipeline', () => {
   it('turns 3 life conversations into 10 items, drops secret, and stays editable', async () => {
     const { db, store, workspace } = setup();
+    db.workspaces.putMemorySettings(workspace.id, { enabled: true, injectionEnabled: true, providerOverride: null });
     const scope = `workspace:${workspace.id}` as const;
     const conversations = [
       ['我上个月搬到上海了。', '我在青鸟科技上班。', '我不吃香菜。', '我养了一只猫，叫团子。'],
@@ -134,6 +135,7 @@ describe('Memory v2 evaluation pipeline', () => {
         workspace,
         messages: db.messages.listMessages(session.id),
         runId: `r-eval-${index}`,
+        settings: db.workspaces.getMemorySettings(workspace.id),
       });
     });
 
@@ -173,6 +175,7 @@ describe('Memory v2 evaluation pipeline', () => {
 
   it('keeps pending sources in record-only mode and digests the backlog later', async () => {
     const { db, store, workspace } = setup();
+    db.workspaces.putMemorySettings(workspace.id, { enabled: true, injectionEnabled: true, providerOverride: null });
     const scope = `workspace:${workspace.id}` as const;
     const session = db.sessions.createSession({
       id: 's-none',
@@ -188,6 +191,7 @@ describe('Memory v2 evaluation pipeline', () => {
       workspace,
       messages: db.messages.listMessages(session.id),
       runId: 'r-none',
+      settings: db.workspaces.getMemorySettings(workspace.id),
     });
 
     const inactiveWorker = new MemoryWorker({ store, resolveModel: async () => null });
@@ -196,6 +200,20 @@ describe('Memory v2 evaluation pipeline', () => {
     expect(store.sources.countSources('pending', scope)).toBe(1);
     expect(store.items.listItems(scope)).toHaveLength(0);
 
+    // A workspace with memory disabled must not be consolidated even if pending sources exist.
+    let resolveCalled = false;
+    const gatedWorker = new MemoryWorker({
+      store,
+      isScopeEnabled: () => false,
+      resolveModel: async () => {
+        resolveCalled = true;
+        return model(evalProvider());
+      },
+    });
+    await gatedWorker.runOnce();
+    expect(resolveCalled).toBe(false);
+    expect(store.sources.countSources('pending', scope)).toBe(1);
+
     const activeWorker = new MemoryWorker({
       store,
       resolveModel: async () => model(evalProvider()),
@@ -203,5 +221,57 @@ describe('Memory v2 evaluation pipeline', () => {
     await activeWorker.runOnce();
     expect(store.sources.countSources('pending', scope)).toBe(0);
     expect(store.items.listItems(scope)).toHaveLength(1);
+  });
+
+  it('does not starve an enabled workspace when a disabled workspace fills the pending batchSize', async () => {
+    const { db, store, workspace: disabledWs } = setup();
+    const enabledWs = db.workspaces.createWorkspace({
+      name: 'enabled-repo',
+      path: tmpDir('enabled-repo'),
+      isDefault: false,
+    });
+    const disabledScope = `workspace:${disabledWs.id}` as const;
+    const enabledScope = `workspace:${enabledWs.id}` as const;
+
+    // Seed 5 pending sources on the disabled workspace (exceeding batchSize=2) BEFORE the enabled one.
+    for (let i = 1; i <= 5; i += 1) {
+      store.sources.insertSource({
+        scope: disabledScope,
+        workspaceId: disabledWs.id,
+        endId: null,
+        kind: 'message',
+        sourceTable: 'messages',
+        sessionId: 's-disabled',
+        runId: `r-d-${i}`,
+        messageId: i,
+        occurredAt: 1_700_000_000_000 + i,
+        content: `我在青鸟科技上班 ${i}`,
+      });
+    }
+    store.sources.insertSource({
+      scope: enabledScope,
+      workspaceId: enabledWs.id,
+      endId: null,
+      kind: 'message',
+      sourceTable: 'messages',
+      sessionId: 's-enabled',
+      runId: 'r-e-1',
+      messageId: 100,
+      occurredAt: 1_700_000_000_100,
+      content: '我上个月搬到上海了。',
+    });
+
+    const worker = new MemoryWorker({
+      store,
+      batchSize: 2,
+      isScopeEnabled: (s) => s === enabledScope,
+      resolveModel: async () => model(evalProvider()),
+    });
+    await worker.runOnce();
+
+    expect(store.sources.countSources('pending', enabledScope)).toBe(0);
+    expect(store.items.listItems(enabledScope)).toHaveLength(1);
+    expect(store.sources.countSources('pending', disabledScope)).toBe(5);
+    expect(store.items.listItems(disabledScope)).toHaveLength(0);
   });
 });

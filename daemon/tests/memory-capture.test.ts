@@ -34,6 +34,7 @@ function setup(): {
   const store = new MemoryStore(tmpDir('memory'));
   stores.push(store);
   const { workspace } = db.workspaces.ensureLifeWorkspace(tmpDir('life'));
+  db.workspaces.putMemorySettings(workspace.id, { enabled: true, injectionEnabled: true, providerOverride: null });
   return { db, store, workspace };
 }
 
@@ -60,6 +61,7 @@ function capture(
     workspace,
     messages: db.messages.listMessages(session.id),
     runId,
+    settings: db.workspaces.getMemorySettings(workspace.id),
   });
 }
 
@@ -87,10 +89,10 @@ describe('capture filter', () => {
 });
 
 describe('memory scope resolver', () => {
-  it('writes life chats to the life workspace scope', () => {
+  it('writes life chats to the life workspace scope when enabled', () => {
     const { db, workspace } = setup();
     const session = lifeSession(db, workspace);
-    const scope = resolveRunMemoryScope(session, workspace, 'run-1');
+    const scope = resolveRunMemoryScope(session, workspace, 'run-1', db.workspaces.getMemorySettings(workspace.id));
 
     expect(scope).toMatchObject({
       scope: `workspace:${workspace.id}`,
@@ -168,7 +170,7 @@ describe('memory scope resolver', () => {
     const { db, workspace } = setup();
     const session = lifeSession(db, workspace);
     db.sessions.setSessionMemoryMode(session.id, 'no_injection');
-    expect(resolveRunMemoryScope(session, workspace)).not.toBeNull();
+    expect(resolveRunMemoryScope(session, workspace, null, db.workspaces.getMemorySettings(workspace.id))).not.toBeNull();
   });
 });
 

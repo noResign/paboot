@@ -29,7 +29,7 @@ export interface AnthropicProviderOptions {
 }
 
 const ANTHROPIC_VERSION = '2023-06-01';
-const DEFAULT_MAX_TOKENS = 4_096;
+const DEFAULT_MAX_TOKENS = 16_384;
 
 export class AnthropicProvider implements LlmProvider {
   readonly kind = 'anthropic' as const;
@@ -143,7 +143,10 @@ export class AnthropicProvider implements LlmProvider {
             if (text) yield { type: 'text_delta', text };
           } else if (deltaType === 'thinking_delta') {
             const text = readString(delta, 'thinking');
-            if (text) yield { type: 'reasoning_delta', text };
+            if (text) yield { type: 'reasoning_delta', text, index };
+          } else if (deltaType === 'signature_delta') {
+            const signature = readString(delta, 'signature');
+            if (signature) yield { type: 'reasoning_signature', signature, index };
           } else if (deltaType === 'input_json_delta') {
             const argsDelta = readString(delta, 'partial_json');
             if (argsDelta !== null) yield { type: 'tool_call_delta', index, argsDelta };
@@ -212,9 +215,9 @@ const ANTHROPIC_THINKING_BUDGETS: Record<NonNullable<LlmRequest['reasoningEffort
 function hasUnsignedAssistantToolUseInCurrentTurn(messages: readonly LlmMessage[]): boolean {
   // Anthropic requires every assistant message with tool_use in the active
   // tool-use turn (since the last non-tool_result user message) to start with
-  // a signed thinking block when `thinking` is enabled. Because transcripts do
-  // not store cryptographic thinking signatures, skip `thinking` on continuation
-  // steps to avoid a guaranteed 400 roundtrip before fallback.
+  // a signed thinking block when `thinking` is enabled. When transcripts carry
+  // the signature we replay it and keep thinking active across tool steps; only
+  // unsigned/legacy tool-use steps fall back to skipping `thinking`.
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const msg = messages[i]!;
     if (msg.role === 'user') {
@@ -224,7 +227,12 @@ function hasUnsignedAssistantToolUseInCurrentTurn(messages: readonly LlmMessage[
         msg.content.every((b) => b.type === 'tool_result');
       if (!isToolResultOnly) break;
     } else if (msg.role === 'assistant' && Array.isArray(msg.content)) {
-      if (msg.content.some((b) => b.type === 'tool_use')) return true;
+      const hasToolUse = msg.content.some((b) => b.type === 'tool_use');
+      if (!hasToolUse) continue;
+      const first = msg.content[0];
+      const startsWithSignedThinking =
+        first?.type === 'thinking' && first.signature.length > 0;
+      if (!startsWithSignedThinking) return true;
     }
   }
   return false;
@@ -234,12 +242,6 @@ export function buildAnthropicBody(
   request: LlmRequest,
   options: { includeThinking?: boolean } = {},
 ): Record<string, unknown> {
-  const messages = request.messages.map(renderAnthropicMessage);
-  // One breakpoint at the tail caches the whole prefix for the next step.
-  if (request.promptCache && messages.length > 0) {
-    applyCacheControl(messages[messages.length - 1]!);
-  }
-  let maxTokens = request.maxTokens ?? DEFAULT_MAX_TOKENS;
   const allowThinking =
     options.includeThinking !== false &&
     Boolean(request.reasoningEffort) &&
@@ -247,6 +249,17 @@ export function buildAnthropicBody(
   const thinkingBudget = allowThinking && request.reasoningEffort
     ? ANTHROPIC_THINKING_BUDGETS[request.reasoningEffort]
     : undefined;
+  // Strip historical thinking blocks whenever thinking is disabled (including
+  // 400 fallback retries and unsigned-turn downgrades) so gateways that reject
+  // thinking never see stale thinking blocks on retry.
+  const messages = request.messages
+    .map((message) => renderAnthropicMessage(message, thinkingBudget !== undefined))
+    .filter((message): message is Record<string, unknown> => message !== null);
+  // One breakpoint at the tail caches the whole prefix for the next step.
+  if (request.promptCache && messages.length > 0) {
+    applyCacheControl(messages[messages.length - 1]!);
+  }
+  let maxTokens = request.maxTokens ?? DEFAULT_MAX_TOKENS;
   if (thinkingBudget !== undefined && maxTokens <= thinkingBudget) {
     maxTokens = thinkingBudget + 4_096;
   }
@@ -310,13 +323,23 @@ function applyCacheControl(message: Record<string, unknown>): void {
   }
 }
 
-function renderAnthropicMessage(message: LlmMessage): Record<string, unknown> {
+function renderAnthropicMessage(
+  message: LlmMessage,
+  includeThinking: boolean,
+): Record<string, unknown> | null {
+  if (typeof message.content === 'string') {
+    return { role: message.role, content: message.content };
+  }
+  const blocks = includeThinking
+    ? message.content
+    : message.content.filter((block) => block.type !== 'thinking');
+  // Deliberate downgrade: an aborted assistant turn containing only a thinking
+  // block has no visible content left once thinking is stripped, and Anthropic
+  // rejects empty `content: []` messages with 400.
+  if (blocks.length === 0) return null;
   return {
     role: message.role,
-    content:
-      typeof message.content === 'string'
-        ? message.content
-        : message.content.map(renderAnthropicBlock),
+    content: blocks.map(renderAnthropicBlock),
   };
 }
 
@@ -324,6 +347,8 @@ function renderAnthropicBlock(block: LlmContentBlock): Record<string, unknown> {
   switch (block.type) {
     case 'text':
       return { type: 'text', text: block.text };
+    case 'thinking':
+      return { type: 'thinking', thinking: block.thinking, signature: block.signature };
     case 'image':
       return {
         type: 'image',

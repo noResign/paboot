@@ -82,6 +82,9 @@ export function registerWorkspaceMemoryRoutes(app: Express, ctx: AppContext): vo
     if (typeof body['lifeReadable'] === 'boolean') {
       ctx.db.workspaces.updateWorkspaceMemory(workspace.id, { lifeReadable: body['lifeReadable'] });
     }
+    if (enabled && !current.enabled) {
+      ctx.memoryWorker?.kick();
+    }
     res.json(workspaceMemoryDto(ctx, ctx.db.workspaces.getWorkspace(workspace.id)!));
   });
 }

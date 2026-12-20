@@ -41,7 +41,9 @@ Memory v2 采用 **四层结构（L0–L3）**，通过「新会话前缀冻结 
 
 ## 4. 域感知归纳（Read-Modify-Write）
 
-- **模型解析**：使用桌面端「设置 → 模型 Provider」中勾选「用于记忆」的全局 `settings.memory_model`（无 UI 部署可用 `PABOOT_MEMORY_MODEL` 兜底）；未配置或模型失效时保持 `pending` 仅记录，恢复后 worker 自动消化。
+- **总开关默认关闭**：所有工作区（包括 `life` 个人空间与 `dev` 代码工作区）的 `memory_settings.enabled` 默认均为 `false`，仅在用户主动开启后才运行记忆机制。该总开关同时门控原话捕获、后台整理 worker（`MemoryWorker.isScopeEnabled`）与上下文注入，关闭时不记录原话、不调用整理 LLM、不消耗 token。
+- **不积压 `pending` 原话**：即使工作区记忆已开启，若未配置记忆模型或记忆模型当前不可用，run 结束时不向 `mem_sources` 写入 `pending` 原话（仍保留手动新建记忆与机械会话足迹）。
+- **模型解析**：使用设置页「模型 Provider」中勾选的全局 `settings.memory_model`（首次配置出可用模型时由 `llm/model-selection.ts` 自动预选轻量非推理模型，无 UI 部署可用 `PABOOT_MEMORY_MODEL` 兜底）。用户可在桌面端/移动端随时切换模型或显式关闭（写入 `'off'` 哨兵）。
 - **分域分类体系（8 类）**：
   - `life` 空间聚焦：`identity`（身份背景）、`preference`（习惯偏好）、`relationship`（人物关系）、`context`（近期状态）。
   - `dev` 空间聚焦：`convention`（编码约定）、`architecture`（架构决策）、`gotcha`（踩坑记录）、`workflow`（工作流程）。

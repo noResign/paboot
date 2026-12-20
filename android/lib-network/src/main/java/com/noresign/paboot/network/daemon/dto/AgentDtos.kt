@@ -43,6 +43,8 @@ data class ModelParameterDto(
 data class ModelOptionDto(
     val id: String,
     val label: String = "",
+    /** 上游 Provider 显示名称（多 Provider 时用于分组区分）。 */
+    val providerLabel: String? = null,
     val parameters: List<ModelParameterDto> = emptyList(),
     /** False when the model cannot accept image input. */
     val supportsImages: Boolean? = null,

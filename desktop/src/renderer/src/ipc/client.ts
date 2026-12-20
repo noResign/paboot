@@ -265,6 +265,7 @@ export const api = {
   updateConfig: (patch: {
     defaultPermissionMode?: ProductPermissionMode;
     defaultWorkspaceId?: string;
+    defaultModel?: string | null;
     memoryModel?: string | null;
     replyStyle?: { mode?: ReplyStyleMode; custom?: string | null };
   }) =>

@@ -1,5 +1,6 @@
-import { formatModelId, type ProviderModel } from '../../llm/catalog.js';
+import type { ProviderModel } from '../../llm/catalog.js';
 import { loadProviders, type ResolvedProvider } from '../../llm/credentials.js';
+import { collectUsableCandidates } from '../../llm/model-selection.js';
 import type { ModelOption, ModelParameter, RuntimeCapabilities, RuntimeDetection } from '../types.js';
 
 export const BUILTIN_RUNTIME_ID = 'builtin';
@@ -30,22 +31,35 @@ const BUILTIN_CAPABILITIES: RuntimeCapabilities = {
 };
 
 /** Qualified model ids exposed to clients, e.g. `anthropic:claude-sonnet-4-6`. */
-export function builtinModelOptions(providers: readonly ResolvedProvider[]): ModelOption[] {
-  const options: ModelOption[] = [];
-  for (const provider of providers) {
-    if (provider.apiKey === null) continue;
-    for (const model of provider.models) {
-      if (model.enabled === false) continue;
-      options.push(modelOption(provider.id, model, options.length === 0));
-    }
-  }
-  return options;
+export function builtinModelOptions(
+  providers: readonly ResolvedProvider[],
+  defaultModel?: string | null,
+): ModelOption[] {
+  const entries = collectUsableCandidates(providers);
+  if (entries.length === 0) return [];
+  const preferred = defaultModel?.trim() || null;
+  let defaultIndex = preferred
+    ? entries.findIndex((entry) =>
+        preferred.includes(':') ? entry.id === preferred : entry.model.id === preferred,
+      )
+    : -1;
+  if (defaultIndex < 0) defaultIndex = 0;
+  return entries.map((entry, index) =>
+    modelOption(entry.provider, entry.model, entry.id, index === defaultIndex),
+  );
 }
 
-function modelOption(providerId: string, model: ProviderModel, isDefault: boolean): ModelOption {
+function modelOption(
+  provider: ResolvedProvider,
+  model: ProviderModel,
+  id: string,
+  isDefault: boolean,
+): ModelOption {
+  const providerLabel = provider.label?.trim() || provider.id;
   return {
-    id: formatModelId(providerId, model.id),
+    id,
     label: model.label ?? model.id,
+    providerLabel,
     parameters: [BUILTIN_REASONING_EFFORT],
     ...(model.supportsImages === undefined ? {} : { supportsImages: model.supportsImages }),
     ...(isDefault ? { isDefault: true } : {}),
@@ -58,11 +72,14 @@ function modelOption(providerId: string, model: ProviderModel, isDefault: boolea
  * least one enabled model. No key means explicit unavailability, never a
  * silent fallback.
  */
-export async function detectBuiltin(env: NodeJS.ProcessEnv = process.env): Promise<RuntimeDetection> {
+export async function detectBuiltin(
+  env: NodeJS.ProcessEnv = process.env,
+  defaultModel?: string | null,
+): Promise<RuntimeDetection> {
   try {
     const { providers, warnings } = await loadProviders({ env });
     const authed = providers.some((provider) => provider.apiKey !== null);
-    const models = builtinModelOptions(providers);
+    const models = builtinModelOptions(providers, defaultModel);
     const available = models.length > 0;
     let error: string | null = null;
     if (!authed) {
@@ -98,6 +115,9 @@ export async function detectBuiltin(env: NodeJS.ProcessEnv = process.env): Promi
   }
 }
 
-export async function listBuiltinModels(env: NodeJS.ProcessEnv = process.env): Promise<ModelOption[]> {
-  return (await detectBuiltin(env)).models;
+export async function listBuiltinModels(
+  env: NodeJS.ProcessEnv = process.env,
+  defaultModel?: string | null,
+): Promise<ModelOption[]> {
+  return (await detectBuiltin(env, defaultModel)).models;
 }

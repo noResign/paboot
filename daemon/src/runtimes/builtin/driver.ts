@@ -16,7 +16,7 @@ import { summarizeCompaction } from './compact.js';
 import { buildAnthropicBody } from '../../llm/anthropic.js';
 import { buildOpenAIBody } from '../../llm/openai.js';
 import { AgentKernel } from './kernel/agent.js';
-import { resolveBuiltinModel } from './models.js';
+import { configuredDefaultModel, resolveBuiltinModel } from './models.js';
 import { createTokenCalibrator } from './tokens.js';
 import {
   assembleAgentContext,
@@ -102,7 +102,8 @@ async function runBuiltin(
     const workspace = session.workspace_id ? ctx.db.workspaces.getWorkspace(session.workspace_id) : undefined;
     if (!workspace) throw new Error('workspace not found for builtin session');
 
-    const resolved = await resolveBuiltinModel(req.model, process.env);
+    const defaultModel = configuredDefaultModel((key) => ctx.db.misc.getSetting(key));
+    const resolved = await resolveBuiltinModel(req.model, process.env, defaultModel);
     const builtinConfig = ctx.builtinConfig ?? DEFAULT_BUILTIN_CONFIG;
     const budget = resolveContextBudget(builtinConfig, resolved.snapshot.contextWindow);
     const ownKnowledgeRoot = ctx.knowledge ? ctx.knowledge.root(workspace.id) : null;

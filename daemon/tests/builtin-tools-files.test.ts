@@ -247,6 +247,108 @@ describe('Edit tool', () => {
       ),
     ).rejects.toThrow(/binary/);
   });
+
+  it('supports atomic multi-edit via edits[], CRLF/trailing-whitespace tolerance, and closest-line hints', async () => {
+    const root = tempDir();
+    const { file, agent } = seedRead(root, 'const alpha = 1;  \r\nconst beta = 2;\r\nconst gamma = 3;\r\n');
+    const tool = createEditTool();
+
+    // Tolerates LF input + trailing whitespace on CRLF file and applies multiple edits atomically.
+    const res = await tool.call(
+      {
+        file_path: file,
+        edits: [
+          { old_string: 'const alpha = 1;\nconst beta = 2;', new_string: 'const alpha = 10;\nconst beta = 2;' },
+          { old_string: 'const gamma = 3;', new_string: 'const gamma = 30;' },
+        ],
+      },
+      callContext(agent),
+    );
+    expect(res.isError).toBe(false);
+    expect(res.content).toContain('2 replacements');
+    expect(res.content).toContain('const alpha = 10;');
+    expect(fs.readFileSync(file, 'utf8')).toBe('const alpha = 10;\r\nconst beta = 2;\r\nconst gamma = 30;\r\n');
+
+    // A failing edit in a batch rolls back the entire batch and reports closest matching lines.
+    await expect(
+      tool.call(
+        {
+          file_path: file,
+          edits: [
+            { old_string: 'const beta = 2;', new_string: 'const beta = 20;' },
+            { old_string: 'const alpha = 999;', new_string: 'const alpha = 0;' },
+          ],
+        },
+        callContext(agent),
+      ),
+    ).rejects.toThrow(/Closest lines in file:[\s\S]*L1:.*const alpha = 10;/);
+    expect(fs.readFileSync(file, 'utf8')).toContain('const beta = 2;');
+  });
+
+  it('supports replace_all on line-tolerant matches and preserves untouched mixed EOLs', async () => {
+    const root = tempDir();
+    // Mixed EOL file: lines 1-2 use CRLF with trailing spaces, lines 3-4 use LF.
+    const initial = 'foo()  \r\nbar()\r\nfoo() \nbar()\nuntouched-lf\n';
+    const { file, agent } = seedRead(root, initial);
+    const tool = createEditTool();
+
+    const res = await tool.call(
+      {
+        file_path: file,
+        old_string: 'foo()\nbar()',
+        new_string: 'baz()\nqux()',
+        replace_all: true,
+      },
+      callContext(agent),
+    );
+    expect(res.isError).toBe(false);
+    expect(res.content).toContain('2 replacements');
+    // First match keeps CRLF, second match keeps LF, untouched tail keeps LF.
+    expect(fs.readFileSync(file, 'utf8')).toBe('baz()\r\nqux()\r\nbaz()\nqux()\nuntouched-lf\n');
+  });
+
+  it('tolerates trailing newline in Pass 3 line matching and computes shifted endLine on replace_all', async () => {
+    const root = tempDir();
+    const initial = 'alpha  \nbeta\nalpha \ngamma\n';
+    const { file, agent } = seedRead(root, initial);
+    const tool = createEditTool();
+
+    // old_string ends with `\n` while file has trailing spaces (forces Pass 3).
+    const res = await tool.call(
+      {
+        file_path: file,
+        old_string: 'alpha\n',
+        new_string: 'line1\nline2\n',
+        replace_all: true,
+      },
+      callContext(agent),
+    );
+    expect(res.isError).toBe(false);
+    expect(res.content).toContain('2 replacements');
+    // Second match shifted from L3 to L4 after first replacement added 1 line, spanning through L5.
+    expect(res.content).toContain('4→line1');
+    expect(res.content).toContain('5→line2');
+    expect(fs.readFileSync(file, 'utf8')).toBe('line1\nline2\nbeta\nline1\nline2\ngamma\n');
+  });
+
+  it('matches CRLF old_string against an LF file in Pass 2 and preserves LF line endings', async () => {
+    const root = tempDir();
+    // Sub-line match with CRLF in old_string against a pure LF file forces Pass 2 (not Pass 1 or Pass 3).
+    const initial = 'prefix alpha\nbeta suffix\n';
+    const { file, agent } = seedRead(root, initial);
+    const tool = createEditTool();
+
+    const res = await tool.call(
+      {
+        file_path: file,
+        old_string: 'alpha\r\nbeta',
+        new_string: 'ALPHA\r\nBETA',
+      },
+      callContext(agent),
+    );
+    expect(res.isError).toBe(false);
+    expect(fs.readFileSync(file, 'utf8')).toBe('prefix ALPHA\nBETA suffix\n');
+  });
 });
 
 describe('ReadFilesTracker', () => {

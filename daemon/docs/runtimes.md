@@ -31,62 +31,26 @@ JSON-RPC）。它们都没有 argv 可拼、也没有逐行 stdout 可解析，�
 目录是静态的，由 Registry 缓存。三者共用 `runtimes/stdio-rpc.ts` 的通用 peer 传输（请求 /
 响应 / 通知 / 服务端反向请求）。
 **③ 进程内 runtime（Builtin）**——`runtimes/builtin/` 不 spawn 外部 CLI：`AgentKernel` 直接调用
-共享 `llm/` provider，执行原生工具、MCP server、skill 与图片输入，transcript 落在主库的
-`native_*` 表。它照样注册 `RuntimeDriver`，并和其他 runtime 消费同一份 per-run
-`ToolServerSpec[]`（MCP 由进程内 `McpToolProvider` 挂载；server 侧看到
-`PABOOT_RUNTIME=builtin` 会跳过自己的审批 gate）。
-
-builtin 的原生工具：`Read` / `Write` / `Edit` / `Bash` / `Grep` / `Glob` / `TodoWrite` /
-`WebSearch` / `WebFetch` / `AskUserQuestion`。
-Write / Edit 覆盖已有文件前必须在本会话 Read 过（readFiles 从 transcript 重建，重启不丢）；
-Bash 复用平台 shell 与进程树取消，环境变量只透传白名单，超限输出写 `~/.paboot/spill/`；
-Read / Grep / Glob / TodoWrite 免审批，Bash 的只读命令自动放行，其余按 Session 权限模式审批。
-只读 agent（`readOnly`）不挂 Write / Edit；Bash 仍然可用，但只放行同一份只读白名单，
-任何可能修改状态的命令直接拒绝（而不是询问）。
+共享 `llm/` provider，执行原生工具（`Read` / `Write` / `Edit` / `Bash` / `Grep` / `Glob` /
+`TodoWrite` / `AskUserQuestion` / `WebFetch` / `WebSearch`）、MCP server、skill 与图片输入，
+transcript 落在主库的 `native_*` 表，自带 Prompt Caching、Thinking 签名续传、分段并发工具执行、
+Doom-loop 护栏、预算收尾与两阶段压缩。它照样注册 `RuntimeDriver`，并和其他 runtime 消费同一份
+per-run `ToolServerSpec[]`（MCP 由进程内 `McpToolProvider` 挂载；server 侧看到
+`PABOOT_RUNTIME=builtin` 会跳过自己的审批 gate）。完整架构、提示词装配、工具设计与安全边界见
+**[builtin-runtime.md](builtin-runtime.md)**。
 
 **内置空间的命令（`bin`）**：定义里的 `space.json` 可声明 `bin`（相对定义目录）。属于该空间的
 会话在 spawn 时把该目录**追加**到 PATH —— 只写进本次 run 的子进程环境，系统命令始终优先，
 daemon 自身 `process.env`、shell 配置和其它会话都不变，run 结束即消失。builtin 的 Bash 与
 Claude / Codex / DeepSeek 的 spawn 共用同一份 per-run env（`RuntimeDriverRequest.env`）。
 
-`WebFetch` 后端可插拔，两个实现共用同一接口：
-
-- **provider 后端**（`auto` 优先 / `provider`）：用当前模型 provider 的地址推导
-  `<origin>/v1/tools/fetch`，在服务商侧抓取并返回 Markdown，天然无法访问内网 / 回环。
-- **本地后端**（`http`，或 `auto` 在 provider 无可用 key 时回退）：由 daemon 进程直连，
-  **可访问内网与回环**，免 Key 不计费。回退时记 warn 日志，因为可达范围变了。
-  文本 / JSON / XML 原样返回，HTML 用 turndown + GFM 转成 Markdown（PDF 等二进制拒绝）；
-  HTML 转换是同步的，所以有 20 万字符与 512 层嵌套两道硬护栏。同源重定向 ≤ 3 跳、跨源拒绝、
-  URL 2048 字符上限、拒绝带凭证的 URL、响应 2 MiB / 20 万字符上限、不带 cookie 与
-  `Authorization`。工具的 description 会随后端切换，模型据此知道能碰什么。
-- 显式 `provider` 不可用时**不回退**，返回明确错误。
-
-`WebSearch` 使用同一套 provider 后端推导：`POST <origin>/v1/tools/search`，只返回标题 /
-URL / 摘要，**不拉整页正文**；要读某条结果再调 `WebFetch`。它没有本机后端，provider 无 key
-或地址不可推导时**不注册工具**（而不是注册一个永远失败的工具）。与 `WebFetch` 一样标记为
-`network` 副作用，在 `readOnly` / `auto` / `bypass` 下均默认自动放行。Builtin 模型同时支持通过
-`modelParameters.reasoningEffort` 透传推理强度（Anthropic 映射为 `thinking.budget_tokens`，OpenAI 兼容接口映射为
-`reasoning_effort`，网关不支持时自动回退重试）。
-
 会话标题：首轮用户消息后自动生成并落库，失败时保留 `titleFromPrompt` 的截取结果。只有标题
 仍是「prompt 截取值」时才会覆盖，用户改过的标题不会被冲掉。
 
 - **builtin**：driver 用本次 run 的模型发一次**无工具**的小请求（标题与对话同一个 provider）。
-- **直连 runtime**（Claude Code / Codex / DeepSeek）：daemon 侧没有该对话的 provider，所以由
-  `run-service` 在 `startSessionRun` 里统一用**后台模型**（与记忆整理同一个 `memory_model`）
-  生成。没配置后台模型时保持默认标题，按记录模式处理。房间一轮里多个 agent 并发启动时只发一次。
-
-`AskUserQuestion` 是**阻塞式**：工具创建一条 pending `UserInput` 权限记录，发 `question` 事件
-（带 `permissionId`），等待客户端通过权限决策端点回填结构化答案，答案作为该调用的 `tool_result`
-让模型在同一个 run 里继续。Claude 等 headless runtime 不支持阻塞，仍走「答案作为下一条消息」。
-Codex 的 `item/tool/requestUserInput` 也走同一条事件与卡片（不再是 `UserInput` 模态框）。
-工具预算与 spill 保留期在 [configuration.md](configuration.md) 的 `builtin.json` 中配置。
-
-**长会话**：接近模型窗口时先在渲染层把旧的超大工具结果换成占位（保留 spill 指针），仍超阈值
-再按 turn 边界把更早的前缀摘成一段写进 `native_compactions`；原文不删，重启后按
-`through_seq` 恢复为「摘要 + 最近消息」。provider 请求按 stable → dynamic → 摘要排序，
-但**显式缓存断点当前关闭**（不传 `cache_control`）；以后需要时再恢复。细节与阈值见
-[configuration.md](configuration.md) 的 `context.compaction`。
+- **直连 runtime**（Claude Code / Codex / DeepSeek / Antigravity）：daemon 侧没有该对话的 provider，所以由
+  `run-service` 在 `startSessionRun` 里经 `llm/model-selection.ts` 优先取全局 `default_model`（未设置时兼容回退 `memory_model`）
+  并经 `llm/tasks.ts` 生成。两者都未配置时保持默认标题。房间一轮里多个 agent 并发启动时只发一次。
 
 所有运行时都通过 `RuntimeDriver` 注册执行驱动，`routes/chat.ts` 只按 id 取
 `registry.driver(id)` 并调用 `start`，**接入新运行时不需要改 chat 路由**。

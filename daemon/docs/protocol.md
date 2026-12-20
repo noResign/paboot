@@ -43,8 +43,8 @@
 | 方法 & 路径 | 鉴权 | 说明 |
 |---|---|---|
 | `GET /api/health` | 否 | 存活 + 版本 + 默认 workspace 根目录 + `serverId`（见下） |
-| `GET /api/config` | 是 | 全局默认权限模式、默认 Workspace、`replyStyle`、只读/重启级配置；`workspaces` 与 `defaultWorkspaceId` 都只反映可见工作区 |
-| `PATCH /api/config` | 是 | 更新 `defaultPermissionMode` / `defaultWorkspaceId` / `memoryModel` / `replyStyle` |
+| `GET /api/config` | 是 | 全局默认权限模式、默认 Workspace、`defaultModel`、`memoryModel`、`replyStyle`、只读/重启级配置；`workspaces` 与 `defaultWorkspaceId` 都只反映可见工作区 |
+| `PATCH /api/config` | 是 | 更新 `defaultPermissionMode` / `defaultWorkspaceId` / `defaultModel` / `memoryModel` / `replyStyle`（`defaultModel` 变更会立即失效 `builtin` 模型目录缓存） |
 | `GET /api/space-templates` | 是 | 已安装的空间模版列表（`mode: 'singleton' \| 'reusable'`、预设 Bot、只读 Skill 列表、UI manifest） |
 | `GET /api/workspaces` | 是 | 工作区列表（含 `builtinKey` / `templateKey` / `templateVersion` / `managedCwd` / `template` / `family` / `profileMode` / `lifeReadable` / `defaultRuntime` / `defaultPermissionMode`、sessionCount 与附加目录 `dirs`）。所有工作区都会返回；存在 `builtinKey` 表示受定义管理的内置单例空间，`family=life` 渲染成「个人空间」入口 |
 | `POST /api/workspaces` | 是 | 新增工作区，`{name?, path?, managedCwd?, templateKey?, dirs?}`；`managedCwd: true` 时在 `<dataDir>/managed/<id>` 创建托管主目录，可附带 `dirs` 挂载多个代码仓库，并按 `templateKey` 套用可复用空间模版。第一条真实工作区自动成为默认 |
@@ -71,7 +71,7 @@
 | `GET /api/files/raw` | 是 | 原始字节流（图片/视频预览），同参数；不截断、不解码，支持 `Range`（206/416），按扩展名给 `Content-Type` |
 | `GET /api/agent` | 是 | 探测 Claude Code（版本/认证/能力/models） |
 | `GET /api/agents` | 是 | 已注册运行时列表 `{agents:[{id,name,bin,available}]}`（`available` = 本机是否装上） |
-| `GET /api/agents/:id/models` | 是 | 某运行时的模型目录 `{models:[{id,label,isDefault?,parameters?,supportsImages?}]}`。`isDefault=true` 标明 runtime 的默认模型；`parameters` 是该模型支持的可调参数（如 `{id:"reasoningEffort",label,values,defaultId?}`）；`supportsImages=false` 表示不能接收图片。传 `?refresh=1` 可穿透 Registry 缓存（5 分钟，失败 30 秒）立即重新探测 |
+| `GET /api/agents/:id/models` | 是 | 某运行时的模型目录 `{models:[{id,label,providerLabel?,isDefault?,parameters?,supportsImages?}]}`。`providerLabel` 为上游 Provider 显示名（Builtin 多 Provider 场景用于分组区分）；`isDefault=true` 标明 runtime 的默认模型；`parameters` 是该模型支持的可调参数（如 `{id:"reasoningEffort",label,values,defaultId?}`）；`supportsImages=false` 表示不能接收图片。传 `?refresh=1` 可穿透 Registry 缓存（5 分钟，失败 30 秒）立即重新探测 |
 | `POST /api/sessions` | 是 | 创建会话；**可选**在同一请求里发出首条 turn。body `{workspaceId?, runtime?, agentId?, memberAgentIds?, direct?, permissionMode?, model?, modelParameters?, title?, prompt?, mentions?, commandId?, attachmentIds?}`；`agentId` 表示直接和这个 Bot 对话（它成为 leader，`runtime` 由它决定，peer 也可作为 1:1 leader 但不召唤其他 Bot）；未传 `memberAgentIds` 且 `direct !== false` 时标记为 1:1 直接 Bot 会话（`SessionDto.directAgentId` / `directAgentName`），同一工作区同一 Bot 复用已有 1:1 会话（若已存在返回 200 并直接复用），不支持再加成员、移交主答或 `@` 其他 Bot（均返回 409 `direct_session`，正文中出现的 `@` 文本也不做群聊解析）；设 `direct: false` 可与该 Bot 新建独立任务会话。`memberAgentIds` 把额外的已有 Bot 直接加入房间（最多 7 个，含 leader 共 8）；房间内允许存在多个可写 Bot 并可并发执行。不带 `prompt` → 只建/复用会话，返回 `{session}`；带 `prompt` → 复用 `/turns` 的校验与派发，返回 `{session, turn}`（`turn` 形状同 `/turns` 的 202）。首条 turn 被拒时仅回滚本次新建的会话并返回对应 4xx。老 daemon 会忽略 `prompt` 与 `memberAgentIds`，客户端据此回退到 `/turns` / `@` 拉人 |
 | `PATCH /api/sessions/:id/model` | 是 | 切换该会话后续 run 使用的模型/参数，body `{model?: string\|null, modelParameters?: object\|null}`（至少给一个；`null` = 回到默认）。省略的字段保持原值。正在运行的 run 不受影响，返回 `{ok, effective:"next_run", session}` |
 | `POST /api/deploy` | 是 | 提交部署任务，`{channel:'test'|'prod', target?:'auto'|'daemon'|'android'|'desktop'|'all'}` |

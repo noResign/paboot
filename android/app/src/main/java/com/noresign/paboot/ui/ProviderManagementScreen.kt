@@ -2,6 +2,7 @@ package com.noresign.paboot.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -74,6 +76,8 @@ fun ProviderManagementScreen(
     var editorTarget by remember { mutableStateOf<ProviderDto?>(null) }
     var editorOpen by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<ProviderDto?>(null) }
+    var showDefaultModelDialog by remember { mutableStateOf(false) }
+    var showMemoryModelDialog by remember { mutableStateOf(false) }
     // 语音识别的 key 与下面的 provider 不是一回事：它存在本机（SecretStore），由手机直连
     // DeepSeek，不经过 daemon。放在同一页是因为「配模型」时它们属于同一件事。
     var asrKeyConfigured by remember { mutableStateOf(SecretStore.hasAsrApiKey()) }
@@ -103,18 +107,60 @@ fun ProviderManagementScreen(
             )
         },
     ) { padding ->
+        val orderedProviders = remember(state.providers) {
+            state.providers.sortedByDescending { it.hasApiKey }
+        }
+        val availableDefaultChoices = remember(orderedProviders) {
+            orderedProviders
+                .filter { it.hasApiKey }
+                .flatMap { provider ->
+                    val providerName = provider.label.ifBlank { provider.id }
+                    provider.models
+                        .filter { it.enabled != false }
+                        .map { model ->
+                            Triple(
+                                "${provider.id}:${model.id}",
+                                model.label?.takeIf { it.isNotBlank() } ?: model.id,
+                                providerName,
+                            )
+                        }
+                }
+        }
+        val defaultModelDisplay = remember(state.defaultModel, availableDefaultChoices) {
+            val current = state.defaultModel
+            if (current.isNullOrBlank()) {
+                "自动（首个已配置模型）"
+            } else {
+                availableDefaultChoices.find { it.first == current }?.let { (_, modelLabel, providerName) ->
+                    "$modelLabel · $providerName"
+                } ?: current
+            }
+        }
+        val memoryModelDisplay = remember(state.memoryModel, availableDefaultChoices) {
+            val current = state.memoryModel
+            if (current.isNullOrBlank()) {
+                "关闭（不自动整理）"
+            } else {
+                availableDefaultChoices.find { it.first == current }?.let { (_, modelLabel, providerName) ->
+                    "$modelLabel · $providerName"
+                } ?: current
+            }
+        }
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item {
-                Text(
-                    "builtin runtime 与 Memory 共用这份配置。API key 只写入 daemon 本机，不会回传客户端。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
+            if (availableDefaultChoices.isNotEmpty()) {
+                item {
+                    GlobalModelRolesCard(
+                        defaultLabel = defaultModelDisplay,
+                        memoryLabel = memoryModelDisplay,
+                        busy = state.busy,
+                        onPickDefault = { showDefaultModelDialog = true },
+                        onPickMemory = { showMemoryModelDialog = true },
+                    )
+                }
             }
             state.error?.let { message ->
                 item {
@@ -155,9 +201,11 @@ fun ProviderManagementScreen(
                     }
                 }
             }
-            items(state.providers, key = { it.id }) { provider ->
+            items(orderedProviders, key = { it.id }) { provider ->
                 ProviderCard(
                     provider = provider,
+                    defaultModel = state.defaultModel,
+                    memoryModel = state.memoryModel,
                     busy = state.busy,
                     onEdit = {
                         editorTarget = provider
@@ -250,6 +298,92 @@ fun ProviderManagementScreen(
         )
     }
 
+    if (showDefaultModelDialog || showMemoryModelDialog) {
+        val isMemoryDialog = showMemoryModelDialog
+        val currentSelection = if (isMemoryDialog) state.memoryModel else state.defaultModel
+        val choices = remember(state.providers) {
+            state.providers
+                .filter { it.hasApiKey }
+                .flatMap { provider ->
+                    val providerName = provider.label.ifBlank { provider.id }
+                    provider.models
+                        .filter { it.enabled != false }
+                        .map { model ->
+                            Triple(
+                                "${provider.id}:${model.id}",
+                                model.label?.takeIf { it.isNotBlank() } ?: model.id,
+                                providerName,
+                            )
+                        }
+                }
+        }
+        val multiProvider = choices.map { it.third }.distinct().size >= 2
+        val dismiss = {
+            showDefaultModelDialog = false
+            showMemoryModelDialog = false
+        }
+        val onChoose: (String?) -> Unit = { id ->
+            if (isMemoryDialog) viewModel.setMemoryModel(id) else viewModel.setDefaultModel(id)
+            dismiss()
+        }
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text(if (isMemoryDialog) "记忆模型" else "默认模型") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onChoose(null) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = currentSelection.isNullOrBlank(),
+                            onClick = { onChoose(null) },
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            if (isMemoryDialog) "关闭（不自动整理）" else "自动（首个已配置模型）",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    choices.forEach { (qualifiedId, modelLabel, providerName) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onChoose(qualifiedId) }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = currentSelection == qualifiedId,
+                                onClick = { onChoose(qualifiedId) },
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(modelLabel, style = MaterialTheme.typography.bodyMedium)
+                                if (multiProvider) {
+                                    Text(
+                                        providerName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = dismiss) { Text("关闭") }
+            },
+        )
+    }
+
     if (editorOpen) {
         ProviderEditorDialog(
             provider = editorTarget,
@@ -284,8 +418,68 @@ fun ProviderManagementScreen(
 }
 
 @Composable
+private fun GlobalModelRolesCard(
+    defaultLabel: String,
+    memoryLabel: String,
+    busy: Boolean,
+    onPickDefault: () -> Unit,
+    onPickMemory: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("默认模型", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        defaultLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TextButton(onClick = onPickDefault, enabled = !busy) { Text("选择") }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("记忆模型", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        memoryLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TextButton(onClick = onPickMemory, enabled = !busy) { Text("选择") }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ProviderCard(
     provider: ProviderDto,
+    defaultModel: String?,
+    memoryModel: String?,
     busy: Boolean,
     onEdit: () -> Unit,
     onTest: () -> Unit,
@@ -294,6 +488,10 @@ private fun ProviderCard(
 ) {
     val enabledModels = provider.models.count { it.enabled != false }
     val supportsImages = provider.models.any { it.supportsImages == true }
+    val defaultModelLabel = provider.models.firstOrNull { "${provider.id}:${it.id}" == defaultModel }
+        ?.let { it.label?.takeIf { l -> l.isNotBlank() } ?: it.id }
+    val memoryModelLabel = provider.models.firstOrNull { "${provider.id}:${it.id}" == memoryModel }
+        ?.let { it.label?.takeIf { l -> l.isNotBlank() } ?: it.id }
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -349,6 +547,8 @@ private fun ProviderCard(
                 StatChip("${provider.models.size} 个模型")
                 StatChip("$enabledModels 已启用")
                 if (supportsImages) StatChip("图片")
+                defaultModelLabel?.let { StatChip("默认 · $it") }
+                memoryModelLabel?.let { StatChip("记忆 · $it") }
             }
             HorizontalDivider(
                 modifier = Modifier.padding(top = 3.dp),
@@ -359,9 +559,13 @@ private fun ProviderCard(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onEdit, enabled = !busy) { Text("编辑") }
-                TextButton(onClick = onTest, enabled = !busy && provider.hasApiKey) { Text("测试") }
-                TextButton(onClick = onRefresh, enabled = !busy && provider.hasApiKey) { Text("刷新") }
+                TextButton(onClick = onEdit, enabled = !busy) {
+                    Text(if (provider.hasApiKey) "编辑" else "配置 Key")
+                }
+                if (provider.hasApiKey) {
+                    TextButton(onClick = onTest, enabled = !busy) { Text("测试") }
+                    TextButton(onClick = onRefresh, enabled = !busy) { Text("刷新") }
+                }
                 Spacer(modifier = Modifier.weight(1f))
                 if (!provider.builtin) {
                     TextButton(onClick = onDelete, enabled = !busy) {

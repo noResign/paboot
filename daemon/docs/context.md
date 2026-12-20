@@ -35,6 +35,10 @@ end / session），不参与排序；记忆隔离是 Memory 的 read-policy，�
   `SemanticContextSource`（`runtimes/builtin/context/semantic.ts`）投影到 `RuntimeContextContribution`。
   新增上下文能力只加在语义层，不再针对某个 runtime 平行实现。按轮记忆召回（`runs/memory-recall.ts`）
   对所有对话 runtime 统一拼在用户消息前（含 builtin）。
+- **回复风格独立通道**：平台回复风格（`src/context/reply-style.ts`）不混入 `<paboot-memory-context>`。
+  外部 runtime 用独立标签 `<paboot-response-style>` 拼在记忆/知识块**之后**（确保被当作输出规则而非背景记忆，
+  且 `memory/capture-filter.ts` 同步剥离避免入库）；builtin 放在系统提示词的 `tail` 槽位（位于
+  `ProjectDocs` / `SkillsCatalog` 之后、仍属 `stable` 缓存前缀）。
 
 ## 3. 归属
 

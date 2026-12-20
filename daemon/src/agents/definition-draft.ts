@@ -1,8 +1,13 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import type { AppContext } from '../app/context.js';
+import { configuredDefaultModel } from '../llm/model-selection.js';
+import {
+  completeJson,
+  completeText,
+  LlmTaskError,
+  type LlmTaskTarget,
+} from '../llm/tasks.js';
 import type { LlmRequest } from '../llm/types.js';
-import { BuiltinModelError, resolveBuiltinModel } from '../runtimes/builtin/models.js';
 
 /** A draft that failed for a reason the route can map to an HTTP status. */
 export class DefinitionDraftError extends Error {
@@ -127,7 +132,6 @@ export async function draftAgentDefinition(
   if (summary && summary.length > MAX_INPUT_SUMMARY_CHARS) {
     throw new DefinitionDraftError('summary_too_long', 400, 'summary is too long');
   }
-  const model = await resolveDraftModel(deps);
   const context = input.includeWorkspace
     ? workspaceContext(ctx, workspace.path, workspace.name, workspace.id)
     : '';
@@ -139,7 +143,7 @@ export async function draftAgentDefinition(
     .filter((line): line is string => line !== null)
     .join('\n');
 
-  const instructions = await completeText(model, DEFINITION_SYSTEM, user);
+  const instructions = await runDraftText(ctx, deps, DEFINITION_SYSTEM, user);
   return { instructions };
 }
 
@@ -163,7 +167,6 @@ export async function draftAgentFromIdea(
     throw new DefinitionDraftError('workspace_not_found', 404, 'workspace not found');
   }
 
-  const model = await resolveDraftModel(deps);
   const context = input.includeWorkspace
     ? workspaceContext(ctx, workspace.path, workspace.name, workspace.id)
     : '';
@@ -174,8 +177,12 @@ export async function draftAgentFromIdea(
     .filter((line): line is string => line !== null)
     .join('\n');
 
-  const text = await completeText(model, DRAFT_SYSTEM, user);
-  return parseDraft(text);
+  return runDraftJson(ctx, deps, {
+    system: DRAFT_SYSTEM,
+    user,
+    root: 'object',
+    parse: parseDraftObject,
+  });
 }
 
 export async function draftPanelFromIdea(
@@ -196,7 +203,6 @@ export async function draftPanelFromIdea(
   const count = Number.isInteger(input.count)
     ? Math.min(5, Math.max(2, input.count as number))
     : 3;
-  const model = await resolveDraftModel(deps);
   const context = input.includeWorkspace
     ? workspaceContext(ctx, workspace.path, workspace.name, workspace.id)
     : '';
@@ -208,85 +214,120 @@ export async function draftPanelFromIdea(
     .filter((line): line is string => line !== null)
     .join('\n');
 
-  const text = await completeText(model, PANEL_SYSTEM, user, {
+  return runDraftJson(ctx, deps, {
+    system: PANEL_SYSTEM,
+    user,
+    root: 'array',
     maxTokens: 1_800,
     timeoutMs: 45_000,
+    parse: (value) => parsePanelArray(value, count),
   });
-  return parsePanelDraft(text, count);
 }
 
-async function resolveDraftModel(deps: DraftDefinitionDeps): Promise<DraftModel> {
+async function resolveOptionalOverride(
+  ctx: AppContext,
+  deps: DraftDefinitionDeps,
+): Promise<LlmTaskTarget | undefined> {
+  if (!deps.resolveModel) return undefined;
   try {
-    return await (deps.resolveModel?.(undefined) ?? resolveBuiltinModel(undefined));
+    const defaultModel = ctx.db?.misc
+      ? (configuredDefaultModel((key) => ctx.db.misc.getSetting(key)) ?? undefined)
+      : undefined;
+    return await deps.resolveModel(defaultModel);
   } catch (err) {
-    if (err instanceof BuiltinModelError) {
-      throw new DefinitionDraftError(
-        err.code === 'no_provider' ? 'no_provider' : 'model_unavailable',
-        409,
-        err.message,
-      );
-    }
-    throw err;
+    throw mapDraftError(err);
   }
 }
 
-async function completeText(
-  model: DraftModel,
+async function runDraftText(
+  ctx: AppContext,
+  deps: DraftDefinitionDeps,
   system: string,
   user: string,
   options: { maxTokens?: number; timeoutMs?: number } = {},
 ): Promise<string> {
-  const controller = new AbortController();
-  // The desktop request allows 45s (panel drafts get the same budget), so the
-  // daemon must abort first and return a readable reason instead of letting the
-  // client give up on a live run.
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 25_000);
-  timer.unref?.();
+  const target = await resolveOptionalOverride(ctx, deps);
   try {
-    const completion = await model.provider.complete({
-      provider: model.provider.id,
-      model: model.model,
+    return await completeText({
+      ...(target ? { target } : {}),
+      slot: 'default',
+      getSetting: (key) => ctx.db?.misc?.getSetting(key) ?? null,
       system,
-      messages: [{ role: 'user', content: user }],
-      tools: [],
+      user,
       maxTokens: options.maxTokens ?? MAX_TOKENS,
       temperature: 0.4,
-      signal: controller.signal,
+      timeoutMs: options.timeoutMs ?? 25_000,
     });
-    const text = completion.text.trim();
-    if (!text) {
-      throw new DefinitionDraftError('empty_response', 502, 'the model returned nothing');
-    }
-    return text;
   } catch (err) {
-    if (err instanceof DefinitionDraftError) throw err;
-    if ((err as Error).name === 'AbortError') {
-      throw new DefinitionDraftError('generation_timeout', 504, 'generation timed out');
-    }
-    throw new DefinitionDraftError(
-      'generation_failed',
-      502,
-      err instanceof Error ? err.message : String(err),
-    );
-  } finally {
-    clearTimeout(timer);
+    throw mapDraftError(err);
   }
 }
 
-/** Tolerate fenced/prose-wrapped JSON, then validate the three fields. */
-function parseDraft(raw: string): DraftAgentResult {
-  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const body = fenced ? fenced[1]!.trim() : raw.trim();
-  const start = body.indexOf('{');
-  const end = body.lastIndexOf('}');
-  let parsed: unknown = null;
-  if (start >= 0 && end > start) {
-    try {
-      parsed = JSON.parse(body.slice(start, end + 1));
-    } catch {
-      parsed = null;
+async function runDraftJson<T>(
+  ctx: AppContext,
+  deps: DraftDefinitionDeps,
+  options: {
+    system: string;
+    user: string;
+    root: 'object' | 'array';
+    maxTokens?: number;
+    timeoutMs?: number;
+    parse: (value: unknown) => T | null;
+  },
+): Promise<T> {
+  const target = await resolveOptionalOverride(ctx, deps);
+  try {
+    return await completeJson({
+      ...(target ? { target } : {}),
+      slot: 'default',
+      getSetting: (key) => ctx.db?.misc?.getSetting(key) ?? null,
+      system: options.system,
+      user: options.user,
+      root: options.root,
+      maxTokens: options.maxTokens ?? MAX_TOKENS,
+      temperature: 0.4,
+      timeoutMs: options.timeoutMs ?? 25_000,
+      parse: options.parse,
+    });
+  } catch (err) {
+    throw mapDraftError(err);
+  }
+}
+
+function mapDraftError(err: unknown): Error {
+  if (err instanceof DefinitionDraftError) return err;
+  if (err instanceof LlmTaskError) {
+    switch (err.code) {
+      case 'no_provider':
+        return new DefinitionDraftError('no_provider', 409, err.message);
+      case 'model_unavailable':
+        return new DefinitionDraftError('model_unavailable', 409, err.message);
+      case 'timeout':
+        return new DefinitionDraftError('generation_timeout', 504, err.message);
+      case 'cancelled':
+        return new DefinitionDraftError('generation_cancelled', 499, err.message);
+      case 'empty_response':
+        return new DefinitionDraftError('empty_response', 502, err.message);
+      case 'bad_json':
+        return new DefinitionDraftError('bad_response', 502, err.message);
+      case 'request_failed':
+        return new DefinitionDraftError('generation_failed', 502, err.message);
     }
   }
+  if (err instanceof Error && 'code' in err) {
+    const code = (err as { code?: unknown }).code;
+    if (code === 'no_provider' || code === 'model_not_found' || code === 'no_api_key') {
+      return new DefinitionDraftError(
+        code === 'no_provider' ? 'no_provider' : 'model_unavailable',
+        409,
+        err.message,
+      );
+    }
+  }
+  return err instanceof Error ? err : new Error(String(err));
+}
+
+function parseDraftObject(parsed: unknown): DraftAgentResult {
   if (!isRecord(parsed)) {
     throw new DefinitionDraftError('bad_response', 502, 'the model did not return a usable JSON object');
   }
@@ -304,20 +345,7 @@ function parseDraft(raw: string): DraftAgentResult {
   };
 }
 
-/** Tolerate fenced/prose-wrapped JSON, then validate the advisor fields. */
-function parsePanelDraft(raw: string, count: number): DraftPanelResult {
-  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const body = fenced ? fenced[1]!.trim() : raw.trim();
-  const start = body.indexOf('[');
-  const end = body.lastIndexOf(']');
-  let parsed: unknown = null;
-  if (start >= 0 && end > start) {
-    try {
-      parsed = JSON.parse(body.slice(start, end + 1));
-    } catch {
-      parsed = null;
-    }
-  }
+function parsePanelArray(parsed: unknown, count: number): DraftPanelResult {
   if (!Array.isArray(parsed)) {
     throw new DefinitionDraftError('bad_response', 502, 'the model did not return a usable JSON array');
   }

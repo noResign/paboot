@@ -254,4 +254,42 @@ describe('Bash deny roots', () => {
       createBashTool().call({ command: `cat ${dataDir}/token` }, callContext(agent)),
     ).rejects.toThrow(/denied by policy/);
   });
+
+  it('supports optional cwd inside workspace and rejects cwd outside workspace', async () => {
+    const root = tempDir();
+    const sub = path.join(root, 'sub');
+    fs.mkdirSync(sub);
+    const outside = tempDir('paboot-outside-');
+    const agent = makeAgent({ root });
+
+    const ok = await createBashTool().call(
+      { command: 'pwd', cwd: 'sub', description: 'print subdir' },
+      callContext(agent),
+    );
+    expect(ok.isError).toBe(false);
+    expect(ok.content).toContain(fs.realpathSync(sub));
+
+    await expect(
+      createBashTool().call({ command: 'pwd', cwd: outside }, callContext(agent)),
+    ).rejects.toThrow();
+  });
+
+  it('passes safe proxy/toolchain env vars while still blocking secrets', async () => {
+    const root = tempDir();
+    const agent = makeAgent({ root });
+    const tool = createBashTool({
+      env: {
+        ...process.env,
+        HTTP_PROXY: 'http://127.0.0.1:7890',
+        ANTHROPIC_API_KEY: 'sk-ant-secret',
+      },
+    });
+    const res = await tool.call(
+      { command: 'printf "%s|%s" "$HTTP_PROXY" "$ANTHROPIC_API_KEY"' },
+      callContext(agent),
+    );
+    expect(res.isError).toBe(false);
+    expect(res.content).toContain('http://127.0.0.1:7890|');
+    expect(res.content).not.toContain('sk-ant-secret');
+  });
 });

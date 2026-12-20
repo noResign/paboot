@@ -824,55 +824,72 @@ final class ChatViewController: UIViewController {
                 UIAction(title: "暂无可选模型", attributes: .disabled) { _ in }
             )
         } else {
-            for model in state.models {
+            func makeModelElement(_ model: ModelOptionDto) -> UIMenuElement {
                 let modelDisplayName = model.label.isEmpty ? model.id : model.label
                 let isSelectedModel = activeModelId == model.id
                 let nonEmptyParams = model.parameters.filter { !$0.values.isEmpty }
                 if nonEmptyParams.isEmpty {
-                    modelChildren.append(
+                    return UIAction(
+                        title: modelDisplayName,
+                        state: isSelectedModel ? .on : .off
+                    ) { [weak self] _ in
+                        self?.viewModel.setModel(model.id)
+                    }
+                }
+                let primary = nonEmptyParams[0]
+                let activeValueId = isSelectedModel
+                    ? (state.modelParameters[primary.id] ?? primary.defaultId)
+                    : primary.defaultId
+                let effortSubtitle = activeValueId.flatMap { id -> String? in
+                    let match = primary.values.first(where: { $0.id == id })
+                    if let label = match?.label, !label.isEmpty { return label }
+                    return id
+                }
+                var subSections: [UIMenuElement] = []
+                for parameter in nonEmptyParams {
+                    let heading = parameter.id == "reasoningEffort"
+                        ? "Thinking effort"
+                        : (parameter.label.isEmpty ? parameter.id : parameter.label)
+                    let selectedParamId = isSelectedModel
+                        ? (state.modelParameters[parameter.id] ?? parameter.defaultId)
+                        : nil
+                    let actions = parameter.values.map { value in
                         UIAction(
-                            title: modelDisplayName,
-                            state: isSelectedModel ? .on : .off
+                            title: value.label.isEmpty ? value.id : value.label,
+                            state: (isSelectedModel && selectedParamId == value.id) ? .on : .off
                         ) { [weak self] _ in
-                            self?.viewModel.setModel(model.id)
+                            self?.viewModel.setModel(model.id, parameterId: parameter.id, valueId: value.id)
                         }
-                    )
-                } else {
-                    let primary = nonEmptyParams[0]
-                    let activeValueId = isSelectedModel
-                        ? (state.modelParameters[primary.id] ?? primary.defaultId)
-                        : primary.defaultId
-                    let effortSubtitle = activeValueId.flatMap { id -> String? in
-                        let match = primary.values.first(where: { $0.id == id })
-                        if let label = match?.label, !label.isEmpty { return label }
-                        return id
                     }
-                    var subSections: [UIMenuElement] = []
-                    for parameter in nonEmptyParams {
-                        let heading = parameter.id == "reasoningEffort"
-                            ? "Thinking effort"
-                            : (parameter.label.isEmpty ? parameter.id : parameter.label)
-                        let selectedParamId = isSelectedModel
-                            ? (state.modelParameters[parameter.id] ?? parameter.defaultId)
-                            : nil
-                        let actions = parameter.values.map { value in
-                            UIAction(
-                                title: value.label.isEmpty ? value.id : value.label,
-                                state: (isSelectedModel && selectedParamId == value.id) ? .on : .off
-                            ) { [weak self] _ in
-                                self?.viewModel.setModel(model.id, parameterId: parameter.id, valueId: value.id)
-                            }
-                        }
-                        subSections.append(UIMenu(title: heading, options: .displayInline, children: actions))
+                    subSections.append(UIMenu(title: heading, options: .displayInline, children: actions))
+                }
+                let title = effortSubtitle.map { "\(modelDisplayName)  \($0)" } ?? modelDisplayName
+                return UIMenu(
+                    title: title,
+                    image: isSelectedModel ? UIImage(systemName: "checkmark") : nil,
+                    children: subSections
+                )
+            }
+
+            let providerNames = state.models.compactMap(ChatViewModel.providerLabel(for:))
+            if Set(providerNames).count >= 2 {
+                var groupOrder: [String] = []
+                var buckets: [String: [ModelOptionDto]] = [:]
+                for model in state.models {
+                    let key = ChatViewModel.providerLabel(for: model) ?? "其他"
+                    if buckets[key] == nil {
+                        groupOrder.append(key)
+                        buckets[key] = []
                     }
-                    let title = effortSubtitle.map { "\(modelDisplayName)  \($0)" } ?? modelDisplayName
-                    modelChildren.append(
-                        UIMenu(
-                            title: title,
-                            image: isSelectedModel ? UIImage(systemName: "checkmark") : nil,
-                            children: subSections
-                        )
-                    )
+                    buckets[key]?.append(model)
+                }
+                for key in groupOrder {
+                    let items = (buckets[key] ?? []).map(makeModelElement)
+                    modelChildren.append(UIMenu(title: key, options: .displayInline, children: items))
+                }
+            } else {
+                for model in state.models {
+                    modelChildren.append(makeModelElement(model))
                 }
             }
             if state.model != nil {

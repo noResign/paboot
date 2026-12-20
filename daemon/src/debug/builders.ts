@@ -57,6 +57,7 @@ export function buildBuiltinStepPayload(
     contextVersion: assembly.contextVersion,
     system: redactor.text(input.request.system),
     systemStable: redactor.text(assembly.system.stableText),
+    systemTail: redactor.text(assembly.system.tailText ?? ''),
     systemDynamic: redactor.text(assembly.system.dynamicText),
     systemSections: assembly.system.sections.map((section) => ({
       id: section.id,

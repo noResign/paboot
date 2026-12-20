@@ -42,6 +42,8 @@ export interface ModelParameterDto {
 export interface ModelOptionDto {
   id: string;
   label: string;
+  /** Display name of the upstream provider (e.g. "Anthropic", "DeepSeek", custom gateway). */
+  providerLabel?: string;
   parameters?: ModelParameterDto[];
   /** False when the model cannot accept image input. */
   supportsImages?: boolean;
@@ -127,7 +129,9 @@ export interface ConfigResponse {
   /** Whether the active profile honors `permissionMode=bypass`. */
   bypassAllowed: boolean;
   defaultWorkspaceId: string | null;
-  /** `<provider>:<model>` used for background memory extraction; null = record-only. */
+  /** `<provider>:<model>` used as default for Builtin runs and AI Bot/panel drafting; null = first configured. */
+  defaultModel?: string | null;
+  /** `<provider>:<model>` used for background memory extraction; null = disabled. */
   memoryModel: string | null;
   /** Reply style for every runtime/agent; older daemons omit it (treat as `brief`). */
   replyStyle?: { mode: ReplyStyleMode; custom: string | null };

@@ -30,8 +30,11 @@ export function isWorkspaceProfileModeAllowed(
 
 /**
  * Product defaults (Memory v2):
- *  - `life`: enabled=true, injectionEnabled=true, profileMode='portable'
- *  - `dev`:  enabled=false, injectionEnabled=true, profileMode='off', lifeReadable=false
+ *  - Every workspace (`life` and `dev`) starts with `enabled = false` so memory
+ *    never captures pending sources or spends extraction tokens until the user
+ *    explicitly turns memory on for that workspace.
+ *  - Once enabled: `life` defaults to `profileMode = 'portable'`, while `dev`
+ *    stays isolated (`profileMode = 'off'`, `lifeReadable = false`) until opted in.
  */
 export function effectiveMemorySettings(
   workspace: WorkspaceRow,
@@ -48,7 +51,7 @@ export function effectiveMemorySettings(
       : 'off';
 
   return {
-    enabled: row ? row.enabled === 1 : life,
+    enabled: row ? row.enabled === 1 : false,
     injectionEnabled: row ? row.injection_enabled === 1 : true,
     providerOverride: row?.provider_override ?? null,
     profileMode,

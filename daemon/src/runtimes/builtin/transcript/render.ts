@@ -29,6 +29,8 @@ export interface TranscriptRenderOptions {
   pruneToolResultsThroughSeq?: number;
   /** Minimum byte size worth pruning (default 8 KiB). */
   toolResultKeepBytes?: number;
+  /** Current provider id; signed reasoning blocks only replay for the matching provider. */
+  provider?: string;
 }
 
 /** Bridge the attachment store into the transcript renderer. */
@@ -173,9 +175,15 @@ async function renderAssistantBlocks(
         break;
       }
       case 'reasoning':
+        if (
+          block.signature &&
+          (!options.provider || !block.provider || block.provider === options.provider)
+        ) {
+          out.push({ type: 'thinking', thinking: block.text, signature: block.signature });
+        }
+        break;
       case 'tool_result':
-        // Reasoning replay needs provider signatures; P3 stores it but does
-        // not send it back across providers. Tool results belong to role=tool.
+        // Tool results belong to role=tool.
         break;
     }
   }

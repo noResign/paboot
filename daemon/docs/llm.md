@@ -9,14 +9,15 @@
 `LlmRequest`：`provider`、裸 `model`、`system`、`messages`（中立 `LlmMessage[]`）、`tools`、
 `maxTokens?`、`temperature?`、`signal`。provider 专属的消息格式不进入契约，由 adapter 自行 render。
 
-中立内容块支持 `text`、`image`、`tool_use`、`tool_result`。`image` 是
+中立内容块支持 `text`、`thinking`（带 `signature`，供 Anthropic 工具续接时回放）、`image`、`tool_use`、`tool_result`。`image` 是
 `{ type: 'image', mediaType: 'image/png'|'image/jpeg'|'image/webp'|'image/gif', data }`，
 `data` 是**不带 `data:` 前缀的 base64**。图片只在请求边界变成 base64：builtin transcript / SSE /
-事件只保留 attachment 引用，字节存 `~/.paboot/attachments/`，不进 DB、不进日志。
+事件只保留 attachment 引用，字节存 `~/.paboot/attachments/`，不进 DB、不进日志。未指定 `maxTokens`
+时 Anthropic 与 OpenAI 兼容 adapter 默认上限均为 `16_384`。
 
 `LlmChunk`（流式）：
 
-- `text_delta` / `reasoning_delta`；
+- `text_delta` / `reasoning_delta` / `reasoning_signature`；
 - `tool_call_start` / `tool_call_delta`（工具参数是**原始 JSON 字符串**，由 loop 累积解析）；
 - `usage`（`Usage` + `contextTokens`）；
 - `finish`（`FinishReason` + 可选 `rawReason`）。
@@ -77,12 +78,17 @@ Provider 来源按 id 合并，后者覆盖前者：
 P0.4 只注册 `none`。P3.1 的 adapter 由 catalog + `ResolvedProvider` 构造后 `register()`；
 真实 provider 的 `available` 由 adapter 根据 key / 配置决定。
 
-## 5. 现状与后续
+## 5. 统一模型槽位与一次性任务入口
 
-P0.4 **没有**接 run、Memory、HTTP 路由或 UI；行为零变化。图片契约已经在类型里，但附件 API、
-transcript image 块、客户端 photo picker 与 render 仍未实现（builtin design 的 P5.1；若图片输入
-要提前到 builtin MVP，直接复用该契约，不需要改 `llm/types.ts`）。后续：
+为避免各业务模块重复筛选 Provider、解析 `<provider>:<model>` 与手写超时/JSON 容错，所有非对话类 AI 能力与模型选择收拢在 `llm/` 下两个模块：
 
-1. P2：`/api/providers` CRUD / test / refresh + 客户端设置页，写操作即时 invalidate registry；
-2. P3.1：Anthropic / OpenAI 兼容 adapter（SSE 翻译、重试、usage、超时）；
-3. P3：builtin runtime 用 `stream()`；Memory 用 `complete()`（P4）。
+- **模型槽位与解析（`llm/model-selection.ts`）**：
+  - 统一维护 `default`（`settings.default_model`，供 Builtin 默认对话、AI 生成 Bot/内阁、外部 Runtime 会话标题及后续通用 AI 辅助）与 `memory`（`settings.memory_model`，供个人空间记忆后台提取）两个全局槽位；
+  - `syncModelDefaults()` 在 daemon 启动及所有 Provider 写操作（新增/编辑/删除/刷新模型）后自动运行：
+    - 首次出现可用模型（已配 Key 且 `enabled !== false`）时，自动将首个可用模型写入 `default_model`，并将轻量非推理模型（优先避开 `reasoner`/`opus`/`thinking` 等重型模型）预选写入 `memory_model`；各工作区记忆总开关本身默认关闭，未手动启用前不会触发后台整理或消耗 token；
+    - 当前 `default_model` 失效时自动顺延到下一个可用模型（无可用模型时清空）；
+    - 用户通过 `/api/config` 显式关闭 `memory_model`（无 `PABOOT_MEMORY_MODEL` 环境变量兜底时写入 `'off'` 哨兵）后，后续 Provider 改动不会再自动重新开启。
+  - `validateModelSelection()`、`collectUsableCandidates()`、`resolveLlmModel()` 成为 Builtin、Memory、`/api/config` 与后台任务的单一真源。
+- **一次性 AI 调用封装（`llm/tasks.ts`）**：
+  - 提供 `completeText()` 与 `completeJson<T>()`，统一按槽位解析模型、串联 `timeoutMs` 与外部 `AbortSignal`、归一化错误码（`no_provider` / `model_unavailable` / `timeout` / `empty_response` / `bad_json` / `request_failed`）并容错剥离 markdown code fence；
+  - 当前已接入 AI 生成 Bot / 补全定义 / 生成内阁（`agents/definition-draft.ts`）与会话标题生成（`runs/session-title.ts`），后续新增通用 AI 辅助功能直接复用此入口。

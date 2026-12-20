@@ -68,6 +68,8 @@ describe('L3 Episode mechanical capture & LLM refinement', () => {
     const store = new MemoryStore(tmpDir('observe'));
     stores.push(store);
     const { workspace } = db.workspaces.ensureLifeWorkspace(tmpDir('life'));
+    db.workspaces.putMemorySettings(workspace.id, { enabled: true, injectionEnabled: true, providerOverride: null });
+    const settings = db.workspaces.getMemorySettings(workspace.id);
     const session = db.sessions.createSession({
       id: 's-obs',
       runtime: 'claude',
@@ -81,8 +83,8 @@ describe('L3 Episode mechanical capture & LLM refinement', () => {
     db.messages.addMessage(session.id, 'assistant', '已定位并修改 auth.ts，还剩单测未跑');
 
     const messages = db.messages.listMessages(session.id);
-    captureRunMessages({ store, session, workspace, messages, runId: 'r-1' });
-    const scope = resolveRunMemoryScope(session, workspace, 'r-1')!;
+    captureRunMessages({ store, session, workspace, messages, runId: 'r-1', settings });
+    const scope = resolveRunMemoryScope(session, workspace, 'r-1', settings)!;
 
     const observed = captureRunObservation({
       store,

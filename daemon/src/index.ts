@@ -12,6 +12,7 @@ import { createKnowledgeStore } from './knowledge/store.js';
 import { scaffoldWorkspaceKnowledge } from './knowledge/scaffold.js';
 import { MemoryKnowledgeIndexer } from './memory/knowledge-index.js';
 import { configuredMemoryModel, resolveMemoryModel } from './memory/model.js';
+import { isMemoryEnabled } from './memory/settings.js';
 import { MemoryStore } from './memory/store/index.js';
 import { MemoryWorker } from './memory/worker.js';
 import { AttachmentStore } from './attachments/store.js';
@@ -29,6 +30,7 @@ import { SpillStore } from './runtimes/builtin/tools/spill.js';
 import { pruneDirectBotHistory } from './runs/direct-bot-retention.js';
 import { Scheduler } from './scheduling/scheduler.js';
 import { createRegistry } from './runtimes/registry.js';
+import { configuredDefaultModel, syncModelDefaults } from './llm/model-selection.js';
 import { clearRuntimeInfo, startHeartbeat, writeRuntimeInfo } from './app/runtime-info.js';
 import { startServer } from './app/server.js';
 import { resolveServerId } from './db/server-id.js';
@@ -137,8 +139,18 @@ async function main(): Promise<void> {
       ? { builtinKey: workspace.builtin_key, path: workspace.path }
       : undefined;
   });
+  const providers = new ProviderManager({
+    providersFile: process.env.PABOOT_LLM_PROVIDERS_FILE?.trim() || DEFAULT_PROVIDERS_FILE(),
+  });
+  try {
+    syncModelDefaults(db.misc, await providers.list(), { envMemoryModel: config.memoryModel });
+  } catch (err) {
+    log.warn(`providers: initial model default sync skipped: ${err instanceof Error ? err.message : String(err)}`);
+  }
   const workspacePathsBeforeSeed = new Set(db.workspaces.listWorkspaces().map((workspace) => workspace.path));
-  const registry = createRegistry();
+  const registry = createRegistry({
+    getDefaultBuiltinModel: () => configuredDefaultModel((key) => db.misc.getSetting(key)),
+  });
   log.info('paboot daemon starting');
   log.info(`data dir: ${config.dataDir}`);
   log.info(`workspace: ${config.workspace}`);
@@ -262,9 +274,7 @@ async function main(): Promise<void> {
     knowledge,
     memory,
     attachments: new AttachmentStore(db, config.dataDir),
-    providers: new ProviderManager({
-      providersFile: process.env.PABOOT_LLM_PROVIDERS_FILE?.trim() || DEFAULT_PROVIDERS_FILE(),
-    }),
+    providers,
     builtinConfig: builtinConfig.config,
     spill,
     registry,
@@ -374,14 +384,20 @@ async function main(): Promise<void> {
 
   const memoryWorker = new MemoryWorker({
     store: memory,
-    // Settings saved from the desktop pick a model; the env var is the
-    // headless fallback. Neither = record-only.
+    // Settings saved from the UI pick a model; the env var is the headless
+    // fallback. Neither = background memory extraction disabled.
     resolveModel: () =>
       resolveMemoryModel(configuredMemoryModel((key) => ctx.db.misc.getSetting(key), config.memoryModel)),
     resolveFamily: (scope) => {
       if (!scope.startsWith('workspace:')) return 'life';
       const workspace = db.workspaces.getWorkspace(scope.slice('workspace:'.length));
       return workspace?.family === 'dev' ? 'dev' : 'life';
+    },
+    isScopeEnabled: (scope) => {
+      if (!scope.startsWith('workspace:')) return true;
+      const workspace = db.workspaces.getWorkspace(scope.slice('workspace:'.length));
+      if (!workspace) return false;
+      return isMemoryEnabled(workspace, db.workspaces.getMemorySettings(workspace.id));
     },
     // [debug] mirror background memory model calls into the live page
     onExtractionCall: (record) => {
@@ -414,7 +430,7 @@ async function main(): Promise<void> {
   if (effectiveMemoryModel) {
     log.info(`memory: extraction model ${effectiveMemoryModel}`);
   } else {
-    log.info('memory: record-only (pick a model in Settings → Providers)');
+    log.info('memory: extraction disabled (pick a memory model in Settings → Providers)');
   }
 
   // Register the execution driver for each runtime (argv and RPC alike) now

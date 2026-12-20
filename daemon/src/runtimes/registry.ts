@@ -51,36 +51,43 @@ export interface Registry {
 
 const CODEX_BIN = 'codex';
 
-const DETECTORS: RuntimeDetector[] = [
-  {
-    id: BUILTIN_RUNTIME_ID,
-    name: BUILTIN_RUNTIME_NAME,
-    bin: BUILTIN_RUNTIME_ID,
-    detect: (env) => detectBuiltin(env),
-    listModels: (env) => listBuiltinModels(env),
-  },
-  {
-    id: 'codex',
-    name: 'Codex',
-    bin: CODEX_BIN,
-    detect: (env) => detectCodex(CODEX_BIN, env),
-    listModels: (env) => listCodexModels(CODEX_BIN, env),
-  },
-  {
-    id: 'deepseek',
-    name: 'DeepSeek Harness',
-    bin: DEEPSEEK_BIN,
-    detect: (env) => detectDeepSeek(DEEPSEEK_BIN, env),
-    listModels: async (env) => listDeepSeekModels(env),
-  },
-  {
-    id: 'antigravity',
-    name: 'Antigravity',
-    bin: ANTIGRAVITY_BIN,
-    detect: (env) => detectAntigravity(ANTIGRAVITY_BIN, env),
-    listModels: (env) => listAntigravityModels(ANTIGRAVITY_BIN, env),
-  },
-];
+export interface RegistryOptions {
+  /** Returns the configured default builtin model (`<provider>:<model>`), if any. */
+  getDefaultBuiltinModel?: () => string | null;
+}
+
+function createDetectors(options: RegistryOptions): RuntimeDetector[] {
+  return [
+    {
+      id: BUILTIN_RUNTIME_ID,
+      name: BUILTIN_RUNTIME_NAME,
+      bin: BUILTIN_RUNTIME_ID,
+      detect: (env) => detectBuiltin(env, options.getDefaultBuiltinModel?.()),
+      listModels: (env) => listBuiltinModels(env, options.getDefaultBuiltinModel?.()),
+    },
+    {
+      id: 'codex',
+      name: 'Codex',
+      bin: CODEX_BIN,
+      detect: (env) => detectCodex(CODEX_BIN, env),
+      listModels: (env) => listCodexModels(CODEX_BIN, env),
+    },
+    {
+      id: 'deepseek',
+      name: 'DeepSeek Harness',
+      bin: DEEPSEEK_BIN,
+      detect: (env) => detectDeepSeek(DEEPSEEK_BIN, env),
+      listModels: async (env) => listDeepSeekModels(env),
+    },
+    {
+      id: 'antigravity',
+      name: 'Antigravity',
+      bin: ANTIGRAVITY_BIN,
+      detect: (env) => detectAntigravity(ANTIGRAVITY_BIN, env),
+      listModels: (env) => listAntigravityModels(ANTIGRAVITY_BIN, env),
+    },
+  ];
+}
 
 /**
  * Runtime registry. Claude enters through `RuntimeAdapter`; Codex and DeepSeek
@@ -88,14 +95,14 @@ const DETECTORS: RuntimeDetector[] = [
  * Detection (is it installed? which models?) is orthogonal to driving: every
  * runtime is probeable, and drivers are registered separately by id.
  */
-export function createRegistry(): Registry {
+export function createRegistry(options: RegistryOptions = {}): Registry {
   const adapters = new Map<string, RuntimeAdapter>();
   const detectors = new Map<string, RuntimeDetector>();
   const detections = new Map<string, RuntimeDetection>();
   const drivers = new Map<string, RuntimeDriver>();
 
   adapters.set(claudeAdapter.id, claudeAdapter);
-  for (const detector of DETECTORS) detectors.set(detector.id, detector);
+  for (const detector of createDetectors(options)) detectors.set(detector.id, detector);
 
   const source = (id: string): RuntimeAdapter | RuntimeDetector | undefined =>
     adapters.get(id) ?? detectors.get(id);

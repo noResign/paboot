@@ -2,7 +2,7 @@ export type TranscriptRole = 'user' | 'assistant' | 'tool';
 
 export type TranscriptContentBlock =
   | { type: 'text'; text: string }
-  | { type: 'reasoning'; text: string; provider?: string }
+  | { type: 'reasoning'; text: string; provider?: string; signature?: string }
   | {
       type: 'image';
       attachmentId: string;

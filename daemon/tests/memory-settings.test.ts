@@ -76,7 +76,7 @@ function addItem(
 }
 
 describe('workspace memory defaults', () => {
-  it('defaults dev to disabled & isolated (profileMode=off), and life to enabled & portable', () => {
+  it('defaults both dev and life to disabled until explicitly opted in', () => {
     const { db, life, dev } = setup();
     expect(effectiveMemorySettings(dev, undefined)).toMatchObject({
       enabled: false,
@@ -85,14 +85,15 @@ describe('workspace memory defaults', () => {
       lifeReadable: false,
     });
     expect(effectiveMemorySettings(life, undefined)).toMatchObject({
-      enabled: true,
+      enabled: false,
       injectionEnabled: true,
       profileMode: 'portable',
     });
     expect(isMemoryEnabled(dev, undefined)).toBe(false);
-    expect(isMemoryEnabled(life, undefined)).toBe(true);
-    expect(isMemoryInjectionEnabled(life, undefined)).toBe(true);
+    expect(isMemoryEnabled(life, undefined)).toBe(false);
+    expect(isMemoryInjectionEnabled(life, undefined)).toBe(false);
     expect(db.workspaces.getMemorySettings(dev.id)).toBeUndefined();
+    expect(db.workspaces.getMemorySettings(life.id)).toBeUndefined();
   });
 
   it('persists switches and supports dev opting into global portable profile', () => {
@@ -186,6 +187,7 @@ describe('memory read policy', () => {
 
   it('filters cross-workspace private items and respects shareClass in life brief', () => {
     const { db, store, life, dev } = setup();
+    db.workspaces.putMemorySettings(life.id, { enabled: true, injectionEnabled: true, providerOverride: null });
     db.workspaces.updateWorkspaceMemory(dev.id, { lifeReadable: true });
     db.workspaces.putMemorySettings(dev.id, { enabled: true, injectionEnabled: true, providerOverride: null });
     const policy = resolveReadPolicy({

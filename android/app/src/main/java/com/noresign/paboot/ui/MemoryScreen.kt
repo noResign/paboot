@@ -100,7 +100,7 @@ private fun categoryLabel(category: String): String =
 
 private fun profileModeLabel(mode: String): String = when (mode) {
     "off" -> "不继承全局画像"
-    "portable" -> "便携画像"
+    "portable" -> "跨空间共享"
     "full" -> "完整画像"
     else -> "画像 $mode"
 }
@@ -422,23 +422,27 @@ private fun NoticeBanner(text: String) {
 
 @Composable
 private fun StatusCard(status: MemoryStatusDto?, totalItems: Int) {
+    val enabled = status?.enabled != false
     val model = status?.extractionModel
     val modelAvailable = status?.modelAvailable == true && model != null
     val pending = status?.pendingSources ?: 0
     val statusTitle = when {
         status == null -> "状态暂不可用"
+        !enabled -> "未开启"
         modelAvailable -> "自动整理中"
-        model != null -> "配置不可用"
-        else -> "仅记录"
+        model != null -> "模型不可用"
+        else -> "未配置记忆模型"
     }
     val statusDetail = when {
         status == null -> "列表仍可浏览，稍后重新进入可重试。"
+        !enabled -> "记忆默认关闭，不记录原话也不后台整理；可在桌面端开启。"
         modelAvailable -> "$model · 已记 $totalItems 条"
-        model != null -> "$model · 请检查 Provider 的 Key、启用状态和模型目录。"
-        else -> "选择记忆模型后自动整理；当前已记 $totalItems 条。"
+        model != null -> "$model 不可用，当前不记录待整理原话；请检查 Provider 配置。"
+        else -> "当前不记录待整理原话；在「设置 → 模型 Provider」选择记忆模型后自动整理。"
     }
     val statusColor = when {
         status == null -> MaterialTheme.colorScheme.onSurfaceVariant
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
         modelAvailable -> MaterialTheme.colorScheme.primary
         model != null -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.onSurfaceVariant

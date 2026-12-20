@@ -13,6 +13,8 @@ import { estimateTokens } from './tokens.js';
 
 export type PromptStability = 'stable' | 'dynamic';
 export type PromptTrust = 'system' | 'agent' | 'workspace' | 'external';
+/** Where a stable section sits relative to runtime context (`tail` lands after project docs). */
+export type PromptPlacement = 'head' | 'tail';
 
 /** One reusable system-prompt contribution. */
 export interface PromptSectionSpec {
@@ -21,6 +23,8 @@ export interface PromptSectionSpec {
   order: number;
   stability: PromptStability;
   trust: PromptTrust;
+  /** Default `'head'` (before runtime context). `'tail'` renders after runtime context. */
+  placement?: PromptPlacement;
   /** Declarative predicate evaluated before rendering. */
   when?: (context: PromptBuildContext) => boolean;
   /** Static template or a function of the typed build context. */
@@ -71,6 +75,7 @@ export interface CompiledPromptSection {
   order: number;
   stability: PromptStability;
   trust: PromptTrust;
+  placement?: PromptPlacement;
   text: string;
 }
 
@@ -83,8 +88,10 @@ export interface PromptOmission {
 
 export interface PromptCompileResult {
   stableText: string;
+  /** Stable sections with `placement: 'tail'`, placed after runtime context. */
+  tailText?: string;
   dynamicText: string;
-  /** stableText + blank line + dynamicText; empty parts are omitted. */
+  /** stableText + tailText + dynamicText; empty parts are omitted. */
   text: string;
   sections: CompiledPromptSection[];
   omitted: PromptOmission[];
@@ -253,6 +260,7 @@ export function compilePromptSections(
       order: section.order,
       stability: section.stability,
       trust: section.trust,
+      ...(section.placement ? { placement: section.placement } : {}),
       text,
     });
   }
@@ -275,16 +283,21 @@ export function compilePromptSections(
   }
 
   const stableText = included
-    .filter((section) => section.stability === 'stable')
+    .filter((section) => section.stability === 'stable' && section.placement !== 'tail')
+    .map((section) => section.text)
+    .join('\n\n');
+  const tailText = included
+    .filter((section) => section.stability === 'stable' && section.placement === 'tail')
     .map((section) => section.text)
     .join('\n\n');
   const dynamicText = included
     .filter((section) => section.stability === 'dynamic')
     .map((section) => section.text)
     .join('\n\n');
-  const text = [stableText, dynamicText].filter(Boolean).join('\n\n');
+  const text = [stableText, tailText, dynamicText].filter(Boolean).join('\n\n');
   return {
     stableText,
+    ...(tailText ? { tailText } : {}),
     dynamicText,
     text,
     sections: included,
@@ -297,7 +310,11 @@ export function compilePromptSections(
 function renderCompiledText(sections: readonly CompiledPromptSection[]): string {
   return [
     sections
-      .filter((section) => section.stability === 'stable')
+      .filter((section) => section.stability === 'stable' && section.placement !== 'tail')
+      .map((section) => section.text)
+      .join('\n\n'),
+    sections
+      .filter((section) => section.stability === 'stable' && section.placement === 'tail')
       .map((section) => section.text)
       .join('\n\n'),
     sections
@@ -331,14 +348,6 @@ export function compileAgentPrompt(
     { ...context, preset },
     options,
   );
-}
-
-/** Build the deterministic, model-facing tool inventory used by prompt sections. */
-export function renderToolGuidance(tools: readonly ToolDescriptor[]): string {
-  return [...tools]
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map((tool) => `- ${tool.name}: ${tool.description}`)
-    .join('\n');
 }
 
 function promptVariables(context: PromptBuildContext): Record<string, string> {

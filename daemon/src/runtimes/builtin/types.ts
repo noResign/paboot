@@ -151,6 +151,8 @@ export interface ToolDescriptor {
   };
   sideEffect: 'read' | 'write' | 'execute' | 'network' | 'control' | 'mcp';
   concurrencySafe: boolean;
+  /** Optional explicit override for whether executing this tool invalidates cached prompt/runtime context. */
+  mutatesContext?: boolean;
   timeoutMs?: number;
 }
 

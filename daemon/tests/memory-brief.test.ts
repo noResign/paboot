@@ -80,6 +80,7 @@ describe('L1 Core Profile & Session-Frozen Snapshot', () => {
     const store = new MemoryStore(tmpDir('frozen'));
     stores.push(store);
     const { workspace } = db.workspaces.ensureLifeWorkspace(tmpDir('life'));
+    db.workspaces.putMemorySettings(workspace.id, { enabled: true, injectionEnabled: true, providerOverride: null });
     const ctx = { db, memory: store } as unknown as AppContext;
 
     store.items.upsertItem({

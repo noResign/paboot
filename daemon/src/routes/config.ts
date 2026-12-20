@@ -10,7 +10,13 @@ import {
   isBypassAllowed,
   resolveEffectivePermissionMode,
 } from '../permissions/security-profile.js';
-import { configuredMemoryModel, normalizeMemoryModelSelection, SETTING_MEMORY_MODEL } from '../memory/model.js';
+import {
+  configuredDefaultModel,
+  configuredMemoryModel,
+  SETTING_DEFAULT_MODEL,
+  validateModelSelection,
+  writeMemoryModelSetting,
+} from '../llm/model-selection.js';
 import {
   configuredReplyStyleCustom,
   configuredReplyStyleMode,
@@ -49,6 +55,8 @@ function configDto(ctx: AppContext) {
       tls: ctx.config.tls !== null,
       restartRequired: ['host', 'port', 'tls'],
     },
+    /** Settings-table choice for the global default builtin model. */
+    defaultModel: configuredDefaultModel((key) => ctx.db.misc.getSetting(key)),
     /** Settings-table choice, falling back to PABOOT_MEMORY_MODEL. */
     memoryModel: configuredMemoryModel((key) => ctx.db.misc.getSetting(key), ctx.config.memoryModel),
     /** Platform-wide agent reply style (settings table only). */
@@ -59,8 +67,8 @@ function configDto(ctx: AppContext) {
   };
 }
 
-async function validateMemoryModel(ctx: AppContext, value: string): Promise<string | null> {
-  return normalizeMemoryModelSelection(value, await ctx.providers.list());
+async function validateProviderModel(ctx: AppContext, value: string): Promise<string | null> {
+  return validateModelSelection(value, await ctx.providers.list());
 }
 
 export function registerConfigRoutes(app: Express, ctx: AppContext): void {
@@ -73,6 +81,7 @@ export function registerConfigRoutes(app: Express, ctx: AppContext): void {
       const body = (req.body ?? {}) as {
         defaultPermissionMode?: unknown;
         defaultWorkspaceId?: unknown;
+        defaultModel?: unknown;
         memoryModel?: unknown;
         replyStyle?: unknown;
       };
@@ -81,6 +90,7 @@ export function registerConfigRoutes(app: Express, ctx: AppContext): void {
       // a half-applied config patch behind.
       let permissionModeToSet: ProductPermissionMode | undefined;
       let workspaceIdToSet: string | undefined;
+      let defaultModelToSet: string | null | undefined;
       let memoryModelToSet: string | null | undefined;
       let replyStyleModeToSet: ReplyStyleMode | undefined;
       let replyStyleCustomToSet: string | null | undefined;
@@ -114,6 +124,30 @@ export function registerConfigRoutes(app: Express, ctx: AppContext): void {
         workspaceIdToSet = ws.id;
       }
 
+      if (body.defaultModel !== undefined) {
+        if (body.defaultModel === null || body.defaultModel === '') {
+          defaultModelToSet = null;
+        } else if (typeof body.defaultModel !== 'string') {
+          res.status(400).json({ error: 'defaultModel must be a provider:model string or null', code: 'bad_request' });
+          return;
+        } else {
+          const requested = body.defaultModel.trim();
+          if (requested === '') {
+            defaultModelToSet = null;
+          } else {
+            const model = await validateProviderModel(ctx, requested);
+            if (!model) {
+              res.status(400).json({
+                error: 'defaultModel must be an enabled model with a configured API key',
+                code: 'invalid_default_model',
+              });
+              return;
+            }
+            defaultModelToSet = model;
+          }
+        }
+      }
+
       if (body.memoryModel !== undefined) {
         if (body.memoryModel === null || body.memoryModel === '') {
           memoryModelToSet = null;
@@ -125,7 +159,7 @@ export function registerConfigRoutes(app: Express, ctx: AppContext): void {
           if (requested === '') {
             memoryModelToSet = null;
           } else {
-            const model = await validateMemoryModel(ctx, requested);
+            const model = await validateProviderModel(ctx, requested);
             if (!model) {
               res.status(400).json({
                 error: 'memoryModel must be an enabled model with a configured API key',
@@ -178,9 +212,13 @@ export function registerConfigRoutes(app: Express, ctx: AppContext): void {
       if (workspaceIdToSet !== undefined) {
         ctx.db.workspaces.setDefaultWorkspace(workspaceIdToSet);
       }
+      if (defaultModelToSet !== undefined) {
+        if (defaultModelToSet === null) ctx.db.misc.deleteSetting(SETTING_DEFAULT_MODEL);
+        else ctx.db.misc.setSetting(SETTING_DEFAULT_MODEL, defaultModelToSet);
+        ctx.registry?.invalidate('builtin');
+      }
       if (memoryModelToSet !== undefined) {
-        if (memoryModelToSet === null) ctx.db.misc.deleteSetting(SETTING_MEMORY_MODEL);
-        else ctx.db.misc.setSetting(SETTING_MEMORY_MODEL, memoryModelToSet);
+        writeMemoryModelSetting(ctx.db.misc, memoryModelToSet, ctx.config.memoryModel);
       }
       if (replyStyleModeToSet !== undefined) {
         ctx.db.misc.setSetting(SETTING_REPLY_STYLE, replyStyleModeToSet);
@@ -193,6 +231,7 @@ export function registerConfigRoutes(app: Express, ctx: AppContext): void {
       ctx.db.misc.audit('update_config', JSON.stringify({
         defaultPermissionMode: body.defaultPermissionMode ?? null,
         defaultWorkspaceId: body.defaultWorkspaceId ?? null,
+        defaultModel: body.defaultModel ?? null,
         memoryModel: body.memoryModel ?? null,
         replyStyle: body.replyStyle ?? null,
       }));
