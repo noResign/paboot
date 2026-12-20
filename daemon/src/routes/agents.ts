@@ -720,8 +720,6 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
     // transcript rows. Resetting must clear whichever one exists, and the
     // discarded provider conversation is deleted from the runtime too.
     const discarded = collectAgentNativeSessions(ctx, session.id, agentId);
-    ctx.db.agents.clearAgentThreadByOwner(session.id, agentId);
-    ctx.db.agents.clearNativeTranscriptByOwner(session.id, agentId);
     if (session.direct_agent_id === agentId) {
       ctx.db.messages.addCommittedMessage({
         sessionId: session.id,
@@ -732,6 +730,8 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
         taskId: null,
       });
     }
+    ctx.db.agents.clearAgentThreadByOwner(session.id, agentId);
+    ctx.db.agents.clearNativeTranscriptByOwner(session.id, agentId);
     void cleanupNativeSessions(ctx, discarded);
     res.status(204).end();
   });

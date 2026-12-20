@@ -691,4 +691,97 @@ describe('room membership API', () => {
         .historyRetentionDays,
     ).toBeNull();
   });
+
+  it('advances last_seen_seq on reset-context so pre-reset messages do not leak back via room-context', async () => {
+    const h = await startApi();
+    const sessionId = await seedSession(h);
+    const leaderId = h.db.agents.getSessionLeader(sessionId)!.agent_id;
+
+    await h.request('POST', `/api/sessions/${sessionId}/turns`, { prompt: 'secret before reset' });
+    await waitTurn(h, sessionId);
+
+    const beforeResetSeq = h.db.messages.maxCommittedSeq(sessionId);
+    expect(beforeResetSeq).toBeGreaterThan(0);
+
+    expect((await h.request('POST', `/api/sessions/${sessionId}/agents/${leaderId}/reset-context`)).status).toBe(204);
+    expect(h.db.agents.getAgentThread(sessionId, leaderId)?.last_seen_seq).toBe(
+      h.db.messages.maxCommittedSeq(sessionId),
+    );
+
+    const startsBefore = h.starts.length;
+    await h.request('POST', `/api/sessions/${sessionId}/turns`, { prompt: 'fresh question after reset' });
+    await waitTurn(h, sessionId);
+
+    expect(h.starts.length).toBe(startsBefore + 1);
+    const nextRun = h.starts.at(-1)!;
+    expect(nextRun.resumeNativeSessionId).toBeUndefined();
+    expect(nextRun.prompt).toContain('fresh question after reset');
+    expect(nextRun.prompt).not.toContain('secret before reset');
+    expect(nextRun.prompt).not.toContain('<room-context');
+  });
+
+  it('clears legacy native_thread_id on reset-context so native session cleanup is not blocked', async () => {
+    const h = await startApi();
+    const sessionId = await seedSession(h);
+    const leaderId = h.db.agents.getSessionLeader(sessionId)!.agent_id;
+    const thread = h.db.agents.getAgentThread(sessionId, leaderId)!;
+    const raw = (h.db as unknown as { db: import('node:sqlite').DatabaseSync }).db;
+    raw
+      .prepare(`UPDATE agent_threads SET native_session_id = NULL, native_thread_id = ? WHERE id = ?`)
+      .run('legacy-thread-1', thread.id);
+
+    expect((await h.request('POST', `/api/sessions/${sessionId}/agents/${leaderId}/reset-context`)).status).toBe(204);
+    const after = h.db.agents.getAgentThread(sessionId, leaderId)!;
+    expect(after.native_thread_id).toBeNull();
+    await vi.waitFor(() =>
+      expect(h.deleted).toEqual([{ runtime: thread.backend, nativeSessionId: 'legacy-thread-1' }]),
+    );
+  });
+
+  it('clears builtin native transcripts when switching an agent runtime away from builtin', async () => {
+    const h = await startApi();
+    const sessionId = await seedSession(h);
+    const created = (await (
+      await h.request('POST', `/api/workspaces/${h.workspaceId}/agents`, {
+        name: '内建切换',
+        kind: 'builtin',
+        readOnly: true,
+      })
+    ).json()) as { agent: { id: string } };
+    const agentId = created.agent.id;
+    expect((await h.request('POST', `/api/sessions/${sessionId}/agents`, { agentId })).status).toBe(204);
+
+    const native = h.db.messages.createNativeThread({ sessionId, agentId });
+    h.db.messages.appendNativeMessage({
+      threadId: native.id,
+      role: 'assistant',
+      blocks: [{ type: 'text', text: 'stale builtin context' }],
+      source: { kind: 'user' },
+    });
+
+    expect(
+      (
+        await h.request('PATCH', `/api/agent-profiles/${agentId}`, {
+          kind: 'runtime',
+          runtime: 'codex',
+        })
+      ).status,
+    ).toBe(200);
+    expect(h.db.messages.getNativeThreadForSession(sessionId, agentId)).toBeUndefined();
+    expect(h.db.messages.listNativeMessages(native.id)).toHaveLength(0);
+
+    // Switching back to builtin must not resurrect the old transcript.
+    expect(
+      (
+        await h.request('PATCH', `/api/agent-profiles/${agentId}`, {
+          kind: 'builtin',
+          runtime: null,
+        })
+      ).status,
+    ).toBe(200);
+    const roster = (await (await h.request('GET', `/api/sessions/${sessionId}/agents`)).json()) as {
+      agents: { id: string; hasContext: boolean }[];
+    };
+    expect(roster.agents.find((agent) => agent.id === agentId)?.hasContext).toBe(false);
+  });
 });

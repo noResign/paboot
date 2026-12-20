@@ -372,7 +372,11 @@ export class AgentRepo extends DbRepo {
       .prepare(`SELECT session_id AS sessionId, agent_id AS agentId FROM agent_threads WHERE id = ?`)
       .get(threadId) as unknown as { sessionId: string; agentId: string } | undefined;
     this.db
-      .prepare(`UPDATE agent_threads SET native_session_id = NULL, status = 'broken', last_used_at = ? WHERE id = ?`)
+      .prepare(
+        `UPDATE agent_threads
+            SET native_session_id = NULL, native_thread_id = NULL, status = 'broken', last_used_at = ?
+          WHERE id = ?`,
+      )
       .run(Date.now(), threadId);
     if (!row) return;
     const leader = this.getSessionLeader(row.sessionId);
@@ -399,19 +403,25 @@ export class AgentRepo extends DbRepo {
 
   /** Drop the builtin transcript for one agent; the next run starts fresh. */
   clearNativeTranscriptByOwner(sessionId: string, agentId: string): void {
-    const thread = this.root.messages.getNativeThreadForSession(sessionId, agentId);
-    if (thread) this.root.messages.deleteNativeThread(thread.id);
+    for (const thread of this.root.messages.listNativeThreads(sessionId)) {
+      if (thread.agentId === agentId) this.root.messages.deleteNativeThread(thread.id);
+    }
   }
 
   /** Reset one agent's conversation in one session, keeping its history rows. */
   clearAgentThreadByOwner(sessionId: string, agentId: string): void {
+    // Advance the room cursor past everything already on the timeline so the
+    // reset agent does not receive pre-reset messages back via `<room-context>`
+    // on its next turn.
+    const seenSeq = this.root.messages.maxCommittedSeq(sessionId);
     this.db
       .prepare(
         `UPDATE agent_threads
-            SET native_session_id = NULL, remote_thread_key = NULL, status = 'broken', last_used_at = ?
+            SET native_session_id = NULL, native_thread_id = NULL, remote_thread_key = NULL,
+                status = 'broken', last_seen_seq = MAX(last_seen_seq, ?), last_used_at = ?
           WHERE session_id = ? AND agent_id = ?`,
       )
-      .run(Date.now(), sessionId, agentId);
+      .run(seenSeq, Date.now(), sessionId, agentId);
     // `sessions.native_session_id` mirrors the leader's thread for readers that
     // predate agents — notably the scheduler, whose runs carry no thread. If
     // the leader is reset, leaving the mirror behind would resume the very

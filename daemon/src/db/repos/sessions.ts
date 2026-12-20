@@ -386,10 +386,11 @@ export class SessionRepo extends DbRepo {
       this.db
         .prepare(
           `UPDATE agent_threads
-           SET native_session_id = NULL, remote_thread_key = NULL, status = 'broken', last_used_at = ?
+           SET native_session_id = NULL, native_thread_id = NULL, remote_thread_key = NULL,
+               status = 'broken', last_seen_seq = MAX(last_seen_seq, ?), last_used_at = ?
            WHERE session_id = ?`,
         )
-        .run(now, sessionId);
+        .run(currentCommittedFloor, now, sessionId);
       this.db
         .prepare(
           `DELETE FROM native_compactions

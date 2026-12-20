@@ -253,6 +253,7 @@ export function updateAgent(db: Db, workspace: WorkspaceRow, id: string, patch: 
     for (const sessionId of db.agents.listSessionsForAgent(id)) {
       const thread = db.agents.getAgentThread(sessionId, id);
       if (thread) db.agents.resetAgentThreadBackend(thread.id, nextBackend);
+      db.agents.clearNativeTranscriptByOwner(sessionId, id);
       if (getLeader(db, sessionId)?.id === id) {
         syncSessionRuntime(db, sessionId);
         // Clear leader model selection even if the leader had not opened a thread yet.
