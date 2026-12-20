@@ -114,7 +114,7 @@ describe('startDeepSeekRun', () => {
       model: JSON.stringify(['deepseek-official', 'deepseek-v4-pro']),
       modelParameters: { reasoningEffort: 'high' },
       bin: 'dsh',
-      permissionMode: 'ask',
+      permissionMode: 'readOnly',
       toolServers: [toolServer],
       deps: { permissions, notifier, db },
       onEvent: (event) => events.push(event),
@@ -188,7 +188,7 @@ describe('startDeepSeekRun', () => {
         prompt: 'look',
         cwd: '/workspace',
         bin: 'dsh',
-        permissionMode: 'ask',
+        permissionMode: 'auto',
         deps: { permissions, notifier, db },
         onEvent: () => {},
         images: [{ id: 'a', mediaType: 'image/png', storagePath: file }],
@@ -227,7 +227,7 @@ describe('startDeepSeekRun', () => {
       prompt: 'look',
       cwd: '/workspace',
       bin: 'dsh',
-      permissionMode: 'ask',
+      permissionMode: 'auto',
       deps: { permissions, notifier, db },
       onEvent: () => {},
       images: [{ id: 'a', mediaType: 'image/png', storagePath: '/tmp/missing.png' }],
@@ -245,7 +245,7 @@ describe('startDeepSeekRun', () => {
       if (method === 'session/prompt') {
         rpc.notify?.('session/update', {
           sessionId: 'acp-old',
-          update: { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'bash', rawInput: { command: 'git status' } },
+          update: { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'bash', rawInput: { command: 'rm -rf dist' } },
         });
         permissionResult = await rpc.server?.('session/request_permission', {
           sessionId: 'acp-old',
@@ -269,7 +269,7 @@ describe('startDeepSeekRun', () => {
       cwd: '/workspace',
       resumeSessionId: 'acp-old',
       bin: 'dsh',
-      permissionMode: 'ask',
+      permissionMode: 'auto',
       deps: { permissions, notifier, db },
       onEvent: (event) => events.push(event),
       onNativeSessionId,
@@ -286,13 +286,13 @@ describe('startDeepSeekRun', () => {
       type: 'permission_request',
       permissionId: expect.any(String),
       toolName: 'Bash',
-      toolInput: { command: 'git status' },
+      toolInput: { command: 'rm -rf dist' },
       status: 'pending',
     });
     expect(events.some((event) => event.type === 'turn_end')).toBe(true);
   });
 
-  it('auto-approves edits under acceptEdits without asking the operator', async () => {
+  it('auto-approves edits under auto mode without asking the operator', async () => {
     let permissionResult: unknown;
     rpc.request.mockImplementation(async (method: string) => {
       if (method === 'session/new') return { sessionId: 'acp-1' };
@@ -321,7 +321,7 @@ describe('startDeepSeekRun', () => {
       prompt: 'edit',
       cwd: '/workspace',
       bin: 'dsh',
-      permissionMode: 'acceptEdits',
+      permissionMode: 'auto',
       deps: { permissions, notifier, db },
       onEvent: (event) => events.push(event),
     });

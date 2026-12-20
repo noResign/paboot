@@ -159,7 +159,6 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
   // thread when there is one.
   const thread = input.thread;
   const agent = input.agent;
-  const effectiveReadOnly = input.readOnly ?? agent?.readOnly ?? false;
   const runtime = thread?.backend ?? session.runtime;
   const runCwd = thread?.cwd ?? session.cwd;
   const resumeNativeSessionId = thread ? thread.nativeSessionId : session.native_session_id;
@@ -185,26 +184,22 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     input.permissionMode,
     ctx.builtinConfig,
   );
-  // The agent's ceiling only ever tightens: an agent declared `ask` stays `ask`
-  // in a `bypass` room, and a loose agent cannot loosen a strict room either.
+  // The agent's ceiling only ever tightens: an agent declared `readOnly` stays
+  // `readOnly` in a `bypass` room, and a loose agent cannot loosen a `readOnly`
+  // room either.
   //
   // Two kinds are exempt:
   //   - implicit agents are the stand-in for the pre-agent daemon, so they must
-  //     not narrow anything (a workspace default of `acceptEdits` has to keep
-  //     meaning `acceptEdits`);
+  //     not narrow anything;
   //   - peer agents approve on the other machine under their contract, so a
   //     local ceiling would describe a decision this daemon does not make.
   const ceilingApplies = agent !== undefined && !agent.isImplicit && agent.kind !== 'peer';
-  // A read-only agent on a backend with no read-only primitive cannot be
-  // enforced; tighten it to approval so every write is at least a decision the
-  // user can refuse. builtin and Codex enforce it themselves (01 §3.3).
-  const readOnlyEnforced = runtime === 'builtin' || runtime === 'codex' || agent?.kind === 'peer';
-  const permissionMode =
-    effectiveReadOnly && !readOnlyEnforced
-      ? 'ask'
-      : agent && ceilingApplies
-        ? stricterPermissionMode(resolvedMode, agent.permissionCeiling)
-        : resolvedMode;
+  const baseMode =
+    agent && ceilingApplies
+      ? stricterPermissionMode(resolvedMode, agent.permissionCeiling)
+      : resolvedMode;
+  const effectiveReadOnly = Boolean(input.readOnly || agent?.readOnly || baseMode === 'readOnly');
+  const permissionMode: ProductPermissionMode = effectiveReadOnly ? 'readOnly' : baseMode;
   const runId = input.runId ?? randomUUID();
   // Read before this run is created: a session's first turn gets a generated
   // title, later turns leave whatever title it already has alone.
@@ -344,9 +339,10 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     //     edited doc takes effect next turn while an unchanged block keeps the
     //     cache warm;
     //   otherwise → first-message prelude only (K0 behavior), never on resume.
-    const knowledge = knowledgeContext(ctx, session, workspace);
-    const memory = memoryContext(ctx, session, workspace);
-    const spaceCapabilityPrelude = spaceCapabilityContext(ctx, session, workspace);
+    const knowledge = knowledgeContext(ctx, session, workspace, runtime);
+    const memory = memoryContext(ctx, session, workspace, runtime);
+    const spaceCapabilityPrelude =
+      input.trigger === 'peer' ? null : spaceCapabilityContext(ctx, session, workspace, runtime);
     // A session-bound plan is stable context; a turn-level reference is not
     // (the user may point at a different plan next message), so external
     // runtimes get it next to the user prompt. Builtin consumes the same id
@@ -357,7 +353,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
       turnPlanId && runtime !== 'builtin' && runtime !== 'command'
         ? planContext(ctx, session, workspace, runtime, turnPlanId)
         : null;
-    const recall = memoryRecall(ctx, session, workspace, prompt);
+    const recall = memoryRecall(ctx, session, workspace, prompt, runtime);
     // Only stable context goes into the (cacheable) system prompt. Per-turn
     // recall is appended to *this user message* instead: it changes every turn,
     // and putting it in the system block would invalidate the whole prefix.
@@ -371,7 +367,13 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
       memory,
       plan,
       spaceCapabilityPrelude,
-      runtime === 'builtin' ? null : agentPrelude(agent, runtime, readOnlyEnforced || input.readOnly === true),
+      runtime === 'builtin'
+        ? null
+        : agentPrelude(
+            agent,
+            runtime,
+            runtime === 'codex' || agent?.kind === 'peer' || input.readOnly === true,
+          ),
       roomPrelude(input.roomSystem),
     );
     // Per-turn context (room projection, memory recall, referenced plan) rides
@@ -416,13 +418,13 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
 
     const sessionId = session.id;
     ctx.notifier.register(runId, send);
-    // One list for every runtime: argv/RPC drivers translate these specs into
-    // their own MCP config, the builtin driver consumes them in-process.
+    const isPeerOrReadOnly = input.trigger === 'peer' || effectiveReadOnly;
     const toolServers = perRunToolServers(ctx, runId, runtime, session.id, {
-      spaceServers: collectSpaceToolServers(ctx, { runId, runtime, sessionId, workspace }),
-      userServers: enabledUserToolServers(ctx.db),
+      spaceServers: isPeerOrReadOnly ? [] : collectSpaceToolServers(ctx, { runId, runtime, sessionId, workspace }),
+      userServers: isPeerOrReadOnly ? [] : enabledUserToolServers(ctx.db),
       purpose: session.purpose,
       planId: session.plan_id,
+      readOnly: effectiveReadOnly,
     });
 
     // [debug] Capture what paboot is about to inject before the driver
@@ -490,10 +492,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
       systemContext: nativeSystemPrompt && injected ? injected.prefix : null,
     });
 
-    // A space template or built-in space may ship commands. The runtime gets them
-    // via an appended PATH entry that exists only for this spawned process; the
-    // daemon's own environment and every other session stay untouched.
-    const runEnv = spaceRunEnv(ctx.spaces, workspaceSpaceKey(workspace));
+    const runEnv = input.trigger === 'peer' ? undefined : spaceRunEnv(ctx.spaces, workspaceSpaceKey(workspace));
 
     const images = (input.attachmentIds ?? []).flatMap((id) => {
       const row = ctx.attachments.get(id);
@@ -508,10 +507,10 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
         sessionId,
         // The in-process runtime keys its transcripts by agent; other drivers
         // ignore this. Passing it here keeps `runtimes/` free of agent imports.
+        readOnly: effectiveReadOnly,
         ...(agent
           ? {
               agentId: agent.id,
-              readOnly: effectiveReadOnly,
               ...(agent.skills ? { agentSkills: agent.skills } : {}),
               ...(agent.instructions.trim() ? { agentInstructions: agent.instructions.trim() } : {}),
             }
@@ -674,7 +673,7 @@ function maybeGenerateTitle(
   runtime: string,
   trigger: StartSessionRunInput['trigger'],
 ): void {
-  if (runtime === 'builtin' || session.kind !== 'chat' || trigger !== 'user') return;
+  if (runtime === 'builtin' || session.kind !== 'chat' || trigger !== 'user' || session.direct_agent_id) return;
   const defaultTitle = titleFromPrompt(prompt);
   if (defaultTitle === null) return;
   if (session.title !== null && session.title !== defaultTitle) return;

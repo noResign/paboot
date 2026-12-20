@@ -45,7 +45,17 @@ export interface RunRequest {
   /** Extra dirs beyond `cwd` this run may touch (workspace's granted dirs). */
   extraDirs?: string[];
   /** Wiring for the PreToolUse permission hook (ignored when unsupported). */
-  permissionHook?: { hookPath: string; daemonUrl: string; token: string; timeoutMs: number; matcher: string };
+  permissionHook?: {
+    hookPath: string;
+    daemonUrl: string;
+    token: string;
+    timeoutMs: number;
+    matcher: string;
+    /** True under `auto` mode: also pre-allow WebSearch/WebFetch inside Claude Code. */
+    allowWeb?: boolean;
+    /** False when untrusted input taints the run: removes pre-allow for memory MCP too. */
+    allowMemory?: boolean;
+  };
   /** External tool servers (MCP) to expose to the agent. */
   toolServers?: ToolServerSpec[];
   /** Native system-prompt context, when the runtime advertises support. */
@@ -131,7 +141,12 @@ export function startRun(req: RunRequest): ActiveRun {
             // One rule per self-gated server, so adding a tool never requires
             // touching this list. `mcp__<server>__*` is Claude Code's supported
             // allow-glob form.
-            allow: ['Read', 'Grep', 'mcp__paboot_memory__*'],
+            allow: [
+              'Read',
+              'Grep',
+              ...(req.permissionHook.allowMemory !== false ? ['mcp__paboot_memory__*'] : []),
+              ...(req.permissionHook.allowWeb ? ['WebSearch', 'WebFetch'] : []),
+            ],
           },
           hooks: {
             PreToolUse: [

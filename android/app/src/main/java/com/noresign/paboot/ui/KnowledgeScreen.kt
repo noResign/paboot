@@ -185,14 +185,39 @@ fun KnowledgeScreen(
                     )
                     is KnowledgeListUiState.Content -> {
                         val groups = remember(state.documents) { groupByDirectory(state.documents) }
-                        if (groups.isEmpty()) {
+                        val repoInstructions = state.repoInstructions
+                        val hasRootGroup = groups.any { it.key == "" }
+                        if (groups.isEmpty() && repoInstructions == null) {
                             Text(
-                                "暂无知识文档。",
+                                if (query.isNotBlank()) "未找到匹配「${query.trim()}」的文档。" else "暂无知识文档。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         } else {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (repoInstructions != null && !hasRootGroup) {
+                                    val source = repoInstructions.source ?: "CLAUDE.md"
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            "工作区总览",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        KnowledgeRow(
+                                            doc = KnowledgeDocDto(
+                                                id = "__repo_instructions__",
+                                                title = source,
+                                                path = source,
+                                                origin = "user",
+                                            ),
+                                            subPath = if (repoInstructions.files.size > 1) {
+                                                repoInstructions.files.joinToString(" · ")
+                                            } else {
+                                                "仓库根目录 · $source"
+                                            },
+                                        ) { viewModel.openRepoInstructions(repoInstructions) }
+                                    }
+                                }
                                 groups.forEach { group ->
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(
@@ -200,6 +225,22 @@ fun KnowledgeScreen(
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
+                                        if (group.key == "" && repoInstructions != null) {
+                                            val source = repoInstructions.source ?: "CLAUDE.md"
+                                            KnowledgeRow(
+                                                doc = KnowledgeDocDto(
+                                                    id = "__repo_instructions__",
+                                                    title = source,
+                                                    path = source,
+                                                    origin = "user",
+                                                ),
+                                                subPath = if (repoInstructions.files.size > 1) {
+                                                    repoInstructions.files.joinToString(" · ")
+                                                } else {
+                                                    "仓库根目录 · $source"
+                                                },
+                                            ) { viewModel.openRepoInstructions(repoInstructions) }
+                                        }
                                         group.documents.forEach { doc ->
                                             KnowledgeRow(
                                                 doc = doc,

@@ -73,8 +73,8 @@ body 里的 `workspaceId` 在内部路由被丢弃，防止被注入的 agent �
 | `toggle_subtask` | `todoId*`, `subtaskId*`, `done?`（省略则翻转） |
 | `delete_subtask` | `todoId*`, `subtaskId*` |
 
-待办是低风险写入，工具**不自带审批 gate**，依赖各 runtime 对 MCP 工具的常规审批
-（`ask`/`acceptEdits` 下出审批卡，`bypass` 下直接执行）。AI 可对**任何**待办做增改完成删
+待办增改完成属于低风险写入，工具**不自带审批 gate**，由统一 `evaluator.ts` 裁决
+（`readOnly` 下写类拒绝、`auto` 下常规增改自动放行而 `delete_todo` 仍弹审批、`bypass` 下全放行）。AI 可对**任何**待办做增改完成删
 （用户明确要求全量 CRUD）。
 
 ## 接线点

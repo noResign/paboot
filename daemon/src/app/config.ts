@@ -122,12 +122,11 @@ function resolveTls(env: NodeJS.ProcessEnv): TlsConfig | null {
 
 function resolvePermissionMode(env: NodeJS.ProcessEnv): string {
   const mode = env.PABOOT_PERMISSION_MODE?.trim();
-  // Valid legacy Claude Code permission modes. The product default is `ask`
-  // (mapped to Claude's `default`); set PABOOT_PERMISSION_MODE to override
-  // the initial value of settings.default_permission_mode.
-  const allowed = new Set(['default', 'acceptEdits', 'plan', 'bypassPermissions']);
+  // Product default is `auto`; set PABOOT_PERMISSION_MODE to override the
+  // initial value of settings.default_permission_mode.
+  const allowed = new Set(['readOnly', 'auto', 'bypass', 'bypassPermissions', 'plan']);
   if (mode && allowed.has(mode)) return mode;
-  return 'default';
+  return 'auto';
 }
 
 /** `PABOOT_AUTH_MAX_FAILURES`，默认 5；0 关闭冷却；负数/非法值回退默认。 */

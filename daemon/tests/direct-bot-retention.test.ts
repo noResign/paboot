@@ -8,8 +8,10 @@ import {
   adoptLeader,
   createAgent,
   isValidHistoryRetentionDays,
+  routeMentions,
   updateAgent,
 } from '../src/agents';
+import { blocksInReadOnly } from '../src/permissions/read-only';
 import { pruneDirectBotHistory } from '../src/runs/direct-bot-retention';
 import type { AppContext } from '../src/app/context';
 
@@ -231,5 +233,148 @@ describe('per-bot direct chat history retention', () => {
     // All events are gone, yet room_seq stays monotonic above 42.
     expect(db.sessions.maxRoomSeq(session.id)).toBe(42);
     expect(db.runs.nextRoomSeq(session.id)).toBe(43);
+  });
+
+  it('preserves committed_seq floor, keeps cross-boundary turns intact, and supports in-place clearSessionHistory', async () => {
+    const { db, sql, workspaceId, cwd } = makeDb();
+    const workspace = db.workspaces.getWorkspace(workspaceId)!;
+    const bot = createAgent(db, workspace, {
+      workspaceId,
+      name: '顾问',
+      kind: 'runtime',
+      runtime: 'claude',
+      readOnly: true,
+      historyRetentionDays: 7,
+    });
+    const session = db.sessions.createSession({
+      id: 'direct-committed',
+      runtime: 'claude',
+      workspaceId,
+      permissionMode: 'ask',
+      cwd,
+      directAgentId: bot.id,
+    });
+    adoptLeader(db, { id: session.id, workspaceId }, bot);
+    db.sessions.addPermissionGrant(session.id, 'WebSearch');
+
+    const now = Date.now();
+    const tenDaysAgo = now - 10 * 24 * 60 * 60 * 1000;
+    const twoDaysAgo = now - 2 * 24 * 60 * 60 * 1000;
+
+    // Turn 1: wholly older than 7 days -> should be pruned.
+    db.turns.createTurn({ id: 'turn-old', sessionId: session.id, prompt: 'old q', tokenLimit: 1000, now: tenDaysAgo });
+    sql.prepare(`UPDATE session_turns SET status = 'done', created_at = ? WHERE id = 'turn-old'`).run(tenDaysAgo);
+    db.messages.addCommittedMessage({
+      sessionId: session.id,
+      role: 'user',
+      content: 'old q',
+      agentId: null,
+      turnId: 'turn-old',
+      taskId: null,
+    });
+    db.messages.addCommittedMessage({
+      sessionId: session.id,
+      role: 'assistant',
+      content: 'old a',
+      agentId: bot.id,
+      turnId: 'turn-old',
+      taskId: null,
+    });
+    sql.prepare(`UPDATE messages SET created_at = ? WHERE turn_id = 'turn-old'`).run(tenDaysAgo);
+
+    // Turn 2: started 10 days ago, answered 2 days ago (cross-boundary) -> must stay intact.
+    db.turns.createTurn({ id: 'turn-span', sessionId: session.id, prompt: 'span q', tokenLimit: 1000, now: tenDaysAgo });
+    sql.prepare(`UPDATE session_turns SET status = 'done', created_at = ? WHERE id = 'turn-span'`).run(tenDaysAgo);
+    db.messages.addCommittedMessage({
+      sessionId: session.id,
+      role: 'user',
+      content: 'span q',
+      agentId: null,
+      turnId: 'turn-span',
+      taskId: null,
+    });
+    db.messages.addCommittedMessage({
+      sessionId: session.id,
+      role: 'assistant',
+      content: 'span a',
+      agentId: bot.id,
+      turnId: 'turn-span',
+      taskId: null,
+    });
+    sql.prepare(`UPDATE messages SET created_at = ? WHERE turn_id = 'turn-span' AND role = 'user'`).run(tenDaysAgo);
+    sql.prepare(`UPDATE messages SET created_at = ? WHERE turn_id = 'turn-span' AND role = 'assistant'`).run(twoDaysAgo);
+
+    const summary = await pruneDirectBotHistory({ db } as unknown as AppContext, now);
+    expect(summary.prunedMessages).toBe(2);
+    expect(db.messages.listMessages(session.id).map((m) => m.content)).toEqual(['span q', 'span a']);
+
+    // In-place clear preserves session shell, permission grants, and monotonic committed_seq floor.
+    const floorBefore = db.messages.maxCommittedSeq(session.id);
+    expect(floorBefore).toBe(4);
+    db.sessions.clearSessionHistory(session.id);
+    expect(db.messages.listMessages(session.id)).toEqual([]);
+    expect(db.sessions.getSession(session.id)?.id).toBe(session.id);
+    expect(db.sessions.hasPermissionGrant(session.id, 'WebSearch')).toBe(true);
+    expect(db.messages.maxCommittedSeq(session.id)).toBe(4);
+
+    // Next committed message continues strictly above the floor (5, never wrapping to 1).
+    db.messages.addCommittedMessage({
+      sessionId: session.id,
+      role: 'user',
+      content: 'after clear',
+      agentId: null,
+      turnId: null,
+      taskId: null,
+    });
+    expect(db.messages.maxCommittedSeq(session.id)).toBe(5);
+  });
+
+  it('refuses disabled leader in routeMentions, clears peer remote_thread_key, and hard-blocks mutating tools in readOnly', () => {
+    const { db, sql, workspaceId, cwd } = makeDb();
+    const workspace = db.workspaces.getWorkspace(workspaceId)!;
+    const disabledBot = createAgent(db, workspace, {
+      workspaceId,
+      name: '停用助手',
+      kind: 'builtin',
+      enabled: false,
+    });
+    const routed = routeMentions({
+      leader: disabledBot,
+      members: [disabledBot],
+      mentionIds: [],
+      all: false,
+    });
+    expect(routed.targets).toEqual([]);
+    expect(routed.dropped).toEqual([{ id: disabledBot.id, reason: 'disabled' }]);
+
+    // Peer thread remote_thread_key is cleared by clearAgentThreadByOwner.
+    const session = db.sessions.createSession({
+      id: 'direct-peer-reset',
+      runtime: 'peer',
+      workspaceId,
+      permissionMode: 'ask',
+      cwd,
+      directAgentId: disabledBot.id,
+    });
+    const ts = Date.now();
+    sql
+      .prepare(
+        `INSERT INTO agent_threads (id, session_id, agent_id, backend, cwd, native_session_id, remote_thread_key, status, created_at, last_used_at)
+         VALUES ('thr-1', ?, ?, 'peer', ?, NULL, 'remote-key-1', 'open', ?, ?)`,
+      )
+      .run(session.id, disabledBot.id, cwd, ts, ts);
+    db.agents.clearAgentThreadByOwner(session.id, disabledBot.id);
+    expect(db.agents.getAgentThread(session.id, disabledBot.id)?.remote_thread_key).toBeNull();
+
+    // blocksInReadOnly denies mutating tools and permits read-safe tools.
+    expect(blocksInReadOnly('Write', { file_path: 'a.ts' })).toBe(true);
+    expect(blocksInReadOnly('Edit', { file_path: 'a.ts' })).toBe(true);
+    expect(blocksInReadOnly('Bash', { command: 'rm -rf tmp' })).toBe(true);
+    expect(blocksInReadOnly('mcp__custom_board__create_item', {})).toBe(true);
+    expect(blocksInReadOnly('mcp__paboot_memory__memory_save', {})).toBe(true);
+    expect(blocksInReadOnly('Read', { file_path: 'a.ts' })).toBe(false);
+    expect(blocksInReadOnly('Bash', { command: 'ls -la' })).toBe(false);
+    expect(blocksInReadOnly('mcp__paboot_memory__search_memory', {})).toBe(false);
+    expect(blocksInReadOnly('mcp__paboot_plans__save_plan', {})).toBe(false);
   });
 });

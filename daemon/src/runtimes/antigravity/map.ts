@@ -1,4 +1,5 @@
 import type { NormalizedEvent } from '../../types/api.js';
+import { normalizePlanTodos } from '../plan-todos.js';
 import { formatToolResult } from '../tool-result.js';
 
 /**
@@ -16,6 +17,7 @@ export interface ToolCallInfo {
 /** Canonical paboot tool names; clients branch on these for permission cards and edit auto-approval. */
 const TOOL_NAMES: Record<string, string> = {
   bash: 'Bash',
+  shell: 'Bash',
   run_command: 'Bash',
   execute: 'Bash',
   write: 'Write',
@@ -28,8 +30,14 @@ const TOOL_NAMES: Record<string, string> = {
   read: 'Read',
   read_file: 'Read',
   view_file: 'Read',
+  view_file_outline: 'Read',
+  view_code_item: 'Read',
+  ls: 'LS',
+  list_dir: 'LS',
+  list_directory: 'LS',
   glob: 'Glob',
   find_by_name: 'Glob',
+  search_files: 'Glob',
   grep: 'Grep',
   grep_search: 'Grep',
   web_search: 'WebSearch',
@@ -87,6 +95,7 @@ export function createAntigravityStreamMapper(
 ): AntigravityStreamMapper {
   const calls = new Map<string, ToolCallInfo>();
   const thinkingStarted = new Set<string>();
+  let planSeq = 0;
 
   return {
     toolCall(callId) {
@@ -119,7 +128,29 @@ export function createAntigravityStreamMapper(
             readString(u, 'name') ?? readString(u, 'title') ?? readString(u, 'kind') ?? 'tool';
           const input = u['rawInput'];
           calls.set(id, { name, input });
-          onEvent({ type: 'tool_use', id, name: mapToolName(name), input });
+          const mappedName = mapToolName(name);
+          if (name === 'update_steps' || mappedName === 'TodoWrite') {
+            const rec = asRecord(input);
+            const todos = normalizePlanTodos(rec?.['todos'] ?? rec?.['steps'] ?? rec?.['entries']);
+            if (todos.length > 0) {
+              onEvent({ type: 'tool_use', id, name: 'TodoWrite', input: { todos } });
+              return;
+            }
+          }
+          onEvent({ type: 'tool_use', id, name: mappedName, input });
+          return;
+        }
+        case 'plan': {
+          const todos = normalizePlanTodos(u['entries'] ?? u['steps'] ?? u['plan']);
+          if (todos.length > 0) {
+            planSeq += 1;
+            onEvent({
+              type: 'tool_use',
+              id: `acp-plan-${planSeq}`,
+              name: 'TodoWrite',
+              input: { todos },
+            });
+          }
           return;
         }
         case 'tool_call_update': {

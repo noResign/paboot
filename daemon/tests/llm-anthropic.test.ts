@@ -255,6 +255,44 @@ describe('Anthropic provider', () => {
     expect(JSON.stringify(body)).not.toContain('cache_control');
   });
 
+  it('maps reasoningEffort to Anthropic extended thinking and retries without it on 400', async () => {
+    const body = buildAnthropicBody({ ...request(), reasoningEffort: 'high', temperature: 0.7 });
+    expect(body['thinking']).toEqual({ type: 'enabled', budget_tokens: 16_384 });
+    expect(body['max_tokens']).toBeGreaterThan(16_384);
+    expect(body).not.toHaveProperty('temperature');
+
+    const bodies: Array<Record<string, unknown>> = [];
+    let calls = 0;
+    const baseUrl = await listen((req, res) => {
+      let raw = '';
+      req.setEncoding('utf8');
+      req.on('data', (chunk) => (raw += chunk));
+      req.on('end', () => {
+        calls += 1;
+        bodies.push(JSON.parse(raw) as Record<string, unknown>);
+        if (calls === 1) {
+          res.writeHead(400, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'thinking is not supported for this model' } }));
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.end(anthropicFrames.join(''));
+      });
+    });
+    const provider = new AnthropicProvider({
+      id: 'anthropic',
+      baseUrl,
+      apiKey: 'sk-ant-test',
+      retry: { sleep: async () => undefined },
+    });
+
+    const chunks = await collect(provider.stream({ ...request(), reasoningEffort: 'low' }));
+    expect(calls).toBe(2);
+    expect(bodies[0]).toHaveProperty('thinking');
+    expect(bodies[1]).not.toHaveProperty('thinking');
+    expect(chunks.some((chunk) => chunk.type === 'text_delta')).toBe(true);
+  });
+
   it('aggregates a hand-built chunk stream', async () => {
     async function* chunks(): AsyncIterable<LlmChunk> {
       yield { type: 'reasoning_delta', text: 'think' };

@@ -134,7 +134,7 @@ function synthesize(
     cwd: session.cwd === workspace.path ? null : session.cwd,
     extraDirs: [],
     readOnly: false,
-    permissionCeiling: 'ask',
+    permissionCeiling: 'bypass',
     skills: null,
     budget: null,
     historyRetentionDays: null,

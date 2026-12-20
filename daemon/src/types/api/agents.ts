@@ -57,7 +57,7 @@ export interface AgentProfileDetailDto extends AgentProfileDto {
   /** 附加可操作目录，每项都在 workspace 内。 */
   extraDirs: string[];
   readOnly: boolean;
-  /** ask | acceptEdits | bypass —— 这个 agent 的权限上限。 */
+  /** readOnly | auto | bypass —— 这个 agent 的权限上限。 */
   permissionCeiling: ProductPermissionMode;
   skills: string[] | null;
   /** Run budget override; `null` = the runtime's defaults. */

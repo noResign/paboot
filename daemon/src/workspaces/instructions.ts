@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { WorkspaceInstructionFile, WorkspaceInstructionsDto } from '../types/api.js';
@@ -213,4 +214,109 @@ export function writeWorkspaceInstructions(workspacePath: string, content: unkno
   }
 
   return readWorkspaceInstructions(realRoot);
+}
+
+/**
+ * Safely read `<knowledgeRoot>/WORKSPACE.md` for built-in / managed-cwd
+ * spaces whose root `CLAUDE.md`/`AGENTS.md` are auto-generated pointer stubs.
+ */
+export function readWorkspaceDocInstructions(
+  knowledgeRoot: string,
+  current: WorkspaceInstructionsDto,
+): WorkspaceInstructionsDto {
+  const wsDoc = path.join(knowledgeRoot, 'WORKSPACE.md');
+  if (!fs.existsSync(wsDoc)) {
+    return {
+      files: current.files,
+      source: null,
+      content: '',
+      updatedAt: null,
+      diverged: false,
+      backing: 'workspace_doc',
+    };
+  }
+  const realRoot = canonicalizeExistingDirectory(knowledgeRoot);
+  const realDoc = fs.realpathSync(wsDoc);
+  if (resolveWorkspaceCwd(realDoc, realRoot) === null) {
+    throw new WorkspaceValidationError('WORKSPACE.md points outside the workspace', 'path_outside_workspace');
+  }
+  const stat = fs.statSync(realDoc);
+  if (!stat.isFile()) {
+    throw new WorkspaceValidationError('WORKSPACE.md is not a regular file', 'not_a_file');
+  }
+  if (stat.size > MAX_INSTRUCTION_BYTES) {
+    throw new WorkspaceValidationError(
+      `WORKSPACE.md exceeds the ${MAX_INSTRUCTION_BYTES / 1024} KB limit`,
+      'file_too_large',
+    );
+  }
+  return {
+    files: current.files,
+    source: current.source,
+    content: fs.readFileSync(realDoc, 'utf8'),
+    updatedAt: Math.round(stat.mtimeMs),
+    diverged: false,
+    backing: 'workspace_doc',
+  };
+}
+
+/**
+ * Safely and atomically write `<knowledgeRoot>/WORKSPACE.md` for built-in /
+ * managed-cwd spaces.
+ */
+export function writeWorkspaceDocInstructions(
+  knowledgeRoot: string,
+  content: unknown,
+  current: WorkspaceInstructionsDto,
+): { dto: WorkspaceInstructionsDto; bytes: number } {
+  if (typeof content !== 'string') {
+    throw new WorkspaceValidationError('content must be a string', 'invalid_content');
+  }
+  const bytes = Buffer.byteLength(content, 'utf8');
+  if (bytes > MAX_INSTRUCTION_BYTES) {
+    throw new WorkspaceValidationError(
+      `content exceeds the ${MAX_INSTRUCTION_BYTES / 1024} KB limit`,
+      'content_too_large',
+    );
+  }
+  fs.mkdirSync(knowledgeRoot, { recursive: true });
+  const realRoot = canonicalizeExistingDirectory(knowledgeRoot);
+  const wsDoc = path.join(realRoot, 'WORKSPACE.md');
+  if (fs.existsSync(wsDoc)) {
+    const lstat = fs.lstatSync(wsDoc);
+    if (!lstat.isSymbolicLink() && !lstat.isFile()) {
+      throw new WorkspaceValidationError('WORKSPACE.md is not a regular file', 'not_a_file');
+    }
+    const realDoc = fs.realpathSync(wsDoc);
+    if (resolveWorkspaceCwd(realDoc, realRoot) === null) {
+      throw new WorkspaceValidationError('WORKSPACE.md points outside the workspace', 'path_outside_workspace');
+    }
+    if (!fs.statSync(realDoc).isFile()) {
+      throw new WorkspaceValidationError('WORKSPACE.md is not a regular file', 'not_a_file');
+    }
+  }
+  const tmp = `${wsDoc}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+  try {
+    fs.writeFileSync(tmp, content, 'utf8');
+    fs.renameSync(tmp, wsDoc);
+  } catch (writeErr) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      // ignore cleanup errors
+    }
+    throw writeErr;
+  }
+  const stat = fs.statSync(wsDoc);
+  return {
+    bytes,
+    dto: {
+      files: current.files,
+      source: current.source,
+      content,
+      updatedAt: Math.round(stat.mtimeMs),
+      diverged: false,
+      backing: 'workspace_doc',
+    },
+  };
 }

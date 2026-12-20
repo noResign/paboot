@@ -10,7 +10,7 @@ final class SettingsViewModel {
         var workspaces: [WorkspaceDto] = []
         var selectedWorkspaceId: String?
         var selectedWorkspacePath: String?
-        var defaultPermissionMode = "ask"
+        var defaultPermissionMode = "auto"
         var bypassAllowed = true
         var isLoading = true
         var loadError: String?

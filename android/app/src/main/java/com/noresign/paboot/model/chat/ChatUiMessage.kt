@@ -28,6 +28,8 @@ sealed interface ChatUiMessage {
         val agentId: String? = null,
         /** 显示用的名字；由会话成员列表解析，避免每条消息带一份。 */
         val agentName: String? = null,
+        /** 本轮 run 产出的任务步骤清单（来自 TodoWrite / plan 更新）。 */
+        val todos: List<TodoItem> = emptyList(),
     ) : ChatUiMessage
 
     /** 会话内系统分割线（例如「上下文已清空」）。 */

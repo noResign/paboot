@@ -1,10 +1,15 @@
 import PabootProtocol
 import UIKit
 
-private struct KnowledgeDirectorySection {
+private enum KnowledgeRowItem: Equatable {
+    case doc(KnowledgeDocDto)
+    case repoInstructions(WorkspaceInstructionsDto)
+}
+
+private struct KnowledgeDirectorySection: Equatable {
     let key: String
     let title: String
-    let documents: [KnowledgeDocDto]
+    let items: [KnowledgeRowItem]
 }
 
 private let directoryOrder: [(key: String, title: String)] = [
@@ -26,20 +31,47 @@ private func relativePath(_ path: String, in topDir: String) -> String {
     return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
 }
 
-private func buildKnowledgeSections(from documents: [KnowledgeDocDto]) -> [KnowledgeDirectorySection] {
+private func buildKnowledgeSections(
+    from documents: [KnowledgeDocDto],
+    repoInstructions: WorkspaceInstructionsDto?,
+    query: String
+) -> [KnowledgeDirectorySection] {
     let visible = documents.filter { $0.reviewStatus != "missing" }
+    let hasWorkspaceOverview = visible.contains { $0.path == "WORKSPACE.md" }
     var buckets: [String: [KnowledgeDocDto]] = [:]
     for doc in visible {
         buckets[topDirectory(of: doc.path), default: []].append(doc)
     }
     var sections: [KnowledgeDirectorySection] = []
+    if !hasWorkspaceOverview,
+       let inst = repoInstructions,
+       inst.backing != "workspace_doc",
+       let source = inst.source,
+       !source.isEmpty
+    {
+        let matchesQuery = query.isEmpty
+            || source.localizedCaseInsensitiveContains(query)
+            || inst.content.localizedCaseInsensitiveContains(query)
+        if matchesQuery {
+            let existingOverview = (buckets.removeValue(forKey: "") ?? [])
+                .sorted { $0.path < $1.path }
+                .map { KnowledgeRowItem.doc($0) }
+            sections.append(
+                KnowledgeDirectorySection(
+                    key: "",
+                    title: "工作区总览",
+                    items: [.repoInstructions(inst)] + existingOverview
+                )
+            )
+        }
+    }
     for entry in directoryOrder {
         guard let docs = buckets.removeValue(forKey: entry.key), !docs.isEmpty else { continue }
         sections.append(
             KnowledgeDirectorySection(
                 key: entry.key,
                 title: entry.title,
-                documents: docs.sorted { $0.path < $1.path }
+                items: docs.sorted { $0.path < $1.path }.map { .doc($0) }
             )
         )
     }
@@ -49,7 +81,7 @@ private func buildKnowledgeSections(from documents: [KnowledgeDocDto]) -> [Knowl
             KnowledgeDirectorySection(
                 key: key,
                 title: "\(key)/",
-                documents: docs.sorted { $0.path < $1.path }
+                items: docs.sorted { $0.path < $1.path }.map { .doc($0) }
             )
         )
     }
@@ -59,6 +91,7 @@ private func buildKnowledgeSections(from documents: [KnowledgeDocDto]) -> [Knowl
 /// K0 knowledge directory browser (read-only on mobile; editing stays on desktop).
 final class KnowledgeListViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     private let repository = KnowledgeRepository()
+    private let workspaceRepository = WorkspaceRepository()
     private let workspaceId: String
     private let workspaceName: String
 
@@ -145,25 +178,36 @@ final class KnowledgeListViewController: UIViewController, UITableViewDataSource
     @objc private func load() {
         loadGeneration += 1
         let generation = loadGeneration
+        let activeQuery = query
         if !hasLoaded {
             spinner.startAnimating()
         }
         Task {
             do {
-                let docs = try await repository.list(
+                async let docsTask = repository.list(
                     workspaceId: workspaceId,
                     status: nil,
                     verified: nil,
-                    query: query.isEmpty ? nil : query
+                    query: activeQuery.isEmpty ? nil : activeQuery
                 )
+                async let instructionsTask: WorkspaceInstructionsDto? = try? await workspaceRepository.instructions(
+                    workspaceId: workspaceId
+                )
+                let docs = try await docsTask
+                let instructions = await instructionsTask
                 guard generation == loadGeneration else { return }
                 hasLoaded = true
-                if docs != documents {
+                let nextSections = buildKnowledgeSections(
+                    from: docs,
+                    repoInstructions: instructions,
+                    query: activeQuery
+                )
+                if docs != documents || nextSections != sections {
                     documents = docs
-                    sections = buildKnowledgeSections(from: docs)
+                    sections = nextSections
                     UIView.performWithoutAnimation { tableView.reloadData() }
                 }
-                emptyLabel.text = query.isEmpty
+                emptyLabel.text = activeQuery.isEmpty
                     ? "暂无知识文档。\n放入知识目录的 Markdown 会自动收录。"
                     : "没有匹配的文档。"
                 emptyLabel.isHidden = !sections.isEmpty
@@ -197,19 +241,26 @@ final class KnowledgeListViewController: UIViewController, UITableViewDataSource
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        sections[section].documents.count
+        sections[section].items.count
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "knowledge")
             ?? UITableViewCell(style: .subtitle, reuseIdentifier: "knowledge")
         let section = sections[indexPath.section]
-        let doc = section.documents[indexPath.row]
-        cell.textLabel?.text = doc.origin == "agent" ? "\(doc.title) · AI" : doc.title
+        switch section.items[indexPath.row] {
+        case .doc(let doc):
+            cell.textLabel?.text = doc.origin == "agent" ? "\(doc.title) · AI" : doc.title
+            cell.detailTextLabel?.text = relativePath(doc.path, in: section.key)
+        case .repoInstructions(let inst):
+            let source = inst.source ?? "CLAUDE.md"
+            cell.textLabel?.text = source
+            cell.detailTextLabel?.text = inst.files.count > 1
+                ? inst.files.joined(separator: " · ")
+                : "仓库根目录 · \(source)"
+        }
         cell.textLabel?.font = Typography.body
         cell.textLabel?.textColor = Theme.Colors.textPrimary
-
-        cell.detailTextLabel?.text = relativePath(doc.path, in: section.key)
         cell.detailTextLabel?.font = Typography.caption
         cell.detailTextLabel?.textColor = Theme.Colors.textSecondary
         cell.detailTextLabel?.numberOfLines = 1
@@ -220,9 +271,19 @@ final class KnowledgeListViewController: UIViewController, UITableViewDataSource
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        let doc = sections[indexPath.section].documents[indexPath.row]
-        let detail = KnowledgeDetailViewController(workspaceId: workspaceId, documentId: doc.id)
-        navigationController?.pushViewController(detail, animated: true)
+        switch sections[indexPath.section].items[indexPath.row] {
+        case .doc(let doc):
+            let detail = KnowledgeDetailViewController(workspaceId: workspaceId, documentId: doc.id)
+            navigationController?.pushViewController(detail, animated: true)
+        case .repoInstructions(let inst):
+            let source = inst.source ?? "CLAUDE.md"
+            let detail = KnowledgeDetailViewController(
+                title: source,
+                path: source,
+                body: inst.content
+            )
+            navigationController?.pushViewController(detail, animated: true)
+        }
     }
 }
 
@@ -242,8 +303,9 @@ extension KnowledgeListViewController: UISearchBarDelegate {
 /// Read-only Markdown body viewer for a knowledge document on iOS.
 final class KnowledgeDetailViewController: UIViewController {
     private let repository = KnowledgeRepository()
-    private let workspaceId: String
-    private let documentId: String
+    private let workspaceId: String?
+    private let documentId: String?
+    private let preloaded: (title: String, path: String, body: String)?
 
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
@@ -253,6 +315,14 @@ final class KnowledgeDetailViewController: UIViewController {
     init(workspaceId: String, documentId: String) {
         self.workspaceId = workspaceId
         self.documentId = documentId
+        self.preloaded = nil
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    init(title: String, path: String, body: String) {
+        self.workspaceId = nil
+        self.documentId = nil
+        self.preloaded = (title: title, path: path, body: body)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -310,6 +380,11 @@ final class KnowledgeDetailViewController: UIViewController {
     }
 
     private func load() {
+        if preloaded != nil {
+            rebuild()
+            return
+        }
+        guard let workspaceId, let documentId else { return }
         spinner.startAnimating()
         Task {
             do {
@@ -324,25 +399,37 @@ final class KnowledgeDetailViewController: UIViewController {
 
     private func rebuild() {
         contentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        guard let detail else { return }
-        let doc = detail.doc
+        let docTitle: String
+        let docPath: String
+        let docBody: String
+        if let preloaded {
+            docTitle = preloaded.title
+            docPath = preloaded.path
+            docBody = preloaded.body
+        } else if let detail {
+            docTitle = detail.doc.title
+            docPath = detail.doc.path
+            docBody = detail.body
+        } else {
+            return
+        }
 
         let titleLabel = UILabel()
-        titleLabel.text = doc.title
+        titleLabel.text = docTitle
         titleLabel.font = Typography.cardTitle
         titleLabel.textColor = Theme.Colors.textPrimary
         titleLabel.numberOfLines = 0
         contentStack.addArrangedSubview(titleLabel)
 
         let pathLabel = UILabel()
-        pathLabel.text = doc.path.split(separator: "/").joined(separator: " / ")
+        pathLabel.text = docPath.split(separator: "/").joined(separator: " / ")
         pathLabel.font = Typography.caption
         pathLabel.textColor = Theme.Colors.textSecondary
         pathLabel.numberOfLines = 0
         contentStack.addArrangedSubview(pathLabel)
 
         let body = UILabel()
-        body.text = detail.body.isEmpty ? "（正文为空）" : detail.body
+        body.text = docBody.isEmpty ? "（正文为空）" : docBody
         body.font = Typography.code
         body.textColor = Theme.Colors.textPrimary
         body.numberOfLines = 0

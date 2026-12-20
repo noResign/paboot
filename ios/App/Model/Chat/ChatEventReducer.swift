@@ -25,6 +25,10 @@ enum ChatEventReducer {
             message.blocks.append(.thinking(ThinkingBlock(active: true)))
 
         case .toolUse(let event):
+            if event.name == "TodoWrite" {
+                message.todos = parseTodos(event.input)
+                return
+            }
             endThinking(&message)
             message.blocks.append(
                 .tool(ToolUseBlock(id: event.id, name: event.name, input: event.input))

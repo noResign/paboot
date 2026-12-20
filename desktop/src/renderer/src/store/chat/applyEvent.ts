@@ -28,10 +28,13 @@ export function newAssistant(id: string): AssistantMessage {
 export function applyFrame(state: FrameState, frame: SseFrame, makeId: () => string): FrameState {
   const event = frame.event;
 
-  // TodoWrite is a side channel, not a tool call the user should read in the
-  // transcript — it feeds the todo panel instead.
+  // TodoWrite is a side channel: attach the latest step checklist directly onto
+  // the owning assistant message (so every run keeps its own steps in history
+  // and multi-Bot rooms never overwrite each other) instead of a raw tool card.
   if (event.type === 'tool_use' && event.name === 'TodoWrite') {
-    return { ...state, todos: parseTodos(event.input) };
+    const todos = parseTodos(event.input);
+    const messages = applyToLastAssistant(state.messages, event, makeId);
+    return { ...state, messages, todos };
   }
 
   const contextUsage = trackContext(state.contextUsage, event);
@@ -108,6 +111,9 @@ export function applyEvent(a: AssistantMessage, event: NormalizedEvent): Assista
     case 'thinking_start':
       return { ...a, blocks: [...endThinking(a.blocks), { kind: 'thinking', active: true }] };
     case 'tool_use':
+      if (event.name === 'TodoWrite') {
+        return { ...a, todos: parseTodos(event.input) };
+      }
       return {
         ...a,
         blocks: [

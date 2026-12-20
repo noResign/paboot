@@ -91,10 +91,12 @@ export function createApp(ctx: AppContext, hooks: ServerHooks = {}): Express {
   registerQuickPromptRoutes(app, ctx);
   registerMcpTodoRoutes(app, ctx);
   registerPermissionRoutes(app, ctx);
-  ctx.spaceCapabilities?.registerAllRoutes(app, ctx);
   // [debug] live debug page + operator-only snapshot API (see docs/debug.md)
   registerDebugRoutes(app, ctx);
   registerSystemRoutes(app, hooks);
+  // Mount custom space capability routes last so they can never shadow core
+  // daemon, debug, or system routes.
+  ctx.spaceCapabilities?.registerAllRoutes(app, ctx);
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'not found', code: 'not_found' });

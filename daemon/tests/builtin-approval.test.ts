@@ -12,25 +12,36 @@ function tool(name: string, sideEffect: ToolDescriptor['sideEffect']): ToolDescr
 }
 
 describe('builtin approval policy', () => {
-  it('still asks for a user-scope skill install under acceptEdits', () => {
+  it('still asks for a user-scope skill install under auto', () => {
     const decide = defaultToolApprovalPolicy.decide;
     expect(
       decide({
         descriptor: tool('save_skill', 'write'),
         input: { scope: 'user', id: 'shared', description: 'd', body: 'b' },
-        agent: agent('acceptEdits'),
+        agent: agent('auto'),
       }),
     ).toBe('ask');
   });
 
-  it('auto-allows a workspace-scope skill install under acceptEdits', () => {
+  it('auto-allows a workspace-scope skill install under auto', () => {
     const decide = defaultToolApprovalPolicy.decide;
     expect(
       decide({
         descriptor: tool('save_skill', 'write'),
         input: { id: 'local', description: 'd', body: 'b' },
-        agent: agent('acceptEdits'),
+        agent: agent('auto'),
       }),
     ).toBe('allow');
+  });
+
+  it('hard-denies skill installs under readOnly', () => {
+    const decide = defaultToolApprovalPolicy.decide;
+    expect(
+      decide({
+        descriptor: tool('save_skill', 'write'),
+        input: { id: 'local', description: 'd', body: 'b' },
+        agent: agent('readOnly'),
+      }),
+    ).toBe('deny');
   });
 });

@@ -19,12 +19,12 @@ const REASONING_EFFORT: ModelParameter = {
  * Claude Code 没有「列出模型」的命令。别名会跟随本机安装解析到当前一代模型，
  * 比写死具体版本号更不容易过期；空值仍表示沿用 CLI 自己的默认配置。
  */
-function model(id: string, label: string): ModelOption {
-  return { id, label, parameters: [REASONING_EFFORT] };
+function model(id: string, label: string, isDefault = false): ModelOption {
+  return { id, label, parameters: [REASONING_EFFORT], ...(isDefault ? { isDefault: true } : {}) };
 }
 
 export const CLAUDE_MODELS: ModelOption[] = [
-  model('sonnet', 'Sonnet'),
+  model('sonnet', 'Sonnet', true),
   model('opus', 'Opus'),
   model('haiku', 'Haiku'),
 ];

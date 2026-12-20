@@ -70,6 +70,10 @@ function createArgvDriver(adapter: RuntimeAdapter, deps: ArgvDriverDeps): Runtim
       const newSessionId =
         !req.resumeNativeSessionId && capabilities.sessionId ? randomUUID() : undefined;
 
+      const tainted = req.isUntrustedInput?.() === true;
+      const includeReads = (req.denyRoots?.length ?? 0) > 0;
+      const claudeMode = tainted ? 'default' : toClaudePermissionMode(req.permissionMode);
+
       return startRun({
         id: req.runId,
         adapter,
@@ -79,7 +83,7 @@ function createArgvDriver(adapter: RuntimeAdapter, deps: ArgvDriverDeps): Runtim
         modelParameters: req.modelParameters,
         resumeSessionId: req.resumeNativeSessionId,
         newSessionId,
-        permissionMode: toClaudePermissionMode(req.permissionMode),
+        permissionMode: claudeMode,
         capabilities,
         env: req.env ?? process.env,
         extraDirs: req.extraDirs,
@@ -89,7 +93,7 @@ function createArgvDriver(adapter: RuntimeAdapter, deps: ArgvDriverDeps): Runtim
         onNativeSessionId: req.onNativeSessionId,
         toolServers: req.toolServers ?? [],
         permissionHook:
-          req.permissionMode === 'bypass'
+          !tainted && req.permissionMode === 'bypass'
             ? undefined
             : {
                 hookPath,
@@ -99,9 +103,11 @@ function createArgvDriver(adapter: RuntimeAdapter, deps: ArgvDriverDeps): Runtim
                 token: config.agentToken,
                 timeoutMs: config.permissionTimeoutMs,
                 matcher: claudePermissionHookMatcher(
-                  req.permissionMode === 'ask' ? 'ask' : 'acceptEdits',
-                  { includeReads: (req.denyRoots?.length ?? 0) > 0 },
+                  req.permissionMode === 'readOnly' ? 'readOnly' : 'auto',
+                  { includeReads, untrusted: tainted },
                 ),
+                allowWeb: !tainted && !includeReads,
+                allowMemory: !tainted,
               },
         idleTimeoutMs: config.runIdleTimeoutMs,
         onEvent: req.onEvent,

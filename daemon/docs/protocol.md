@@ -71,8 +71,8 @@
 | `GET /api/files/raw` | 是 | 原始字节流（图片/视频预览），同参数；不截断、不解码，支持 `Range`（206/416），按扩展名给 `Content-Type` |
 | `GET /api/agent` | 是 | 探测 Claude Code（版本/认证/能力/models） |
 | `GET /api/agents` | 是 | 已注册运行时列表 `{agents:[{id,name,bin,available}]}`（`available` = 本机是否装上） |
-| `GET /api/agents/:id/models` | 是 | 某运行时的模型目录 `{models:[{id,label,parameters?,supportsImages?}]}`。`parameters` 是该模型支持的可调参数（如 `{id:"reasoningEffort",label,values,defaultId?}`）；`supportsImages=false` 表示不能接收图片。Claude 用静态别名（**探测到 `--effort` 才带 reasoningEffort**）；Codex 短启 app-server 调 `model/list`（映射 `supportedReasoningEfforts`）；DeepSeek 用默认路由的静态目录（ACP 不透明选择器 + `off/low/high/max`）。Registry 缓存 5 分钟（失败 30 秒） |
-| `POST /api/sessions` | 是 | 创建会话；**可选**在同一请求里发出首条 turn。body `{workspaceId?, runtime?, agentId?, memberAgentIds?, permissionMode?, model?, modelParameters?, title?, prompt?, mentions?, commandId?, attachmentIds?}`；`agentId` 表示直接和这个助手对话（它成为 leader，`runtime` 由它决定，peer 也可作为 1:1 leader 但不召唤其他助手）；未传 `memberAgentIds` 时该会话标记为 1:1 直接 Bot 会话（`SessionDto.directAgentId` / `directAgentName`），同一工作区同一 Bot 复用已有 1:1 会话（若已存在返回 200 并直接复用），不支持再加成员、移交主答或 `@` 其他 Bot（均返回 409 `direct_session`，正文中出现的 `@` 文本也不做群聊解析）。`memberAgentIds` 把额外的已有助手直接加入房间（最多 7 个，含 leader 共 8）；房间内允许存在多个可写 Bot 并可并发执行。不带 `prompt` → 只建/复用会话，返回 `{session}`；带 `prompt` → 复用 `/turns` 的校验与派发，返回 `{session, turn}`（`turn` 形状同 `/turns` 的 202）。首条 turn 被拒时仅回滚本次新建的会话并返回对应 4xx。老 daemon 会忽略 `prompt` 与 `memberAgentIds`，客户端据此回退到 `/turns` / `@` 拉人 |
+| `GET /api/agents/:id/models` | 是 | 某运行时的模型目录 `{models:[{id,label,isDefault?,parameters?,supportsImages?}]}`。`isDefault=true` 标明 runtime 的默认模型；`parameters` 是该模型支持的可调参数（如 `{id:"reasoningEffort",label,values,defaultId?}`）；`supportsImages=false` 表示不能接收图片。传 `?refresh=1` 可穿透 Registry 缓存（5 分钟，失败 30 秒）立即重新探测 |
+| `POST /api/sessions` | 是 | 创建会话；**可选**在同一请求里发出首条 turn。body `{workspaceId?, runtime?, agentId?, memberAgentIds?, direct?, permissionMode?, model?, modelParameters?, title?, prompt?, mentions?, commandId?, attachmentIds?}`；`agentId` 表示直接和这个 Bot 对话（它成为 leader，`runtime` 由它决定，peer 也可作为 1:1 leader 但不召唤其他 Bot）；未传 `memberAgentIds` 且 `direct !== false` 时标记为 1:1 直接 Bot 会话（`SessionDto.directAgentId` / `directAgentName`），同一工作区同一 Bot 复用已有 1:1 会话（若已存在返回 200 并直接复用），不支持再加成员、移交主答或 `@` 其他 Bot（均返回 409 `direct_session`，正文中出现的 `@` 文本也不做群聊解析）；设 `direct: false` 可与该 Bot 新建独立任务会话。`memberAgentIds` 把额外的已有 Bot 直接加入房间（最多 7 个，含 leader 共 8）；房间内允许存在多个可写 Bot 并可并发执行。不带 `prompt` → 只建/复用会话，返回 `{session}`；带 `prompt` → 复用 `/turns` 的校验与派发，返回 `{session, turn}`（`turn` 形状同 `/turns` 的 202）。首条 turn 被拒时仅回滚本次新建的会话并返回对应 4xx。老 daemon 会忽略 `prompt` 与 `memberAgentIds`，客户端据此回退到 `/turns` / `@` 拉人 |
 | `PATCH /api/sessions/:id/model` | 是 | 切换该会话后续 run 使用的模型/参数，body `{model?: string\|null, modelParameters?: object\|null}`（至少给一个；`null` = 回到默认）。省略的字段保持原值。正在运行的 run 不受影响，返回 `{ok, effective:"next_run", session}` |
 | `POST /api/deploy` | 是 | 提交部署任务，`{channel:'test'|'prod', target?:'auto'|'daemon'|'android'|'desktop'|'all'}` |
 | `GET /api/deploy` | 是 | 最近部署任务列表 |
@@ -88,6 +88,7 @@
 | `GET /api/sessions/:id/events` | 是 | SSE：会话级提示流。首帧 `state`（含 `runningRunId`）后推 `run_started` / `run_finished` / `session_updated`（标题变化）/ `panel_updated`（内阁状态）/ `members_changed`（名册变化）。不持久化，重连以 `state` 为准 |
 | `GET /api/sessions/:id` | 是 | 会话 + `roomSeq`（当前房间最大事件序号，客户端据此对齐续传游标）+ 消息 + 运行 |
 | `PATCH /api/sessions/:id` | 是 | 重命名（body `{title}`） |
+| `POST /api/sessions/:id/clear-history` | 是 | 原地清空会话历史与全部成员上下文（保留会话外壳、单调序号水位、房间成员与权限授权）；事务内同步清空 `messages` / `runs` / `events` / `turns` / `agent_threads` / `native_threads`，后台不可恢复地删除对应 runtime 原生会话与历史附件。会话有运行中任务时返回 409 `run_in_progress`。返回 `ClearSessionHistoryResponse`（`{ok, id, prunedMessages, prunedRuns}`） |
 | `DELETE /api/sessions/:id` | 是 | 删除会话（先取消进行中的 run，事务级联删消息 / run / 事件 / 授权 / 房间成员与 turn / 定时任务 / 内阁 / peer 映射 / 快捷输入，再删附件；后台删除各 runtime 自身的会话记录，见 [runtimes.md](runtimes.md)；不动磁盘工作目录） |
 | `GET /api/quick-prompts` | 是 | 查询指定会话或 Bot 的快捷输入，`?scopeType=session\|agent&scopeId=<id>` |
 | `POST /api/quick-prompts` | 是 | 新增快捷输入，body `{scopeType, scopeId, label?, content}`（每 scope 上限 20 条，正文 ≤4000 字） |
@@ -213,7 +214,7 @@ tool_result | usage | turn_end | context_compacted | error | permission_request 
 | `type` | 载荷 | 客户端动作 |
 |---|---|---|
 | `state` | `session: SessionDto` | 连接/重连后的权威快照：对标题、`runningRunId` |
-| `run_started` | `run: SessionRunBrief` | 该会话在别处开始了 run：若本地没在跑，追加用户消息 + 助手占位并 attach 到 `run.id` |
+| `run_started` | `run: SessionRunBrief` | 该会话在别处开始了 run：若本地没在跑，追加用户消息 + Bot 占位并 attach 到 `run.id` |
 | `run_finished` | `run: SessionRunBrief` | 结束提示；已 attach 到该 run 时以 run 流终局为准 |
 | `session_updated` | `sessionId, title` | 标题变化（首轮自动生成或另一端重命名），原地更新标题/会话列表 |
 | `panel_updated` | `sessionId, panel: PanelSummaryDto` | 内阁会议状态/轮次/方案变化；桌面端刷新会议条并触发完成/失败通知 |
@@ -305,7 +306,7 @@ content 说明未返回结果）。客户端因此可以把「没有配对的 to
 agent」，可以**移交给已在房间里的成员**（`POST /api/sessions/:id/leader`）；移交会同步
 `sessions.runtime`。内阁会议运行期间（pending/scouting/debating/synthesizing）禁止移交；
 会议结束后允许。leader 本身仍不能直接删除，需先移交。peer 也可以当 leader，但 leader
-召唤本机助手的接力会失效。
+召唤本机 Bot 的接力会失效。
 
 - **归属**：`/api/chat` 与 turn 的答案在定稿时就把 `agent_id` / `turn_id` / `task_id` /
   `committed_seq` 一起写入 `messages`，不存在「先写后认领」的竞态；`runs.agent_id` 记录实际
@@ -317,9 +318,9 @@ agent」，可以**移交给已在房间里的成员**（`POST /api/sessions/:id
   `dropped`，**不会**回落给 leader——静默换人回答比不回答更糟。
 - **并发**：同一 turn 的 tasks 同时开跑（turn 不是屏障），但同一 `(session, agent)` 的 run
   串行排队：同一个 agent 的两轮若并发，会同时 `--resume` 同一个 provider 会话。
-- **有限接力（深度 2）**：leader 可在回答最后用行首 `@成员` 召唤最多 3 个助手
+- **有限接力（深度 2）**：leader 可在回答最后用行首 `@成员` 召唤最多 3 个 Bot
   （task source=`summon`），包括在线 peer；peer 的 summon 任务固定 `needsWrite=false`，
-  不占本房间写槽。被召唤的助手完成后可以：
+  不占本房间写槽。被召唤的 Bot 完成后可以：
   - 行首 `@leader` / `@主答` 回报一次（生成 `reply` task，最多 3 个）；
   - **再行首 `@` 一个本 turn 尚未发言的成员**（生成一条二级 `summon`，parent 是被召唤任务）。
   二级 `summon` 的 parent 本身是 `summon`，因此它是终点：不再回报、不再召唤。
@@ -331,12 +332,12 @@ agent」，可以**移交给已在房间里的成员**（`POST /api/sessions/:id
 - **端点**：
   - `GET /api/workspaces/:id/agents`、`POST /api/workspaces/:id/agents`
   - `POST /api/workspaces/:id/agent-definition-draft`：用 builtin 默认模型（第一个可用
-    provider/model）一次补全，根据 `{name, summary?, includeWorkspace?}` 起草助手「定义」，
+    provider/model）一次补全，根据 `{name, summary?, includeWorkspace?}` 起草 Bot「定义」，
     返回 `{instructions}`；不建会话、不落库。`includeWorkspace=true` 时把工作区名、端
     （名称/summary/notes/目录名）、verified 知识标题、顶层目录名拼进 prompt（**不含文件内容**）。
     未配置可用 provider → 409 `no_provider`
   - `POST /api/workspaces/:id/agent-draft`：`{idea, includeWorkspace?}` → `{name, summary, instructions}`。
-    根据一句描述一次起草**整个助手**；模型返回 JSON，解析失败 → 502 `bad_response`，
+    根据一句描述一次起草**整个 Bot**；模型返回 JSON，解析失败 → 502 `bad_response`，
     名字/简介超 40 字截断。同样不建会话、不落库；未配置 provider → 409 `no_provider`
   - `GET|PATCH|DELETE /api/agent-profiles/:id`（支持每 Bot 独立的 `historyRetentionDays`：`null` = 永久保留，或 `1..365` 整数自动清理该 Bot 的 1:1 过期展示记录与附件；PATCH 换了 backend 时，该 Bot 在各房间里的旧 runtime 会话会在后台删除）
   - `GET|POST /api/sessions/:id/agents`、`DELETE /api/sessions/:id/agents/:agentId`、
@@ -344,7 +345,7 @@ agent」，可以**移交给已在房间里的成员**（`POST /api/sessions/:id
   - `POST /api/sessions/:id/leader` `{agentId}`：把默认应答角色移交给**已在房间里的**成员，
     同步 `sessions.runtime`；目标不在房间 → 409 `agent_not_member`；内阁会议运行中 →
     409 `panel_running`。删除 leader 仍返回 409 `leader_required`（提示先移交）。
-  - `GET /api/sessions/:id/agents/:agentId`：助手 tab 的**展开态**——当前任务（queued/running
+  - `GET /api/sessions/:id/agents/:agentId`：Bot tab 的**展开态**——当前任务（queued/running
     与已等待/已运行时长）、最近一次已提交发言、以及它的对话信息（`cwd` / backend / model；
     builtin 另给 native 消息数与压缩次数）。成员不在会话里 → 404 `agent_not_in_session`
     （刻意区别于兜底 404，客户端据此区分「被移出」和「daemon 太老」）。
@@ -405,7 +406,7 @@ API、数据模型与编排细节见 [panels.md](panels.md)；方案工件见 [k
 | `GET /api/agent-profiles/:id/exposed` | operator | 读合同 |
 | `POST /api/agent-profiles/:id/exposed/invites` | operator | 生成本 agent 的一次性邀请（一个邀请只能对应一个 agent），返回 `paboot://join?host&port&fp&t&exp`。请求来自 `127.0.0.1` 时 `host` 不写回环地址，而是取本机可用网卡（优先私有 IPv4 / Tailscale） |
 | `DELETE /api/agent-profiles/:id/exposed/tokens` | operator | 一键吊销：缩小所有相关 token 的 scopes，空则吊销；同时 `enabled=0` |
-| `GET /api/peer/sessions?workspaceId=` | operator | A 侧监控：列出本机 `purpose='peer'` 的隐藏会话（标题、共享的助手、来客 label、是否 running），**只读** |
+| `GET /api/peer/sessions?workspaceId=` | operator | A 侧监控：列出本机 `purpose='peer'` 的隐藏会话（标题、共享的 Bot、来客 label、是否 running），**只读** |
 
 **A 侧只读监控**：被远端驱动的隐藏会话不进普通 `GET /api/sessions`（`purpose <> 'peer'`），
 主人只能通过 `GET /api/peer/sessions` 看到它们、按 id 打开回放/直播 run 事件；`POST /api/sessions/:id/turns`

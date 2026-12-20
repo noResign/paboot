@@ -17,12 +17,16 @@ import type {
 } from '../types/api.js';
 import {
   getDefaultPermissionMode,
-  isProductPermissionMode,
+  parseInboundPermissionMode,
   type ProductPermissionMode,
 } from '../permissions/permission-mode.js';
 import { resolveEffectivePermissionMode } from '../permissions/security-profile.js';
 import { sseHeaders } from '../http/sse.js';
 import { destroySession } from '../runs/session-destroy.js';
+import {
+  cleanupNativeSessions,
+  collectNativeSessions,
+} from '../runs/native-session-cleanup.js';
 import { runningRunIdsBySession } from '../runs/session-runs.js';
 import {
   dispatchTurn,
@@ -128,6 +132,7 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
       agentId?: unknown;
       /** Extra room members; requires `agentId` as the leader. */
       memberAgentIds?: unknown;
+      direct?: unknown;
       permissionMode?: unknown;
       model?: unknown;
       modelParameters?: unknown;
@@ -135,9 +140,14 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
       /** Present → create and send the first turn in one request. */
       prompt?: unknown;
     };
-    if (body.permissionMode !== undefined && !isProductPermissionMode(body.permissionMode)) {
-      res.status(400).json({ error: 'permissionMode must be ask, acceptEdits or bypass', code: 'bad_request' });
-      return;
+    let parsedPermissionMode: ProductPermissionMode | undefined;
+    if (body.permissionMode !== undefined) {
+      const parsed = parseInboundPermissionMode(body.permissionMode);
+      if (!parsed) {
+        res.status(400).json({ error: 'permissionMode must be readOnly, auto or bypass', code: 'bad_request' });
+        return;
+      }
+      parsedPermissionMode = parsed;
     }
     if (body.modelParameters !== undefined && !isValidModelParameters(body.modelParameters)) {
       res.status(400).json({ error: 'modelParameters must be an object or null', code: 'bad_request' });
@@ -232,19 +242,23 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
         return;
       }
     }
-    const requestedPermissionMode: ProductPermissionMode = isProductPermissionMode(body.permissionMode)
-      ? body.permissionMode
-      : resolveNewSessionPermissionMode(
+    const requestedPermissionMode: ProductPermissionMode = parsedPermissionMode
+      ?? resolveNewSessionPermissionMode(
           workspace,
           undefined,
           getDefaultPermissionMode(ctx.db, ctx.config),
         );
-    const permissionMode = resolveEffectivePermissionMode(requestedPermissionMode, ctx.builtinConfig);
+    const effectiveMode = resolveEffectivePermissionMode(requestedPermissionMode, ctx.builtinConfig);
+    const permissionMode: ProductPermissionMode =
+      agent?.readOnly && memberAgentIds.length === 0 ? 'readOnly' : effectiveMode;
     const model = normalizeModel(body.model);
     const modelParameters =
       body.modelParameters !== undefined ? normalizeModelParameters(body.modelParameters) : null;
     const promptTitle = typeof body.title === 'string' ? body.title : '';
-    const directAgentId = agent && !agent.isImplicit && memberAgentIds.length === 0 ? agent.id : null;
+    const directAgentId =
+      agent && !agent.isImplicit && memberAgentIds.length === 0 && body.direct !== false
+        ? agent.id
+        : null;
     const existingDirect = directAgentId
       ? ctx.db.sessions.findDirectBotSession(workspace.id, directAgentId)
       : undefined;
@@ -516,6 +530,40 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
     const updated = ctx.db.sessions.getSession(s.id) as SessionRow;
     res.json({ ok: true, effective: 'next_run', session: sessionDto(ctx, updated, running.get(s.id) ?? [], ctx.db.workspaces.countScheduledTasksForSession(updated.id)) });
   });
+
+  // Clear display history and runtime context in-place while keeping the
+  // session shell, monotonic sequence floors, membership, and grants intact
+  // (used by permanent 1:1 direct-bot chats).
+  app.post('/api/sessions/:id/clear-history', asyncRoute(async (req, res) => {
+    const s = visibleSession(ctx, req.params.id!);
+    if (!s) {
+      res.status(404).json({ error: 'session not found', code: 'session_not_found' });
+      return;
+    }
+    const running =
+      ctx.db.turns.listOpenTasks(s.id).length > 0 ||
+      ctx.db.runs.hasRunningRun(s.id);
+    if (running) {
+      res.status(409).json({
+        error: 'a run is still in progress; wait for it to finish before clearing history',
+        code: 'run_in_progress',
+      });
+      return;
+    }
+    const discarded = collectNativeSessions(ctx, s.id);
+    const cleared = ctx.db.sessions.clearSessionHistory(s.id);
+    if (cleared.attachmentIds.length > 0) {
+      await ctx.attachments?.deleteByIds(cleared.attachmentIds);
+    }
+    void cleanupNativeSessions(ctx, discarded);
+    ctx.db.misc.audit('clear_session_history', s.id);
+    res.json({
+      ok: true,
+      id: s.id,
+      prunedMessages: cleared.prunedMessages,
+      prunedRuns: cleared.prunedRuns,
+    });
+  }));
 
   // Delete a session, cancelling any in-flight run first so no child process is
   // left orphaned.

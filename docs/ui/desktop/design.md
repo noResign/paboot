@@ -271,7 +271,7 @@
 | `Enter` / `Shift+Enter` | 发送 / 换行（可改为 `⌘Enter` 发送） |
 | `⌘L` | 聚焦输入框 |
 | `⌘.` 或 `Esc`（输入框内） | 停止当前 run |
-| `Shift + Tab` | 循环切换会话的权限模式（`ask` → `acceptEdits` → `bypass`；`bypass` 需二次确认） |
+| `Shift + Tab` | 循环切换会话的权限模式（`Read-only` → `Auto` → `Bypass`；`Bypass` 需二次确认） |
 | `⌘⏎` / `⌘⌫` | 审批卡片内：允许 / 拒绝 |
 | `⌘⇧E` | 展开/折叠全部工具组（§6.3） |
 | `⌘⇧[` / `⌘⇧]` | 上一个 / 下一个会话 |

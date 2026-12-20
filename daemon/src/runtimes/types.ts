@@ -28,6 +28,8 @@ export interface ModelOption {
   parameters?: ModelParameter[];
   /** False when the model cannot accept image input. Absent = unknown. */
   supportsImages?: boolean;
+  /** True when the runtime reports this model as its default selection. */
+  isDefault?: boolean;
 }
 
 /** An attachment resolved for a run; bytes stay on disk until a runtime needs them. */

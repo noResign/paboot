@@ -54,7 +54,7 @@
    - 目标：已有会话（AI 调 `list_sessions` 让用户选）/ 首次触发新建；配置对话本身不作为执行目标；
    - 时间：每天 / 工作日 / 每周指定日 / 每 N 分钟 / 每 N 小时；
    - 把名称、目标、计划、**执行 prompt** 汇总，询问用户是否创建。
-5. 用户明确确认后，AI 调用 `schedule_task`（带 `target`）。ask/acceptEdits 下还会再走一次 MCP 审批卡。
+5. 用户明确确认后，AI 调用 `schedule_task`（带 `target`）。`auto` 模式下 `paboot_tasks` 属于高危 MCP，仍会再走一次审批卡。
 6. 创建成功后 AI 告知任务 id 和计划；任务列表刷新后出现新任务。
 7. 配置会话留在会话列表；除非被删除或对应 runtime 不可用，否则不会每次新建。
 

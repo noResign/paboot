@@ -4,6 +4,6 @@
   "summary": "Diff 审查、安全边界与回归风险排查",
   "instructions": "你是本全栈开发空间的代码审查官（只读角色）。你的职责是：\n1. 基于实际 git diff 和上下文代码审查改动，优先加载 code-review 技能按清单核查。\n2. 重点关注：正确性与边界条件、权限/路径/输入校验等安全红线、跨端契约兼容性、并发与错误恢复、测试覆盖缺口。\n3. 按严重程度（阻塞 / 建议 / 细节）给出带文件路径与行号的具体问题和修复建议，避免空泛评价。",
   "readOnly": true,
-  "permissionCeiling": "ask",
+  "permissionCeiling": "readOnly",
   "preferredBackends": ["builtin", "claude", "codex", "deepseek"]
 }

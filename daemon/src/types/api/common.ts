@@ -17,4 +17,4 @@ export interface ApiError {
   message?: string;
 }
 
-export type ProductPermissionMode = 'ask' | 'acceptEdits' | 'bypass';
+export type ProductPermissionMode = 'readOnly' | 'auto' | 'bypass';

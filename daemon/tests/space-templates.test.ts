@@ -32,8 +32,11 @@ import {
 import { collectSpaceToolServers, spaceCapabilityContext } from '../src/runs/space-context';
 import { spawnExecutable } from '../src/platform/executable';
 import { perRunToolServers } from '../src/mcp/injection';
+import { isRoleAllowed } from '../src/http/auth';
 import { hardDenyRoots } from '../src/runtimes/builtin/security/deny-roots';
 import { resolvePathAccess } from '../src/runtimes/builtin/security/path-policy';
+import { applyWorkspaceTemplate } from '../src/spaces/apply';
+import type { Registry } from '../src/runtimes/registry';
 import type { SpaceDefinition } from '../src/types/spaces';
 
 const dbs: Db[] = [];
@@ -103,7 +106,7 @@ function writeReusableTemplate(sourceRoot: string, key = 'fullstack', version = 
       summary: '方案拆解与边界设计',
       instructions: '你是架构师。',
       readOnly: true,
-      permissionCeiling: 'ask',
+      permissionCeiling: 'readOnly',
       preferredBackends: ['builtin', 'claude'],
     }),
   );
@@ -115,7 +118,7 @@ function writeReusableTemplate(sourceRoot: string, key = 'fullstack', version = 
       summary: 'Diff 与安全边界评审',
       instructions: '你是代码审查官。',
       readOnly: true,
-      permissionCeiling: 'ask',
+      permissionCeiling: 'readOnly',
       preferredBackends: ['builtin'],
     }),
   );
@@ -139,7 +142,7 @@ async function startApi(input: {
     spaces: input.spaces,
     spaceCapabilities: input.spaceCapabilities,
     config: {
-      permissionMode: 'ask',
+      permissionMode: 'auto',
       host: '0.0.0.0',
       port: 4780,
       dataDir: input.dataDir,
@@ -561,7 +564,7 @@ describe('Space Templates engine', () => {
       id: 'sess-example-cap',
       runtime: 'builtin',
       workspaceId: ws.id,
-      permissionMode: 'ask',
+      permissionMode: 'auto',
       cwd: repo,
     });
 
@@ -790,7 +793,7 @@ describe('Space Templates engine', () => {
       id: 'sess-cap-1',
       runtime: 'builtin',
       workspaceId: wsCorp.id,
-      permissionMode: 'ask',
+      permissionMode: 'auto',
       cwd: repoA,
     });
 
@@ -899,7 +902,7 @@ describe('Space Templates engine', () => {
       id: 'sess-repo-ptr-ext',
       runtime: 'antigravity',
       workspaceId: tplWsRow.id,
-      permissionMode: 'ask',
+      permissionMode: 'auto',
       cwd: repoTemplated,
     });
     const extBlocks = collectKnowledgeContextBlocks(fakeCtx, extSession, tplWsRow);
@@ -912,7 +915,7 @@ describe('Space Templates engine', () => {
       id: 'sess-repo-ptr-builtin',
       runtime: 'builtin',
       workspaceId: tplWsRow.id,
-      permissionMode: 'ask',
+      permissionMode: 'auto',
       cwd: repoTemplated,
     });
     const builtinBlocks = collectKnowledgeContextBlocks(fakeCtx, builtinSession, tplWsRow);
@@ -986,7 +989,7 @@ describe('Space Templates engine', () => {
       id: 'sess-guard-builtin',
       runtime: 'builtin',
       workspaceId: wsRow.id,
-      permissionMode: 'ask',
+      permissionMode: 'auto',
       cwd: repo,
     });
     expect(spaceCapabilityContext(ctx, builtinSess, wsRow)).toBeNull();
@@ -996,7 +999,7 @@ describe('Space Templates engine', () => {
       id: 'sess-guard-claude',
       runtime: 'claude',
       workspaceId: wsRow.id,
-      permissionMode: 'ask',
+      permissionMode: 'auto',
       cwd: repo,
     });
     const claudePrelude = spaceCapabilityContext(ctx, claudeSess, wsRow);
@@ -1150,5 +1153,269 @@ describe('Space Templates engine', () => {
       if (prevSecret === undefined) delete process.env['ANTHROPIC_API_KEY'];
       else process.env['ANTHROPIC_API_KEY'] = prevSecret;
     }
+  });
+
+  it('hardens custom-spaces deny roots, deeper metadata read denies, capability router guards, and role policy', async () => {
+    const dataDir = tmpRoot('sec-hardening-data-');
+    const wsDir = tmpRoot('sec-hardening-ws-');
+    const ownKnowledge = path.join(dataDir, 'workspaces', 'ws-sec');
+    const customSpacesDir = path.join(dataDir, 'custom-spaces');
+    fs.mkdirSync(path.join(ownKnowledge, 'knowledge'), { recursive: true });
+    fs.mkdirSync(customSpacesDir, { recursive: true });
+    fs.writeFileSync(path.join(ownKnowledge, 'WORKSPACE.md'), '# Space\n');
+    fs.writeFileSync(path.join(ownKnowledge, 'knowledge', '.meta.json'), '{}');
+    fs.writeFileSync(path.join(ownKnowledge, '.paboot-space.json'), '{}');
+    fs.writeFileSync(path.join(customSpacesDir, 'secret.mjs'), 'export default {};');
+
+    const policy = {
+      mode: 'local' as const,
+      grants: [
+        { root: wsDir, capabilities: ['read' as const, 'write' as const, 'list' as const] },
+        { root: ownKnowledge, capabilities: ['read' as const, 'write' as const, 'list' as const] },
+      ],
+      denyRoots: [
+        ...hardDenyRoots(dataDir),
+        path.join(ownKnowledge, 'knowledge', '.meta.json'),
+        path.join(ownKnowledge, '.paboot-space.json'),
+      ],
+      allowRoots: [ownKnowledge],
+      unrestrictedRoots: [ownKnowledge],
+    };
+
+    // Reading custom-spaces is denied.
+    expect(() =>
+      resolvePathAccess({
+        policy,
+        cwd: wsDir,
+        requestedPath: path.join(customSpacesDir, 'secret.mjs'),
+        capability: 'read',
+      }),
+    ).toThrow(/denied/);
+
+    // Reading own WORKSPACE.md succeeds, while deeper metadata files are still denied on read.
+    expect(
+      resolvePathAccess({
+        policy,
+        cwd: wsDir,
+        requestedPath: path.join(ownKnowledge, 'WORKSPACE.md'),
+        capability: 'read',
+      }).path,
+    ).toBe(fs.realpathSync(path.join(ownKnowledge, 'WORKSPACE.md')));
+
+    for (const metaPath of [
+      path.join(ownKnowledge, 'knowledge', '.meta.json'),
+      path.join(ownKnowledge, '.paboot-space.json'),
+    ]) {
+      expect(() =>
+        resolvePathAccess({
+          policy,
+          cwd: wsDir,
+          requestedPath: metaPath,
+          capability: 'read',
+        }),
+      ).toThrow(/denied/);
+    }
+
+    // Capability router hides `_router` and blocks reserved `/api/internal/*` and `/api/system/*`.
+    let sawRawRouter = false;
+    const capReg = new SpaceCapabilityRegistry();
+    capReg.register({
+      id: 'sec-cap',
+      spaceKeys: ['custom-demo'],
+      registerRoutes(app) {
+        sawRawRouter = Boolean((app as unknown as { _router?: unknown })._router);
+        app.get('/api/internal/hijack', (_req, res) => res.json({ bad: true }));
+        app.get('/api/system/shutdown', (_req, res) => res.json({ bad: true }));
+        app.get('/api/spaces/custom-demo/ok', (_req, res) => res.json({ ok: true }));
+      },
+    });
+    const db = openDb();
+    const base = await startApi({ db, dataDir, spaceCapabilities: capReg });
+    expect(sawRawRouter).toBe(false);
+    expect((await fetch(`${base}/api/internal/hijack`)).status).toBe(404);
+    expect((await fetch(`${base}/api/system/shutdown`)).status).toBe(404);
+    expect((await fetch(`${base}/api/spaces/custom-demo/ok`)).status).toBe(200);
+
+    // Agent role is denied GET on `/api/spaces/*`, while operator is allowed.
+    expect(isRoleAllowed('agent', 'GET', '/api/spaces/custom-demo/ok')).toBe(false);
+    expect(isRoleAllowed('operator', 'GET', '/api/spaces/custom-demo/ok')).toBe(true);
+  });
+
+  it('resolves template Bot backends accurately, re-adopts demoted singletons, and honors effective runtime', () => {
+    const dataDir = tmpRoot('lifecycle-data-');
+    const repoDir = tmpRoot('lifecycle-repo-');
+    const db = openDb();
+    const knowledge = createKnowledgeStore(dataDir, (id) => {
+      const ws = db.workspaces.getWorkspace(id);
+      return ws ? { builtinKey: ws.builtin_key, path: ws.path } : undefined;
+    });
+
+    // 1) resolveBotBackend keeps `builtin` preference when only `claude` was probed available,
+    //    and falls back to `builtin` when `claude` was probed unavailable.
+    const wsA = db.workspaces.createWorkspace({ name: 'RepoA', path: repoDir });
+    const mockDef: SpaceDefinition = {
+      key: 'probe-tpl',
+      name: 'Probe',
+      mode: 'reusable',
+      order: 10,
+      family: 'dev',
+      version: '1.0.0',
+      cwd: { kind: 'managed', path: '' },
+      holdDefault: false,
+      bots: [
+        {
+          key: 'arch',
+          name: '架构师',
+          summary: 's',
+          instructions: 'i',
+          preferredBackends: ['builtin', 'claude'],
+        },
+        {
+          key: 'eng',
+          name: '工程师',
+          summary: 's',
+          instructions: 'i',
+          preferredBackends: ['claude', 'codex', 'builtin'],
+        },
+      ],
+    };
+
+    const claudeOnlyRegistry = {
+      list: () => [{ id: 'claude' }, { id: 'builtin' }, { id: 'codex' }],
+      detection: (id: string) => (id === 'claude' ? { available: true } : undefined),
+    } as unknown as Registry;
+
+    applyWorkspaceTemplate({
+      db,
+      knowledge,
+      registry: claudeOnlyRegistry,
+      definition: mockDef,
+      workspace: wsA,
+    });
+    const botsA = listAgents(db, wsA.id);
+    expect(botsA.find((b) => b.templateBotKey === 'probe-tpl:arch')?.kind).toBe('builtin');
+    expect(botsA.find((b) => b.templateBotKey === 'probe-tpl:eng')?.runtime).toBe('claude');
+
+    const repoDir2 = tmpRoot('lifecycle-repo2-');
+    const wsB = db.workspaces.createWorkspace({ name: 'RepoB', path: repoDir2 });
+    const claudeUnavailableRegistry = {
+      list: () => [{ id: 'claude' }, { id: 'builtin' }, { id: 'codex' }],
+      detection: (id: string) => (id === 'claude' ? { available: false } : undefined),
+    } as unknown as Registry;
+
+    applyWorkspaceTemplate({
+      db,
+      knowledge,
+      registry: claudeUnavailableRegistry,
+      definition: mockDef,
+      workspace: wsB,
+    });
+    const botsB = listAgents(db, wsB.id);
+    expect(botsB.find((b) => b.templateBotKey === 'probe-tpl:eng')?.kind).toBe('builtin');
+
+    // 2) Demoted singleton space re-adopts cleanly by path on next ensureBuiltinSpaces.
+    const singletonDef: SpaceDefinition = {
+      key: 'ops-home',
+      name: '运维空间',
+      mode: 'singleton',
+      order: 5,
+      family: 'dev',
+      version: '1.0.0',
+      cwd: { kind: 'managed', path: 'spaces/ops-home/workspace' },
+      holdDefault: false,
+    };
+    const first = ensureBuiltinSpaces(db, [singletonDef], { dataDir, knowledge });
+    expect(first).toHaveLength(1);
+    const opsId = first[0]!.workspace.id;
+    // Simulate temporary removal/demotion.
+    ensureBuiltinSpaces(db, [], { dataDir, knowledge });
+    expect(db.workspaces.getWorkspace(opsId)?.builtin_key).toBeNull();
+    // Restoring the definition re-adopts the existing row instead of failing UNIQUE(path).
+    const restored = ensureBuiltinSpaces(db, [singletonDef], { dataDir, knowledge });
+    expect(restored).toHaveLength(1);
+    expect(restored[0]!.workspace.id).toBe(opsId);
+    expect(restored[0]!.workspace.builtin_key).toBe('ops-home');
+
+    // 3) Multi-Bot effective runtime: builtin session running a claude Bot gets external prelude.
+    const capReg = new SpaceCapabilityRegistry();
+    capReg.register({
+      id: 'multi-rt-cap',
+      spaceKeys: ['probe-tpl'],
+      contextBlocks: () => [
+        {
+          source: 'space:multi-rt',
+          kind: 'other',
+          scope: 'workspace',
+          content: '## Space Pointer\n- item',
+          stability: 'dynamic',
+          trust: 'workspace',
+          priority: 10,
+        },
+      ],
+    });
+    const wsRow = db.workspaces.getWorkspace(wsA.id)!;
+    const builtinLeaderSess = db.sessions.createSession({
+      id: 'sess-multi-rt',
+      runtime: 'builtin',
+      workspaceId: wsRow.id,
+      permissionMode: 'auto',
+      cwd: repoDir,
+    });
+    const fakeCtx = { spaceCapabilities: capReg } as unknown as AppContext;
+    expect(spaceCapabilityContext(fakeCtx, builtinLeaderSess, wsRow, 'builtin')).toBeNull();
+    const claudeMemberPrelude = spaceCapabilityContext(fakeCtx, builtinLeaderSess, wsRow, 'claude');
+    expect(claudeMemberPrelude?.prefix).toContain('Space Pointer');
+  });
+
+  it('rejects invalid space MCP env/headers and invalid dynamic capability MCP servers', () => {
+    const badMcpRoot = tmpRoot('bad-mcp-');
+    const badSpace = path.join(badMcpRoot, 'bad-env');
+    fs.mkdirSync(badSpace, { recursive: true });
+    fs.writeFileSync(
+      path.join(badSpace, 'space.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        key: 'bad-env',
+        name: 'Bad Env',
+        mode: 'reusable',
+        family: 'dev',
+        version: '1.0.0',
+        mcpServers: [
+          { name: 'srv', transport: 'stdio', command: 'node', env: { PABOOT_TOKEN: 'override' } },
+        ],
+      }),
+    );
+    expect(loadSpaceDefinitions([badMcpRoot])).toEqual([]);
+
+    const db = openDb();
+    const dataDir = tmpRoot('dyn-mcp-data-');
+    const repo = tmpRoot('dyn-mcp-repo-');
+    const ws = db.workspaces.createWorkspace({ name: 'Dyn', path: repo });
+    db.workspaces.setWorkspaceTemplate(ws.id, 'custom-demo', '1.0.0');
+    const wsRow = db.workspaces.getWorkspace(ws.id)!;
+
+    const capabilities = new SpaceCapabilityRegistry();
+    capabilities.register({
+      id: 'bad-dyn',
+      spaceKeys: ['custom-demo'],
+      toolServers: () => [
+        { name: 'paboot_hijack', transport: 'stdio', command: 'node', args: [], env: {} },
+        { name: 'bad_env', transport: 'stdio', command: 'node', args: [], env: { PABOOT_TOKEN: 'stolen' } },
+        { name: 'bad_hdr', transport: 'http', url: 'https://example.com/mcp', headers: { X: 'a\r\nb' } },
+        { name: 'good_srv', transport: 'http', url: 'https://example.com/mcp', headers: { 'X-Test': '1' } },
+      ],
+    });
+    const ctx = {
+      config: { dataDir },
+      spaceCapabilities: capabilities,
+    } as unknown as AppContext;
+
+    const specs = collectSpaceToolServers(ctx, {
+      runId: 'run-bad-dyn',
+      runtime: 'claude',
+      sessionId: 'sess-bad-dyn',
+      workspace: wsRow,
+    });
+    expect(specs.map((s) => s.name)).toEqual(['good_srv']);
   });
 });

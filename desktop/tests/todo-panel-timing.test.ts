@@ -11,28 +11,24 @@ import { resolve } from 'node:path';
  * dismissed strip reappearing for a frame, which reads as the app ignoring the
  * user's click.
  */
-const PANEL = resolve(import.meta.dirname, '../src/renderer/src/features/chat/TodoPanel.tsx');
+const TRANSCRIPT = resolve(import.meta.dirname, '../src/renderer/src/features/chat/Transcript.tsx');
+const RUN_TRACE = resolve(import.meta.dirname, '../src/renderer/src/features/chat/RunTrace.tsx');
 const VIEW = resolve(import.meta.dirname, '../src/renderer/src/features/chat/ChatView.tsx');
 
 function source(path: string): string {
   return readFileSync(path, 'utf8');
 }
 
-describe('todo panel render timing', () => {
-  it('reads the dismissal during the first render, not in an effect', () => {
-    const code = source(PANEL);
-    // The lazy initializer is the whole point: an effect paints one frame first.
-    expect(code).toMatch(/useState<string \| null>\(\(\) =>\s*readTodoDismissal\(/);
-    // No effect may write it back either — that would reintroduce the same frame
-    // (and would also fight a dismissal the user just made).
-    expect(code).not.toMatch(/useEffect\([\s\S]*?setDismissed/);
-  });
+describe('inline per-run steps checklist', () => {
+  it('mounts task steps inline inside RunTrace instead of a floating session-wide TodoPanel', () => {
+    const viewCode = source(VIEW);
+    expect(viewCode).not.toMatch(/<TodoPanel\b/);
 
-  it('is keyed by session where it is mounted', () => {
-    const code = source(VIEW);
-    // Remounting is what makes the initializer read the *new* session's answer.
-    // Without the key the component survives a switch and paints the previous
-    // session's dismissal for a frame.
-    expect(code).toMatch(/<TodoPanel\s+key=\{chat\.sessionId \?\? 'new'\}/);
+    const transcriptCode = source(TRANSCRIPT);
+    expect(transcriptCode).toMatch(/todos=\{message\.todos\}/);
+
+    const traceCode = source(RUN_TRACE);
+    expect(traceCode).toMatch(/TraceStepsCard/);
+    expect(traceCode).toMatch(/TraceStepsPill/);
   });
 });

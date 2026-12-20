@@ -12,7 +12,17 @@ import {
 import { mentionOptions, mentionTokenAt, mentionedAgentIds, type MentionAgent } from './mentions';
 import { quoteBlock, type Quote } from './quoteDraft';
 import { quickPromptTitle } from './quickPromptDraft';
-import type { ModelOptionDto, ModelParameterDto, QuickPromptDto } from '../../../../shared/contract';
+import {
+  PERMISSION_MODE_LABEL,
+  permissionModeLabel,
+  type PermissionModeOption,
+} from '../../../../shared/runtime-identity';
+import { ComposerModelPicker } from './ComposerModelPicker';
+import type {
+  ModelOptionDto,
+  ProductPermissionMode,
+  QuickPromptDto,
+} from '../../../../shared/contract';
 
 export interface SlashCommand {
   id: string;
@@ -28,14 +38,14 @@ interface Props {
   showModel: boolean;
   model: string | null;
   models: ModelOptionDto[];
+  modelsLoading?: boolean;
   modelsError: string | null;
   /** False when the selected model cannot receive images. */
   imagesSupported: boolean;
-  /** Dynamic knobs declared by the selected model (e.g. reasoning effort). */
-  parameters: ModelParameterDto[];
+  /** Active per-model knobs (e.g. reasoning effort). */
   modelParameters: Record<string, string>;
-  onModelChange(model: string | null): void;
-  onParameterChange(parameterId: string, valueId: string | null): void;
+  onModelSelectionChange(model: string | null, parameters: Record<string, string>): void;
+  onRefreshModels?(): void;
   onSend(
     text: string,
     attachmentIds?: string[],
@@ -74,6 +84,20 @@ interface Props {
   onManageQuickPrompts?(): void;
   /** Hide the quick-prompts bar for this Bot or session. */
   onCloseQuickPromptsBar?(): void;
+  /** Active permission mode shown inline in the composer footer. */
+  permissionMode?: ProductPermissionMode | null;
+  /** Selectable permission mode options for the current runtime & security policy. */
+  permissionOptions?: PermissionModeOption[];
+  /** Update permission mode directly from the inline composer picker. */
+  onPermissionModeChange?(mode: ProductPermissionMode): void;
+  /** Open the full permission/grants modal when a session already exists. */
+  onManagePermissions?(): void;
+  /** Disable inline model/effort switching (e.g. read-only remote monitor view). */
+  modelDisabled?: boolean;
+  /** Disable inline permission switching (e.g. read-only shared view or in-flight save). */
+  permissionDisabled?: boolean;
+  /** When non-null (e.g. 1:1 direct chat with a read-only Bot), locks mode to Read-only with an explanation. */
+  permissionLockedReason?: string | null;
 }
 
 interface DraftImage {
@@ -94,12 +118,12 @@ export function Composer({
   showModel,
   model,
   models,
+  modelsLoading = false,
   modelsError,
   imagesSupported,
-  parameters,
   modelParameters,
-  onModelChange,
-  onParameterChange,
+  onModelSelectionChange,
+  onRefreshModels,
   onSend,
   canStop = false,
   onStop,
@@ -119,6 +143,13 @@ export function Composer({
   showQuickPromptsBar = false,
   onManageQuickPrompts,
   onCloseQuickPromptsBar,
+  permissionMode = null,
+  permissionOptions,
+  onPermissionModeChange,
+  onManagePermissions,
+  permissionDisabled = false,
+  modelDisabled = false,
+  permissionLockedReason = null,
 }: Props) {
   const [text, setText] = useState('');
   const [mention, setMention] = useState<{ start: number; query: string; index: number } | null>(
@@ -144,10 +175,30 @@ export function Composer({
   const [previewImage, setPreviewImage] = useState<DraftImage | null>(null);
   const [uploading, setUploading] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
+  const [permMenuOpen, setPermMenuOpen] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const permMenuRef = useRef<HTMLDivElement>(null);
   const imagesRef = useRef(images);
   imagesRef.current = images;
+
+  useEffect(() => {
+    if (!permMenuOpen) return;
+    const onPointerDown = (event: MouseEvent): void => {
+      if (permMenuRef.current && !permMenuRef.current.contains(event.target as Node)) {
+        setPermMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setPermMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [permMenuOpen]);
 
   useEffect(() => {
     const element = ref.current;
@@ -604,97 +655,149 @@ export function Composer({
           }}
         />
         <div className="composer-foot">
-          {allowAttachments && (
-            <button
-              type="button"
-              className="icon-btn composer-attach"
-              title={
-                imagesSupported ? '添加图片（也可以直接粘贴或拖入）' : '当前模型不支持图片输入'
-              }
-              disabled={disabled || uploading || !imagesSupported || images.length >= MAX_IMAGES}
-              onClick={() => fileRef.current?.click()}
-            >
-              <Icon name="plus" size={15} />
-            </button>
-          )}
-          {showModel && (
-            <select
-              className="model-select"
-              value={model ?? ''}
-              title={modelsError ?? '切换后从下一轮开始生效；正在运行的任务不受影响'}
-              onChange={(event) => onModelChange(event.target.value || null)}
-            >
-              <option value="">
-                {modelsError ? '模型加载失败' : '默认模型'}
-              </option>
-              {models.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label || option.id}
-                </option>
-              ))}
-            </select>
-          )}
-          {showModel &&
-            parameters.map((parameter) => (
-              <select
-                key={parameter.id}
-                className="model-select"
-                value={modelParameters[parameter.id] ?? ''}
-                title={`${parameterLabel(parameter)}：切换后从下一轮开始生效`}
-                onChange={(event) => onParameterChange(parameter.id, event.target.value || null)}
+          <div className="composer-foot-left">
+            {allowAttachments && (
+              <button
+                type="button"
+                className="icon-btn composer-attach"
+                title={
+                  imagesSupported ? '添加图片（也可以直接粘贴或拖入）' : '当前模型不支持图片输入'
+                }
+                disabled={disabled || uploading || !imagesSupported || images.length >= MAX_IMAGES}
+                onClick={() => fileRef.current?.click()}
               >
-                <option value="">{parameterLabel(parameter)}：默认</option>
-                {parameter.values.map((value) => (
-                  <option key={value.id} value={value.id}>
-                    {value.label || value.id}
-                  </option>
-                ))}
-              </select>
-            ))}
-          <span className="hint">
-            {uploading
+                <Icon name="plus" size={16} />
+              </button>
+            )}
+            {showModel && (
+              <ComposerModelPicker
+                model={model}
+                models={models}
+                modelsLoading={modelsLoading}
+                modelsError={modelsError}
+                modelParameters={modelParameters}
+                disabled={modelDisabled}
+                onSelect={onModelSelectionChange}
+                onRefresh={modelDisabled ? undefined : onRefreshModels}
+              />
+            )}
+          </div>
+          {(() => {
+            const statusHint = uploading
               ? '正在上传图片…'
               : busy
                 ? `${comboLabel('stop-run', IS_MAC)} 停止运行`
                 : hintOverride
                   ? hintOverride
                   : canStop
-                    ? 'Bot 回答中 · 可继续发言，或停止全部'
+                    ? 'Bot 回答中 · 可继续发言或停止'
                     : hasMentions
                       ? images.length > 0
-                        ? '将点名 Bot 回答 · 图片会一起发送'
+                        ? '将点名 Bot 回答 · 附带图片'
                         : '将点名 Bot 回答'
-                      : imagesSupported
-                        ? 'Enter 发送 · Shift+Enter 换行 · 可粘贴/拖入图片'
-                        : '当前模型不支持图片输入'}
-          </span>
-          {busy || canStop ? (
-            <button
-              className="btn primary send stop"
-              onClick={onStop}
-              title={`${canStop ? '停止全部回答' : '停止当前运行'} ${comboLabel('stop-run', IS_MAC)}`}
-            >
-              <Icon name="stop" size={13} />
-              停止
-            </button>
-          ) : (
-            <button
-              className="btn primary send"
-              disabled={
-                disabled || uploading || (!text.trim() && images.length === 0 && !planRef)
-              }
-              onClick={submit}
-            >
-              {sendLabel}
-            </button>
-          )}
+                      : !imagesSupported
+                        ? '当前模型不支持图片输入'
+                        : null;
+            return <span className="hint">{statusHint ?? ''}</span>;
+          })()}
+          <div className="composer-foot-right">
+            {permissionMode && permissionOptions && permissionOptions.length > 0 && onPermissionModeChange && (
+              <div className="composer-perm-wrap" ref={permMenuRef}>
+                <button
+                  type="button"
+                  className={`composer-perm-btn${permissionMode === 'bypass' ? ' is-bypass' : ''}${permissionLockedReason ? ' is-locked' : ''}${permMenuOpen ? ' is-open' : ''}`}
+                  disabled={permissionDisabled}
+                  aria-haspopup="menu"
+                  aria-expanded={permMenuOpen}
+                  title={permissionLockedReason ?? `权限模式：${permissionModeLabel(permissionMode)}`}
+                  onClick={() => setPermMenuOpen((open) => !open)}
+                >
+                  <Icon name="shield" size={14} />
+                  <span>{permissionModeLabel(permissionMode)}</span>
+                  {!permissionLockedReason && (
+                    <Icon name="chevron-down" size={12} className="composer-perm-caret" />
+                  )}
+                </button>
+                {permMenuOpen && (
+                  <div className="composer-perm-popover" role="menu" aria-label="权限模式">
+                    {permissionLockedReason ? (
+                      <div className="composer-perm-locked-note">
+                        <span className="composer-perm-item-title">Read-only（已锁定）</span>
+                        <span className="composer-perm-item-desc">{permissionLockedReason}</span>
+                      </div>
+                    ) : (
+                      permissionOptions.map((option) => {
+                        const active = option.mode === permissionMode;
+                        return (
+                          <button
+                            key={option.mode}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            className={`composer-perm-item${active ? ' is-active' : ''}${option.mode === 'bypass' ? ' is-danger' : ''}`}
+                            onClick={() => {
+                              setPermMenuOpen(false);
+                              if (option.mode !== permissionMode) onPermissionModeChange(option.mode);
+                            }}
+                          >
+                            <div className="composer-perm-item-main">
+                              <span className="composer-perm-item-title">
+                                {PERMISSION_MODE_LABEL[option.mode]}
+                              </span>
+                              <span className="composer-perm-item-desc">{option.description}</span>
+                            </div>
+                            {active && <Icon name="check" size={14} className="composer-perm-check" />}
+                          </button>
+                        );
+                      })
+                    )}
+                    {onManagePermissions && (
+                      <>
+                        <div className="composer-perm-divider" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="composer-perm-manage"
+                          onClick={() => {
+                            setPermMenuOpen(false);
+                            onManagePermissions();
+                          }}
+                        >
+                          管理已保存授权…
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+            {busy || canStop ? (
+              <button
+                type="button"
+                className="btn primary send stop"
+                onClick={onStop}
+                aria-label={canStop ? '停止全部回答' : '停止当前运行'}
+                title={`${canStop ? '停止全部回答' : '停止当前运行'} ${comboLabel('stop-run', IS_MAC)}`}
+              >
+                <Icon name="stop" size={13} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`btn primary send${sendLabel !== '发送' ? ' is-pill' : ''}`}
+                disabled={
+                  disabled || uploading || (!text.trim() && images.length === 0 && !planRef)
+                }
+                aria-label={sendLabel}
+                title={sendLabel === '发送' ? 'Enter 发送 · Shift+Enter 换行' : sendLabel}
+                onClick={submit}
+              >
+                {sendLabel === '发送' ? <Icon name="arrow-up" size={16} /> : sendLabel}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>
   );
-}
-
-/** Known parameter ids get product copy; new ones fall back to the daemon label. */
-function parameterLabel(parameter: ModelParameterDto): string {
-  return parameter.id === 'reasoningEffort' ? '推理强度' : parameter.label || parameter.id;
 }

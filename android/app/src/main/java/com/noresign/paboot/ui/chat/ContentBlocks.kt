@@ -1,6 +1,8 @@
 package com.noresign.paboot.ui.chat
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -37,6 +40,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -45,9 +51,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.noresign.paboot.model.chat.AssistantSegment
 import com.noresign.paboot.model.chat.ContentBlock
-import com.noresign.paboot.model.chat.UsageInfo
+import com.noresign.paboot.model.chat.TodoItem
 import com.noresign.paboot.model.chat.describeToolGroup
+import com.noresign.paboot.model.chat.describeTraceSummary
+import com.noresign.paboot.model.chat.segmentBlocks
 import com.noresign.paboot.ui.markdown.rememberSourceOrderedListHandler
 import com.noresign.paboot.ui.theme.CodeBody
 import com.noresign.paboot.ui.theme.LocalSemanticColors
@@ -165,6 +174,231 @@ private fun rememberSampledText(text: String, intervalMs: Long = 200L): String {
 }
 
 /**
+ * 内嵌在每条助手回复顶部的可折叠运行轨迹与步骤卡片（对齐桌面端 `RunTrace`）：
+ * - 已完成的 run 默认收起为一行摘要（含步骤进度环与 `done/total 步`）；
+ * - 运行中若存在步骤清单，自动展开步骤卡片实时刷新，结束后自动收起。
+ */
+@Composable
+internal fun RunTraceSection(
+    traceKey: String,
+    traceBlocks: List<ContentBlock>,
+    allBlocks: List<ContentBlock>,
+    todos: List<TodoItem>,
+    live: Boolean,
+) {
+    var userExpanded by remember(traceKey) { mutableStateOf<Boolean?>(null) }
+    val hasSteps = todos.isNotEmpty()
+    val completedSteps = todos.count { it.status == "completed" }
+    val expandable = traceBlocks.isNotEmpty() || hasSteps
+    val open = expandable && (userExpanded ?: false)
+    val showStepsCard = hasSteps && (open || (live && userExpanded != false))
+    val showTraceTree = open && traceBlocks.isNotEmpty()
+    val expandedVisually = open || showStepsCard
+    val summary = remember(live, traceBlocks, allBlocks) {
+        describeTraceSummary(live, traceBlocks, allBlocks)
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .then(
+                    if (expandable) {
+                        Modifier.clickable {
+                            userExpanded = if (open) {
+                                false
+                            } else if (showStepsCard && traceBlocks.isEmpty()) {
+                                false
+                            } else {
+                                true
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(horizontal = 4.dp, vertical = 3.dp),
+        ) {
+            if (live) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(12.dp),
+                    strokeWidth = 1.75.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (expandable) {
+                Text(
+                    text = if (expandedVisually) "▾" else "▸",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (hasSteps) {
+                TraceStepsPill(done = completedSteps, total = todos.size)
+            }
+        }
+
+        if (showStepsCard) {
+            TraceStepsCard(todos = todos)
+        }
+
+        if (showTraceTree) {
+            val hairline = MaterialTheme.colorScheme.outlineVariant
+            val segments = remember(traceBlocks) { segmentBlocks(traceBlocks) }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp)
+                    .drawBehind {
+                        drawLine(
+                            color = hairline,
+                            start = Offset(0f, 0f),
+                            end = Offset(0f, size.height),
+                            strokeWidth = 1.dp.toPx(),
+                        )
+                    }
+                    .padding(start = 12.dp)
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                segments.forEach { segment ->
+                    when (segment) {
+                        is AssistantSegment.Thinking -> ThinkingBlock(active = segment.active)
+                        is AssistantSegment.Text -> Text(
+                            text = segment.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        is AssistantSegment.ToolGroup -> ToolGroupView(segment.tools)
+                        is AssistantSegment.Question, is AssistantSegment.Notice -> Unit
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TraceStepsPill(done: Int, total: Int) {
+    val ratio = if (total > 0) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+    val allDone = total > 0 && done >= total
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier.padding(start = 2.dp),
+    ) {
+        CircularProgressIndicator(
+            progress = { ratio },
+            modifier = Modifier.size(13.dp),
+            strokeWidth = 1.75.dp,
+            color = if (allDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            trackColor = MaterialTheme.colorScheme.outlineVariant,
+        )
+        Text(
+            text = "$done/$total 步",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = if (allDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun TraceStepsCard(todos: List<TodoItem>) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 220.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            todos.forEach { item ->
+                val done = item.status == "completed"
+                val active = item.status == "in_progress"
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .size(15.dp),
+                    ) {
+                        when {
+                            done -> Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .border(1.dp, MaterialTheme.colorScheme.onSurfaceVariant, CircleShape),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "已完成",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(10.dp),
+                                )
+                            }
+                            active -> Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Box(
+                                    Modifier
+                                        .size(width = 2.dp, height = 8.dp)
+                                        .clip(RoundedCornerShape(1.dp))
+                                        .background(MaterialTheme.colorScheme.onSurface),
+                                )
+                                Box(
+                                    Modifier
+                                        .size(width = 2.dp, height = 8.dp)
+                                        .clip(RoundedCornerShape(1.dp))
+                                        .background(MaterialTheme.colorScheme.onSurface),
+                                )
+                            }
+                            else -> Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .border(1.dp, MaterialTheme.colorScheme.onSurfaceVariant, CircleShape),
+                            )
+                        }
+                    }
+                    Text(
+                        text = item.content,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                        color = if (done) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
  * 思考卡片。正文不下发，卡片只是一行状态：思考中转圈，结束后停止。
  * 没有内容可展开，所以不可点击。
  */
@@ -250,7 +484,13 @@ internal fun ToolGroupView(tools: List<ContentBlock.ToolUse>) {
             }
             if (expanded) {
                 Spacer(modifier = Modifier.height(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
                     tools.forEach { ToolCardView(it) }
                 }
             }
@@ -341,23 +581,6 @@ internal fun CodeBlock(text: String) {
                     .verticalScroll(rememberScrollState()),
             )
         }
-    }
-}
-
-@Composable
-internal fun UsageLine(usage: UsageInfo) {
-    val parts = mutableListOf<String>()
-    usage.inputTokens?.let { parts.add("↑$it") }
-    usage.outputTokens?.let { parts.add("↓$it") }
-    val cost = usage.costUsd?.let { "$" + "%.2f".format(it) }
-    val tokens = if (parts.isNotEmpty()) parts.joinToString(" ") + " tokens" else ""
-    val line = listOfNotNull(tokens, cost).filter { it.isNotBlank() }.joinToString(" · ")
-    if (line.isNotBlank()) {
-        Text(
-            text = line,
-            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 

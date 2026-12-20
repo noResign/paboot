@@ -35,7 +35,7 @@ function modelValue(model: string): string {
  * whatever the runtime considers current.
  */
 export const DEEPSEEK_MODELS: ModelOption[] = [
-  { id: modelValue('deepseek-v4-flash'), label: 'DeepSeek-V4-Flash', parameters: [REASONING_EFFORT] },
+  { id: modelValue('deepseek-v4-flash'), label: 'DeepSeek-V4-Flash', parameters: [REASONING_EFFORT], isDefault: true },
   { id: modelValue('deepseek-v4-pro'), label: 'DeepSeek-V4-Pro', parameters: [REASONING_EFFORT] },
   { id: modelValue('deepseek-flash'), label: 'DeepSeek-V4.1-Flash', parameters: [REASONING_EFFORT] },
 ];

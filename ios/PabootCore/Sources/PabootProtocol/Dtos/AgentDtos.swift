@@ -74,6 +74,7 @@ public struct ModelOptionDto: Decodable, Equatable, Sendable {
     public let label: String
     public let parameters: [ModelParameterDto]
     public let supportsImages: Bool?
+    public let isDefault: Bool
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -81,10 +82,11 @@ public struct ModelOptionDto: Decodable, Equatable, Sendable {
         label = try container.decodeIfPresent(String.self, forKey: .label) ?? ""
         parameters = try container.decodeIfPresent([ModelParameterDto].self, forKey: .parameters) ?? []
         supportsImages = try container.decodeIfPresent(Bool.self, forKey: .supportsImages)
+        isDefault = try container.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, label, parameters, supportsImages
+        case id, label, parameters, supportsImages, isDefault
     }
 }
 
@@ -133,6 +135,8 @@ public struct AgentProfileDto: Decodable, Equatable, Identifiable, Sendable {
     public let readOnly: Bool
     /// 1:1 Bot 聊天记录自动清理天数；nil = 永久保留。
     public let historyRetentionDays: Int?
+    /// 模版预设 Bot 标识；用户自建 Bot 为 nil。
+    public let templateBotKey: String?
     /// Synthesized leader ("默认"): roster-only, never an @ candidate.
     public let isImplicit: Bool
 
@@ -151,12 +155,13 @@ public struct AgentProfileDto: Decodable, Equatable, Identifiable, Sendable {
         available = try c.decodeIfPresent(Bool.self, forKey: .available) ?? true
         readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
         historyRetentionDays = try c.decodeIfPresent(Int.self, forKey: .historyRetentionDays)
+        templateBotKey = try c.decodeIfPresent(String.self, forKey: .templateBotKey)
         isImplicit = try c.decodeIfPresent(Bool.self, forKey: .isImplicit) ?? false
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, summary, avatar, kind, backend, heavy, enabled, online, available
-        case readOnly, historyRetentionDays, isImplicit
+        case readOnly, historyRetentionDays, templateBotKey, isImplicit
     }
 }
 
@@ -196,10 +201,11 @@ public struct AgentProfileDetailDto: Decodable, Equatable, Sendable {
     public let permissionCeiling: String
     public let skills: [String]?
     public let historyRetentionDays: Int?
+    public let templateBotKey: String?
     public let version: Int
     public let isImplicit: Bool
-    public let createdAt: Int
-    public let updatedAt: Int
+    public let createdAt: Int64
+    public let updatedAt: Int64
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -220,19 +226,20 @@ public struct AgentProfileDetailDto: Decodable, Equatable, Sendable {
         cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
         extraDirs = try c.decodeIfPresent([String].self, forKey: .extraDirs) ?? []
         readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
-        permissionCeiling = try c.decodeIfPresent(String.self, forKey: .permissionCeiling) ?? "ask"
+        permissionCeiling = try c.decodeIfPresent(String.self, forKey: .permissionCeiling) ?? "auto"
         skills = try c.decodeIfPresent([String].self, forKey: .skills)
         historyRetentionDays = try c.decodeIfPresent(Int.self, forKey: .historyRetentionDays)
+        templateBotKey = try c.decodeIfPresent(String.self, forKey: .templateBotKey)
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
         isImplicit = try c.decodeIfPresent(Bool.self, forKey: .isImplicit) ?? false
-        createdAt = try c.decodeIfPresent(Int.self, forKey: .createdAt) ?? 0
-        updatedAt = try c.decodeIfPresent(Int.self, forKey: .updatedAt) ?? 0
+        createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt) ?? 0
+        updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, summary, avatar, kind, backend, heavy, enabled, online, available
         case workspaceId, instructions, model, modelParameters, cwd, extraDirs
-        case readOnly, permissionCeiling, skills, historyRetentionDays
+        case readOnly, permissionCeiling, skills, historyRetentionDays, templateBotKey
         case version, isImplicit, createdAt, updatedAt
     }
 }
@@ -262,6 +269,7 @@ public struct SessionAgentDto: Decodable, Equatable, Identifiable, Sendable {
     public let enabled: Bool
     public let online: Bool
     public let available: Bool
+    public let readOnly: Bool
     /// leader | member
     public let role: String
     /// 这个 agent 在本会话是否已有自己的上下文（「清空上下文」作用的对象）。
@@ -285,6 +293,7 @@ public struct SessionAgentDto: Decodable, Equatable, Identifiable, Sendable {
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? true
         available = try c.decodeIfPresent(Bool.self, forKey: .available) ?? true
+        readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
         role = try c.decodeIfPresent(String.self, forKey: .role) ?? "member"
         hasContext = try c.decodeIfPresent(Bool.self, forKey: .hasContext) ?? false
         taskStatus = try c.decodeIfPresent(String.self, forKey: .taskStatus)
@@ -292,7 +301,7 @@ public struct SessionAgentDto: Decodable, Equatable, Identifiable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, summary, avatar, kind, backend, heavy, enabled, online, available
+        case id, name, summary, avatar, kind, backend, heavy, enabled, online, available, readOnly
         case role, hasContext, taskStatus, taskId
     }
 }

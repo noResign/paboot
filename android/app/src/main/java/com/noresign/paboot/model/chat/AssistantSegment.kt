@@ -60,3 +60,81 @@ fun describeToolGroup(tools: List<ContentBlock.ToolUse>): String {
     val suffix = if (names.size > 3) "…" else ""
     return "${tools.size} 个工具调用 · $shown$suffix"
 }
+
+/**
+ * 与桌面端 `splitAssistantContent` 一致的执行轨迹拆分：
+ * - 最后一个思考/工具块之后的最终正文留在气泡外作为回答主体；
+ * - 之前的思考、工具调用与过程说明归入可折叠的运行轨迹；
+ * - 提问卡（Question）与系统提示（Notice）始终展示在气泡外，不被折叠遮住。
+ */
+data class AssistantTraceSplit(
+    val traceBlocks: List<ContentBlock>,
+    val finalText: String,
+    val outsideBlocks: List<ContentBlock>,
+)
+
+fun splitAssistantTrace(blocks: List<ContentBlock>): AssistantTraceSplit {
+    var lastWorkIdx = -1
+    blocks.forEachIndexed { idx, block ->
+        if (block is ContentBlock.Thinking || block is ContentBlock.ToolUse) {
+            lastWorkIdx = idx
+        }
+    }
+    var finalTextIdx = -1
+    for (idx in blocks.indices.reversed()) {
+        val block = blocks[idx]
+        if (idx > lastWorkIdx && block is ContentBlock.Text && block.text.isNotBlank()) {
+            finalTextIdx = idx
+            break
+        }
+    }
+    val traceBlocks = mutableListOf<ContentBlock>()
+    val outsideBlocks = mutableListOf<ContentBlock>()
+    val finalParts = mutableListOf<String>()
+
+    blocks.forEachIndexed { idx, block ->
+        when (block) {
+            is ContentBlock.Question, is ContentBlock.Notice -> outsideBlocks += block
+            is ContentBlock.Text -> {
+                if (finalTextIdx >= 0 && idx >= finalTextIdx) {
+                    finalParts += block.text
+                } else if (lastWorkIdx < 0) {
+                    finalParts += block.text
+                } else if (block.text.isNotBlank()) {
+                    traceBlocks += block
+                }
+            }
+            is ContentBlock.Thinking, is ContentBlock.ToolUse -> traceBlocks += block
+        }
+    }
+    return AssistantTraceSplit(
+        traceBlocks = traceBlocks,
+        finalText = finalParts.joinToString("\n\n").trim(),
+        outsideBlocks = outsideBlocks,
+    )
+}
+
+/** 运行轨迹折叠行的摘要文案（对齐桌面端 `describeTraceHeader`）。 */
+fun describeTraceSummary(
+    live: Boolean,
+    traceBlocks: List<ContentBlock>,
+    allBlocks: List<ContentBlock>,
+): String {
+    if (live) {
+        val activeTool = allBlocks.filterIsInstance<ContentBlock.ToolUse>().lastOrNull { it.running }
+        if (activeTool != null) return "正在调用 ${activeTool.name}…"
+        val activeThinking = allBlocks.filterIsInstance<ContentBlock.Thinking>().any { it.active }
+        if (activeThinking) return "思考中…"
+        val hasText = allBlocks.any { it is ContentBlock.Text && it.text.isNotBlank() }
+        if (hasText) return "正在生成回答…"
+        return "处理中…"
+    }
+    val tools = traceBlocks.filterIsInstance<ContentBlock.ToolUse>()
+    val hadThinking = traceBlocks.any { it is ContentBlock.Thinking }
+    return when {
+        tools.isNotEmpty() && hadThinking -> "已思考并执行 ${tools.size} 个工具"
+        tools.isNotEmpty() -> "已执行 ${tools.size} 个工具"
+        hadThinking -> "已完成思考"
+        else -> "执行过程"
+    }
+}

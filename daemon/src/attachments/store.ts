@@ -167,6 +167,15 @@ export class AttachmentStore {
     return true;
   }
 
+  /** Delete specific attachment IDs (rows + files) without touching newer uploads. */
+  async deleteByIds(ids: readonly string[]): Promise<number> {
+    let deleted = 0;
+    for (const id of ids) {
+      if (await this.delete(id)) deleted += 1;
+    }
+    return deleted;
+  }
+
   /** Delete every attachment bound to a session (rows + files). */
   async deleteForSession(sessionId: string): Promise<number> {
     return this.deleteRows(this.db.attachments.listAttachmentsForSession(sessionId));

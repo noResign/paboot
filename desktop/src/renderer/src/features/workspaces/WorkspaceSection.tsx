@@ -721,8 +721,7 @@ export function WorkspaceSection() {
                 <input type="checkbox" checked={cascade} onChange={(event) => setCascade(event.target.checked)} />
                 <span>
                   同时删除该工作区下的 {removing.sessionCount} 个会话。
-                  聊天记录、运行事件与会话级授权一并删除；电脑上的 Claude Code 会话记录不受影响，
-                  同一个目录重新加回来仍能续接。
+                  聊天记录、运行事件、会话级授权以及对应运行时侧会话记录（Claude / Codex / ACP）都会一并永久删除，不可恢复。
                 </span>
               </label>
             )}

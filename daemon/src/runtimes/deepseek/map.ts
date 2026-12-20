@@ -1,4 +1,5 @@
 import type { NormalizedEvent } from '../../types/api.js';
+import { normalizePlanTodos } from '../plan-todos.js';
 import { formatToolResult } from '../tool-result.js';
 
 /**
@@ -16,11 +17,24 @@ export interface ToolCallInfo {
 /** Canonical paboot tool names; clients branch on these for permission cards. */
 const TOOL_NAMES: Record<string, string> = {
   bash: 'Bash',
+  shell: 'Bash',
+  run_command: 'Bash',
+  execute: 'Bash',
   write: 'Write',
+  write_file: 'Write',
   edit: 'Edit',
+  edit_file: 'Edit',
   read: 'Read',
+  read_file: 'Read',
+  view_file: 'Read',
+  ls: 'LS',
+  list_dir: 'LS',
+  list_directory: 'LS',
   glob: 'Glob',
+  find_by_name: 'Glob',
+  search_files: 'Glob',
   grep: 'Grep',
+  grep_search: 'Grep',
   web_search: 'WebSearch',
   web_fetch: 'WebFetch',
 };
@@ -69,6 +83,7 @@ export interface DeepSeekStreamMapper {
 export function createDeepSeekStreamMapper(onEvent: (ev: NormalizedEvent) => void): DeepSeekStreamMapper {
   const calls = new Map<string, ToolCallInfo>();
   const thinkingStarted = new Set<string>();
+  let planSeq = 0;
 
   return {
     toolCall(callId) {
@@ -114,6 +129,19 @@ export function createDeepSeekStreamMapper(onEvent: (ev: NormalizedEvent) => voi
             content: toolResultText(u['content'], u['rawOutput']),
             isError: status === 'failed',
           });
+          return;
+        }
+        case 'plan': {
+          const todos = normalizePlanTodos(u['entries'] ?? u['steps'] ?? u['plan']);
+          if (todos.length > 0) {
+            planSeq += 1;
+            onEvent({
+              type: 'tool_use',
+              id: `acp-plan-${planSeq}`,
+              name: 'TodoWrite',
+              input: { todos },
+            });
+          }
           return;
         }
         case 'usage_update': {

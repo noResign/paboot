@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import { registerActiveRun } from '../active-runs.js';
-import { grantKeyCandidates } from '../../permissions/tool-grants.js';
-import { blocksAfterUntrustedInput } from '../../permissions/taint.js';
+import { evaluateToolPermission } from '../../permissions/evaluator.js';
 import { log } from '../../platform/log.js';
 import type { ProductPermissionMode } from '../../permissions/permission-mode.js';
 import type { PermissionManager } from '../../permissions/permissions.js';
@@ -125,8 +124,8 @@ function pickAcpModeId(modes: unknown, permissionMode: ProductPermissionMode): s
   if (ids.length === 0) return null;
 
   const candidates: Record<ProductPermissionMode, readonly string[]> = {
-    ask: ['ask', 'default', 'request-review', 'review'],
-    acceptEdits: ['accept-edits', 'acceptEdits', 'workspace-write'],
+    readOnly: ['read-only', 'plan', 'ask', 'default', 'request-review', 'review'],
+    auto: ['accept-edits', 'acceptEdits', 'workspace-write'],
     bypass: ['auto', 'bypass', 'yolo', 'danger-full-access'],
   };
 
@@ -135,9 +134,6 @@ function pickAcpModeId(modes: unknown, permissionMode: ProductPermissionMode): s
   }
   return null;
 }
-
-/** Tools whose edits are auto-approved under `acceptEdits`. */
-const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit']);
 
 export function startAntigravityRun(req: AntigravityRunRequest): AntigravityActiveRun {
   const { permissions, notifier, db } = req.deps;
@@ -209,26 +205,6 @@ export function startAntigravityRun(req: AntigravityRunRequest): AntigravityActi
     emit({ type: 'error', code: 'antigravity_stderr', message: `Antigravity：${message}`, terminal: false });
   };
 
-  const autoAllowed = (toolName: string): boolean => {
-    if (
-      toolName === 'mcp__paboot_memory__search_memory' ||
-      toolName === 'mcp__paboot_memory__memory_timeline' ||
-      toolName === 'mcp__paboot_memory__memory_source'
-    ) {
-      return true;
-    }
-    if (
-      !req.readOnly &&
-      (toolName === 'mcp__paboot_memory__memory_save' ||
-        toolName === 'mcp__paboot_memory__memory_forget')
-    ) {
-      return true;
-    }
-    if (req.permissionMode === 'bypass') return true;
-    if (grantKeyCandidates(toolName).some((key) => db.hasPermissionGrant(req.sessionId, key))) return true;
-    return req.permissionMode === 'acceptEdits' && EDIT_TOOLS.has(toolName);
-  };
-
   const handlePermissionRequest = async (params: unknown): Promise<unknown> => {
     if (settled) throw new Error('run already ended');
     const request = asRecord(params);
@@ -243,12 +219,21 @@ export function startAntigravityRun(req: AntigravityRunRequest): AntigravityActi
     const allowOption = offeredOptionId(options, 'allow');
     const rejectOption = offeredOptionId(options, 'reject');
 
-    if (req.isUntrustedInput?.() && blocksAfterUntrustedInput(toolName)) {
+    const verdict = evaluateToolPermission(
+      {
+        permissionMode: req.permissionMode,
+        readOnly: req.readOnly === true,
+        untrustedInput: req.isUntrustedInput?.() === true,
+        hasGrant: (key) => db.hasPermissionGrant(req.sessionId, key),
+      },
+      { toolName, toolInput },
+    );
+    if (verdict.decision === 'deny') {
       return rejectOption
         ? { outcome: { outcome: 'selected', optionId: rejectOption } }
         : { outcome: { outcome: 'cancelled' } };
     }
-    if (autoAllowed(toolName)) {
+    if (verdict.decision === 'allow') {
       return allowOption
         ? { outcome: { outcome: 'selected', optionId: allowOption } }
         : { outcome: { outcome: 'cancelled' } };

@@ -64,7 +64,9 @@ Claude / Codex / DeepSeek 的 spawn 共用同一份 per-run env（`RuntimeDriver
 `WebSearch` 使用同一套 provider 后端推导：`POST <origin>/v1/tools/search`，只返回标题 /
 URL / 摘要，**不拉整页正文**；要读某条结果再调 `WebFetch`。它没有本机后端，provider 无 key
 或地址不可推导时**不注册工具**（而不是注册一个永远失败的工具）。与 `WebFetch` 一样标记为
-`network` 副作用，在 `ask` / `acceptEdits` 下走审批。
+`network` 副作用，在 `readOnly` / `auto` / `bypass` 下均默认自动放行。Builtin 模型同时支持通过
+`modelParameters.reasoningEffort` 透传推理强度（Anthropic 映射为 `thinking.budget_tokens`，OpenAI 兼容接口映射为
+`reasoning_effort`，网关不支持时自动回退重试）。
 
 会话标题：首轮用户消息后自动生成并落库，失败时保留 `titleFromPrompt` 的截取结果。只有标题
 仍是「prompt 截取值」时才会覆盖，用户改过的标题不会被冲掉。
@@ -108,13 +110,12 @@ profile 里的 pnpm 插件安装。
 
 | paboot | `DSH_PERMISSION_MODE` | 效果 |
 |---|---|---|
-| `ask` | `read-only` | 写文件/提权命令触发 ACP 审批 |
-| `acceptEdits` | `workspace-write` | 工作区内写入自动放行，越界仍需审批 |
+| `readOnly` | `read-only` | 只读沙箱，写操作与非只读命令硬拒绝 |
+| `auto` | `workspace-write` | 工作区内常规读写与命令自动放行，高危/越界操作经统一 evaluator 审批 |
 | `bypass` | `danger-full-access` | 关闭沙箱，DSH approval policy 为 `never` |
 
 DSH 的 `session/request_permission` 只带 `callId`，但它保证先发 `tool_call` update；
-驱动用缓存补全 toolName / rawInput，再走 `PermissionManager`。`acceptEdits` 下
-`Edit` / `Write` 的提权请求由 daemon 自动放行。
+驱动用缓存补全 toolName / rawInput，再经 `permissions/evaluator.ts` 与 `PermissionManager` 裁决。
 
 **模型**：`session/new` / `session/resume` 后按需调用 `session/set_config_option`
 （`configId=model` / `reasoning_effort`）。model 值是 ACP 的不透明选择器
@@ -128,7 +129,7 @@ profile 的默认模型和 `packages/llm/llm-deepseek/src/models.ts` 的内置�
 （`{name, command, args, env:[{name,value}]}`）。
 
 **限制**：ACP 不接受 `additionalDirectories`，工作区额外目录只能通过提权审批访问；
-DSH 默认不会为 MCP 工具发起审批，因此 `ask` 模式下 MCP 调用不会被门控；ACP 只推送**已提交**的
+DSH 默认不会为 MCP 工具发起审批；ACP 只推送**已提交**的
 assistant message / thought，不是 token 级增量，长回复会在模型步骤结束时成块出现（也正因如此，
 空闲看门狗把「有工具在跑」视为活动，避免长命令被误杀）。
 
@@ -144,13 +145,13 @@ assistant message / thought，不是 token 级增量，长回复会在模型步�
 
 **权限与模式**：若 `session/new` 返回 `modes.availableModes`，驱动会自动按 paboot 权限模式
 调用 `session/set_mode` 匹配对应模式；同时服务端反向发起的 `session/request_permission`
-统一经由 `PermissionManager` 审批（`acceptEdits` 自动放行编辑类工具，`bypass` 全部放行，
-受污染输入拦截高风险工具）。
+统一经由 `permissions/evaluator.ts` 与 `PermissionManager` 裁决（`readOnly` 硬拒写入与高副作用调用，
+`auto` 放行常规读写与命令并对高危操作审批，`bypass` 放行，受污染输入始终拦截高风险工具）。
 
-**模型与参数**：目录内置 Gemini 4 Neon / Carbon / Hydrogen 与 Orchestrator 及对应的
-`reasoningEffort` 档位；驱动根据 `session/new` 返回的 `configOptions` 自动决定是独立设置
-`reasoning_effort`/`effort` 配置项，还是拼成 `<model>-<effort>` 通过 `session/set_config_option`
-传入。会话不选模型时始终使用 `agy` 当前默认模型。
+**模型与参数**：探测时优先调用 `agy models` 动态获取本机可用模型列表（含 `isDefault` 与各模型
+`reasoningEffort` 档位），失败或不可用时回退内置静态目录；驱动根据 `session/new` 返回的 `configOptions`
+自动决定是独立设置 `reasoning_effort`/`effort` 配置项，还是拼成 `<model>-<effort>` 通过
+`session/set_config_option` 传入。会话不选模型时始终使用 `agy` 当前默认模型。
 
 **MCP**：与 DeepSeek 一样通过 `session/new.mcpServers` 传入 stdio/http/sse 条目。注意
 `agy acp` 对 `session/new` 传入的 MCP server 采用全量 eager 加载，避免一次性注入过多大型

@@ -39,7 +39,7 @@ export function NewSessionDialog({
   const [agents, setAgents] = useState<AgentDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [runtime, setRuntime] = useState<string | null>(null);
-  const [mode, setMode] = useState<ProductPermissionMode>('ask');
+  const [mode, setMode] = useState<ProductPermissionMode>('auto');
   const storeBypassAllowed = bypassAllowedOf(useConfig((state) => state.config));
   const [bypassAllowed, setBypassAllowed] = useState(storeBypassAllowed);
 
@@ -72,7 +72,7 @@ export function NewSessionDialog({
       setMode(
         clampPermissionMode(
           defaultPermissionMode ??
-            (configRes.ok ? configRes.data.defaultPermissionMode : 'ask'),
+            (configRes.ok ? configRes.data.defaultPermissionMode : 'auto'),
           allowed,
         ),
       );

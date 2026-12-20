@@ -20,25 +20,25 @@ const serverStrict: SecurityProfileConfig = {
 };
 
 describe('security profile permission gate', () => {
-  it('downgrades bypass to acceptEdits when bypass is not allowed', () => {
-    expect(resolveEffectivePermissionMode('bypass', serverStrict)).toBe('acceptEdits');
+  it('downgrades bypass to auto when bypass is not allowed', () => {
+    expect(resolveEffectivePermissionMode('bypass', serverStrict)).toBe('auto');
     expect(
       resolveEffectivePermissionMode('bypass', { ...serverStrict, allowServerBypass: true }),
     ).toBe('bypass');
     expect(resolveEffectivePermissionMode('bypass', local)).toBe('bypass');
   });
 
-  it('leaves ask and acceptEdits unchanged', () => {
-    for (const mode of ['ask', 'acceptEdits'] as const) {
+  it('leaves readOnly and auto unchanged', () => {
+    for (const mode of ['readOnly', 'auto'] as const) {
       expect(resolveEffectivePermissionMode(mode, serverStrict)).toBe(mode);
       expect(resolveEffectivePermissionMode(mode, local)).toBe(mode);
     }
   });
 
-  it('treats a missing config as the local default and preserves unknown stored modes', () => {
+  it('treats a missing config as the local default and fails closed on unknown stored modes', () => {
     expect(isBypassAllowed(undefined)).toBe(true);
     expect(resolveEffectiveStoredPermissionMode('bypass', undefined)).toBe('bypass');
-    expect(resolveEffectiveStoredPermissionMode('legacy-mode', serverStrict)).toBe('legacy-mode');
+    expect(resolveEffectiveStoredPermissionMode('legacy-mode', serverStrict)).toBe('auto');
   });
 
   it('uses only the switch for the active profile', () => {

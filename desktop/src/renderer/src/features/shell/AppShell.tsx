@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useConnection } from '../../store/connection';
 import { useScope, useSessions, visiblePeerSessions, visibleSessions } from '../../store/sessions';
 import {
@@ -14,6 +14,7 @@ import { readPersonalWelcomeDone, writePersonalWelcomeDone } from '../../store/p
 import { useChat, type NewSessionOptions } from '../../store/chat';
 import { bypassAllowedOf, useConfig } from '../../store/config';
 import { clampPermissionMode } from '../../../../shared/runtime-identity';
+import { apiErrorOf } from '../../../../shared/errors';
 import { ASIDE_MIN, useAppearance, type ThemePreference } from '../../store/appearance';
 import { failedKey, needsInputKey, parseNeedsInput } from '../../store/chat/selectors';
 import { api } from '../../ipc/client';
@@ -35,7 +36,11 @@ import { PersonalWelcome } from './PersonalWelcome';
 import { ActivityBar, type ActivityNavItem, type ShellPage } from './ActivityBar';
 import { ensureBuiltinShellModules } from './builtinModules';
 import { ensureCustomShellModules } from './customModules';
-import { shellModules, type ShellModuleContext, type ShellStartSessionOptions } from './moduleRegistry';
+import {
+  shellModules,
+  type ShellModuleContext,
+  type ShellStartSessionOptions,
+} from './moduleRegistry';
 import type { PaletteItem } from '../../commands/palette';
 import { runtimeIdentity } from '../../../../shared/runtime-identity';
 import type { AgentProfileDto, SessionDto } from '../../../../shared/contract';
@@ -66,6 +71,62 @@ const CHAT_FLOOR = 560;
  * rather than pushing pages — "which session is running / waiting on me" has to
  * be visible without navigating.
  */
+/**
+ * Invokes `module.render(context)` *inside* `ModuleErrorBoundary`'s subtree so
+ * synchronous render exceptions from custom space modules are caught instead
+ * of throwing during `AppShell`'s own render pass.
+ */
+function ModuleRenderHost({
+  render,
+  context,
+}: {
+  render: (context: ShellModuleContext) => ReactNode;
+  context: ShellModuleContext;
+}): ReactNode {
+  return render(context);
+}
+
+class ModuleErrorBoundary extends Component<
+  { moduleId: string; onBack: () => void; children: ReactNode },
+  { error: Error | null }
+> {
+  override state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error): { error: Error } {
+    return { error };
+  }
+
+  override componentDidUpdate(prevProps: { moduleId: string }): void {
+    if (prevProps.moduleId !== this.props.moduleId && this.state.error) {
+      this.setState({ error: null });
+    }
+  }
+
+  override componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error(`[shellModules] module "${this.props.moduleId}" crashed:`, error, info);
+  }
+
+  override render(): ReactNode {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="main-body" style={{ padding: 24 }}>
+        <h3>扩展页面加载异常</h3>
+        <p className="hint">{this.state.error.message || '该空间扩展视图遇到了未捕获错误。'}</p>
+        <button
+          className="btn"
+          type="button"
+          onClick={() => {
+            this.setState({ error: null });
+            this.props.onBack();
+          }}
+        >
+          返回会话
+        </button>
+      </div>
+    );
+  }
+}
+
 export function AppShell() {
   // Several hosts can be live at once (§4); the rail and main area are scoped to
   // whichever one is current.
@@ -488,10 +549,13 @@ export function AppShell() {
    * switch there first — the rail only ever shows the current workspace, so
    * otherwise there would be no row to highlight.
    */
-  function openSessionIn(id: string, targetWorkspaceId: string | null): void {
-    if (targetWorkspaceId && targetWorkspaceId !== workspaceId) setWorkspaceId(targetWorkspaceId);
-    select(id);
-  }
+  const openSessionIn = useCallback(
+    (id: string, targetWorkspaceId: string | null): void => {
+      if (targetWorkspaceId && targetWorkspaceId !== workspaceId) setWorkspaceId(targetWorkspaceId);
+      select(id);
+    },
+    [workspaceId, setWorkspaceId, select],
+  );
 
   function switchWorkspace(id: string): void {
     if (!shownWorkspaces.some((workspace) => workspace.id === id)) return;
@@ -561,10 +625,12 @@ export function AppShell() {
       return;
     }
     const allowed = bypassAllowedOf(daemonConfig);
-    const defaultMode = clampPermissionMode(
-      selectedWorkspace?.defaultPermissionMode ?? daemonConfig?.defaultPermissionMode ?? 'ask',
-      allowed,
-    );
+    const defaultMode = bot.readOnly
+      ? 'readOnly'
+      : clampPermissionMode(
+          selectedWorkspace?.defaultPermissionMode ?? daemonConfig?.defaultPermissionMode ?? 'auto',
+          allowed,
+        );
     setPage('chat');
     setSelectedId(null);
     setOverviewOpen(false);
@@ -578,23 +644,52 @@ export function AppShell() {
     });
   }
 
-  async function clearBotHistory(bot: AgentProfileDto, sessionId: string): Promise<void> {
-    const res = await api.deleteSession(sessionId);
-    if (!res.ok) {
-      setToast('清空聊天记录失败');
+  async function clearBotHistory(
+    bot: AgentProfileDto | null,
+    sessionId: string,
+  ): Promise<void> {
+    const botLabel = bot ? `与「${bot.name}」的` : '';
+    const res = await api.clearSessionHistory(sessionId);
+    if (res.ok) {
+      if (connectionId && workspaceId) {
+        void loadSessions(connectionId, workspaceId);
+      }
+      if (selectedId === sessionId || activeChat?.sessionId === sessionId) {
+        if (connectionId) {
+          useChat.getState().leave();
+          void openSession(connectionId, sessionId);
+        }
+      }
+      setToast(`已清空${botLabel}聊天记录（对应 runtime 原生会话已同步删除）`);
       return;
     }
-    if (connectionId) dropSession(connectionId, sessionId);
-    if (sessionMemoryKey && readLastSession(sessionMemoryKey) === sessionId) {
-      writeLastSession(sessionMemoryKey, null);
+    if (res.status === 409) {
+      setToast('该 Bot 正在回答中，请等待完成后再清空');
+      return;
     }
-    setOverviewReturn((previous) =>
-      previous?.sessionId === sessionId ? { ...previous, sessionId: null } : previous,
-    );
-    if (selectedId === sessionId || activeChat?.sessionId === sessionId) {
-      openBot(bot, { forceNew: true });
+    // Backward compatibility with older daemons that predate `POST /clear-history`.
+    // Exclude `session_not_found` so a genuinely missing session is not misread
+    // as an unsupported route.
+    if (res.status === 404 && apiErrorOf(res.data).apiCode !== 'session_not_found') {
+      const del = await api.deleteSession(sessionId);
+      if (!del.ok) {
+        setToast('清空聊天记录失败');
+        return;
+      }
+      if (connectionId) dropSession(connectionId, sessionId);
+      if (sessionMemoryKey && readLastSession(sessionMemoryKey) === sessionId) {
+        writeLastSession(sessionMemoryKey, null);
+      }
+      setOverviewReturn((previous) =>
+        previous?.sessionId === sessionId ? { ...previous, sessionId: null } : previous,
+      );
+      if (bot && (selectedId === sessionId || activeChat?.sessionId === sessionId)) {
+        openBot(bot, { forceNew: true });
+      }
+      setToast(`已清空${botLabel}聊天记录（对应 runtime 原生会话已同步删除）`);
+      return;
     }
-    setToast(`已清空与「${bot.name}」的聊天记录`);
+    setToast('清空聊天记录失败');
   }
 
   async function renameSession(id: string, title: string): Promise<void> {
@@ -866,6 +961,36 @@ export function AppShell() {
     showOverview();
   }
 
+  const activeModule = shellModules.resolveActiveModule(page, selectedWorkspace ?? null);
+  const spaceNavItems = shellModules.resolveSpaceNavItems(selectedWorkspace ?? null);
+
+  // Keep all hooks unconditionally above any early return (`showPersonalWelcome`).
+  // If the active space-scoped page is no longer available after switching
+  // workspaces (e.g. leaving an enterprise space), fall back to chat cleanly.
+  useEffect(() => {
+    if (page !== 'chat' && page !== 'settings' && !activeModule) {
+      setPage('chat');
+    }
+  }, [page, activeModule]);
+
+  const startSessionFromModule = useCallback(
+    async (options: ShellStartSessionOptions): Promise<string | null> => {
+      if (!selectedWorkspace) return null;
+      const created = await api.createSession({
+        workspaceId: selectedWorkspace.id,
+        ...(options.agentId ? { agentId: options.agentId, direct: false } : {}),
+        ...(options.title ? { title: options.title } : {}),
+        ...(options.prompt ? { prompt: options.prompt } : {}),
+      });
+      if (!created.ok) return null;
+      const sessionId = created.data.session.id;
+      if (connectionId) void loadSessions(connectionId, selectedWorkspace.id);
+      openSessionIn(sessionId, selectedWorkspace.id);
+      return sessionId;
+    },
+    [selectedWorkspace, connectionId, loadSessions, openSessionIn],
+  );
+
   if (showPersonalWelcome) {
     return (
       <div className={`shell personal-welcome-shell${IS_MAC ? ' darwin' : ''}${IS_WINDOWS ? ' win32' : ''}`}>
@@ -889,34 +1014,6 @@ export function AppShell() {
   const canRenameInTopbar =
     page === 'chat' && !mainShowsOverview && Boolean(activeChat?.sessionId) && !isActiveDirectBot;
   const inOverview = page === 'chat' && mainShowsOverview;
-
-  const activeModule = shellModules.resolveActiveModule(page, selectedWorkspace ?? null);
-  const spaceNavItems = shellModules.resolveSpaceNavItems(selectedWorkspace ?? null);
-
-  // If the active space-scoped page is no longer available after switching
-  // workspaces (e.g. leaving an enterprise space), fall back to chat cleanly.
-  useEffect(() => {
-    if (page !== 'chat' && page !== 'settings' && !activeModule) {
-      setPage('chat');
-    }
-  }, [page, activeModule]);
-
-  const startSessionFromModule = useCallback(
-    async (options: ShellStartSessionOptions): Promise<string | null> => {
-      if (!selectedWorkspace) return null;
-      const created = await api.createSession({
-        workspaceId: selectedWorkspace.id,
-        ...(options.agentId ? { agentId: options.agentId } : {}),
-        ...(options.title ? { title: options.title } : {}),
-        ...(options.prompt ? { prompt: options.prompt } : {}),
-      });
-      if (!created.ok) return null;
-      const sessionId = created.data.session.id;
-      openSessionIn(selectedWorkspace.id, sessionId);
-      return sessionId;
-    },
-    [selectedWorkspace, openSessionIn],
-  );
 
   const moduleContext: ShellModuleContext = {
     connectionId,
@@ -1153,7 +1250,9 @@ export function AppShell() {
             currentWorkspaceId={workspaceId || null}
           />
         ) : activeModule ? (
-          activeModule.module.render(moduleContext)
+          <ModuleErrorBoundary moduleId={activeModule.module.id} onBack={() => setPage('chat')}>
+            <ModuleRenderHost render={activeModule.module.render} context={moduleContext} />
+          </ModuleErrorBoundary>
         ) : (
           <div className="chat-row">
             {chatVisible ? (
@@ -1193,12 +1292,8 @@ export function AppShell() {
                   }}
                   onOpenSession={select}
                   onClearDirectHistory={async (agentId, sessionId) => {
-                    const bot = workspaceBots.find((item) => item.id === agentId);
-                    if (bot) {
-                      await clearBotHistory(bot, sessionId);
-                      return;
-                    }
-                    await deleteSession(sessionId);
+                    const bot = workspaceBots.find((item) => item.id === agentId) ?? null;
+                    await clearBotHistory(bot, sessionId);
                   }}
                   onSessionActivity={() => {
                     if (connectionId && workspaceId) {

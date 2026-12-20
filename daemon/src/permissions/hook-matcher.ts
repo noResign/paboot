@@ -9,17 +9,26 @@
  *
  * The negative lookahead is evaluated by Claude Code's JS regex engine.
  */
-export type HookPermissionMode = 'ask' | 'acceptEdits';
+export type HookPermissionMode = 'readOnly' | 'auto';
 
 export function claudePermissionHookMatcher(
   mode: HookPermissionMode,
-  options: { includeReads?: boolean } = {},
+  options: { includeReads?: boolean; untrusted?: boolean } = {},
 ): string {
-  // Peer runs include reads so the daemon can reject `~/.paboot` paths; normal
-  // runs keep the historical "reads are not gated" behaviour and pay no RTT.
-  const reads = options.includeReads ? 'Read|Grep|Glob|' : '';
-  const gated = mode === 'ask'
-    ? `${reads}Bash|Write|Edit|MultiEdit|NotebookEdit|WebSearch|WebFetch`
-    : `${reads}Bash|WebSearch|WebFetch`;
+  // Runs tainted by untrusted remote peer input must intercept every mutating,
+  // shell, outbound-web, and MCP call — including memory and plans servers —
+  // regardless of the session's permission mode.
+  if (options.untrusted) {
+    const reads = options.includeReads ? 'Read|Grep|Glob|' : '';
+    return `${reads}Bash|Write|Edit|MultiEdit|NotebookEdit|WebSearch|WebFetch|mcp__.*`;
+  }
+  // Peer runs include reads and web tools so the daemon's peer policy can
+  // enforce workspace/dataDir boundaries and decide read vs write access;
+  // normal runs keep reads and web queries un-gated and pay no RTT.
+  const peerExtras = options.includeReads ? 'Read|Grep|Glob|WebSearch|WebFetch|' : '';
+  const gated =
+    mode === 'readOnly'
+      ? `${peerExtras}Bash|Write|Edit|MultiEdit|NotebookEdit`
+      : `${peerExtras}Bash`;
   return `${gated}|mcp__(?!paboot_memory__|paboot_plans__).*`;
 }

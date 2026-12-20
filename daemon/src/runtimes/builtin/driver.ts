@@ -63,6 +63,7 @@ import type { AgentPromptPreset, PromptSectionSpec } from './prompt.js';
 import { generateSessionTitle, titleFromPrompt } from '../../runs/session-title.js';
 import { isBypassAllowed } from '../../permissions/security-profile.js';
 import { hardDenyRoots } from './security/deny-roots.js';
+import { extraSpaceDirs } from '../../spaces/bundled.js';
 import { parseStructuredAnswers, readAnswerText } from '../../permissions/question-answers.js';
 import { blocksAfterUntrustedInput } from '../../permissions/taint.js';
 
@@ -105,11 +106,16 @@ async function runBuiltin(
     const builtinConfig = ctx.builtinConfig ?? DEFAULT_BUILTIN_CONFIG;
     const budget = resolveContextBudget(builtinConfig, resolved.snapshot.contextWindow);
     const ownKnowledgeRoot = ctx.knowledge ? ctx.knowledge.root(workspace.id) : null;
+    const loadedSpaceDirs = (ctx.spaces?.list() ?? [])
+      .map((def) => def.sourceDir)
+      .filter((dir): dir is string => typeof dir === 'string' && dir.length > 0);
     const denyRoots = [
-      // Daemon internals are off-limits under every profile. Memory goes through
-      // its MCP server; own knowledge root is exempted below for local runs,
-      // while daemon-owned metadata files inside it stay strictly denied.
-      ...hardDenyRoots(ctx.config.dataDir),
+      // Daemon internals and executable custom-space dirs (including resolved
+      // symlink targets of loaded space definitions) are off-limits under every
+      // profile. Memory goes through its MCP server; own knowledge root is
+      // exempted below for local runs, while daemon-owned metadata files inside
+      // it stay strictly denied.
+      ...hardDenyRoots(ctx.config.dataDir, [...extraSpaceDirs(ctx.config.dataDir), ...loadedSpaceDirs]),
       ...(ownKnowledgeRoot
         ? [
             path.join(ownKnowledgeRoot, 'knowledge', '.meta.json'),
@@ -121,7 +127,9 @@ async function runBuiltin(
     ];
     // The agent may follow a pointer into its own workspace data root
     // (`<dataDir>/workspaces/<id>`: WORKSPACE.md, conventions, knowledge).
-    const allowRoots = ownKnowledgeRoot ? [ownKnowledgeRoot] : [];
+    // Peer runs never receive this exemption; built-in/managed shared workspaces
+    // are handled explicitly via `unrestrictedRoots` below.
+    const allowRoots = !req.peerToolPolicy && ownKnowledgeRoot ? [ownKnowledgeRoot] : [];
     // Exempt daemon-owned roots from ancestor denies while keeping write grants
     // and deeper metadata denies enforced:
     // - Peer runs: only the shared built-in space / managed container root.
@@ -398,10 +406,18 @@ async function runBuiltin(
     }
     const nativeProvider = new NativeToolProvider(nativeTools);
     const toolProviders: ToolProvider[] = [nativeProvider];
-    // The daemon assembled this run's MCP servers; mount the entries that
-    // actually exist (the dev tsx runner may not have compiled dist/).
-    const mcpServers = (req.readOnly ? [] : (req.toolServers ?? [])).filter((spec) => {
+    // The daemon assembled this run's MCP servers (already filtered by
+    // `perRunToolServers` for read-only / cabinet / peer runs). Under readOnly,
+    // keep only read-safe internal servers (`paboot_memory`, `paboot_plans`);
+    // mutations inside `paboot_memory` are still hard-denied by the evaluator
+    // and internal memory route. Only skip missing entry scripts for internal
+    // `paboot_*` servers (the dev tsx runner may not have compiled dist/).
+    const mcpServers = (req.toolServers ?? []).filter((spec) => {
+      if (req.readOnly && spec.name !== 'paboot_memory' && spec.name !== 'paboot_plans') {
+        return false;
+      }
       if (spec.transport !== 'stdio') return true;
+      if (!spec.name.startsWith('paboot_') || spec.command !== process.execPath) return true;
       const entry = spec.args[0];
       return typeof entry === 'string' && fs.existsSync(entry);
     });
@@ -494,12 +510,19 @@ async function runBuiltin(
       return assembled;
     };
 
+    const rawEffort = req.modelParameters?.['reasoningEffort'];
+    const reasoningEffort =
+      rawEffort === 'low' || rawEffort === 'medium' || rawEffort === 'high' || rawEffort === 'xhigh'
+        ? rawEffort
+        : undefined;
+
     // [debug] wire the per-step snapshot; the recorder no-ops when idle
     const debugRecorder = ctx.debug;
     const kernel = new AgentKernel({
       provider: resolved.provider,
       model: resolved.model,
       modelSnapshot: resolved.snapshot,
+      ...(reasoningEffort ? { reasoningEffort } : {}),
       threadId: thread.id,
       transcript,
       toolDescriptors: visibleTools,
@@ -560,6 +583,7 @@ async function runBuiltin(
     const defaultTitle = titlePrompt ? titleFromPrompt(titlePrompt) : null;
     const generateTitle =
       isFirstTurn &&
+      !session.direct_agent_id &&
       defaultTitle !== null &&
       (session.title === null || session.title === defaultTitle);
     const titleTask = generateTitle

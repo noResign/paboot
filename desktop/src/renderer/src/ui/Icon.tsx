@@ -16,6 +16,7 @@ export type IconName =
   | 'chevron-right'
   | 'chevron-left'
   | 'arrow-left'
+  | 'arrow-up'
   | 'x'
   | 'more'
   | 'message'
@@ -39,7 +40,8 @@ export type IconName =
   | 'eye-off'
   | 'send'
   | 'zap'
-  | 'layers';
+  | 'layers'
+  | 'shield';
 
 const GLYPHS: Record<IconName, ReactNode> = {
   plus: (
@@ -63,6 +65,12 @@ const GLYPHS: Record<IconName, ReactNode> = {
     <>
       <path d="M19 12H5" />
       <path d="m12 19-7-7 7-7" />
+    </>
+  ),
+  'arrow-up': (
+    <>
+      <path d="M12 19V5" />
+      <path d="m5 12 7-7 7 7" />
     </>
   ),
   x: (
@@ -187,6 +195,7 @@ const GLYPHS: Record<IconName, ReactNode> = {
       <path d="m2 17 10 5 10-5" />
     </>
   ),
+  shield: <path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3Z" />,
 };
 
 export function isIconName(name: string): name is IconName {

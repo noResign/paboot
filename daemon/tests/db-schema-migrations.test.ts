@@ -24,6 +24,7 @@ idx_agent_tasks_agent
 idx_agent_tasks_panel
 idx_agent_tasks_run
 idx_agent_tasks_session
+idx_agent_tasks_session_turn
 idx_agent_tasks_status
 idx_agent_threads_agent
 idx_agents_panel
@@ -34,6 +35,7 @@ idx_events_room
 idx_events_run_seq
 idx_mcp_servers_enabled
 idx_messages_committed
+idx_messages_session_turn
 idx_native_compactions_thread
 idx_native_messages_context
 idx_native_messages_thread_seq
@@ -51,10 +53,13 @@ idx_quick_prompts_scope
 idx_runs_agent
 idx_runs_command
 idx_runs_peer_client_run
+idx_runs_session_status
+idx_runs_session_turn
 idx_runs_task
 idx_session_agents_agent
 idx_session_turns_command
 idx_session_turns_session
+idx_sessions_direct_agent
 idx_sessions_plan
 idx_sessions_workspace
 idx_tasks_due

@@ -8,6 +8,7 @@ final class SessionPermissionsViewController: UIViewController {
 
     private let runtime: String
     private let bypassAllowed: Bool
+    private let lockedReadOnly: Bool
     private lazy var viewModel = SessionPermissionsViewModel(sessionId: sessionId)
     private let sessionId: String
     private var cancellables = Set<AnyCancellable>()
@@ -20,6 +21,7 @@ final class SessionPermissionsViewController: UIViewController {
     private let retryButton = UIButton(type: .system)
 
     private var permissionRows: [PermissionModeRow] = []
+    private let lockedNoteLabel = UILabel()
     private let grantsStack = UIStackView()
     private let emptyGrantsLabel = UILabel()
     private let bypassNoteLabel = UILabel()
@@ -27,10 +29,16 @@ final class SessionPermissionsViewController: UIViewController {
 
     private var hasPresentedActionError = false
 
-    init(sessionId: String, runtime: String, bypassAllowed: Bool) {
+    init(
+        sessionId: String,
+        runtime: String,
+        bypassAllowed: Bool,
+        lockedReadOnly: Bool = false
+    ) {
         self.sessionId = sessionId
         self.runtime = runtime
         self.bypassAllowed = bypassAllowed
+        self.lockedReadOnly = lockedReadOnly
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -60,7 +68,7 @@ final class SessionPermissionsViewController: UIViewController {
         configureContent()
         bind()
 
-        Task { await viewModel.load() }
+        Task { [weak self] in await self?.viewModel.load() }
     }
 
     private func configureScrollView() {
@@ -144,9 +152,12 @@ final class SessionPermissionsViewController: UIViewController {
                 title: option.title,
                 detail: option.detail
             )
+            row.isEnabled = !lockedReadOnly
+            row.alpha = lockedReadOnly && option.mode != "readOnly" ? 0.45 : 1.0
             row.addAction(
                 UIAction { [weak self] _ in
-                    Task { await self?.viewModel.setMode(option.mode) }
+                    guard let self, !self.lockedReadOnly else { return }
+                    Task { [weak self] in await self?.viewModel.setMode(option.mode) }
                 },
                 for: .touchUpInside
             )
@@ -154,7 +165,16 @@ final class SessionPermissionsViewController: UIViewController {
             contentStack.addArrangedSubview(row)
         }
 
-        if let lastRow = permissionRows.last {
+        lockedNoteLabel.text = "该 Bot 在 Bot 管理页设为只读，会话权限已锁定为 Read-only；如需修改代码或执行写命令，请前往「设置 → Bots」切换为可写。"
+        lockedNoteLabel.font = Typography.caption
+        lockedNoteLabel.textColor = Theme.Colors.textSecondary
+        lockedNoteLabel.numberOfLines = 0
+        lockedNoteLabel.isHidden = !lockedReadOnly
+        contentStack.addArrangedSubview(lockedNoteLabel)
+
+        if lockedReadOnly {
+            contentStack.setCustomSpacing(Spacing.lg, after: lockedNoteLabel)
+        } else if let lastRow = permissionRows.last {
             contentStack.setCustomSpacing(Spacing.lg, after: lastRow)
         }
 
@@ -169,7 +189,7 @@ final class SessionPermissionsViewController: UIViewController {
         grantsStack.spacing = Spacing.xs
         contentStack.addArrangedSubview(grantsStack)
 
-        bypassNoteLabel.text = "当前为绕过审批，已授权工具处于暂停状态"
+        bypassNoteLabel.text = "当前为 Bypass，已授权工具处于暂停状态"
         bypassNoteLabel.font = Typography.caption
         bypassNoteLabel.textColor = Theme.Colors.warning
         bypassNoteLabel.numberOfLines = 0
@@ -226,9 +246,12 @@ final class SessionPermissionsViewController: UIViewController {
     }
 
     private func render(_ state: SessionPermissionsViewModel.State) {
-        let mode = PermissionModeOptions.clamp(state.mode, bypassAllowed: bypassAllowed)
+        let mode = lockedReadOnly
+            ? "readOnly"
+            : PermissionModeOptions.clamp(state.mode, bypassAllowed: bypassAllowed)
         for row in permissionRows {
             row.setSelected(row.mode == mode)
+            row.isEnabled = !lockedReadOnly
         }
 
         rebuildGrants(state.grants)

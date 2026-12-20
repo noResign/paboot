@@ -50,7 +50,7 @@ async function startApi(): Promise<Harness> {
     name: 'demo',
     path: workspacePath,
     defaultRuntime: 'codex',
-    defaultPermissionMode: 'acceptEdits',
+    defaultPermissionMode: 'auto',
   });
 
   const starts: RuntimeDriverRequest[] = [];
@@ -153,17 +153,17 @@ describe('workspace new-session defaults', () => {
 
     const [session] = h.db.sessions.listSessions();
     expect(session?.runtime).toBe('codex');
-    expect(session?.permission_mode).toBe('acceptEdits');
-    expect(h.starts[0]?.permissionMode).toBe('acceptEdits');
+    expect(session?.permission_mode).toBe('auto');
+    expect(h.starts[0]?.permissionMode).toBe('auto');
   });
 
   it('lets an explicit request override the workspace defaults', async () => {
     const h = await startApi();
-    await (await chat(h.db, h.base, { prompt: 'hi', runtime: 'claude', permissionMode: 'ask' })).text();
+    await (await chat(h.db, h.base, { prompt: 'hi', runtime: 'claude', permissionMode: 'readOnly' })).text();
 
     const [session] = h.db.sessions.listSessions();
     expect(session?.runtime).toBe('claude');
-    expect(session?.permission_mode).toBe('ask');
+    expect(session?.permission_mode).toBe('readOnly');
   });
 
   it('keeps an existing session on its own runtime and mode', async () => {
@@ -172,7 +172,7 @@ describe('workspace new-session defaults', () => {
       id: 'session-existing',
       runtime: 'claude',
       workspaceId: h.workspaceId,
-      permissionMode: 'ask',
+      permissionMode: 'readOnly',
       cwd: tempDir('paboot-default-cwd-'),
     });
 
@@ -180,7 +180,7 @@ describe('workspace new-session defaults', () => {
 
     const session = h.db.sessions.getSession(created.id)!;
     expect(session.runtime).toBe('claude');
-    expect(session.permission_mode).toBe('ask');
+    expect(session.permission_mode).toBe('readOnly');
   });
 
   it('validates and clears defaults through PATCH /api/workspaces/:id', async () => {

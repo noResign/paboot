@@ -45,6 +45,8 @@ export interface ModelOptionDto {
   parameters?: ModelParameterDto[];
   /** False when the model cannot accept image input. */
   supportsImages?: boolean;
+  /** True when the runtime marks this model as its default. */
+  isDefault?: boolean;
 }
 
 export interface AgentModelsResponse {

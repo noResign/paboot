@@ -1,4 +1,5 @@
 import type { AppContext } from '../app/context.js';
+import { ENV_KEY_PATTERN } from './user-servers.js';
 import type { ToolServerSpec } from '../runtimes/types.js';
 
 /**
@@ -108,6 +109,8 @@ export interface PerRunToolServerOptions {
   purpose?: string | null;
   /** Implementation sessions (bound to a plan) also get the plan tools. */
   planId?: string | null;
+  /** When true, omit mutating internal (`paboot_tasks`, `paboot_todos`) and external MCP servers. */
+  readOnly?: boolean;
 }
 
 /**
@@ -122,17 +125,20 @@ export function perRunToolServers(
   options: PerRunToolServerOptions = {},
 ): ToolServerSpec[] {
   const servers: ToolServerSpec[] = [];
-  if (ctx.mcpServerPath) servers.push(taskToolServer(ctx, runId));
-  if (ctx.todoMcpServerPath) servers.push(todoToolServer(ctx, runId));
+  if (!options.readOnly) {
+    if (ctx.mcpServerPath) servers.push(taskToolServer(ctx, runId));
+    if (ctx.todoMcpServerPath) servers.push(todoToolServer(ctx, runId));
+  }
   if (ctx.memoryMcpServerPath) servers.push(memoryToolServer(ctx, runId, sessionId, runtime));
   if (ctx.planMcpServerPath && (options.purpose === 'cabinet' || options.planId)) {
     servers.push(planToolServer(ctx, runId));
   }
+  if (options.readOnly) return servers;
   // Internal names always win; space/user servers cannot shadow paboot_*
   // (validation also rejects the prefix, this is the second line of defense).
   const taken = new Set(servers.map((server) => server.name));
   for (const server of [...(options.spaceServers ?? []), ...(options.userServers ?? [])]) {
-    if (taken.has(server.name)) continue;
+    if (server.name.startsWith('paboot_') || taken.has(server.name)) continue;
     taken.add(server.name);
     servers.push(server);
   }
@@ -158,7 +164,7 @@ export function codexToolServerArgs(servers: ToolServerSpec[]): string[] {
       args.push('-c', `${prefix}.command=${tomlString(server.command)}`);
       args.push('-c', `${prefix}.args=[${server.args.map(tomlString).join(',')}]`);
       const env = Object.entries(server.env)
-        .map(([key, value]) => `${key}=${tomlString(value)}`)
+        .map(([key, value]) => `${ENV_KEY_PATTERN.test(key) ? key : tomlString(key)}=${tomlString(value)}`)
         .join(',');
       args.push('-c', `${prefix}.env={${env}}`);
     } else if (server.transport === 'http') {

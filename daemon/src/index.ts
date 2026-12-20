@@ -138,6 +138,29 @@ async function main(): Promise<void> {
       : undefined;
   });
   const workspacePathsBeforeSeed = new Set(db.workspaces.listWorkspaces().map((workspace) => workspace.path));
+  const registry = createRegistry();
+  log.info('paboot daemon starting');
+  log.info(`data dir: ${config.dataDir}`);
+  log.info(`workspace: ${config.workspace}`);
+
+  // Probe every registered runtime concurrently before seeding built-in spaces
+  // so preset Bots can pick their preferred available backend (Codex, DeepSeek,
+  // Antigravity, Builtin, or Claude) instead of seeing unprobed runtimes as missing.
+  const detections = await Promise.all(
+    registry.list().map(async (entry) => ({
+      id: entry.id,
+      detection: await registry.detect(entry.id, process.env),
+    })),
+  );
+  const claude = detections.find((item) => item.id === 'claude')?.detection;
+  if (claude?.available) {
+    const authState = claude.authed === true ? 'authenticated' : claude.authed === false ? 'NOT authenticated' : 'auth unknown';
+    log.info(`claude: v${claude.version ?? '?'} (${authState})`);
+    log.info(`claude capabilities: ${JSON.stringify(claude.capabilities)}`);
+  } else {
+    log.warn(`claude runtime NOT available: ${claude?.error ?? 'not found'}`);
+  }
+
   // Built-in spaces are product assets shipped with the daemon. Their
   // definitions/content are read-only package files; their fixed cwd is created
   // below `<dataDir>/spaces/<key>/` so installed packages need no write access.
@@ -156,6 +179,7 @@ async function main(): Promise<void> {
   ensureBuiltinSpaces(db, builtinDefinitions, {
     dataDir: config.dataDir,
     knowledge,
+    registry,
   });
   // Remove the retired `defaultworkspace` fallback. Empty rows disappear; the
   // rare old row that still owns sessions is demoted to a normal workspace so
@@ -215,20 +239,6 @@ async function main(): Promise<void> {
   // dangling rows once at boot so the task list cannot show broken entries.
   const orphanedTasks = db.scheduledTasks.deleteOrphanedScheduledTasks();
   if (orphanedTasks > 0) log.warn(`deleted ${orphanedTasks} scheduled task(s) whose session no longer exists`);
-  const registry = createRegistry();
-
-  log.info('paboot daemon starting');
-  log.info(`data dir: ${config.dataDir}`);
-  log.info(`workspace: ${config.workspace}`);
-
-  const claude = await registry.detect('claude', process.env);
-  if (claude?.available) {
-    const authState = claude.authed === true ? 'authenticated' : claude.authed === false ? 'NOT authenticated' : 'auth unknown';
-    log.info(`claude: v${claude.version ?? '?'} (${authState})`);
-    log.info(`claude capabilities: ${JSON.stringify(claude.capabilities)}`);
-  } else {
-    log.warn(`claude runtime NOT available: ${claude?.error ?? 'not found'}`);
-  }
 
   const builtinConfig = await loadBuiltinConfig(config.dataDir);
   logBuiltinConfigWarnings(builtinConfig);

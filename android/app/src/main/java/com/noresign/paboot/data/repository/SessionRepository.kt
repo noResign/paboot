@@ -100,6 +100,24 @@ class SessionRepository(
         }
     }
 
+    suspend fun clearSessionHistory(id: String): NetworkResult<Boolean> {
+        val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
+        return when (val r = safeApiCall { api.clearSessionHistory(id) }) {
+            is NetworkResult.Success -> NetworkResult.Success(true)
+            is NetworkResult.Error -> {
+                // Backward compatibility with older daemons that predate `POST /clear-history`.
+                if (r.code == 404) {
+                    when (val del = safeApiCall { api.deleteSession(id) }) {
+                        is NetworkResult.Success -> NetworkResult.Success(false)
+                        is NetworkResult.Error -> del
+                    }
+                } else {
+                    r
+                }
+            }
+        }
+    }
+
     suspend fun deletePermissionGrants(id: String): NetworkResult<Unit> {
         val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
         return when (val r = safeApiCall { api.deletePermissionGrants(id) }) {

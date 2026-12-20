@@ -138,7 +138,7 @@ describe('startAntigravityRun', () => {
       model: 'gemini-4-neon',
       modelParameters: { reasoningEffort: 'high' },
       bin: 'agy',
-      permissionMode: 'acceptEdits',
+      permissionMode: 'auto',
       toolServers: [toolServer],
       deps: { permissions, notifier, db },
       onNativeSessionId,
@@ -200,7 +200,7 @@ describe('startAntigravityRun', () => {
       cwd: '/workspace',
       resumeSessionId: 'agy-old',
       bin: 'agy',
-      permissionMode: 'ask',
+      permissionMode: 'readOnly',
       deps: { permissions, notifier, db },
       onEvent: (event) => events.push(event),
     });
@@ -211,7 +211,7 @@ describe('startAntigravityRun', () => {
     expect(rpc.requests[0]?.params).toMatchObject({ sessionId: 'agy-old', cwd: '/workspace' });
   });
 
-  it('routes session/request_permission through PermissionManager and auto-allows edits under acceptEdits', async () => {
+  it('routes session/request_permission through PermissionManager and auto-allows edits under auto', async () => {
     let bashDecision: unknown;
     let editDecision: unknown;
     rpc.request.mockImplementation(async (method: string) => {
@@ -251,7 +251,7 @@ describe('startAntigravityRun', () => {
       prompt: 'edit and run',
       cwd: '/workspace',
       bin: 'agy',
-      permissionMode: 'acceptEdits',
+      permissionMode: 'auto',
       deps: { permissions, notifier, db },
       onEvent: (event) => events.push(event),
     });
@@ -284,7 +284,7 @@ describe('startAntigravityRun', () => {
         prompt: 'describe image',
         cwd: '/workspace',
         bin: 'agy',
-        permissionMode: 'ask',
+        permissionMode: 'auto',
         images: [{ id: 'img-1', mediaType: 'image/png', storagePath: imgPath }],
         deps: { permissions, notifier, db },
         onEvent: (event) => events.push(event),

@@ -51,9 +51,10 @@ export function memoryRecall(
   session: SessionRow,
   workspace: WorkspaceRow,
   prompt: string,
+  runtime: string = session.runtime,
 ): RunMemoryRecall | null {
   if (!ctx.memory) return null;
-  if (session.runtime === 'command') return null;
+  if (runtime === 'command') return null;
   if (session.purpose === 'task_config') return null;
   if (session.memory_mode !== 'normal') return null;
   const cue = shouldRecall(prompt);

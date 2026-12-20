@@ -7,8 +7,8 @@ import path from 'node:path';
  * or the memory database. Reads are otherwise ungated under `local`, so these
  * roots are the only barrier.
  */
-export function hardDenyRoots(dataDir: string): string[] {
-  return [
+export function hardDenyRoots(dataDir: string, extraRoots: readonly string[] = []): string[] {
+  const roots = [
     path.join(dataDir, 'token'),
     path.join(dataDir, 'paboot.sqlite'),
     path.join(dataDir, 'paboot.sqlite-wal'),
@@ -19,5 +19,10 @@ export function hardDenyRoots(dataDir: string): string[] {
     path.join(dataDir, 'attachments'),
     path.join(dataDir, 'workspaces'),
     path.join(dataDir, 'memory'),
+    path.join(dataDir, 'custom-spaces'),
   ];
+  for (const extra of extraRoots) {
+    if (extra && !roots.includes(extra)) roots.push(extra);
+  }
+  return roots;
 }

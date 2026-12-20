@@ -5,7 +5,8 @@ import {
   collectSpaceCapabilityBlocks,
   semanticBlocksToSections,
 } from '../context/semantic.js';
-import { inheritedMcpEnv } from '../mcp/user-servers.js';
+import { inheritedMcpEnv, isValidExternalToolServerSpec } from '../mcp/user-servers.js';
+import { log } from '../platform/log.js';
 import type { ToolServerSpec } from '../runtimes/types.js';
 import { workspaceSpaceKey } from '../spaces/identity.js';
 
@@ -20,11 +21,13 @@ export function spaceCapabilityContext(
   ctx: AppContext,
   session: SessionRow,
   workspace: WorkspaceRow,
+  runtime: string = session.runtime,
 ): ContextPrelude | null {
-  if (session.runtime === 'builtin' || session.runtime === 'command') return null;
-  const blocks = collectSpaceCapabilityBlocks(ctx, session, workspace);
+  if (runtime === 'builtin' || runtime === 'command') return null;
+  if (session.purpose === 'peer') return null;
+  const blocks = collectSpaceCapabilityBlocks(ctx, session, workspace, runtime);
   if (blocks.length === 0) return null;
-  return renderContextPrelude(semanticBlocksToSections(blocks), session.runtime);
+  return renderContextPrelude(semanticBlocksToSections(blocks), runtime);
 }
 
 /**
@@ -63,10 +66,27 @@ export function collectSpaceToolServers(
       workspace,
       templateKey,
     }) ?? []
-  ).map((spec): ToolServerSpec =>
-    spec.transport === 'stdio'
-      ? { ...spec, env: { ...inheritedMcpEnv(), ...(spec.env ?? {}) } }
-      : spec,
-  );
+  )
+    .filter((spec) => {
+      if (isValidExternalToolServerSpec(spec)) return true;
+      log.warn(
+        `space "${templateKey ?? 'unknown'}": skipped invalid dynamic MCP server "${String((spec as { name?: unknown } | null)?.name ?? '')}"`,
+      );
+      return false;
+    })
+    .map((spec): ToolServerSpec =>
+      spec.transport === 'stdio'
+        ? {
+            ...spec,
+            env: {
+              ...inheritedMcpEnv(),
+              ...(process.env['ELECTRON_RUN_AS_NODE']
+                ? { ELECTRON_RUN_AS_NODE: process.env['ELECTRON_RUN_AS_NODE'] }
+                : {}),
+              ...(spec.env ?? {}),
+            },
+          }
+        : spec,
+    );
   return [...declarative, ...registered];
 }

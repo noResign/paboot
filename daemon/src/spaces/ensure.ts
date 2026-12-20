@@ -30,7 +30,7 @@ function prepareRuntimeCwd(dataDir: string, definition: SpaceDefinition): string
   fs.mkdirSync(baseDir, { recursive: true });
   const base = fs.realpathSync(baseDir);
   const relative = path.relative(base, realPath);
-  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
     throw new Error(`space "${definition.key}" cwd escapes its runtime home: ${realPath}`);
   }
   return realPath;
@@ -85,6 +85,7 @@ export function ensureBuiltinSpaces(
             registry: options.registry,
             definition,
             workspace,
+            seededName,
           });
           workspace = applied.workspace;
         } else {

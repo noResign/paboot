@@ -24,6 +24,8 @@ export interface SessionRow {
   direct_agent_id?: string | null;
   /** High-water mark for `events.room_seq` preserved across history pruning. */
   room_seq_floor?: number;
+  /** High-water mark for `messages.committed_seq` preserved across history pruning/clearing. */
+  committed_seq_floor?: number;
   /** Implementation session bound to a `kind='plan'` knowledge document. */
   plan_id?: string | null;
   /** `normal` | `no_injection` | `off`; capture/injection policy. */

@@ -34,6 +34,7 @@ object RuntimeIdentities {
         // 两个 agent 同图标时，选择器里只剩颜色可分辨。
         "codex" to RuntimeIdentity("codex", "Codex", Icons.Rounded.Terminal, Color(0xFF10A37F)),
         "deepseek" to RuntimeIdentity("deepseek", "DeepSeek Harness", Icons.Rounded.Bolt, Color(0xFF4D6BFE)),
+        "antigravity" to RuntimeIdentity("antigravity", "Antigravity", Icons.Rounded.Bolt, Color(0xFF4285F4)),
         "builtin" to RuntimeIdentity("builtin", "Builtin", Icons.Rounded.Build, Color(0xFF7C3AED)),
     )
 
@@ -68,41 +69,56 @@ internal fun permissionModeOptions(
     return if (bypassAllowed) options else options.filter { (mode, _) -> mode != "bypass" }
 }
 
+/** Map legacy wire values (`ask`, `acceptEdits`, etc.) onto the 3-tier model. */
+internal fun normalizePermissionMode(mode: String?): String = when (mode) {
+    "readOnly", "plan" -> "readOnly"
+    "bypass", "bypassPermissions" -> "bypass"
+    "auto", "ask", "acceptEdits", "default" -> "auto"
+    else -> "auto"
+}
+
 /** A server-strict daemon silently downgrades bypass; mirror that in the UI. */
-internal fun clampPermissionMode(mode: String, bypassAllowed: Boolean): String =
-    if (!bypassAllowed && mode == "bypass") "acceptEdits" else mode
+internal fun clampPermissionMode(mode: String, bypassAllowed: Boolean): String {
+    val normalized = normalizePermissionMode(mode)
+    return if (!bypassAllowed && normalized == "bypass") "auto" else normalized
+}
 
 internal fun permissionModeLabel(mode: String): String = when (mode) {
-    "ask" -> "询问"
-    "acceptEdits" -> "自动接受编辑"
-    "bypass" -> "完全权限"
+    "readOnly", "plan" -> "Read-only"
+    "auto", "ask", "acceptEdits", "default" -> "Auto"
+    "bypass", "bypassPermissions" -> "Bypass"
     else -> mode
 }
 
 private fun buildPermissionModeOptions(runtime: String?): List<Pair<String, String>> = when (runtime) {
     "codex" -> listOf(
-        "ask" to "工作区沙箱；不受信任的命令需要审批，工作区编辑可能自动执行",
-        "acceptEdits" to "工作区沙箱内的命令和编辑可自动执行；提权由 Codex 请求审批",
-        "bypass" to "关闭沙箱并跳过工具审批（高风险）",
+        "readOnly" to "只读分析与查代码，禁止改文件与执行写命令",
+        "auto" to "常规开发、联网与常用 MCP 自动放行；高危/不可逆命令仍需审批",
+        "bypass" to "关闭沙箱并跳过全部工具审批（高风险）",
     )
     "deepseek" -> listOf(
-        "ask" to "只读沙箱；写文件或提权命令需要审批",
-        "acceptEdits" to "工作区可写；越出工作区的操作需要审批",
-        "bypass" to "关闭沙箱并跳过工具审批（高风险）",
+        "readOnly" to "只读沙箱；可分析代码与联网查询，禁止写入与写命令",
+        "auto" to "工作区读写、常规命令与常用 MCP 自动放行；高危命令仍需审批",
+        "bypass" to "关闭沙箱并跳过全部工具审批（高风险）",
+    )
+    "antigravity" -> listOf(
+        "readOnly" to "仅只读分析、检索与联网；禁止修改文件与执行写命令",
+        "auto" to "常规编辑、开发命令、联网与常用 MCP 自动放行；高危命令仍需审批",
+        "bypass" to "自动放行全部工具审批（高风险）",
     )
     "claude" -> listOf(
-        "ask" to "修改类操作询问",
-        "acceptEdits" to "编辑自动放行，Bash 仍询问",
-        "bypass" to "全部通过（高风险）",
+        "readOnly" to "只读分析与规划；禁止修改文件与执行写命令",
+        "auto" to "编辑、常规命令、联网与常用 MCP 自动放行；高危命令仍需审批",
+        "bypass" to "全部工具直接放行（高风险）",
     )
     "builtin" -> listOf(
-        "ask" to "Read 自动；写入、命令和 MCP 工具需要审批",
-        "acceptEdits" to "工作区内写入自动；命令和 MCP 工具仍需审批",
-        "bypass" to "全路径读写且跳过审批（极高风险）",
+        "readOnly" to "只读模式；不挂载写工具，禁止改文件与执行写命令",
+        "auto" to "工作区内读写、常规命令、联网与常用 MCP 自动放行；高危命令仍需审批",
+        "bypass" to "全路径读写且跳过全部审批（极高风险）",
     )
     else -> listOf(
-        "ask" to "按 Agent 默认规则审批，具体范围见新建会话页",
-        "acceptEdits" to "减少审批；部分 Agent 也会自动执行命令",
-        "bypass" to "跳过工具审批（高风险）",
+        "readOnly" to "只读分析与规划；禁止修改文件与执行写命令",
+        "auto" to "常规开发、测试、联网与常用 MCP 自动放行；仅高危/不可逆命令需审批",
+        "bypass" to "跳过全部工具审批（高风险）",
     )
 }

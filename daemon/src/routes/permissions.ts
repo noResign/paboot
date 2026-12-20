@@ -4,9 +4,11 @@ import type { AppContext } from '../app/context.js';
 import { evaluatePeerTool, getExposure } from '../peer/index.js';
 import type { PermissionDecision, PermissionRequest } from '../permissions/permissions.js';
 import type { PermissionDto } from '../types/api.js';
-import { isReadOnlyBash } from '../permissions/command-safety.js';
-import { grantKeyCandidates, toGrantKey } from '../permissions/tool-grants.js';
+import { evaluateToolPermission, isHighRiskApprovalRequired } from '../permissions/evaluator.js';
+import { fromLegacyPermissionMode } from '../permissions/permission-mode.js';
+import { toGrantKey } from '../permissions/tool-grants.js';
 import { blocksAfterUntrustedInput } from '../permissions/taint.js';
+import { workspaceRoots } from '../workspaces/workspace-service.js';
 
 function toDto(p: PermissionRequest): PermissionDto {
   return {
@@ -70,6 +72,13 @@ export function registerPermissionRoutes(app: Express, ctx: AppContext): void {
         res.status(409).json({ error: 'permission already resolved', code: 'permission_resolved' });
         return;
       }
+      if (isHighRiskApprovalRequired(p.toolName, p.toolInput)) {
+        res.status(400).json({
+          error: 'high-risk operations require per-call confirmation and cannot be granted with allow_all',
+          code: 'allow_all_not_permitted',
+        });
+        return;
+      }
       const grantKey = toGrantKey(p.toolName);
       ctx.db.sessions.addPermissionGrant(p.sessionId, grantKey);
       ctx.permissions.allowAll(p.sessionId, grantKey);
@@ -124,15 +133,22 @@ export function registerPermissionRoutes(app: Express, ctx: AppContext): void {
       const agent = run.agent_id ? getAgent(ctx.db, run.agent_id) : undefined;
       const session = ctx.db.sessions.getSession(sessionId);
       const workspace = agent ? ctx.db.workspaces.getWorkspace(agent.workspaceId) : undefined;
+      const exemptRoots =
+        workspace && (workspace.builtin_key || workspace.is_managed_cwd === 1)
+          ? [workspace.path]
+          : [];
       const verdict = evaluatePeerTool({
         enabled: exposure.enabled,
         contract: exposure.contract,
         agentReadOnly: agent?.readOnly === true,
         cwd: session?.cwd ?? workspace?.path ?? '',
-        roots: [session?.cwd, workspace?.path, ...(agent?.extraDirs ?? [])].filter(
-          (root): root is string => typeof root === 'string' && root !== '',
-        ),
+        roots: [
+          session?.cwd,
+          ...(workspace ? workspaceRoots(ctx.db, workspace) : []),
+          ...(agent?.extraDirs ?? []),
+        ].filter((root): root is string => typeof root === 'string' && root !== ''),
         dataDir: ctx.config.dataDir,
+        exemptRoots,
         toolName,
         toolInput: body.toolInput ?? null,
       });
@@ -140,33 +156,20 @@ export function registerPermissionRoutes(app: Express, ctx: AppContext): void {
       res.json({ id: p.id, status: p.status });
       return;
     }
-    // `runs.permission_mode` is the effective mode resolved at the API boundary.
-    // Bypass auto-approves without broadcasting; ask / acceptEdits still ask.
-    if (run.permission_mode === 'bypass') {
-      ctx.permissions.decide(p.id, 'allow', 'bypass');
+    const runAgent = run.agent_id ? getAgent(ctx.db, run.agent_id) : undefined;
+    const verdict = evaluateToolPermission(
+      {
+        permissionMode: fromLegacyPermissionMode(run.permission_mode ?? 'auto'),
+        readOnly: runAgent?.readOnly === true,
+        untrustedInput: ctx.db.runs.isRunUntrusted(runId),
+        hasGrant: (key) => ctx.db.sessions.hasPermissionGrant(sessionId, key),
+      },
+      { toolName, toolInput: body.toolInput ?? null },
+    );
+    if (verdict.decision !== 'ask') {
+      ctx.permissions.decide(p.id, verdict.decision, verdict.reason);
       res.json({ id: p.id, status: p.status });
       return;
-    }
-    // An MCP call is covered either by a server-wide grant or by an exact one
-    // (grants written before allowances were widened to the whole server).
-    if (grantKeyCandidates(toolName).some((key) => ctx.db.sessions.hasPermissionGrant(sessionId, key))) {
-      // Already granted for this session: resolve immediately, don't bother the client.
-      ctx.permissions.decide(p.id, 'allow', 'auto-allowed');
-      res.json({ id: p.id, status: p.status });
-      return;
-    }
-    // Read-only Bash commands (ls, cat, node --version, …) are auto-allowed.
-    if (toolName === 'Bash') {
-      const input = body.toolInput;
-      const command =
-        input && typeof input === 'object' && typeof (input as { command?: unknown }).command === 'string'
-          ? (input as { command: string }).command
-          : undefined;
-      if (command !== undefined && isReadOnlyBash(command)) {
-        ctx.permissions.decide(p.id, 'allow', 'read-only command');
-        res.json({ id: p.id });
-        return;
-      }
     }
     // Broadcast to the owning run's SSE stream (no-op if it is already gone —
     // the MCP server will then time out and deny). Remember whether clients saw

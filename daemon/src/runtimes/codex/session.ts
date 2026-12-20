@@ -1,12 +1,10 @@
 import { readCodexInput } from './input.js';
 import { registerActiveRun } from '../active-runs.js';
-import { isReadOnlyBash } from '../../permissions/command-safety.js';
+import { evaluateToolPermission } from '../../permissions/evaluator.js';
 import { log } from '../../platform/log.js';
 import type { ProductPermissionMode } from '../../permissions/permission-mode.js';
 import { ALLOW_ALL_REASON, type PermissionManager } from '../../permissions/permissions.js';
 import type { RunNotifier } from '../../runs/run-notifier.js';
-import { grantKeyCandidates } from '../../permissions/tool-grants.js';
-import { blocksAfterUntrustedInput } from '../../permissions/taint.js';
 import type { NormalizedEvent, QuestionDto } from '../../types/api.js';
 import type { RuntimeImageInput } from '../types.js';
 import { VERSION } from '../../version.js';
@@ -90,11 +88,12 @@ const STDERR_NOTICE_MAX_CHARS = 300;
 /** Product mode → Codex `AskForApproval`. */
 function codexApprovalPolicy(mode: ProductPermissionMode): string {
   switch (mode) {
-    case 'ask':
-      // Ask before anything the sandbox does not already cover.
+    case 'readOnly':
+      // Read-only sandbox; any escalation request goes through the shared PDP.
       return 'untrusted';
-    case 'acceptEdits':
-      // Let the model decide; workspace writes are covered by the sandbox.
+    case 'auto':
+      // Let the model decide; workspace writes are covered by the sandbox and
+      // escalations are evaluated by the shared Policy Decision Point.
       return 'on-request';
     case 'bypass':
       return 'never';
@@ -103,7 +102,7 @@ function codexApprovalPolicy(mode: ProductPermissionMode): string {
 
 /** Product mode → Codex `SandboxMode`. Read-only wins over bypass. */
 export function codexSandbox(mode: ProductPermissionMode, readOnly: boolean): string {
-  if (readOnly) return 'read-only';
+  if (readOnly || mode === 'readOnly') return 'read-only';
   return mode === 'bypass' ? 'danger-full-access' : 'workspace-write';
 }
 
@@ -113,7 +112,7 @@ export function codexTurnSandbox(
   readOnly: boolean,
   writableRoots: readonly string[],
 ): Record<string, unknown> {
-  if (readOnly) return { type: 'readOnly' };
+  if (readOnly || mode === 'readOnly') return { type: 'readOnly' };
   return mode === 'bypass'
     ? { type: 'dangerFullAccess' }
     : { type: 'workspaceWrite', writableRoots: [...writableRoots], networkAccess: false };
@@ -230,32 +229,6 @@ export function startCodexRun(req: CodexRunRequest): CodexActiveRun {
   };
 
   /**
-   * Mirror of the auto-allow rules in `routes/permissions.ts`. That route is
-   * HTTP/hook-shaped and cannot be reused directly; keep the two in sync until
-   * the rule is extracted.
-   */
-  const autoAllowed = (toolName: string, toolInput: unknown): boolean => {
-    if (
-      toolName === 'mcp__paboot_memory__search_memory' ||
-      toolName === 'mcp__paboot_memory__memory_timeline' ||
-      toolName === 'mcp__paboot_memory__memory_source'
-    ) {
-      return true;
-    }
-    if (
-      !req.readOnly &&
-      (toolName === 'mcp__paboot_memory__memory_save' ||
-        toolName === 'mcp__paboot_memory__memory_forget')
-    ) {
-      return true;
-    }
-    if (grantKeyCandidates(toolName).some((key) => db.hasPermissionGrant(req.sessionId, key))) return true;
-    if (toolName !== 'Bash') return false;
-    const command = readString(asRecord(toolInput), 'command');
-    return command !== null && isReadOnlyBash(command);
-  };
-
-  /**
    * Answer a server→client request. Approvals block here until the operator
    * decides — that pending promise IS the remote-approval feature. Everything
    * else must still be answered, or Codex waits forever.
@@ -291,12 +264,17 @@ export function startCodexRun(req: CodexRunRequest): CodexActiveRun {
     const approval = readCodexApproval(method, params, fileChanges);
     if (!approval) throw new Error(`unsupported codex server request: ${method}`);
 
-    if (req.isUntrustedInput?.() && blocksAfterUntrustedInput(approval.toolName)) {
-      return codexApprovalResult('deny', approval);
-    }
-    if (autoAllowed(approval.toolName, approval.toolInput)) {
-      return codexApprovalResult('allow', approval);
-    }
+    const verdict = evaluateToolPermission(
+      {
+        permissionMode: req.permissionMode,
+        readOnly: req.readOnly === true,
+        untrustedInput: req.isUntrustedInput?.() === true,
+        hasGrant: (key) => db.hasPermissionGrant(req.sessionId, key),
+      },
+      { toolName: approval.toolName, toolInput: approval.toolInput },
+    );
+    if (verdict.decision === 'deny') return codexApprovalResult('deny', approval);
+    if (verdict.decision === 'allow') return codexApprovalResult('allow', approval);
 
     const pending = permissions.create(req.id, req.sessionId, approval.toolName, approval.toolInput);
     if (requestId !== undefined) serverRequests.set(requestId, pending.id);

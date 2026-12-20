@@ -64,6 +64,7 @@ import kotlin.math.roundToInt
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.noresign.paboot.network.daemon.dto.SpaceTemplateDto
 import com.noresign.paboot.network.daemon.dto.WorkspaceDto
+import com.noresign.paboot.ui.identity.permissionModeLabel
 import com.noresign.paboot.viewmodel.SettingsUiState
 import com.noresign.paboot.viewmodel.SettingsViewModel
 
@@ -398,8 +399,7 @@ fun WorkspaceManagementScreen(
                                 Text("同时删除该工作区下的 ${workspace.sessionCount} 个会话")
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    "聊天记录、运行事件与会话级授权一并删除；" +
-                                        "电脑上的 Claude Code 会话记录不受影响，同一个目录重新加回来仍能续接。",
+                                    "聊天记录、运行事件、会话级授权以及对应运行时侧会话记录（Claude / Codex / ACP）都会一并永久删除，不可恢复。",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -608,7 +608,7 @@ private fun WorkspaceCard(
                     )
                     Text(
                         "新建会话默认：${workspace.defaultRuntime ?: "跟随全局"} · " +
-                            (workspace.defaultPermissionMode ?: "跟随全局权限"),
+                            (workspace.defaultPermissionMode?.let { permissionModeLabel(it) } ?: "跟随全局权限"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

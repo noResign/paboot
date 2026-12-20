@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 function tempDir(prefix = 'paboot-files-'): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
   tempDirs.push(dir);
   return dir;
 }
@@ -52,7 +52,7 @@ function makeAgent(options: {
       grants: [{ root: options.root, capabilities: ['read', 'write', 'list'] }],
       denyRoots: options.denyRoots ?? [],
     },
-    permissionMode: options.permissionMode ?? 'ask',
+    permissionMode: options.permissionMode ?? 'auto',
     signal: new AbortController().signal,
     budget: { maxSteps: 10, maxToolCalls: 20 },
     eventSink: { emit: (event) => options.events?.push(event) },
@@ -278,10 +278,10 @@ describe('ReadFilesTracker', () => {
 });
 
 describe('Write approval', () => {
-  it('asks before writing and stays put when denied', async () => {
+  it('hard-denies writing under readOnly without asking the broker', async () => {
     const root = tempDir();
-    const broker = vi.fn(async (): Promise<ToolPermissionDecision> => ({ status: 'denied' }));
-    const agent = makeAgent({ root, broker });
+    const broker = vi.fn(async (): Promise<ToolPermissionDecision> => ({ status: 'approved' }));
+    const agent = makeAgent({ root, permissionMode: 'readOnly', broker });
     const registry = new ToolRegistry([new NativeToolProvider([createWriteTool()])]);
 
     const result = await new ToolExecutor({ registry }).execute(
@@ -289,15 +289,15 @@ describe('Write approval', () => {
       agent,
     );
 
-    expect(broker).toHaveBeenCalledOnce();
+    expect(broker).not.toHaveBeenCalled();
     expect(result).toMatchObject({ isError: true });
     expect(fs.existsSync(path.join(root, 'a.txt'))).toBe(false);
   });
 
-  it('runs without asking under acceptEdits', async () => {
+  it('runs without asking under auto', async () => {
     const root = tempDir();
     const broker = vi.fn(async (): Promise<ToolPermissionDecision> => ({ status: 'denied' }));
-    const agent = makeAgent({ root, permissionMode: 'acceptEdits', broker });
+    const agent = makeAgent({ root, permissionMode: 'auto', broker });
     const registry = new ToolRegistry([new NativeToolProvider([createWriteTool()])]);
 
     const result = await new ToolExecutor({ registry }).execute(

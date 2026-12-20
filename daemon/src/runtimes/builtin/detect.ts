@@ -1,9 +1,20 @@
 import { formatModelId, type ProviderModel } from '../../llm/catalog.js';
 import { loadProviders, type ResolvedProvider } from '../../llm/credentials.js';
-import type { ModelOption, RuntimeCapabilities, RuntimeDetection } from '../types.js';
+import type { ModelOption, ModelParameter, RuntimeCapabilities, RuntimeDetection } from '../types.js';
 
 export const BUILTIN_RUNTIME_ID = 'builtin';
 export const BUILTIN_RUNTIME_NAME = 'Builtin';
+
+const BUILTIN_REASONING_EFFORT: ModelParameter = {
+  id: 'reasoningEffort',
+  label: 'Reasoning effort',
+  values: [
+    { id: 'low', label: 'Low' },
+    { id: 'medium', label: 'Medium' },
+    { id: 'high', label: 'High' },
+    { id: 'xhigh', label: 'Extra High' },
+  ],
+};
 
 const BUILTIN_CAPABILITIES: RuntimeCapabilities = {
   partialMessages: true,
@@ -12,7 +23,7 @@ const BUILTIN_CAPABILITIES: RuntimeCapabilities = {
   sessionId: false,
   addDir: false,
   permissionHook: false,
-  effort: false,
+  effort: true,
   mcpConfig: false,
   nativeSystemPrompt: true,
   imageInput: true,
@@ -25,17 +36,19 @@ export function builtinModelOptions(providers: readonly ResolvedProvider[]): Mod
     if (provider.apiKey === null) continue;
     for (const model of provider.models) {
       if (model.enabled === false) continue;
-      options.push(modelOption(provider.id, model));
+      options.push(modelOption(provider.id, model, options.length === 0));
     }
   }
   return options;
 }
 
-function modelOption(providerId: string, model: ProviderModel): ModelOption {
+function modelOption(providerId: string, model: ProviderModel, isDefault: boolean): ModelOption {
   return {
     id: formatModelId(providerId, model.id),
     label: model.label ?? model.id,
+    parameters: [BUILTIN_REASONING_EFFORT],
     ...(model.supportsImages === undefined ? {} : { supportsImages: model.supportsImages }),
+    ...(isDefault ? { isDefault: true } : {}),
   };
 }
 

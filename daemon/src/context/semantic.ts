@@ -83,8 +83,8 @@ function sectionKindFor(kind: SemanticContextKind): ContextSectionKind {
     case 'environment':
     case 'project':
     case 'skill-catalog':
-    case 'other':
       return 'runtime';
+    case 'other':
     default:
       return 'workspace';
   }
@@ -151,8 +151,9 @@ export function collectKnowledgeContextBlocks(
   ctx: AppContext,
   session: SessionRow,
   workspace: WorkspaceRow,
+  runtime: string = session.runtime,
 ): KnowledgeContextResult | null {
-  if (session.runtime === 'command') return null;
+  if (runtime === 'command') return null;
   // Partial test harnesses omit the store; production always wires it.
   if (!ctx.knowledge) return null;
   try {
@@ -177,7 +178,7 @@ export function collectKnowledgeContextBlocks(
     // line (never the body) so runtimes that don't auto-load the file still find it.
     const hasWorkspaceOverviewDoc = confirmedDocs.some((doc) => doc.path === 'WORKSPACE.md');
     const repoPointer =
-      session.runtime !== 'builtin' && !hasWorkspaceOverviewDoc
+      runtime !== 'builtin' && !hasWorkspaceOverviewDoc
         ? buildRepoInstructionsPointerBlock(workspace.path)
         : null;
     const blocks = [...baseBlocks, ...(repoPointer ? [repoPointer] : [])];
@@ -370,8 +371,10 @@ export function collectSpaceCapabilityBlocks(
   ctx: AppContext,
   session: SessionRow,
   workspace: WorkspaceRow,
+  runtime: string = session.runtime,
 ): SemanticContextBlock[] {
-  if (session.runtime === 'command') return [];
+  if (runtime === 'command') return [];
+  if (session.purpose === 'peer') return [];
   if (!ctx.spaceCapabilities) return [];
   const templateKey = workspaceSpaceKey(workspace);
   return ctx.spaceCapabilities.collectContextBlocks({
@@ -401,7 +404,7 @@ export function collectSharedRunContextBlocks(
 ): SemanticContextBlock[] {
   const blocks: SemanticContextBlock[] = [];
 
-  const knowledge = collectKnowledgeContextBlocks(ctx, input.session, input.workspace);
+  const knowledge = collectKnowledgeContextBlocks(ctx, input.session, input.workspace, 'builtin');
   if (knowledge) blocks.push(...knowledge.blocks);
 
   const planId = input.planId ?? input.session.plan_id ?? null;
@@ -419,7 +422,7 @@ export function collectSharedRunContextBlocks(
   });
   if (memory) blocks.push(memory);
 
-  blocks.push(...collectSpaceCapabilityBlocks(ctx, input.session, input.workspace));
+  blocks.push(...collectSpaceCapabilityBlocks(ctx, input.session, input.workspace, 'builtin'));
 
   return blocks;
 }

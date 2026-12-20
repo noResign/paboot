@@ -68,7 +68,7 @@ public struct ConfigResponse: Decodable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        defaultPermissionMode = try container.decodeIfPresent(String.self, forKey: .defaultPermissionMode) ?? "ask"
+        defaultPermissionMode = try container.decodeIfPresent(String.self, forKey: .defaultPermissionMode) ?? "auto"
         securityProfile = try container.decodeIfPresent(String.self, forKey: .securityProfile) ?? "local"
         bypassAllowed = try container.decodeIfPresent(Bool.self, forKey: .bypassAllowed) ?? true
         defaultWorkspaceId = try container.decodeIfPresent(String.self, forKey: .defaultWorkspaceId)

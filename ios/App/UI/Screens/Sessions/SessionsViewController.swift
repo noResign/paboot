@@ -1166,6 +1166,24 @@ private final class WorkspaceOverviewViewController: UIViewController {
                 )
             )
         }
+        if let templateMeta = workspace.templateMeta, !workspace.isPersonalSpace {
+            stats.addArrangedSubview(
+                makePill(
+                    "模版：\(templateMeta.name)",
+                    background: Theme.Colors.primarySubtle,
+                    foreground: Theme.Colors.primaryDeep
+                )
+            )
+        }
+        if workspace.managedCwd {
+            stats.addArrangedSubview(
+                makePill(
+                    "多仓托管",
+                    background: Theme.Colors.surface2,
+                    foreground: Theme.Colors.textSecondary
+                )
+            )
+        }
 
         let stack = UIStackView(arrangedSubviews: [top, stats])
         stack.axis = .vertical

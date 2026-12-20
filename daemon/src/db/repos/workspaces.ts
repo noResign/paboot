@@ -365,6 +365,13 @@ export class WorkspaceRepo extends DbRepo {
     // safe on its own instead of relying on every call site remembering the
     // multi-agent tables.
     for (const session of this.root.sessions.listAllSessions(id)) this.root.sessions.deleteSession(session.id);
+    this.db
+      .prepare(
+        `DELETE FROM quick_prompts
+         WHERE scope_type = 'agent'
+           AND scope_id IN (SELECT id FROM agents WHERE workspace_id = ?)`,
+      )
+      .run(id);
     this.db.prepare(`DELETE FROM agents WHERE workspace_id = ?`).run(id);
     this.db.prepare(`DELETE FROM advisor_templates WHERE workspace_id = ?`).run(id);
     this.db.prepare(`DELETE FROM workspace_dirs WHERE workspace_id = ?`).run(id);
@@ -488,6 +495,11 @@ export class WorkspaceRepo extends DbRepo {
       workspace = this.db
         .prepare(`SELECT * FROM workspaces WHERE family = 'life' ORDER BY created_at ASC LIMIT 1`)
         .get() as unknown as WorkspaceRow | undefined;
+    }
+    // Re-adopt a temporarily demoted singleton space by its fixed runtime path
+    // instead of failing on `UNIQUE(path)` when its definition returns.
+    if (!workspace) {
+      workspace = this.getWorkspaceByPath(opts.realPath);
     }
 
     if (!workspace) {

@@ -162,7 +162,7 @@ function complete(peer: any) {
 }
 
 describe('Codex HTTP integration', () => {
-  it.each(['ask', 'acceptEdits', 'bypass'])('refreshes workspace grants on new and resumed %s runs', async permissionMode => {
+  it.each(['readOnly', 'auto', 'bypass'])('refreshes workspace grants on new and resumed %s runs', async permissionMode => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'paboot-codex-grant-')));
     try {
       const { ctx, db, sendTurn } = await api();
@@ -175,11 +175,13 @@ describe('Codex HTTP integration', () => {
       expect(peer.request).toHaveBeenCalledWith('turn/start', expect.objectContaining({
         sandboxPolicy: permissionMode === 'bypass'
           ? { type: 'dangerFullAccess' }
-          : {
-              type: 'workspaceWrite',
-              writableRoots: [workspace.path, dir, knowledgeRoot],
-              networkAccess: false,
-            },
+          : permissionMode === 'readOnly'
+            ? { type: 'readOnly' }
+            : {
+                type: 'workspaceWrite',
+                writableRoots: [workspace.path, dir, knowledgeRoot],
+                networkAccess: false,
+              },
         // Without this Codex reports empty summaries and the phone shows no
         // thinking card at all.
         summary: 'concise',
@@ -192,11 +194,13 @@ describe('Codex HTTP integration', () => {
       expect(resumed.request).toHaveBeenCalledWith('turn/start', expect.objectContaining({
         sandboxPolicy: permissionMode === 'bypass'
           ? { type: 'dangerFullAccess' }
-          : {
-              type: 'workspaceWrite',
-              writableRoots: [workspace.path, knowledgeRoot],
-              networkAccess: false,
-            },
+          : permissionMode === 'readOnly'
+            ? { type: 'readOnly' }
+            : {
+                type: 'workspaceWrite',
+                writableRoots: [workspace.path, knowledgeRoot],
+                networkAccess: false,
+              },
       }));
       complete(resumed);
       await second.text();
@@ -495,7 +499,7 @@ describe('Codex HTTP integration', () => {
     await response.text();
   });
 
-  it('attaches proposed multi-file diffs to the matching approval', async () => {
+  it('auto-approves fileChange under auto mode and prompts on dangerous commands', async () => {
     const { post, sendTurn, db } = await api();
     const response = await sendTurn({ prompt: 'edit', runtime: 'codex' });
     const peer = await startedPeer();
@@ -506,11 +510,19 @@ describe('Codex HTTP integration', () => {
       { path: '/project/b.ts', kind: { type: 'add' }, diff: '+created' },
     ];
     peer.notification('item/started', { item: { id: 'edit-1', type: 'fileChange', changes } });
-    const result = peer.serverRequest('item/fileChange/requestApproval', { itemId: 'edit-1', reason: 'edit two files' });
+    const editResult = await peer.serverRequest('item/fileChange/requestApproval', { itemId: 'edit-1', reason: 'edit two files' });
+    expect(editResult).toEqual({ decision: 'accept' });
+
+    const cmdResult = peer.serverRequest('item/commandExecution/requestApproval', {
+      itemId: 'cmd-1',
+      command: 'rm -rf dist',
+      cwd: '/project',
+    });
     const request = db.runs.listEvents(run.id).map(row => JSON.parse(row.payload)).find(ev => ev.type === 'permission_request');
-    expect(request.toolInput.changes).toEqual(changes);
+    expect(request.toolName).toBe('Bash');
+    expect(request.toolInput.command).toBe('rm -rf dist');
     await post(`/api/permissions/${request.permissionId}/decision`, { decision: 'allow' });
-    expect(await result).toEqual({ decision: 'accept' });
+    expect(await cmdResult).toEqual({ decision: 'accept' });
     complete(peer);
     await response.text();
   });

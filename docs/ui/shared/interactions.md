@@ -7,9 +7,9 @@
 ### 7.1 🔴 命令审批流（安全边界）
 
 1. agent 发起需要审批的工具调用：
-   - `ask` 模式：`Bash`、`Write`、`Edit` 等修改类工具；
-   - `acceptEdits` 模式：`Bash` 等命令类工具；
-   - `bypass` 模式：不弹审批。
+   - `readOnly`（Read-only）模式：放行读/搜索/联网与只读命令，写入与非只读操作硬拒绝（不弹审批）；
+   - `auto`（Auto，默认）模式：常规编辑、非高危开发命令、联网查询与常规 MCP 自动放行；高危/不可逆命令、用户级 skill 保存与高危 MCP 弹审批；
+   - `bypass`（Bypass）模式：不弹审批（硬边界除外）。
 2. daemon 暂停该 Run，向当前 Session 的客户端推 `permission_request`。
 3. 客户端弹出审批浮层（6.7），阻塞该会话的输入与后续流。
 4. 用户选择 允许 / 允许全部 / 拒绝。

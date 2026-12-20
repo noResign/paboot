@@ -65,7 +65,7 @@ export interface SpaceBotTemplate {
   avatar?: string | null;
   instructions: string;
   readOnly?: boolean;
-  permissionCeiling?: 'ask' | 'acceptEdits' | 'bypass';
+  permissionCeiling?: 'readOnly' | 'auto' | 'bypass';
   /** Preferred backends in priority order, e.g. ['builtin', 'claude', 'codex']. */
   preferredBackends?: readonly string[];
   skills?: readonly string[] | null;

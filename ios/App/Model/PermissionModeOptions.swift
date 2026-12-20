@@ -14,16 +14,27 @@ enum PermissionModeOptions {
         return bypassAllowed ? all : all.filter { $0.mode != "bypass" }
     }
 
+    /// Map legacy wire values (`ask`, `acceptEdits`, etc.) onto the 3-tier model.
+    static func normalize(_ mode: String) -> String {
+        switch mode {
+        case "readOnly", "plan": return "readOnly"
+        case "bypass", "bypassPermissions": return "bypass"
+        case "auto", "ask", "acceptEdits", "default": return "auto"
+        default: return "auto"
+        }
+    }
+
     /// A server-strict daemon silently downgrades bypass; mirror that in the UI.
     static func clamp(_ mode: String, bypassAllowed: Bool) -> String {
-        !bypassAllowed && mode == "bypass" ? "acceptEdits" : mode
+        let normalized = normalize(mode)
+        return !bypassAllowed && normalized == "bypass" ? "auto" : normalized
     }
 
     static func label(for mode: String) -> String {
         switch mode {
-        case "ask": return "询问"
-        case "acceptEdits": return "自动接受编辑"
-        case "bypass": return "绕过审批"
+        case "readOnly", "plan": return "Read-only"
+        case "auto", "ask", "acceptEdits", "default": return "Auto"
+        case "bypass", "bypassPermissions": return "Bypass"
         default: return mode
         }
     }
@@ -33,57 +44,63 @@ enum PermissionModeOptions {
         case "codex":
             return [
                 Option(
-                    mode: "ask",
-                    title: "询问",
-                    detail: "工作区沙箱；不受信任的命令需要审批，工作区编辑可能自动执行"
+                    mode: "readOnly",
+                    title: "Read-only",
+                    detail: "只读分析与查代码，禁止改文件与执行写命令"
                 ),
                 Option(
-                    mode: "acceptEdits",
-                    title: "自动接受编辑",
-                    detail: "工作区沙箱内的命令和编辑可自动执行；提权由 Codex 请求审批"
+                    mode: "auto",
+                    title: "Auto",
+                    detail: "常规开发、联网与常用 MCP 自动放行；高危/不可逆命令仍需审批"
                 ),
                 Option(
                     mode: "bypass",
-                    title: "绕过审批",
-                    detail: "关闭沙箱并跳过工具审批（高风险）"
+                    title: "Bypass",
+                    detail: "关闭沙箱并跳过全部工具审批（高风险）"
                 ),
             ]
         case "deepseek":
             return [
-                Option(mode: "ask", title: "询问", detail: "只读沙箱；写文件或提权命令需要审批"),
-                Option(mode: "acceptEdits", title: "自动接受编辑", detail: "工作区可写；越出工作区的操作需要审批"),
-                Option(mode: "bypass", title: "绕过审批", detail: "关闭沙箱并跳过工具审批（高风险）"),
+                Option(mode: "readOnly", title: "Read-only", detail: "只读沙箱；可分析代码与联网查询，禁止写入与写命令"),
+                Option(mode: "auto", title: "Auto", detail: "工作区读写、常规命令与常用 MCP 自动放行；高危命令仍需审批"),
+                Option(mode: "bypass", title: "Bypass", detail: "关闭沙箱并跳过全部工具审批（高风险）"),
+            ]
+        case "antigravity":
+            return [
+                Option(mode: "readOnly", title: "Read-only", detail: "仅只读分析、检索与联网；禁止修改文件与执行写命令"),
+                Option(mode: "auto", title: "Auto", detail: "常规编辑、开发命令、联网与常用 MCP 自动放行；高危命令仍需审批"),
+                Option(mode: "bypass", title: "Bypass", detail: "自动放行全部工具审批（高风险）"),
             ]
         case "claude":
             return [
-                Option(mode: "ask", title: "询问", detail: "修改类操作询问"),
-                Option(mode: "acceptEdits", title: "自动接受编辑", detail: "编辑自动放行，Bash 仍询问"),
-                Option(mode: "bypass", title: "绕过审批", detail: "全部通过（高风险）"),
+                Option(mode: "readOnly", title: "Read-only", detail: "只读分析与规划；禁止修改文件与执行写命令"),
+                Option(mode: "auto", title: "Auto", detail: "编辑、常规命令、联网与常用 MCP 自动放行；高危命令仍需审批"),
+                Option(mode: "bypass", title: "Bypass", detail: "全部工具直接放行（高风险）"),
             ]
         case "builtin":
             return [
-                Option(mode: "ask", title: "询问", detail: "Read 自动；写入、命令和 MCP 工具需要审批"),
-                Option(mode: "acceptEdits", title: "自动接受编辑", detail: "工作区内写入自动；命令和 MCP 工具仍需审批"),
-                Option(mode: "bypass", title: "绕过审批", detail: "全路径读写且跳过审批（极高风险）"),
+                Option(mode: "readOnly", title: "Read-only", detail: "只读模式；不挂载写工具，禁止改文件与执行写命令"),
+                Option(mode: "auto", title: "Auto", detail: "工作区内读写、常规命令、联网与常用 MCP 自动放行；高危命令仍需审批"),
+                Option(mode: "bypass", title: "Bypass", detail: "全路径读写且跳过全部审批（极高风险）"),
             ]
         default:
             return [
                 Option(
-                    mode: "ask",
-                    title: "询问",
-                    detail: "按 Agent 默认规则审批，具体范围见新建会话页"
+                    mode: "readOnly",
+                    title: "Read-only",
+                    detail: "只读分析与规划；禁止修改文件与执行写命令"
                 ),
                 Option(
-                    mode: "acceptEdits",
-                    title: "自动接受编辑",
-                    detail: "减少审批；部分 Agent 也会自动执行命令"
+                    mode: "auto",
+                    title: "Auto",
+                    detail: "常规开发、测试、联网与常用 MCP 自动放行；仅高危/不可逆命令需审批"
                 ),
-                Option(mode: "bypass", title: "绕过审批", detail: "跳过工具审批（高风险）"),
+                Option(mode: "bypass", title: "Bypass", detail: "跳过全部工具审批（高风险）"),
             ]
         }
     }
 
     static func title(for mode: String) -> String {
-        options(runtime: nil).first(where: { $0.mode == mode })?.title ?? mode
+        label(for: mode)
     }
 }

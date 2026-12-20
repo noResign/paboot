@@ -43,7 +43,7 @@
 | `runtime` | `claude` / `codex` / `command` |
 | `model` / `model_parameters` | 首次创建会话时使用 |
 | `prompt` / `command` | AI prompt 或 shell 命令 |
-| `permission_mode` | 以 `bypass` 发起；`securityProfile=server-strict` 且 `allowServerBypass=false` 时降级为 `acceptEdits`（见安全边界） |
+| `permission_mode` | 以 `bypass` 发起；`securityProfile=server-strict` 且 `allowServerBypass=false` 时降级为 `auto`（见安全边界） |
 | `cron_expr` / `timezone` | 实际求值用的时间表达式与时区 |
 | `schedule_preset` | 原始预设 JSON，仅供 UI 回显；后端只读 cron |
 | `next_run_at` | 下一次触发；停用时 `NULL` |
@@ -82,7 +82,7 @@
   标题固定 `配置定时任务`，留在会话列表里。
 - daemon 用 `TASK_CONFIG_PROMPT`（`src/scheduling/task-config.ts`）作为普通用户消息起一条 run；会话已有 run 时
   不重复起，返回 `busy:true`。客户端打开该会话时会自动接上运行中的 run。
-- 配置 run 使用会话自己的权限模式（默认来自 daemon 默认模式，通常是 `ask`），因此 agent 调用
+- 配置 run 使用会话自己的权限模式（默认来自 daemon 默认模式 `auto`），`paboot_tasks` 属于高危 MCP，因此 agent 调用
   `schedule_task` 时仍会经过现有 MCP 审批卡，相当于第二道确认。
 - 提示词要求 agent：先问用户想完成什么任务，**不要向用户索要执行 prompt**；由 agent 根据目标起草
   执行 prompt，再确认目标（已有会话 / 首次触发新建）和时间，把名称、目标、计划、执行 prompt 汇总
@@ -134,7 +134,7 @@ run / events / cancel 全部复用 `startSessionRun`。
 ## 7. 安全边界与不可撤销范围
 
 - 定时 run 以 `bypass` 发起；全局 `securityProfile=server-strict` 且未显式
-  `allowServerBypass: true` 时，run 会在 `startSessionRun` 降级为 `acceptEdits`。创建任务时
+  `allowServerBypass: true` 时，run 会在 `startSessionRun` 降级为 `auto`（工作区编辑、非高危开发 Bash、联网查询与常规 MCP 可无人值守自动执行；高危/不可逆 Bash 与高危 MCP 无人审批时仍超时拒绝）。创建任务时
   客户端仍必须展示无人值守风险提示。
 - daemon 不提供 run 级回滚（2026-11-23 移除）：定时 run 的文件改动同样只能用 git 自己处理。
 - 更要紧的是外部副作用根本不可回滚：`git push`、部署、HTTP、发消息、装包、后台进程。

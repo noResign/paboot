@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { Express } from 'express';
+import express, { type Express } from 'express';
 import type { AppContext } from '../app/context.js';
 import type { SemanticContextBlock } from '../context/semantic.js';
 import type { SessionRow, WorkspaceRow } from '../db/db.js';
@@ -68,10 +68,19 @@ const ROUTE_REGISTER_METHODS = new Set([
   'use',
 ]);
 
+const RESERVED_CAPABILITY_PREFIXES = ['/api/internal', '/api/system', '/api/debug'] as const;
+
 function isAllowedCapabilityRoutePath(value: unknown): boolean {
   if (typeof value === 'string') {
-    if (!value.startsWith('/api/') && value !== '/api') return false;
-    if (value.includes('..') || /[\r\n\0]/.test(value)) return false;
+    const normalized = value.toLowerCase();
+    // Require a concrete sub-segment under `/api/` (reject bare `/api/` so
+    // `use('/api/', mw)` cannot intercept every other plugin or core route),
+    // and match case-insensitively because Express routing is case-insensitive.
+    if (!/^\/api\/[^/?#]+/.test(normalized)) return false;
+    if (normalized.includes('..') || /[\r\n\0]/.test(value)) return false;
+    for (const prefix of RESERVED_CAPABILITY_PREFIXES) {
+      if (normalized === prefix || normalized.startsWith(`${prefix}/`)) return false;
+    }
     return true;
   }
   if (Array.isArray(value) && value.length > 0) {
@@ -87,54 +96,59 @@ function describeRoutePath(value: unknown): string {
 }
 
 /**
- * Wrap `Express` so space capability modules can only mount routes under
- * `/api/`, where `requireAuth` and `requireRolePolicy` are enforced by the
- * daemon server. Unauthenticated top-level mounts are logged and skipped.
+ * Build a minimal route registrar backed by an isolated `express.Router()` so
+ * space capability modules can only mount routes under `/api/` (excluding
+ * `/api/internal/*`, `/api/system/*`, `/api/debug/*`) and cannot inspect or
+ * mutate the host Express app (`app._router`, `app.del`, middleware stack).
  */
-function guardCapabilityApp(app: Express, moduleId: string): Express {
-  const noopRoute = new Proxy(
-    {},
-    {
-      get() {
-        return () => noopRoute;
-      },
-    },
-  );
+function guardCapabilityRouter(router: express.Router, moduleId: string): Express {
+  const noopRoute: Record<string, (...args: unknown[]) => unknown> = {};
+  for (const verb of ROUTE_REGISTER_METHODS) {
+    if (verb === 'use') continue;
+    noopRoute[verb] = () => noopRoute;
+  }
 
-  return new Proxy(app, {
-    get(target, prop, receiver) {
-      if (prop === 'route') {
-        return (routePath: unknown) => {
-          if (!isAllowedCapabilityRoutePath(routePath)) {
-            log.warn(
-              `space capability "${moduleId}": refused route "${describeRoutePath(routePath)}" (must start with /api/)`,
-            );
-            return noopRoute;
-          }
-          return target.route(routePath as string);
+  const guarded: Record<string, unknown> = {
+    route(routePath: unknown) {
+      if (!isAllowedCapabilityRoutePath(routePath)) {
+        log.warn(
+          `space capability "${moduleId}": refused route "${describeRoutePath(routePath)}" (must start with /api/ and not target reserved prefixes)`,
+        );
+        return noopRoute;
+      }
+      const targetRoute = router.route(routePath as string);
+      const wrappedRoute: Record<string, (...args: unknown[]) => unknown> = {};
+      for (const verb of ROUTE_REGISTER_METHODS) {
+        if (verb === 'use') continue;
+        wrappedRoute[verb] = (...args: unknown[]) => {
+          const fn = targetRoute[verb as keyof typeof targetRoute] as (...params: unknown[]) => unknown;
+          fn.apply(targetRoute, args);
+          return wrappedRoute;
         };
       }
-      if (typeof prop === 'string' && ROUTE_REGISTER_METHODS.has(prop)) {
-        return (...args: unknown[]) => {
-          // Preserve Express's 1-argument `app.get('setting')` getter.
-          if (prop === 'get' && args.length === 1) {
-            return target.get(args[0] as string);
-          }
-          const routePath = args[0];
-          if (!isAllowedCapabilityRoutePath(routePath)) {
-            log.warn(
-              `space capability "${moduleId}": refused ${prop.toUpperCase()} "${describeRoutePath(routePath)}" (must start with /api/)`,
-            );
-            return receiver;
-          }
-          const method = target[prop as keyof Express] as (...params: unknown[]) => unknown;
-          return method.apply(target, args);
-        };
-      }
-      const value = Reflect.get(target, prop, target);
-      return typeof value === 'function' ? value.bind(target) : value;
+      return wrappedRoute;
     },
-  });
+  };
+
+  for (const methodName of ROUTE_REGISTER_METHODS) {
+    guarded[methodName] = (...args: unknown[]) => {
+      if (methodName === 'get' && args.length === 1) {
+        return undefined;
+      }
+      const routePath = args[0];
+      if (!isAllowedCapabilityRoutePath(routePath)) {
+        log.warn(
+          `space capability "${moduleId}": refused ${methodName.toUpperCase()} "${describeRoutePath(routePath)}" (must start with /api/ and not target reserved prefixes)`,
+        );
+        return guarded;
+      }
+      const fn = router[methodName as keyof express.Router] as (...params: unknown[]) => unknown;
+      fn.apply(router, args);
+      return guarded;
+    };
+  }
+
+  return guarded as unknown as Express;
 }
 
 export class SpaceCapabilityRegistry {
@@ -156,8 +170,12 @@ export class SpaceCapabilityRegistry {
   registerAllRoutes(app: Express, ctx: AppContext): void {
     for (const module of this.modules.values()) {
       if (!module.registerRoutes) continue;
+      // Give every module its own isolated Router so middleware registered via
+      // `use(...)` in one module cannot affect routes owned by another module.
+      const router = express.Router();
       try {
-        module.registerRoutes(guardCapabilityApp(app, module.id), ctx);
+        module.registerRoutes(guardCapabilityRouter(router, module.id), ctx);
+        app.use(router);
       } catch (err) {
         log.warn(`space capability "${module.id}": route registration failed`, err);
       }
@@ -201,9 +219,16 @@ function isCapabilityModule(value: unknown): value is SpaceCapabilityModule {
 
 function extractCapabilityModules(loaded: Record<string, unknown>): SpaceCapabilityModule[] {
   const candidates: unknown[] = [];
+  const seen = new Set<unknown>();
   const push = (val: unknown): void => {
-    if (Array.isArray(val)) candidates.push(...val);
-    else if (val !== undefined) candidates.push(val);
+    if (Array.isArray(val)) {
+      for (const item of val) push(item);
+      return;
+    }
+    if (val !== undefined && !seen.has(val)) {
+      seen.add(val);
+      candidates.push(val);
+    }
   };
   push(loaded['default']);
   push(loaded['capability']);

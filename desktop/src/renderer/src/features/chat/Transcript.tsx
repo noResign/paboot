@@ -507,8 +507,9 @@ export function AssistantRow({
 
   const hasBubbleContent =
     split.body.trim() !== '' || outsideBlocks.length > 0 || Boolean(message.error);
-  const showTrace = hasTrace || live;
-  const showEmptyFallback = !live && !hasTrace && !hasBubbleContent && split.summons.length === 0;
+  const hasAnyTrace = hasTrace || (message.todos?.length ?? 0) > 0;
+  const showTrace = hasAnyTrace || live;
+  const showEmptyFallback = !live && !hasAnyTrace && !hasBubbleContent && split.summons.length === 0;
   const showMainRow = showTrace || hasBubbleContent || showEmptyFallback;
 
   /**
@@ -572,10 +573,10 @@ export function AssistantRow({
                 traceKey={traceKey}
                 traceBlocks={traceBlocks}
                 allBlocks={message.blocks}
+                todos={message.todos}
                 live={live}
                 startedAt={startedAt}
                 endedAt={endedAt}
-                usage={message.usage}
               />
             )}
 

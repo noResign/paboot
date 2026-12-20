@@ -84,6 +84,8 @@ export interface LlmRequest {
   tools: ToolSchema[];
   maxTokens?: number;
   temperature?: number;
+  /** Optional reasoning effort hint for providers/models that support extended thinking. */
+  reasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh';
   signal: AbortSignal;
 }
 

@@ -1,5 +1,8 @@
 import type { AgentRow, AgentThreadRow, Db, SessionAgentRow } from '../db/db.js';
-import type { ProductPermissionMode } from '../permissions/permission-mode.js';
+import {
+  parseInboundPermissionMode,
+  type ProductPermissionMode,
+} from '../permissions/permission-mode.js';
 import type {
   Agent,
   AgentBudgetOverride,
@@ -16,9 +19,10 @@ import type {
  */
 
 const KINDS: readonly AgentKind[] = ['builtin', 'runtime', 'peer'];
-const CEILINGS: readonly ProductPermissionMode[] = ['ask', 'acceptEdits', 'bypass'];
 
 export function toAgent(row: AgentRow): Agent {
+  const readOnly = row.read_only === 1;
+  const parsedCeiling = parseInboundPermissionMode(row.permission_ceiling);
   return {
     id: row.id,
     workspaceId: row.workspace_id,
@@ -36,10 +40,11 @@ export function toAgent(row: AgentRow): Agent {
     instructions: row.instructions,
     cwd: row.cwd,
     extraDirs: parseJson<string[]>(row.extra_dirs) ?? [],
-    readOnly: row.read_only === 1,
-    permissionCeiling: (CEILINGS as readonly string[]).includes(row.permission_ceiling)
-      ? (row.permission_ceiling as ProductPermissionMode)
-      : 'ask',
+    readOnly,
+    // Fail-closed: a read-only Bot always stays `readOnly`; legacy/unknown
+    // ceiling strings map safely (`ask`/`acceptEdits` -> `auto`) and never
+    // silently widen to `bypass`.
+    permissionCeiling: readOnly ? 'readOnly' : (parsedCeiling ?? 'auto'),
     skills: parseJson<string[]>(row.skills),
     budget: parseJson<AgentBudgetOverride>(row.budget_json),
     historyRetentionDays:

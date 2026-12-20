@@ -82,6 +82,8 @@ export type ChatMessage =
       /** Run timestamps (epoch ms) for elapsed duration in the inline trace header. */
       startedAt?: number | null;
       endedAt?: number | null;
+      /** Per-run task checklist captured from `TodoWrite` / plan updates. */
+      todos?: TodoItem[];
     }
   | {
       kind: 'divider';

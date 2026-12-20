@@ -116,7 +116,7 @@ UI 必须对「agent 身份」可扩展——每个 agent 由 `id` 唯一标识�
 - 一个 Workspace = **一个主目录 + N 个附加目录**。主目录是新 Session 的 cwd；
   附加目录只扩大 agent 的可达范围，不参与 cwd 校验。
 - 每个 Session 属于一个 Workspace，Session Cwd 必须位于 Workspace **主目录**内。
-- 每个 Session 有自己的权限模式：`ask` / `acceptEdits` / `bypass`。
+- 每个 Session 有自己的权限模式：`readOnly`（Read-only）/ `auto`（Auto，默认）/ `bypass`（Bypass）。
 - 切换 Workspace 后，当前客户端的会话列表、文件根目录、设置页都按新 Workspace 更新。
 - 其他 Workspace 中正在运行的 Session 不受影响。
 

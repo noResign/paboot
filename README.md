@@ -126,7 +126,7 @@ Most multi-agent tools just talk to themselves on one machine. paboot lets perso
 All three clients are native apps (not web wrappers) sharing the `daemon/src/types/api.ts` contract and `docs/ui/` design system:
 
 - **Disconnect-Safe Execution**: Agent runs are decoupled from client connections — lock your phone, switch apps, or lose Wi-Fi in an elevator without interrupting work on your machine.
-- **Live Mobile Tool Approvals**: Configure per-session `ask` / `acceptEdits` / `bypass` modes. Under `ask`, file writes, non-allowlisted Bash commands, and MCP calls prompt your phone or desktop in real time and auto-deny on timeout.
+- **Live Mobile Tool Approvals**: Configure per-session `Read-only` (`readOnly`) / `Auto` (`auto`, default) / `Bypass` (`bypass`) modes. Under `Auto`, everyday edits, non-dangerous commands, web queries, and normal MCP calls flow smoothly while destructive/irreversible Bash commands and high-impact MCP calls prompt your phone or desktop in real time and auto-deny on timeout.
 - **Non-Destructive Git Diffs &amp; Cron Tasks**: Browse file trees, Git changes, and diffs from your phone without ever touching your Git index or `HEAD`; draft recurring cron tasks in natural language with in-daemon scheduling.
 
 | Sessions | Streaming Chat | New Session | Files &amp; Diff | Workspaces | Settings |
@@ -256,7 +256,7 @@ Repository layout and architectural boundaries live in [CLAUDE.md](CLAUDE.md).
 Driving a shell-capable agent remotely is effectively remote code execution. paboot defaults to **deny**:
 
 - **Bearer Auth &amp; Cooldown**: Every route (except `/health` and public peer handshake endpoints) requires the Bearer token stored at `~/.paboot/token`; repeated auth failures from one source trigger automatic rate cooldowns.
-- **Session-Scoped Approvals**: Choose `ask`, `acceptEdits`, or `bypass` per session. Under `ask`, read-only allowlisted commands pass automatically while file writes, shell mutations, and MCP calls require explicit approval and auto-deny on timeout.
+- **Session-Scoped Approvals**: Choose `Read-only` (`readOnly`), `Auto` (`auto`, default), or `Bypass` (`bypass`) per session. `Read-only` hard-denies writes and non-read-only commands; `Auto` auto-allows routine local development while requiring explicit approval for destructive/irreversible commands and high-impact MCP calls (auto-denying on timeout).
 - **Workspace Write Boundaries**: File mutations are constrained to the workspace boundary (not an OS sandbox), and all state lives locally under `~/.paboot`.
 
 > ⚠️ **Warning**: Never expose the daemon port directly to the public internet — doing so hands a shell-capable machine to anyone who obtains your IP and token. Always use an encrypted mesh network such as Tailscale, ZeroTier, or WireGuard for remote access.

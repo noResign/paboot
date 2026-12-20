@@ -46,11 +46,9 @@ export async function pruneDirectBotHistory(
       const days = agent?.history_retention_days ?? null;
       if (days === null || !isValidHistoryRetentionDays(days)) continue;
 
-      // Re-check live runs after any yield so we never trim underneath a run
-      // that started between slices.
-      const isRunning = ctx.db.runs
-        .listRunningRuns()
-        .some((run) => run.session_id === session.id);
+      // Re-check live runs after any yield via indexed single-session lookup so
+      // we never trim underneath a run that started between slices.
+      const isRunning = ctx.db.runs.hasRunningRun(session.id);
       if (isRunning || ctx.db.turns.listOpenTasks(session.id).length > 0) {
         continue;
       }

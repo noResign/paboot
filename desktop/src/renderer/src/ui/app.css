@@ -1061,21 +1061,262 @@ kbd {
   flex: none;
 }
 
-/* Bottom-left of the composer: compact so the hint keeps the remaining width. */
 .model-select {
-  flex: none;
-  width: auto;
-  max-width: 180px;
-  height: 24px;
-  padding: 0 4px;
-  border-color: transparent;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 11.5px;
+  height: 30px;
+  max-width: 100%;
+  padding: 0 26px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background-color: var(--surface);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  line-height: 1.2;
+  cursor: pointer;
 }
-.model-select:hover {
-  border-color: var(--border);
+.model-select:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.model-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Bottom-left model + thinking-effort picker popover. */
+.composer-model-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+.composer-model-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 260px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.composer-model-btn:hover:not(:disabled),
+.composer-model-btn.is-open:not(:disabled) {
   background: var(--surface-2);
+}
+.composer-model-btn.is-open:focus-visible,
+.composer-perm-btn.is-open:focus-visible {
+  outline: none;
+}
+.composer-model-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.composer-model-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer-model-effort {
+  color: var(--text-secondary);
+  font-weight: 400;
+  flex: none;
+}
+.composer-model-caret {
+  flex: none;
+  color: var(--text-secondary);
+  opacity: 0.75;
+  transition: transform 0.14s ease;
+}
+.composer-model-btn.is-open .composer-model-caret {
+  transform: rotate(180deg);
+}
+.composer-model-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  width: 288px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface-solid, var(--surface));
+  box-shadow: var(--elevation-3);
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.composer-model-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 6px;
+}
+.composer-model-head-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.composer-model-refresh {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  color: var(--text-secondary);
+}
+.composer-model-refresh.is-spinning svg {
+  animation: composer-spin 0.5s linear infinite;
+}
+@keyframes composer-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.composer-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+.composer-model-empty {
+  padding: 10px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.composer-model-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.1s ease;
+}
+.composer-model-row:hover,
+.composer-model-row.is-hovered {
+  background: var(--surface-2);
+}
+.composer-model-row.is-selected {
+  background: color-mix(in srgb, var(--primary) 9%, transparent);
+}
+.composer-model-row.is-selected:hover,
+.composer-model-row.is-selected.is-hovered {
+  background: color-mix(in srgb, var(--primary) 13%, var(--surface-2));
+}
+.composer-model-row-main {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.composer-model-row-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-model-row-effort {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  flex: none;
+}
+.composer-model-arrow {
+  flex: none;
+  color: var(--text-muted);
+}
+.composer-model-check {
+  flex: none;
+  color: var(--primary);
+}
+.composer-model-submenu {
+  position: absolute;
+  left: calc(100% + 6px);
+  bottom: 0;
+  min-width: 196px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-solid, var(--surface));
+  box-shadow: var(--elevation-3);
+  z-index: 33;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: bottom 0.12s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* Invisible hover bridge so moving pointer diagonally from row to submenu never drops hover. */
+.composer-model-submenu::before {
+  content: '';
+  position: absolute;
+  top: -12px;
+  bottom: -12px;
+  left: -14px;
+  width: 18px;
+}
+.composer-model-param-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.composer-model-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.composer-model-subhead-model {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 96px;
+}
+.composer-model-subitem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.1s ease;
+}
+.composer-model-subitem:hover {
+  background: var(--surface-2);
+}
+.composer-model-subitem.is-active {
+  font-weight: 500;
+  background: color-mix(in srgb, var(--primary) 9%, transparent);
 }
 /* Run state is a pill, not a sentence: it sits beside buttons and must not read
    like one. The dot carries the state colour, the text stays quiet. */
@@ -1347,31 +1588,35 @@ kbd {
   white-space: nowrap;
 }
 /*
- * The card is the affordance, not the textarea (preview.html `.composer .box`):
- * one surface box holds the input and its action row, and focus lights the box
- * rather than the field inside it.
+ * Soft double-ring pill card: airy borderless input on top, clean icon/pill
+ * toolbar on the bottom (attachments & model left, permission & send right).
  */
 .composer .box {
   width: 100%;
   max-width: 720px;
   background: var(--surface);
-  border: none;
-  border-radius: var(--r-card);
-  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--border-strong, var(--border)) 72%, transparent);
+  border-radius: 22px;
+  padding: 12px 14px 10px 16px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  box-shadow: var(--composer-shadow);
-  transition: box-shadow 0.14s ease;
+  gap: 10px;
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--border) 32%, transparent),
+    var(--composer-shadow);
+  transition:
+    box-shadow 0.15s ease,
+    border-color 0.15s ease;
 }
 .composer .box:focus-within {
-  box-shadow: var(--composer-shadow-focus);
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--border-strong, var(--border)));
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--primary) 11%, transparent),
+    var(--composer-shadow-focus);
 }
 .composer textarea {
   width: 100%;
-  /* Two rows when empty: one row read as a single-line search box, not a
-     composer. The box still starts compact (~94px including the action row). */
-  min-height: 44px;
+  min-height: 36px;
   /* 8 rows × the 22px line-height Composer.tsx grows to. */
   max-height: 176px;
   resize: none;
@@ -1379,10 +1624,13 @@ kbd {
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: 13.5px;
-  line-height: 1.6;
-  padding: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  padding: 2px 2px 0;
   outline: none;
+}
+.composer textarea::placeholder {
+  color: var(--text-muted);
 }
 /* The @ picker sits inside the card, above the textarea (not a floating layer):
    it belongs to the draft, and a popover would leave the card on scroll. */
@@ -1486,27 +1734,207 @@ kbd {
 .composer-foot {
   display: flex;
   align-items: center;
+  gap: 6px;
+  min-height: 32px;
+}
+.composer-foot-left,
+.composer-foot-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.composer-foot-right {
+  gap: 6px;
+}
+.composer-attach {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+}
+.composer-perm-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.composer-perm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+.composer-perm-btn:hover:not(:disabled),
+.composer-perm-btn.is-open:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text-primary);
+}
+.composer-perm-btn.is-bypass {
+  color: var(--warning);
+}
+.composer-perm-btn.is-bypass:hover:not(:disabled),
+.composer-perm-btn.is-bypass.is-open:not(:disabled) {
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+}
+.composer-perm-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.composer-perm-caret {
+  opacity: 0.7;
+  transition: transform 0.14s ease;
+}
+.composer-perm-btn.is-open .composer-perm-caret {
+  transform: rotate(180deg);
+}
+.composer-perm-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  width: 276px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-solid, var(--surface));
+  box-shadow: var(--elevation-3);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.composer-perm-item {
+  display: flex;
+  align-items: flex-start;
   gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+.composer-perm-item:hover {
+  background: var(--surface-2);
+}
+.composer-perm-item.is-active {
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+.composer-perm-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.composer-perm-item-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.composer-perm-item.is-danger .composer-perm-item-title {
+  color: var(--warning);
+}
+.composer-perm-item-desc {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+.composer-perm-locked-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+}
+.composer-perm-check {
+  flex: none;
+  margin-top: 2px;
+  color: var(--primary);
+}
+.composer-perm-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+.composer-perm-manage {
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.composer-perm-manage:hover {
+  background: var(--surface-2);
+  color: var(--text-primary);
 }
 .composer .send {
-  height: 30px;
-  padding: 0 16px;
-  border-radius: var(--r-control);
-  /* Softer than a page-level primary: the send affordance sits next to the text
-     all day and must not out-shout the draft. */
-  background-color: color-mix(in srgb, var(--primary) 13%, var(--surface));
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 999px;
+  border-color: transparent;
+  background-color: var(--text-primary);
   background-image: none;
-  border-color: color-mix(in srgb, var(--primary) 22%, transparent);
-  color: var(--primary-deep);
+  color: var(--surface-solid, var(--surface));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   box-shadow: var(--ctl-shadow);
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease,
+    background-color 0.12s ease;
+}
+.composer .send.is-pill {
+  width: auto;
+  padding: 0 14px;
+  font-size: 12.5px;
+  font-weight: 500;
 }
 .composer .send:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--primary) 20%, var(--surface));
-  border-color: color-mix(in srgb, var(--primary) 34%, transparent);
+  background-color: color-mix(in srgb, var(--text-primary) 86%, transparent);
+  border-color: transparent;
+}
+.composer .btn.primary.send:disabled {
+  background-color: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text-muted);
+  opacity: 0.72;
+  box-shadow: none;
+}
+.composer .send.stop {
+  background-color: var(--text-primary);
+  color: var(--surface-solid, var(--surface));
 }
 .composer-foot .hint {
   margin: 0;
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--text-muted);
 }
 
 /* ---------- modal ---------- */
@@ -2620,7 +3048,10 @@ kbd {
  * which is an overlay too but not a `.modal`.)
  */
 :root[data-fx]:not([data-fx='none']) .modal,
-:root[data-fx]:not([data-fx='none']) .palette {
+:root[data-fx]:not([data-fx='none']) .palette,
+:root[data-fx]:not([data-fx='none']) .composer-model-popover,
+:root[data-fx]:not([data-fx='none']) .composer-model-submenu,
+:root[data-fx]:not([data-fx='none']) .composer-perm-popover {
   --surface: var(--surface-solid);
   --surface-2: var(--surface-2-solid);
 }
@@ -9670,14 +10101,166 @@ a.btn {
   color: var(--text-muted);
 }
 
-.trace-tree {
+.trace-steps-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.trace-steps-pill.is-done {
+  color: var(--text-secondary);
+}
+
+.trace-steps-ring {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.trace-steps-ring-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text-muted) 30%, transparent);
+  stroke-width: 1.75;
+}
+
+.trace-steps-ring-fill {
+  fill: none;
+  stroke: var(--text-primary);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.2s ease;
+}
+
+.trace-steps-pill.is-done .trace-steps-ring-fill {
+  stroke: var(--accent);
+}
+
+.trace-steps-card {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 7px;
+  margin: 4px 0 6px;
+  padding: 11px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface-1);
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.trace-step-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.trace-step-row.is-completed {
+  color: var(--text-muted);
+}
+
+.trace-step-row.is-in_progress {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.trace-step-icon {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  flex: none;
+}
+
+.trace-step-icon.is-done {
+  color: var(--text-muted);
+}
+
+.trace-step-icon.is-active {
+  color: var(--text-primary);
+}
+
+.trace-step-icon.is-pending {
+  color: var(--text-muted);
+}
+
+.trace-step-text {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.trace-tree {
   margin: 2px 0 6px 6px;
   padding-left: 12px;
   border-left: 1px solid var(--hairline);
   min-width: 0;
+}
+
+.trace-tree-scroll {
+  min-width: 0;
+  max-height: 340px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+
+.trace-tree-content {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.trace-tree-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.trace-tree-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.trace-tree-scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-muted) 32%, transparent);
+  border-radius: 999px;
+}
+
+.trace-tree-scroll::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-muted) 52%, transparent);
+}
+
+.trace-tree-scroll.fade-top {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 100%);
+}
+
+.trace-tree-scroll.fade-bottom {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 28px), transparent 100%);
+}
+
+.trace-tree-scroll.fade-top.fade-bottom {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 24px,
+    #000 calc(100% - 28px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 24px,
+    #000 calc(100% - 28px),
+    transparent 100%
+  );
 }
 
 .trace-think {
@@ -9864,16 +10447,6 @@ a.btn {
 .trace-io.result {
   border-top: 1px solid var(--hairline);
   color: var(--text-secondary);
-}
-
-.trace-usage {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 4px 4px 0;
-  font-size: 11px;
-  font-family: var(--font-mono);
-  color: var(--text-muted);
 }
 
 .transcript-live-divider {

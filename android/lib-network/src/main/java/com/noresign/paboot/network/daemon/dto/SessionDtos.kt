@@ -11,7 +11,7 @@ data class SessionDto(
     val id: String,
     val runtime: String = "",
     val workspaceId: String? = null,
-    val permissionMode: String = "ask",
+    val permissionMode: String = "auto",
     /** 建会话时选择的模型；`null` 表示沿用电脑端 Agent 默认配置。 */
     val model: String? = null,
     /** 模型参数（如 `reasoningEffort`）；`null` = 全部用默认。 */

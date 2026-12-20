@@ -205,13 +205,15 @@ private fun WorkspaceHero(
 @Composable
 private fun WorkspaceKindBadge(workspace: WorkspaceDto) {
     val tplMeta = workspace.templateMeta
-    val label = when {
-        workspace.isPersonalSpace() -> "个人空间"
-        tplMeta != null -> tplMeta.name
-        workspace.managedCwd -> "多仓托管目录"
-        else -> null
+    val labels = buildList {
+        if (workspace.isPersonalSpace()) {
+            add("个人空间")
+        } else {
+            if (tplMeta != null) add(tplMeta.name)
+            if (workspace.managedCwd) add("多仓托管目录")
+        }
     }
-    if (label != null) {
+    labels.forEach { label ->
         Box(
             modifier = Modifier
                 .padding(start = 8.dp)

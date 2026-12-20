@@ -35,7 +35,7 @@ async function setup(): Promise<Harness> {
     id: 'session-1',
     runtime: 'claude',
     workspaceId: workspace.id,
-    permissionMode: 'ask',
+    permissionMode: 'auto',
     cwd: workspace.path,
   });
   const starts: RuntimeDriverRequest[] = [];
@@ -225,7 +225,7 @@ describe('scheduled task routes', () => {
       id: 'session-codex',
       runtime: 'codex',
       workspaceId: h.workspaceId,
-      permissionMode: 'ask',
+      permissionMode: 'auto',
       cwd: '/tmp/paboot-routes',
       model: 'gpt-5-codex',
     });
@@ -307,7 +307,7 @@ describe('scheduled task routes', () => {
       id: 'other-session',
       runtime: 'claude',
       workspaceId: other.id,
-      permissionMode: 'ask',
+      permissionMode: 'auto',
       cwd: other.path,
     });
 
@@ -413,7 +413,7 @@ describe('scheduled task routes', () => {
       workspace_id: h.workspaceId,
     });
     const firstRun = h.db.runs.getRun(firstBody.runId)!;
-    expect(firstRun).toMatchObject({ trigger: 'user', permission_mode: 'ask' });
+    expect(firstRun).toMatchObject({ trigger: 'user', permission_mode: 'auto' });
     expect(firstRun.prompt).toContain('[定时任务配置模式]');
     await vi.waitFor(() => {
       expect(h.db.runs.getRun(firstBody.runId)?.status).not.toBe('running');

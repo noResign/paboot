@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '../../ui/Icon';
 import { ToolIcon } from '../../ui/ToolIcon';
 import { Markdown } from './Markdown';
@@ -12,8 +12,7 @@ import {
   type TraceNode,
 } from './traceTree';
 import { toolGroupStatus } from './segments';
-import { formatTokens } from '../../../../shared/format';
-import type { ContentBlock, UsageInfo } from '../../store/chat/types';
+import type { ContentBlock, TodoItem } from '../../store/chat/types';
 
 interface Props {
   /** Stable key across live → committed transition (`runId ?? message.id`). */
@@ -22,37 +21,47 @@ interface Props {
   traceBlocks: readonly ContentBlock[];
   /** Full blocks of the message, used for live activity detection. */
   allBlocks: readonly ContentBlock[];
+  /** Per-run task checklist emitted via `TodoWrite` / plan updates. */
+  todos?: readonly TodoItem[];
   /** True while the run is still in flight. */
   live: boolean;
   /** Run start timestamp (epoch ms), when known. */
   startedAt?: number | null;
   /** Run end timestamp (epoch ms), when known. */
   endedAt?: number | null;
-  /** Optional token/cost summary displayed at the bottom of the expanded trace. */
-  usage?: UsageInfo | null;
 }
+
+const TRACE_BOTTOM_SLACK_PX = 12;
 
 /**
  * Inline, multi-level collapsible execution trace rendered above an assistant's
  * final reply inside the conversation stream.
  *
- * Always starts collapsed — both while running and once finished — and opens
- * only when the user clicks it (or uses the global `⌘⇧E` toggle).
+ * Finished runs always default to collapsed (both steps card and tool rows).
+ * While a run is live and has steps, the steps card renders live under the
+ * header unless explicitly collapsed, and collapses cleanly once finished.
  */
 export function RunTrace({
   traceKey,
   traceBlocks,
   allBlocks,
+  todos = [],
   live,
   startedAt = null,
   endedAt = null,
-  usage = null,
 }: Props) {
   const all = useToolGroups((state) => state.all);
   const override = useToolGroups((state) => state.expandedTraces[traceKey]);
   const setTraceExpanded = useToolGroups((state) => state.setTraceExpanded);
 
   const [now, setNow] = useState(() => Date.now());
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  const [fade, setFade] = useState({ top: false, bottom: false });
+
   useEffect(() => {
     if (!live || !startedAt) return undefined;
     setNow(Date.now());
@@ -65,30 +74,87 @@ export function RunTrace({
       ? Math.max(0, (live ? now : (endedAt ?? now)) - startedAt)
       : null;
 
-  const expandable = traceBlocks.length > 0;
+  const hasSteps = todos.length > 0;
+  const completedSteps = hasSteps ? todos.filter((todo) => todo.status === 'completed').length : 0;
+  const expandable = traceBlocks.length > 0 || hasSteps;
   const open = expandable && (override ?? all ?? false);
+  const showStepsCard = hasSteps && (open || (live && override !== false && all !== false));
+  const showTraceTree = open && traceBlocks.length > 0;
   const header = describeTraceHeader({
     live,
     blocks: live ? allBlocks : traceBlocks,
     elapsedMs: live ? elapsedMs : endedAt && startedAt ? Math.max(0, endedAt - startedAt) : null,
   });
-  const nodes = open ? buildTraceNodes(traceBlocks) : [];
+  const nodes = showTraceTree ? buildTraceNodes(traceBlocks) : [];
+
+  const syncFade = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const top = el.scrollTop > 4;
+    const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 4;
+    setFade((prev) => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }));
+  }, []);
+
+  useEffect(() => {
+    if (!showTraceTree) {
+      stickToBottomRef.current = true;
+      setFade({ top: false, bottom: false });
+      return undefined;
+    }
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    if (liveRef.current && stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+    syncFade();
+    const observer = new ResizeObserver(() => {
+      if (liveRef.current && stickToBottomRef.current && scrollRef.current) {
+        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      }
+      syncFade();
+    });
+    observer.observe(el);
+    if (contentRef.current) observer.observe(contentRef.current);
+    return () => observer.disconnect();
+  }, [showTraceTree, syncFade]);
+
+  const handleTraceScroll = (): void => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickToBottomRef.current = remaining <= TRACE_BOTTOM_SLACK_PX;
+    syncFade();
+  };
+
+  const scrollClass = `trace-tree-scroll${fade.top ? ' fade-top' : ''}${fade.bottom ? ' fade-bottom' : ''}`;
+  const isExpandedVisually = open || showStepsCard;
+
+  const handleToggle = (): void => {
+    if (open) {
+      setTraceExpanded(traceKey, false);
+    } else if (showStepsCard && traceBlocks.length === 0) {
+      setTraceExpanded(traceKey, false);
+    } else {
+      setTraceExpanded(traceKey, true);
+    }
+  };
 
   return (
-    <div className={`run-trace${live ? ' live' : ''}${open ? ' open' : ''}`}>
+    <div className={`run-trace${live ? ' live' : ''}${isExpandedVisually ? ' open' : ''}`}>
       {expandable ? (
         <button
           type="button"
           className="trace-root-toggle"
-          aria-expanded={open}
-          onClick={() => setTraceExpanded(traceKey, !open)}
+          aria-expanded={isExpandedVisually}
+          onClick={handleToggle}
         >
           {live && <span className="pending-answer-dot trace-live-dot" aria-hidden="true" />}
           <span className="trace-root-primary">{header.primary}</span>
           {header.meta && <span className="trace-root-meta">· {header.meta}</span>}
           <span className="trace-chevron" aria-hidden="true">
-            <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
+            <Icon name={isExpandedVisually ? 'chevron-down' : 'chevron-right'} size={12} />
           </span>
+          {hasSteps && <TraceStepsPill done={completedSteps} total={todos.length} />}
         </button>
       ) : (
         <div className="trace-root-static">
@@ -98,14 +164,94 @@ export function RunTrace({
         </div>
       )}
 
-      {open && (
+      {showStepsCard && <TraceStepsCard todos={todos} />}
+
+      {showTraceTree && (
         <div className="trace-tree">
-          {nodes.map((node) => (
-            <TraceNodeRow key={node.key} node={node} />
-          ))}
-          {usage && <TraceUsage usage={usage} />}
+          <div ref={scrollRef} className={scrollClass} onScroll={handleTraceScroll}>
+            <div ref={contentRef} className="trace-tree-content">
+              {nodes.map((node) => (
+                <TraceNodeRow key={node.key} node={node} />
+              ))}
+            </div>
+          </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function TraceStepsPill({ done, total }: { done: number; total: number }) {
+  const ratio = total > 0 ? Math.min(1, Math.max(0, done / total)) : 0;
+  const radius = 5.5;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - ratio);
+  const allDone = total > 0 && done >= total;
+  return (
+    <span className={`trace-steps-pill${allDone ? ' is-done' : ''}`}>
+      <svg className="trace-steps-ring" viewBox="0 0 14 14" aria-hidden="true">
+        <circle className="trace-steps-ring-track" cx="7" cy="7" r={radius} />
+        <circle
+          className="trace-steps-ring-fill"
+          cx="7"
+          cy="7"
+          r={radius}
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          transform="rotate(-90 7 7)"
+        />
+      </svg>
+      <span>
+        {done}/{total} 步
+      </span>
+    </span>
+  );
+}
+
+function TraceStepGlyph({ status }: { status: string }) {
+  if (status === 'completed') {
+    return (
+      <svg className="trace-step-icon is-done" viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.25" />
+        <path
+          d="M5.4 8.2 7.2 10 10.7 6.3"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.35"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  if (status === 'in_progress') {
+    return (
+      <svg className="trace-step-icon is-active" viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="5" y="4.5" width="2" height="7" rx="0.8" fill="currentColor" />
+        <rect x="9" y="4.5" width="2" height="7" rx="0.8" fill="currentColor" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="trace-step-icon is-pending" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.25" />
+    </svg>
+  );
+}
+
+function TraceStepsCard({ todos }: { todos: readonly TodoItem[] }) {
+  return (
+    <div className="trace-steps-card" role="list" aria-label="任务步骤">
+      {todos.map((todo, index) => (
+        <div
+          key={`${index}-${todo.content}`}
+          className={`trace-step-row is-${todo.status}`}
+          role="listitem"
+        >
+          <TraceStepGlyph status={todo.status} />
+          <span className="trace-step-text">{todo.content}</span>
+        </div>
+      ))}
     </div>
   );
 }
@@ -230,21 +376,6 @@ function TraceToolItem({ tool }: { tool: ToolBlock }) {
           {tool.result !== null && <pre className="mono trace-io result">{tool.result}</pre>}
         </div>
       )}
-    </div>
-  );
-}
-
-function TraceUsage({ usage }: { usage: UsageInfo }) {
-  const parts: string[] = [];
-  if (usage.inputTokens !== null) parts.push(`▲ ${formatTokens(usage.inputTokens)}`);
-  if (usage.outputTokens !== null) parts.push(`▼ ${formatTokens(usage.outputTokens)}`);
-  if (usage.costUsd !== null) parts.push(`$${usage.costUsd.toFixed(3)}`);
-  if (parts.length === 0) return null;
-  return (
-    <div className="trace-usage">
-      {parts.map((part) => (
-        <span key={part}>{part}</span>
-      ))}
     </div>
   );
 }

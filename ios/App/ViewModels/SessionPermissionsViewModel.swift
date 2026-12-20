@@ -6,7 +6,7 @@ import PabootProtocol
 @MainActor
 final class SessionPermissionsViewModel {
     struct State {
-        var mode = "ask"
+        var mode = "auto"
         var grants: [PermissionGrantDto] = []
         var isLoading = true
         var loadError: String?

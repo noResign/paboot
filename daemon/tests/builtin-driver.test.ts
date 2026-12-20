@@ -154,13 +154,13 @@ function harness(
   const dataDir = tempDir('paboot-builtin-data-');
   const db = new Db(':memory:');
   dbs.push(db);
-  const workspace = db.workspaces.seedDefaultWorkspace(root, 'ask');
+  const workspace = db.workspaces.seedDefaultWorkspace(root, 'auto');
   if (!workspace) throw new Error('workspace not created');
   const session = db.sessions.createSession({
     id: 'session-1',
     runtime: 'builtin',
     workspaceId: workspace.id,
-    permissionMode: 'ask',
+    permissionMode: 'auto',
     cwd: root,
     model: 'fake:fake-model',
     // A non-default title keeps the auto-title request out of scripted runs.
@@ -180,7 +180,7 @@ function harness(
       token: 'test-token',
       agentToken: 'agent-token',
       serverToken: 'server-token',
-      permissionMode: 'ask',
+      permissionMode: 'auto',
       runIdleTimeoutMs: 0,
     },
     db,
@@ -228,7 +228,7 @@ async function start(h: Harness, options: {
     workspace,
     prompt: options.prompt,
     driver,
-    permissionMode: options.permissionMode ?? 'ask',
+    permissionMode: options.permissionMode ?? 'auto',
     model: options.model === undefined ? session.model : options.model,
     modelParameters: null,
     attachmentIds: options.attachmentIds,
@@ -856,7 +856,7 @@ describe('builtin driver E2E with fake provider', () => {
     });
     expect((await handle.done).status).toBe('succeeded');
 
-    expect(h.db.runs.getRun(handle.runId)?.permission_mode).toBe('acceptEdits');
+    expect(h.db.runs.getRun(handle.runId)?.permission_mode).toBe('auto');
     const toolResult = frames.find((frame) => frame.event.type === 'tool_result')?.event;
     expect(toolResult).toMatchObject({ isError: true });
     expect(JSON.stringify(toolResult)).toContain('outside allowed roots');

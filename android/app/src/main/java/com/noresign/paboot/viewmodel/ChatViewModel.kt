@@ -213,7 +213,7 @@ class ChatViewModel(
     private val _sessionPermissions = MutableStateFlow<SessionPermissionsUiState?>(null)
     val sessionPermissions = _sessionPermissions.asStateFlow()
 
-    private val _sessionPermissionMode = MutableStateFlow("ask")
+    private val _sessionPermissionMode = MutableStateFlow("auto")
     val sessionPermissionMode = _sessionPermissionMode.asStateFlow()
 
     private val _sessionMemoryMode = MutableStateFlow("normal")
@@ -312,7 +312,7 @@ class ChatViewModel(
         _quickPrompts.value = emptyList()
         _quickPromptsSupported.value = true
         _quickPromptError.value = null
-        _sessionPermissionMode.value = "ask"
+        _sessionPermissionMode.value = "auto"
         _sessionMemoryMode.value = "normal"
         _models.value = emptyList()
         _modelsError.value = null
@@ -338,7 +338,7 @@ class ChatViewModel(
                 initialPermissionMode = it.permissionMode?.let { mode ->
                     clampPermissionMode(mode, _bypassAllowed.value)
                 }
-                _sessionPermissionMode.value = initialPermissionMode ?: "ask"
+                _sessionPermissionMode.value = initialPermissionMode ?: "auto"
             }
             refreshWorkspaceAgents()
             return
@@ -359,6 +359,7 @@ class ChatViewModel(
                             session.title
                         }
                         _sessionRuntime.value = session.runtime
+                        if (session.runtime.isNotBlank()) loadModels()
                         _sessionPermissionMode.value = clampPermissionMode(
                             session.permissionMode,
                             _bypassAllowed.value,
@@ -783,7 +784,9 @@ class ChatViewModel(
             if (e is NormalizedEvent.PermissionRequest) continue // 审批请求是瞬态，不进历史
             if (e is NormalizedEvent.UserMessage) continue
             if (e is NormalizedEvent.ToolUse && e.name == "TodoWrite") {
-                onTodos(parseTodos(e.input))
+                val parsed = parseTodos(e.input)
+                onTodos(parsed)
+                a = a.copy(todos = parsed)
                 continue
             }
             trackContext(e)
@@ -1125,7 +1128,6 @@ class ChatViewModel(
         }
         if (e is NormalizedEvent.ToolUse && e.name == "TodoWrite") {
             _todos.value = parseTodos(e.input)
-            return
         }
         trackContext(e)
         _messages.update { list ->
@@ -1258,11 +1260,16 @@ class ChatViewModel(
         updateSessionSelection(model, next)
     }
 
-    /** 设置某个模型参数；`valueId = null` 表示回到默认。 */
-    fun selectSessionParameter(parameterId: String, valueId: String?) {
-        val next = _sessionModelParameters.value.toMutableMap()
+    /** 原子切换模型与单个参数（如推理强度）。 */
+    fun selectSessionModelAndParameter(model: String?, parameterId: String, valueId: String?) {
+        val supported = _models.value.find { it.id == model }?.parameters
+        val next = _sessionModelParameters.value
+            .filter { (key, value) ->
+                supported?.find { it.id == key }?.values?.any { it.id == value } == true
+            }
+            .toMutableMap()
         if (valueId == null) next.remove(parameterId) else next[parameterId] = valueId
-        updateSessionSelection(_sessionModel.value, next)
+        updateSessionSelection(model, next)
     }
 
     /** 切换后续 run 的模型与参数；正在运行的那一轮不受影响。 */
@@ -1342,10 +1349,14 @@ class ChatViewModel(
         is NormalizedEvent.ThinkingStart -> a.copy(
             blocks = endThinking(a.blocks) + ContentBlock.Thinking(active = true),
         )
-        is NormalizedEvent.ToolUse -> a.copy(
-            blocks = endThinking(a.blocks) +
-                ContentBlock.ToolUse(id = e.id, name = e.name, input = e.input, running = true),
-        )
+        is NormalizedEvent.ToolUse -> if (e.name == "TodoWrite") {
+            a.copy(todos = parseTodos(e.input))
+        } else {
+            a.copy(
+                blocks = endThinking(a.blocks) +
+                    ContentBlock.ToolUse(id = e.id, name = e.name, input = e.input, running = true),
+            )
+        }
         is NormalizedEvent.ToolResult -> a.copy(
             blocks = endThinking(a.blocks).map { b ->
                 if (b is ContentBlock.ToolUse && b.id == e.toolUseId) {
@@ -1691,20 +1702,48 @@ class ChatViewModel(
         }
     }
 
-    /** 1:1 会话清空聊天记录：永久删除该会话（含消息、附件及 runtime 侧原生记录）。 */
-    fun deleteCurrentSession(onDeleted: () -> Unit) {
+    /**
+     * 1:1 会话清空聊天记录：优先原地清空，旧版 daemon 回退删除会话。
+     * 回调 `removedSession` 为 `true` 表示整个会话已被删除（应退回会话列表），
+     * 为 `false` 表示已原地清空并刷新当前会话。
+     */
+    fun deleteCurrentSession(onCleared: (removedSession: Boolean) -> Unit) {
         val id = sessionId ?: return
         if (_deletingSession.value) return
         _deletingSession.value = true
         viewModelScope.launch {
             try {
-                when (val r = sessionRepository.deleteSession(id)) {
-                    is NetworkResult.Success -> {
-                        closeRoomStream()
-                        sessionWatchJob?.cancel()
-                        onDeleted()
+                val isDirect = !_directAgentId.value.isNullOrBlank()
+                if (isDirect) {
+                    when (val r = sessionRepository.clearSessionHistory(id)) {
+                        is NetworkResult.Success -> {
+                            val clearedInPlace = r.data
+                            closeRoomStream()
+                            sessionWatchJob?.cancel()
+                            if (clearedInPlace) {
+                                load(id)
+                                onCleared(false)
+                            } else {
+                                onCleared(true)
+                            }
+                        }
+                        is NetworkResult.Error -> {
+                            _error.value = if (r.code == 409 || r.apiCode == "run_in_progress") {
+                                "该 Bot 正在回答中，请先停止后再清空聊天记录"
+                            } else {
+                                friendlyError(r)
+                            }
+                        }
                     }
-                    is NetworkResult.Error -> _error.value = friendlyError(r)
+                } else {
+                    when (val r = sessionRepository.deleteSession(id)) {
+                        is NetworkResult.Success -> {
+                            closeRoomStream()
+                            sessionWatchJob?.cancel()
+                            onCleared(true)
+                        }
+                        is NetworkResult.Error -> _error.value = friendlyError(r)
+                    }
                 }
             } finally {
                 _deletingSession.value = false

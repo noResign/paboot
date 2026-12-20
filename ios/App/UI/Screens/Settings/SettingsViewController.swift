@@ -57,7 +57,7 @@ final class SettingsViewController: UIViewController {
         symbol: "lock.shield",
         title: "新会话默认权限",
         subtitle: "新建会话时的默认工具审批策略",
-        trailingValue: "询问"
+        trailingValue: "Auto"
     )
     private let replyStyleNavRow = SettingsNavRow(
         symbol: "text.bubble",
@@ -497,8 +497,7 @@ final class SettingsViewController: UIViewController {
         workspaceNavRow.setTrailingValue(workspaceName)
         workspaceNavRow.setEnabled(!state.workspaces.isEmpty)
 
-        let permLabel = PermissionModeOptions.options(runtime: nil, bypassAllowed: true)
-            .first { $0.mode == state.defaultPermissionMode }?.title ?? state.defaultPermissionMode
+        let permLabel = PermissionModeOptions.label(for: state.defaultPermissionMode)
         permissionNavRow.setTrailingValue(permLabel)
 
         let replyLabel = Self.replyStyleOptions.first { $0.mode == state.replyStyleMode }?.title ?? state.replyStyleMode

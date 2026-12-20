@@ -431,4 +431,94 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
       `);
     },
   },
+  {
+    version: 14,
+    name: 'session-committed-seq-floor-and-direct-index',
+    up(sql: DatabaseSync): void {
+      // Monotonic committed_seq floor preserved across history pruning / clear-history
+      // so message timelines never wrap back to 1 and desync agent_threads.last_seen_seq.
+      ensureColumn(sql, 'sessions', 'committed_seq_floor', 'INTEGER NOT NULL DEFAULT 0');
+      sql.exec(`
+        CREATE INDEX IF NOT EXISTS idx_sessions_direct_agent
+          ON sessions(workspace_id, direct_agent_id)
+          WHERE direct_agent_id IS NOT NULL;
+      `);
+    },
+  },
+  {
+    version: 15,
+    name: 'lift-writable-bot-ceiling',
+    up(sql: DatabaseSync): void {
+      // Client UIs never exposed `permissionCeiling`, so writable user/template
+      // Bots were previously stuck at the silent default `ask`/`acceptEdits`
+      // and unexpectedly clamped `auto`/`bypass` sessions. Lift non-read-only,
+      // non-peer Bots to `bypass` so the session mode + global security profile
+      // govern execution while `read_only = 1` remains hard-enforced.
+      sql.exec(`
+        UPDATE agents
+        SET permission_ceiling = 'bypass'
+        WHERE read_only = 0
+          AND kind <> 'peer'
+          AND permission_ceiling IN ('ask', 'acceptEdits');
+      `);
+    },
+  },
+  {
+    version: 16,
+    name: 'default-permission-mode-auto',
+    up(sql: DatabaseSync): void {
+      // UI streamlined to 3 tiers (`acceptEdits < auto < bypass`) with `auto` as
+      // the new default. Upgrade previously unconfigured `ask` defaults on
+      // global settings and workspaces while leaving existing sessions intact
+      // for protocol backwards compatibility.
+      sql.exec(`
+        UPDATE settings
+        SET value = 'auto'
+        WHERE key = 'default_permission_mode' AND value = 'ask';
+        UPDATE workspaces
+        SET default_permission_mode = 'auto'
+        WHERE default_permission_mode = 'ask';
+      `);
+    },
+  },
+  {
+    version: 17,
+    name: 'permission-modes-readonly-auto-bypass',
+    up(sql: DatabaseSync): void {
+      // Consolidate permission modes cleanly to `readOnly | auto | bypass`.
+      // Rewrite any legacy `ask` / `acceptEdits` rows across settings, workspaces,
+      // sessions and agent ceilings so no stale modes remain in SQLite.
+      sql.exec(`
+        UPDATE settings
+        SET value = 'auto'
+        WHERE key = 'default_permission_mode'
+          AND value NOT IN ('readOnly', 'auto', 'bypass');
+        UPDATE workspaces
+        SET default_permission_mode = 'auto'
+        WHERE default_permission_mode IS NOT NULL
+          AND default_permission_mode NOT IN ('readOnly', 'auto', 'bypass');
+        UPDATE sessions
+        SET permission_mode = 'auto'
+        WHERE permission_mode NOT IN ('readOnly', 'auto', 'bypass');
+        UPDATE agents
+        SET permission_ceiling = CASE WHEN read_only = 1 THEN 'readOnly' ELSE 'bypass' END
+        WHERE kind <> 'peer'
+          AND permission_ceiling NOT IN ('readOnly', 'auto', 'bypass');
+      `);
+    },
+  },
+  {
+    version: 18,
+    name: 'turn-id-indexes-for-history-pruning',
+    up(sql: DatabaseSync): void {
+      // Composite indexes backing O(log n) history pruning and live-run checks
+      // instead of O(n^2) full-table scans on turn_id / status.
+      sql.exec(`
+        CREATE INDEX IF NOT EXISTS idx_messages_session_turn ON messages (session_id, turn_id);
+        CREATE INDEX IF NOT EXISTS idx_runs_session_turn ON runs (session_id, turn_id);
+        CREATE INDEX IF NOT EXISTS idx_agent_tasks_session_turn ON agent_tasks (session_id, turn_id);
+        CREATE INDEX IF NOT EXISTS idx_runs_session_status ON runs (session_id, status);
+      `);
+    },
+  },
 ];

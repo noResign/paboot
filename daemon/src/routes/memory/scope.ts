@@ -175,6 +175,13 @@ export function resolveInternalTarget(
     });
     return null;
   }
+  if (options.mutation && run.permission_mode === 'readOnly') {
+    res.status(403).json({
+      error: 'read-only sessions cannot modify memory',
+      code: 'memory_read_only',
+    });
+    return null;
+  }
   if (options.mutation && run.agent_id) {
     const agent = ctx.db.agents.getAgent(run.agent_id);
     if (agent?.read_only === 1) {

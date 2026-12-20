@@ -207,7 +207,7 @@ function session(id: string, cwd: string, lastActiveAt: number): SessionDto {
     id,
     runtime: 'claude',
     workspaceId: 'ws',
-    permissionMode: 'ask',
+    permissionMode: 'auto',
     model: null,
     modelParameters: null,
     cwd,

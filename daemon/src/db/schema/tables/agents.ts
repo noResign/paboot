@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS agents (
   cwd TEXT,
   extra_dirs TEXT,
   read_only INTEGER NOT NULL DEFAULT 0,
-  permission_ceiling TEXT NOT NULL DEFAULT 'ask',
+  permission_ceiling TEXT NOT NULL DEFAULT 'bypass',
   skills TEXT,
   budget_json TEXT,
   history_retention_days INTEGER,

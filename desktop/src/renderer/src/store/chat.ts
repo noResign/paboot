@@ -352,7 +352,7 @@ export const useChat = create<ChatStore>((set, get) => ({
             workspaceId: pending?.workspaceId ?? current?.workspaceId ?? undefined,
             runtime: pending?.runtime ?? current?.runtime ?? undefined,
             ...(pending?.agentId ? { agentId: pending.agentId } : {}),
-            permissionMode: (pending?.permissionMode ?? current?.permissionMode ?? 'ask') as ProductPermissionMode,
+            permissionMode: (pending?.permissionMode ?? current?.permissionMode ?? 'auto') as ProductPermissionMode,
             model: current?.model ?? null,
             modelParameters:
               current && Object.keys(current.modelParameters).length > 0

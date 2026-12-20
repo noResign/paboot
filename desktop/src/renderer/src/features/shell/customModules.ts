@@ -16,6 +16,7 @@ function isModuleDescriptor(value: unknown): value is ShellModuleDescriptor {
   return (
     typeof rec['id'] === 'string' &&
     rec['id'].trim().length > 0 &&
+    rec['scope'] === 'space' &&
     typeof rec['render'] === 'function'
   );
 }
@@ -27,8 +28,9 @@ export function registerCustomModuleExports(
 ): string[] {
   const registered: string[] = [];
   const registerOne = (mod: ShellModuleDescriptor): void => {
-    registry.register(mod);
-    registered.push(mod.id);
+    if (registry.register(mod)) {
+      registered.push(mod.id);
+    }
   };
 
   for (const [filePath, exportsObj] of Object.entries(files)) {
@@ -72,6 +74,8 @@ const scannedCustomModules = import.meta.glob<CustomSpaceModuleFile>(
     '../../custom-spaces/*/index.{ts,tsx}',
     '../../custom-spaces/*.{ts,tsx}',
     '!../../custom-spaces/*.test.{ts,tsx}',
+    '!../../custom-spaces/*.spec.{ts,tsx}',
+    '!../../custom-spaces/*.d.ts',
   ],
   { eager: true },
 );

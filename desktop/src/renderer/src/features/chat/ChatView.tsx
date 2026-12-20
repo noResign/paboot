@@ -3,9 +3,7 @@ import { useChat } from '../../store/chat';
 import { api } from '../../ipc/client';
 import { formatContextUsage, contextPercent } from '../../../../shared/format';
 import {
-  PERMISSION_MODE_LABEL,
   clampPermissionMode,
-  permissionModeLabel,
   permissionModeOptions,
   runtimeIdentity,
 } from '../../../../shared/runtime-identity';
@@ -22,12 +20,12 @@ import { mentionedAgentIds, type MentionAgent } from './mentions';
 import { findAwaitingAnswer } from './liveAnswers';
 import { QuestionDialog, askerName } from './QuestionDialog';
 import { Composer, type SlashCommand } from './Composer';
+import { resolveActiveModel } from './ComposerModelPicker';
 import { PlanPickerDialog } from '../cabinet/PlanPickerDialog';
 import { PlanViewerDialog } from '../cabinet/PlanViewerDialog';
 import { useStickToBottom } from './useStickToBottom';
 import { TabBar, TabPanels, type TabItem } from '../../ui/Tabs';
 import { transcriptSignature } from './transcriptSignature';
-import { TodoPanel } from './TodoPanel';
 import { PermissionDialog, InlinePermissionCard } from '../permissions/PermissionDialog';
 import { AssistantTab } from './AssistantTab';
 import { ForwardMessageDialog } from './ForwardMessageDialog';
@@ -113,6 +111,8 @@ export function ChatView({
   const [clearingHistory, setClearingHistory] = useState(false);
   const [resettingDirect, setResettingDirect] = useState(false);
   const [resetDirectError, setResetDirectError] = useState<string | null>(null);
+  const [permError, setPermError] = useState<string | null>(null);
+  const [modelsLoading, setModelsLoading] = useState(false);
   const [forwardDraft, setForwardDraft] = useState<{ author: string; text: string } | null>(null);
   const [planPickerOpen, setPlanPickerOpen] = useState(false);
   const [previewPlanId, setPreviewPlanId] = useState<string | null>(null);
@@ -351,6 +351,9 @@ export function ChatView({
   const leaderBackend = sessionAgents.find((agent) => agent.role === 'leader')?.backend ?? null;
   const activeRuntime = leaderBackend ?? chat?.runtime ?? null;
 
+  const [modelsNonce, setModelsNonce] = useState(0);
+  const forceModelRefreshRef = useRef(false);
+
   // The catalogue belongs to the runtime. The daemon caches it, so refetching
   // per session is cheap after the first call. A session that has not been
   // created yet already knows its runtime (`startNew`), so the picker can be
@@ -360,11 +363,16 @@ export function ChatView({
     setModelsError(null);
     if (!runtime) {
       setModels([]);
+      setModelsLoading(false);
       return;
     }
     let live = true;
-    void api.agentModels(runtime).then((res) => {
+    const forceRefresh = forceModelRefreshRef.current;
+    forceModelRefreshRef.current = false;
+    setModelsLoading(true);
+    void api.agentModels(runtime, { refresh: forceRefresh }).then((res) => {
       if (!live) return;
+      setModelsLoading(false);
       if (res.ok) {
         setModels(res.data.models);
       } else {
@@ -375,7 +383,7 @@ export function ChatView({
     return () => {
       live = false;
     };
-  }, [activeRuntime]);
+  }, [activeRuntime, modelsNonce]);
 
   // This component outlives the session switch (it reads the active chat from
   // the store), so clear session-scoped ephemeral UI state on switch.
@@ -396,6 +404,7 @@ export function ChatView({
     setClearingHistory(false);
     setResettingDirect(false);
     setResetDirectError(null);
+    setPermError(null);
     setForwardDraft(null);
   }, [chat?.key]);
 
@@ -538,29 +547,38 @@ export function ChatView({
     return items;
   }
 
-  /** The permission mode pill: a real session opens ⑩, a pending one edits the creation parameter. */
-  function openPermissionControl(event: React.MouseEvent, current: ChatSessionState): void {
-    if (current.sessionId) {
-      setShowPerms(true);
+  async function handleInlinePermissionModeChange(next: ProductPermissionMode): Promise<void> {
+    if (!chat) return;
+    setPermError(null);
+    if (!chat.sessionId) {
+      setPermissionMode(next);
       return;
     }
-    openMenu(
-      event,
-      permissionModeOptions(current.runtime, bypassAllowed).map((option) => ({
-        id: `mode-${option.mode}`,
-        label: PERMISSION_MODE_LABEL[option.mode],
-        disabled: current.permissionMode === option.mode,
-        run: () => setPermissionMode(option.mode),
-      })),
-    );
+    const res = await api.setSessionPermissionMode(chat.sessionId, next);
+    if (!res.ok) {
+      const err = apiErrorOf(res.data);
+      setPermError(
+        res.status === 400 && (next === 'readOnly' || next === 'auto')
+          ? '切换权限模式失败：当前运行的 daemon 版本较旧，暂不支持该模式，请更新并重启 daemon 后重试。'
+          : friendlyMessage(err.apiCode, res.status, err.message, '切换权限模式失败'),
+      );
+      return;
+    }
+    setPermissionMode(res.data.mode ?? next);
   }
 
   const directAgentRow = directAgentId
     ? (sessionAgents.find((agent) => agent.id === directAgentId) ?? null)
     : null;
+  const directWorkspaceAgent = directAgentId
+    ? (workspaceAgents.find((agent) => agent.id === directAgentId) ?? null)
+    : null;
+  const isDirectReadOnlyBot = Boolean(
+    isDirectBot && (directAgentRow?.readOnly ?? directWorkspaceAgent?.readOnly),
+  );
   const directAgentName = directAgentId
     ? (directAgentRow?.name ??
-      workspaceAgents.find((agent) => agent.id === directAgentId)?.name ??
+      directWorkspaceAgent?.name ??
       chat.directAgentName ??
       chat.pendingNew?.agentName ??
       null)
@@ -742,21 +760,6 @@ export function ChatView({
           {(leaderBackend ?? chat.runtime) && (
             <RuntimeBadge id={(leaderBackend ?? chat.runtime)!} />
           )}
-          {chat.permissionMode && (
-            <button
-              className="badge-btn"
-              title={
-                chat.sessionId
-                  ? '会话权限设置'
-                  : '首条消息之前切换权限模式（随这条消息一起提交）'
-              }
-              onClick={(event) => openPermissionControl(event, chat)}
-            >
-              {permissionModeLabel(
-                clampPermissionMode(chat.permissionMode as ProductPermissionMode, bypassAllowed),
-              )}
-            </button>
-          )}
         </div>
 
         <div className="chat-head-actions">
@@ -800,22 +803,17 @@ export function ChatView({
         </div>
       </div>
 
-      {/*
-        Keyed by session: the strip's "was this list put away?" answer belongs to
-        one conversation, and remounting is what makes the first render read the
-        right one. Without the key the component survives a session switch and
-        paints the previous session's dismissal for a frame.
-      */}
-      <TodoPanel key={chat.sessionId ?? 'new'} todos={chat.todos} sessionId={chat.sessionId} />
-
-      {chat.error && (
+      {(chat.error || permError) && (
         <div className="chat-banner error chat-banner-dismissible">
-          <span>{chat.error}</span>
+          <span>{permError ?? chat.error}</span>
           <button
             className="chat-banner-close"
             title="关闭"
             aria-label="关闭"
-            onClick={clearError}
+            onClick={() => {
+              setPermError(null);
+              clearError();
+            }}
           >
             <Icon name="x" size={14} />
           </button>
@@ -1034,31 +1032,35 @@ export function ChatView({
                     : null
             }
             showModel={!inNoteMode && !inContinueMode && Boolean(chat.sessionId || chat.pendingNew)}
+            permissionMode={
+              !inNoteMode && !inContinueMode && chat.permissionMode
+                ? isDirectReadOnlyBot
+                  ? 'readOnly'
+                  : clampPermissionMode(chat.permissionMode as ProductPermissionMode, bypassAllowed)
+                : null
+            }
+            permissionOptions={permissionModeOptions(leaderBackend ?? chat.runtime, bypassAllowed)}
+            onPermissionModeChange={(next) => void handleInlinePermissionModeChange(next)}
+            onManagePermissions={chat.sessionId ? () => setShowPerms(true) : undefined}
+            permissionDisabled={readOnly}
+            modelDisabled={readOnly}
+            permissionLockedReason={
+              isDirectReadOnlyBot
+                ? '该 Bot 在 Bot 管理页设为只读，已锁定为只读模式；如需修改代码或执行写命令，请前往「设置 → Bots」切换为可写。'
+                : null
+            }
             model={chat.model}
             models={models}
+            modelsLoading={modelsLoading}
             modelsError={modelsError}
-            imagesSupported={models.find((option) => option.id === chat.model)?.supportsImages !== false}
-            parameters={models.find((option) => option.id === chat.model)?.parameters ?? []}
+            imagesSupported={resolveActiveModel(chat.model, models)?.supportsImages !== false}
             modelParameters={chat.modelParameters}
-            onModelChange={(model) => {
-              // Keep only knobs the new model still supports; the rest fall back
-              // to that model's defaults.
-              const supported = models.find((option) => option.id === model)?.parameters ?? [];
-              const next = Object.fromEntries(
-                Object.entries(chat.modelParameters).filter(([key, value]) =>
-                  supported.some(
-                    (parameter) =>
-                      parameter.id === key && parameter.values.some((option) => option.id === value),
-                  ),
-                ),
-              );
-              void setSessionSelection(model, next);
+            onModelSelectionChange={(nextModel, nextParams) => {
+              void setSessionSelection(nextModel, nextParams);
             }}
-            onParameterChange={(parameterId, valueId) => {
-              const next = { ...chat.modelParameters };
-              if (valueId === null) delete next[parameterId];
-              else next[parameterId] = valueId;
-              void setSessionSelection(chat.model, next);
+            onRefreshModels={() => {
+              forceModelRefreshRef.current = true;
+              setModelsNonce((n) => n + 1);
             }}
             onSend={(text, attachmentIds, mentionIds, planId) => {
               if (inNoteMode && panel) {
@@ -1160,6 +1162,12 @@ export function ChatView({
         <SessionPermissionsDialog
           sessionId={chat.sessionId}
           runtime={chat.runtime}
+          lockedReadOnly={isDirectReadOnlyBot}
+          lockedReason={
+            isDirectReadOnlyBot
+              ? '该 Bot 在 Bot 管理页设为只读，已锁定为只读模式；如需修改代码或执行写命令，请前往「设置 → Bots」切换为可写。'
+              : null
+          }
           onClose={() => setShowPerms(false)}
           onModeChanged={(mode) => setPermissionMode(mode)}
         />

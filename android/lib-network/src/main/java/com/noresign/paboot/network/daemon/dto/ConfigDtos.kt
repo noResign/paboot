@@ -33,7 +33,7 @@ data class ReplyStyleDto(
 
 @Serializable
 data class ConfigResponse(
-    val defaultPermissionMode: String = "ask",
+    val defaultPermissionMode: String = "auto",
     /** `local` on a personal machine; `server-strict` on a deployment. */
     val securityProfile: String = "local",
     /** Whether the active profile honors `permissionMode=bypass`. */

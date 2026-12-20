@@ -15,6 +15,7 @@ import type { SpaceDefinition, SpaceUiManifest } from './types.js';
  */
 export class SpaceRegistry {
   private readonly byKey = new Map<string, SpaceDefinition>();
+  private readonly skillIdsCache = new Map<string, { mtimeMs: number | null; ids: readonly string[] }>();
 
   constructor(definitions: readonly SpaceDefinition[]) {
     for (const definition of definitions) this.byKey.set(definition.key, definition);
@@ -70,9 +71,30 @@ export class SpaceRegistry {
 
   /** Skill ids currently shipped inside a template's read-only `skills/` directory. */
   skillIdsFor(templateKey: string | null | undefined): string[] {
+    if (!templateKey) return [];
     const dir = this.skillsDirFor(templateKey);
-    if (!dir) return [];
-    return new SkillRegistry([{ source: 'template', path: dir }]).list().map((skill) => skill.id);
+    if (!dir) {
+      this.skillIdsCache.set(templateKey, { mtimeMs: null, ids: [] });
+      return [];
+    }
+    let mtimeMs: number | null = null;
+    try {
+      mtimeMs = fs.statSync(dir).mtimeMs;
+    } catch {
+      this.skillIdsCache.delete(templateKey);
+      return [];
+    }
+    const cached = this.skillIdsCache.get(templateKey);
+    if (cached && cached.mtimeMs === mtimeMs) return [...cached.ids];
+    const ids = new SkillRegistry([{ source: 'template', path: dir }]).list().map((skill) => skill.id);
+    this.skillIdsCache.set(templateKey, { mtimeMs, ids });
+    return [...ids];
+  }
+
+  /** Drop cached template skill ids (e.g. after updating a custom space's `skills/`). */
+  invalidateSkillCache(templateKey?: string): void {
+    if (templateKey) this.skillIdsCache.delete(templateKey);
+    else this.skillIdsCache.clear();
   }
 
   /** Build per-run MCP server specs declared in a space's `space.json`. */

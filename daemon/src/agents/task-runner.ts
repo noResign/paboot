@@ -180,6 +180,9 @@ async function runTaskOnce(
   if (!agent) {
     return failTaskBeforeRun(ctx, deps, session, task, task.agent_id, 'agent not found');
   }
+  if (!agent.enabled) {
+    return failTaskBeforeRun(ctx, deps, session, task, agent.id, 'agent is disabled');
+  }
 
   const resolved = resolveSessionAgent(ctx.db, session, workspace);
   const thread = resolved?.agent.id === agent.id ? resolved.thread : ensureThread(ctx.db, session, agent, workspace);

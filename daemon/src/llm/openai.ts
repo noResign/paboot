@@ -69,7 +69,10 @@ export class OpenAIProvider implements LlmProvider {
   private async *streamOnce(request: LlmRequest): AsyncGenerator<LlmChunk> {
     const url = `${trimTrailingSlash(this.options.baseUrl)}/v1/chat/completions`;
     const includeStreamUsage = this.options.includeStreamUsage ?? true;
-    const send = (maxTokensField: 'max_tokens' | 'max_completion_tokens'): Promise<Response> =>
+    const send = (
+      maxTokensField: 'max_tokens' | 'max_completion_tokens',
+      includeReasoningEffort: boolean,
+    ): Promise<Response> =>
       requestSse(
         url,
         {
@@ -79,7 +82,9 @@ export class OpenAIProvider implements LlmProvider {
             accept: 'text/event-stream',
             authorization: `Bearer ${this.options.apiKey}`,
           },
-          body: JSON.stringify(buildOpenAIBody(request, { includeStreamUsage, maxTokensField })),
+          body: JSON.stringify(
+            buildOpenAIBody(request, { includeStreamUsage, maxTokensField, includeReasoningEffort }),
+          ),
         },
         {
           signal: request.signal,
@@ -90,20 +95,34 @@ export class OpenAIProvider implements LlmProvider {
       );
 
     // Newer OpenAI models reject `max_tokens`; older compatible gateways reject
-    // `max_completion_tokens`. Try the modern field first and fall back once when
-    // a 400/422 explicitly names it — no generation has started yet.
-    const primary = this.options.maxTokensField ?? 'max_completion_tokens';
-    let response = await send(primary);
-    if (!response.ok && primary === 'max_completion_tokens') {
+    // `max_completion_tokens` or `reasoning_effort`. Retry once without the
+    // rejected field when a 400/422 explicitly names it — no generation has started yet.
+    let activeMaxTokensField: 'max_tokens' | 'max_completion_tokens' =
+      this.options.maxTokensField ?? 'max_completion_tokens';
+    let includeReasoningEffort = Boolean(request.reasoningEffort);
+    let response = await send(activeMaxTokensField, includeReasoningEffort);
+    for (let attempt = 0; attempt < 2 && !response.ok; attempt += 1) {
       const body = await response.text().catch(() => '');
+      const status = response.status;
       if (
-        (response.status === 400 || response.status === 422) &&
+        (status === 400 || status === 422) &&
+        activeMaxTokensField === 'max_completion_tokens' &&
         /max_completion_tokens/i.test(body)
       ) {
-        response = await send('max_tokens');
-      } else {
-        throw errorFromResponse(response, body);
+        activeMaxTokensField = 'max_tokens';
+        response = await send(activeMaxTokensField, includeReasoningEffort);
+        continue;
       }
+      if (
+        (status === 400 || status === 422) &&
+        includeReasoningEffort &&
+        /reasoning_effort/i.test(body)
+      ) {
+        includeReasoningEffort = false;
+        response = await send(activeMaxTokensField, includeReasoningEffort);
+        continue;
+      }
+      throw errorFromResponse(response, body);
     }
     if (!response.ok) {
       throw errorFromResponse(response, await response.text().catch(() => ''));
@@ -232,7 +251,11 @@ export class OpenAIProvider implements LlmProvider {
 
 export function buildOpenAIBody(
   request: LlmRequest,
-  options: { includeStreamUsage?: boolean; maxTokensField?: 'max_tokens' | 'max_completion_tokens' } = {},
+  options: {
+    includeStreamUsage?: boolean;
+    maxTokensField?: 'max_tokens' | 'max_completion_tokens';
+    includeReasoningEffort?: boolean;
+  } = {},
 ): Record<string, unknown> {
   const messages: Record<string, unknown>[] = [];
   if (request.system.trim()) {
@@ -253,6 +276,10 @@ export function buildOpenAIBody(
     body['stream_options'] = { include_usage: true };
   }
   if (request.temperature !== undefined) body['temperature'] = request.temperature;
+  if (options.includeReasoningEffort !== false && request.reasoningEffort) {
+    body['reasoning_effort'] =
+      request.reasoningEffort === 'xhigh' ? 'high' : request.reasoningEffort;
+  }
   if (request.tools.length > 0) {
     body['tools'] = request.tools.map((tool) => ({
       type: 'function',

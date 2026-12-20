@@ -2,18 +2,21 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Express } from 'express';
-import { pruneAgentPathsAfterDirRemoved } from '../agents/index.js';
+import { listAgents, pruneAgentPathsAfterDirRemoved } from '../agents/index.js';
 import type { AppContext } from '../app/context.js';
 import { WorkspaceBuiltinLockedError, type WorkspaceRow } from '../db/db.js';
+import { removeExposure } from '../peer/index.js';
 import { canonicalizeExistingDirectory, existingDirs, WorkspaceValidationError } from '../workspaces/workspace-service.js';
 import {
+  readWorkspaceDocInstructions,
   readWorkspaceInstructionFiles,
   readWorkspaceInstructions,
+  writeWorkspaceDocInstructions,
   writeWorkspaceInstructions,
 } from '../workspaces/instructions.js';
 import { scaffoldWorkspaceKnowledge } from '../knowledge/scaffold.js';
 import { destroySession } from '../runs/session-destroy.js';
-import { isProductPermissionMode } from '../permissions/permission-mode.js';
+import { parseInboundPermissionMode } from '../permissions/permission-mode.js';
 import {
   resolveEffectivePermissionMode,
   resolveEffectiveStoredPermissionMode,
@@ -429,17 +432,20 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
     if (body.defaultPermissionMode !== undefined) {
       if (body.defaultPermissionMode === null || body.defaultPermissionMode === '') {
         update.defaultPermissionMode = null;
-      } else if (isProductPermissionMode(body.defaultPermissionMode)) {
-        update.defaultPermissionMode = resolveEffectivePermissionMode(
-          body.defaultPermissionMode,
-          ctx.builtinConfig,
-        );
       } else {
-        res.status(400).json({
-          error: 'defaultPermissionMode must be ask, acceptEdits or bypass',
-          code: 'bad_request',
-        });
-        return;
+        const parsedMode = parseInboundPermissionMode(body.defaultPermissionMode);
+        if (parsedMode) {
+          update.defaultPermissionMode = resolveEffectivePermissionMode(
+            parsedMode,
+            ctx.builtinConfig,
+          );
+        } else {
+          res.status(400).json({
+            error: 'defaultPermissionMode must be readOnly, auto or bypass',
+            code: 'bad_request',
+          });
+          return;
+        }
       }
     }
     if (body.isDefault !== undefined) {
@@ -592,27 +598,7 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
       // CLAUDE.md/AGENTS.md is just a pointer stub to WORKSPACE.md. Surface the
       // actual WORKSPACE.md so users edit the real space description in-place.
       if ((isBuiltinSpace(workspace) || workspace.is_managed_cwd === 1) && ctx.knowledge && !hasRealRepo) {
-        const wsDoc = path.join(ctx.knowledge.root(workspace.id), 'WORKSPACE.md');
-        if (fs.existsSync(wsDoc)) {
-          const stat = fs.statSync(wsDoc);
-          res.json({
-            files: current.files,
-            source: current.source ?? 'CLAUDE.md',
-            content: fs.readFileSync(wsDoc, 'utf8'),
-            updatedAt: Math.round(stat.mtimeMs),
-            diverged: false,
-            backing: 'workspace_doc',
-          });
-          return;
-        }
-        res.json({
-          files: current.files,
-          source: null,
-          content: '',
-          updatedAt: null,
-          diverged: false,
-          backing: 'workspace_doc',
-        });
+        res.json(readWorkspaceDocInstructions(ctx.knowledge.root(workspace.id), current));
         return;
       }
       // If CLAUDE.md is still a generated stub while AGENTS.md has real content,
@@ -651,31 +637,18 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
       if ((isBuiltinSpace(workspace) || workspace.is_managed_cwd === 1) && ctx.knowledge) {
         const current = readWorkspaceInstructions(workspace.path);
         if (!hasRealRepoInstructions(workspace.path)) {
-          if (typeof body.content !== 'string') {
-            throw new WorkspaceValidationError('content must be a string', 'invalid_content');
-          }
-          const root = ctx.knowledge.root(workspace.id);
-          fs.mkdirSync(root, { recursive: true });
-          const wsDoc = path.join(root, 'WORKSPACE.md');
-          fs.writeFileSync(wsDoc, body.content, 'utf8');
+          const { dto, bytes } = writeWorkspaceDocInstructions(
+            ctx.knowledge.root(workspace.id),
+            body.content,
+            current,
+          );
           ctx.knowledge.markAuthority(workspace.id, ['WORKSPACE.md'], 'curated');
-          const stat = fs.statSync(wsDoc);
+          ctx.knowledgeIndex?.syncWorkspace(workspace.id);
           ctx.db.misc.audit(
             'update_workspace_instructions',
-            JSON.stringify({
-              workspaceId: workspace.id,
-              files: ['WORKSPACE.md'],
-              bytes: Buffer.byteLength(body.content, 'utf8'),
-            }),
+            JSON.stringify({ workspaceId: workspace.id, files: ['WORKSPACE.md'], bytes }),
           );
-          res.json({
-            files: current.files,
-            source: current.source ?? 'CLAUDE.md',
-            content: body.content,
-            updatedAt: Math.round(stat.mtimeMs),
-            diverged: false,
-            backing: 'workspace_doc',
-          });
+          res.json(dto);
           return;
         }
       }
@@ -739,6 +712,10 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
       // 统一走 destroySession：先取消在跑的 run（否则子进程遗留、退出时还往已删的 run
       // 写事件），再关流、拒审批、事务删库、清 spill 与附件。
       await destroySession(ctx, session.id, 'workspace deleted');
+    }
+    // Revoke peer exposures for any Bot in this workspace before removing its rows.
+    for (const agent of listAgents(ctx.db, workspace.id)) {
+      removeExposure(ctx.db, agent.id);
     }
     await ctx.attachments?.deleteForWorkspace(workspace.id);
     // Knowledge belongs to the workspace: deleting the workspace removes its

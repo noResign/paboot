@@ -4,36 +4,36 @@
 
 ## 权限审批
 
-每个 Session 有自己的权限模式：
+每个 Session 有自己的权限模式（统一由 `permissions/evaluator.ts` 裁决）：
 
-| 模式 | Write/Edit | Bash 只读 | Bash 有副作用 | WebSearch / WebFetch |
-|---|---|---|---|---|
-| `ask` | 询问 | 自动 | 询问 | 询问 |
-| `acceptEdits` | 自动 | 自动 | 询问 | 询问 |
-| `bypass` | 自动 | 自动 | 自动，不注入 hook | 自动 |
+| 模式 | Write/Edit | Bash 只读 | Bash 常规开发 | Bash 高危/不可逆 | WebSearch / WebFetch | 常规 MCP | 高危 MCP (`paboot_tasks` / `delete_todo` / `memory_forget`) |
+|---|---|---|---|---|---|---|---|
+| `readOnly` | **拒绝** | 自动 | **拒绝** | **拒绝** | 自动 | 只读自动，写类**拒绝** | **拒绝** |
+| `auto` | 自动 | 自动 | 自动 | **询问** | 自动 | 自动 | **询问** |
+| `bypass` | 自动 | 自动 | 自动，不注入 hook | 自动，不注入 hook | 自动 | 自动 | 自动 |
+
+> `auto` 模式为默认模式，专为低打扰的日常开发设计：编辑、测试/构建等常规命令、联网查询和空间/常用 MCP 默认自动放行；但破坏性/不可逆命令（`rm -rf`、`git push`、`git reset --hard`、`sudo`、`curl|sh`、凭据路径等）、写共享用户级 skill（`save_skill(scope='user')`）及高危 MCP（含 `memory_forget`）仍要求明确审批，且**不接受会话级「允许全部」持久化放行**。**所有硬边界（`readOnly` Bot、`untrusted_input` 污点、Peer 策略、Builtin `PathPolicy` 与 `server-strict` 路径隔离）在所有模式下同样强制生效**：一旦 run 被不可信远端输入污染，Claude Code 会强制退回 `--permission-mode default`、撤销联网与记忆预授权，并在 `bypass` 下也挂载全量 PreToolUse hook。
+>
+> 客户端 UI 统一暴露三档选择器：`Read-only`（`readOnly`）< `Auto`（`auto`，默认）< `Bypass`（`bypass`，`!bypassAllowed` 时隐藏）。1:1 直连只读 Bot 时输入框与会话权限弹窗均自动锁定展示 `Read-only`。路由入口向后兼容旧客户端传入的 `ask` / `acceptEdits`（统一归一化为 `auto`）。
 
 模式到 Claude Code `--permission-mode` 的映射：
 
 ```text
-ask          -> default
-acceptEdits  -> acceptEdits
-bypass       -> bypassPermissions
+readOnly -> default（hook 拦截所有 Write/Edit/Bash/MCP，写操作由 evaluator 硬拒绝）
+auto     -> acceptEdits（hook 跳过 Write/Edit/WebSearch/WebFetch，仅对 Bash 与非自 gate MCP 回调 evaluator）
+bypass   -> bypassPermissions
 ```
 
-`Read` / `Grep` **不纳入门禁**：读工作区外的文件不审批（见下文「读取不门控」）。`ask` 模式下 PreToolUse
-hook 的 matcher 为 `Bash|Write|Edit|MultiEdit|NotebookEdit|WebSearch|WebFetch|mcp__.*`，但用负向
-lookahead 排除 `mcp__paboot_memory__*`（该 server 自己 gate，见下文）和 `mcp__paboot_plans__*`
-（只在 cabinet 会议挂载，内部端点自己校验 scope）；`acceptEdits` 同理；
-`bypass` 不注入 hook。`WebSearch` / `WebFetch` 在 `ask` /
-`acceptEdits` 下都审批：它们会把查询、URL 和上下文发往外部服务，和「读本机文件」不是一类操作。
+`Read` / `Grep` **不纳入门禁**：读工作区外的文件不审批（见下文「读取不门控」）。`readOnly` 模式下 PreToolUse
+hook 的 matcher 为 `Bash|Write|Edit|MultiEdit|NotebookEdit|mcp__.*`（负向 lookahead 排除自 gate 的 `mcp__paboot_memory__*` 和内阁专用的 `mcp__paboot_plans__*`），拦截后由 `evaluator.ts` 放行只读命令/工具、硬拒绝写操作；`auto` 模式下 matcher 缩窄为 `Bash|mcp__.*`（同上负向排除），由 `evaluator.ts` 对常规命令和普通 MCP 自动放行、对高危命令与高危 MCP 弹审批；`bypass` 不注入 hook。`WebSearch` / `WebFetch` 在三种模式下均自动放行，不触发审批。
 
 `Glob` **不纳入**：它只返回文件名、不返回内容，却是探索阶段最频繁的调用，
 每加一个受门禁的工具就多一次 hook 进程 spawn。
 
 ### 读取不门控
 
-`Read` / `Grep` 不纳入 PreToolUse matcher；在 `ask` / `acceptEdits` 下，engine 同时在
-传给 Claude Code 的 `--settings` 中注入 `permissions.allow: ["Read", "Grep"]`。
+`Read` / `Grep` 不纳入 PreToolUse matcher；在 `readOnly` / `auto` 下，engine 同时在
+传给 Claude Code 的 `--settings` 中注入 `permissions.allow: ["Read", "Grep", "mcp__paboot_memory__*"]`。
 仅移除 hook 不会解除 CLI 自身的目录检查，显式允许规则才使工作区外的读取默认无需审批。
 因此读工作区外的文件——包括 agent 自己的 `~/.claude/...` 记忆文件——默认**不审批、
 不弹框，也不往工作区加任何目录**。用户或管理员显式配置的 `deny` / `ask` 规则仍优先，
@@ -55,11 +55,11 @@ lookahead 排除 `mcp__paboot_memory__*`（该 server 自己 gate，见下文）
 > `.ssh`、`.aws` 等敏感文件；不挂载 Write/Edit/MCP/Bash。`write` 明确等同本机执行能力，
 > 不提供工作区沙箱。两种模式都会 deny `dataDir`，但共享的内置空间 cwd 仍按现有 grant 规则工作。
 
-**MCP 工具**（`mcp__<server>__<tool>`）和 **WebSearch / WebFetch** 与 Bash/Write/Edit 是平级的顶层
-工具，不属于其中任何一类，但**在 `ask` 和 `acceptEdits` 下都纳入客户端审批**（内置
-`paboot_plans.save_plan` 是下文的窄例外）：MCP 工具能调用外部
-服务、产生任意副作用，WebSearch / WebFetch 会把查询、URL 和上下文发往外部；它们都不属于「编辑类」
-语义，静默放行会留下绕过审批的口子。只有 `bypass` 模式不审批。
+**MCP 工具**（`mcp__<server>__<tool>`）在统一 `evaluator.ts` 下按风险分级：
+- `readOnly` 模式下仅放行只读类内存查询与内阁方案落盘（`paboot_plans.save_plan`），其余写类 MCP 硬拒绝；
+- `auto` 模式下常规 MCP（如普通待办读写、空间工具、常规外部 MCP）默认自动放行；高危 MCP（`paboot_tasks` 定时任务、`paboot_todos.delete_todo`、`paboot_memory.memory_forget`）仍要求客户端明确审批；
+- `bypass` 模式下全部放行（除非命中 `readOnly` Bot 或 `untrusted_input` 硬边界）。
+**WebSearch / WebFetch** 在 `readOnly` / `auto` / `bypass` 下均默认自动放行。
 
 ```
 claude 要执行工具 → hook(dist/permission-hook.js) → POST /api/internal/permissions/create
@@ -74,19 +74,20 @@ claude 要执行工具 → hook(dist/permission-hook.js) → POST /api/internal/
 `POST /api/internal/permissions/create` 并轮询 `/status`，非 `allowed` 一律返回 MCP error。
 这样不依赖 runtime 是否 gate MCP 调用：
 
-- `runs.permission_mode` 是 run 启动时解析后的**实际生效模式**。`bypass` 时 create 端点直接
-  allow、不广播；`ask` / `acceptEdits` 仍创建 pending 并推给客户端。
+- `runs.permission_mode` 是 run 启动时解析后的**实际生效模式**。create 端点统一调用 `evaluator.ts`：
+  `bypass`、只读记忆查询及 `auto` 下的 `memory_save` 直接 allow 不广播；`readOnly` 会话下写/删记忆工具在 evaluator 与 `/api/internal/memory/*` 均硬拒绝；
+  `auto` 下的 `memory_forget` 在 MCP 工具入口强制调 `requireToolPermission`，创建 pending 并推给客户端审批（且禁止签发 `allow_all` 持久化授权）。
 - run 不存在时 create 返回 404，避免留下客户端永远看不到的 pending 请求。
 - `PABOOT_RUNTIME=builtin` 时 server **跳过内部 gate**：builtin 的 `ToolExecutor` 已经通过
-  `PermissionBroker` 审过一次，再 gate 会双弹。builtin 的 MCP 工具统一按 `sideEffect='mcp'`
-  处理（`ask` / `acceptEdits` 询问，`bypass` 放行）。
+  `PermissionBroker` + `evaluator.ts` 审过一次，再 gate 会双弹。
 - `paboot_plans` 是另一个例外：它只在 `purpose='cabinet'` 的内阁会议上挂载，只提供
   `save_plan`；内部端点只信 runId 并重新校验 session purpose 与 workspace，不经过 hook。
   builtin 的审批策略对 `mcp__paboot_plans__save_plan` 直接 allow——这正是只读的 cabinet 首辅
   唯一允许的写操作（把方案落进知识库）。
-- builtin 原生工具在 `ToolExecutor` 内按 `sideEffect` 审批：`Read` / `Grep` / `Glob` / `TodoWrite`
-  不询问；`Write` / `Edit` 在 `ask` 询问、`acceptEdits` / `bypass` 放行；`Bash` 的只读命令
-  （`command-safety.ts` 判定，且不含管道 / 重定向等元字符）自动放行，其余按权限模式询问。
+- builtin 原生工具在 `ToolExecutor` 内统一委托 `evaluator.ts` 判定：`Read` / `Grep` / `Glob` / `TodoWrite` /
+  `WebSearch` / `WebFetch` 不询问；`Write` / `Edit` 在 `readOnly` 下硬拒绝、`auto` / `bypass` 下放行；
+  `Bash` 在 `readOnly` 下仅放行只读白名单命令（其余硬拒绝），在 `auto` 下放行常规开发命令、对高危/不可逆命令
+  （`isDangerousBash`）弹审批，在 `bypass` 下全放行。
   Write / Edit 覆盖已有文件前必须在本会话 Read 过；路径边界另由 `security/path-policy.ts`
   判定，审批不能越过路径策略。
 - gate 的内部轮询有独立 deadline；daemon 不可达、deny、timeout 全部 fail closed。
@@ -131,13 +132,13 @@ claude 要执行工具 → hook(dist/permission-hook.js) → POST /api/internal/
   详见 [configuration.md](configuration.md) 的「token 角色」。
 - **传输**：默认 HTTP 绑 `0.0.0.0`（局域网）；跨网络访问建议用组网工具放进加密内网（见 README
   「手机电脑不在同一个局域网」），内网穿透只适合自用。
-- **权限**：Session 级 `ask` / `acceptEdits` / `bypass`；审批 + 只读白名单 + 默认拒绝（见「权限审批」）。
+- **权限**：Session 级 `readOnly` / `auto`（默认）/ `bypass`；统一由 `evaluator.ts` 裁决，硬边界优先 + 只读/常规分类 + 默认拒绝（见「权限审批」）。Bot 级权限收口为 `readOnly` 开关（可写 Bot 的 ceiling 默认为 `bypass`，不再单独设置中间上限，由 Session 模式与全局 `securityProfile` 共同把关）。
 - **全局安全档位**：`~/.paboot/builtin.json` 的 `securityProfile`（`local` / `server-strict`）和
   `allowLocalBypass` / `allowServerBypass` 对所有 runtime 生效；只有当前档位的开关起作用。
-  `server-strict` 默认把 `bypass` 静默降级为 `acceptEdits`；只有显式 `allowServerBypass: true`
+  `server-strict` 默认把 `bypass` 静默降级为 `auto`；只有显式 `allowServerBypass: true`
   才恢复。降级统一发生在 `startSessionRun`，chat / 定时任务 /
   run-now 走同一条路径。`local` 下读取默认不受路径限制，但仍硬拒 daemon 敏感文件；写限制在
-  工作区 + 附加目录，并按 Session 权限模式审批；`server-strict` 的读写都只允许授权根，并硬拒绝
+  工作区 + 附加目录，并按 Session 权限模式裁决；`server-strict` 的读写都只允许授权根，并硬拒绝
   daemon 敏感文件。详见
   [configuration.md](configuration.md) 的「安全档位」。
 - **工作目录**：显式 `--workspace` 每次启动都生效（权威值）；`PABOOT_WORKSPACE` / 无参
@@ -167,13 +168,12 @@ claude 要执行工具 → hook(dist/permission-hook.js) → POST /api/internal/
 - **防御性超时**：run 空闲看门狗（`PABOOT_RUN_IDLE_TIMEOUT_SECONDS`，默认 900 秒、0=禁用）。
 - **审计**：所有写操作与 `browse_root` 记入 `audit_log`（清单见 [protocol.md](protocol.md) 的「数据模型」）。
 - **定时任务**：任务按 `bypass` 发起；若全局 `securityProfile=server-strict` 且未显式
-  `allowServerBypass: true`，run 会降级为 `acceptEdits`（工作区编辑可无人值守，Bash/MCP 无审批人时
-  超时拒绝）。创建时客户端仍必须展示无人值守风险提示。
+  `allowServerBypass: true`，run 会降级为 `auto`（编辑、常规非高危 Bash、联网查询与常规 MCP 可无人值守自动放行；高危/不可逆 Bash 与高危 MCP 无人审批时仍超时拒绝）。创建时客户端仍必须展示无人值守风险提示。
   daemon 不提供 run 级回滚（2026-11-23 移除）：文件改动只能用 git 自己处理，而外部副作用
   （push/部署/消息等）根本不可撤销，详见 [scheduled-tasks.md](scheduled-tasks.md)。agent 通过 `paboot_tasks` 的 `schedule_task` 创建任务：
   `target` 可选当前会话 / 同 workspace 的已有会话 / 首次触发新建；目标会话由 daemon 校验，
   agent 不能跨 workspace 指定。记录 `created_by='mcp'` 与 audit；每会话最多 20 个；定时 run 内再次
-  创建会被 `recursion_blocked`。AI 配置会话使用会话自身的权限模式（通常 `ask`），因此创建任务时
+  创建会被 `recursion_blocked`。AI 配置会话使用会话自身的权限模式（默认 `auto`），`paboot_tasks` 属于高危 MCP，因此创建任务时
   仍会经过现有 MCP 审批卡。`paboot_tasks` / `paboot_memory` 都是
   **精确授权 server**：「允许全部」只授权当前工具，不扩到未来工具；`forget` 必须逐次确认。
   `paboot_memory` 由 MCP server 自己 gate，Claude 的 PreToolUse matcher 会排除该前缀，避免双重弹窗。
@@ -189,10 +189,11 @@ Claude 启动后，访问别的目录由「工具权限」决定，与 workspace
 |---|---|
 | Read / Grep | **不受 paboot 门禁**（matcher 不含它们），读任意路径都放行（见上文「读取不门控」） |
 | Glob | 不受 paboot 门禁（matcher 不含它），只返回文件名 |
-| Write / Edit / MultiEdit | `ask` 下弹审批；`acceptEdits` / `bypass` 下**直接放行**，可写任意路径 |
+| Write / Edit / MultiEdit | `readOnly` 下硬拒绝；`auto` / `bypass` 下**直接放行**，可写任意路径 |
 | Bash 只读（`cat`/`ls`/`grep`…） | 自动放行，**完全不看路径**——`cat <工作区外文件>` 一样放行 |
-| Bash 有副作用 | 弹审批（审批的是命令本身，不专门按目录拦截） |
-| WebSearch / WebFetch | `ask` / `acceptEdits` 下弹审批（对外发请求），`bypass` 下放行 |
+| Bash 常规开发命令 | `readOnly` 下硬拒绝；`auto` / `bypass` 下自动放行 |
+| Bash 高危/不可逆命令 | `readOnly` 下硬拒绝；`auto` 下弹审批；`bypass` 下放行 |
+| WebSearch / WebFetch | 三种模式下均默认自动放行 |
 
 **空间自带的命令**不改变审批：内置空间定义里的 `bin/` 只会追加到**该空间会话**子进程的 `PATH`
 （系统命令优先，run 结束即失效，不写 daemon 环境），命令本身仍按 Bash 的会话权限模式与只读白名单处理。

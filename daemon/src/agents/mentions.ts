@@ -103,6 +103,10 @@ export function routeMentions(input: RouteInput): RouteResult {
   // leader only when the user addressed nobody at all: a typo'd `@` must not
   // turn into "the leader answers anyway".
   if (input.mentionIds.length > 0) return { targets: [], dropped };
+  if (!input.leader.enabled) {
+    dropped.push({ id: input.leader.id, reason: 'disabled' });
+    return { targets: [], dropped };
+  }
   return { targets: [{ agent: input.leader, source: 'leader_default' }], dropped };
 }
 

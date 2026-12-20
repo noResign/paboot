@@ -10,9 +10,11 @@ import com.noresign.paboot.network.daemon.dto.DirectoriesResponse
 import com.noresign.paboot.network.daemon.dto.ResetWorkspaceTemplateRequest
 import com.noresign.paboot.network.daemon.dto.SpaceTemplateDto
 import com.noresign.paboot.network.daemon.dto.UpdateConfigRequest
+import com.noresign.paboot.network.daemon.dto.UpdateWorkspaceInstructionsRequest
 import com.noresign.paboot.network.daemon.dto.UpdateWorkspaceRequest
 import com.noresign.paboot.network.daemon.dto.WorkspaceDirsRequest
 import com.noresign.paboot.network.daemon.dto.WorkspaceDto
+import com.noresign.paboot.network.daemon.dto.WorkspaceInstructionsDto
 import com.noresign.paboot.network.http.NetworkResult
 import com.noresign.paboot.network.http.safeApiCall
 
@@ -107,6 +109,21 @@ class WorkspaceRepository(
         }) {
             is NetworkResult.Success -> NetworkResult.Success(Unit)
             is NetworkResult.Error -> r
+        }
+    }
+
+    suspend fun getInstructions(workspaceId: String): NetworkResult<WorkspaceInstructionsDto> {
+        val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
+        return safeApiCall { api.workspaceInstructions(workspaceId) }
+    }
+
+    suspend fun saveInstructions(
+        workspaceId: String,
+        content: String,
+    ): NetworkResult<WorkspaceInstructionsDto> {
+        val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
+        return safeApiCall {
+            api.updateWorkspaceInstructions(workspaceId, UpdateWorkspaceInstructionsRequest(content))
         }
     }
 

@@ -29,15 +29,16 @@ export function knowledgeContext(
   ctx: AppContext,
   session: SessionRow,
   workspace: WorkspaceRow,
+  runtime: string = session.runtime,
 ): RunKnowledgeContext | null {
-  if (session.runtime === 'builtin') return null;
+  if (runtime === 'builtin') return null;
   // `purpose=task_config` stays eligible on purpose: the AI authoring chat can
   // use project knowledge too (decision 2026-11-05).
-  const result = collectKnowledgeContextBlocks(ctx, session, workspace);
+  const result = collectKnowledgeContextBlocks(ctx, session, workspace, runtime);
   if (!result) return null;
   const prelude = renderContextPrelude(
     semanticBlocksToSections(result.blocks),
-    session.runtime,
+    runtime,
   );
   if (!prelude) return null;
   return {
@@ -56,7 +57,8 @@ export function knowledgePrelude(
   ctx: AppContext,
   session: SessionRow,
   workspace: WorkspaceRow,
+  runtime: string = session.runtime,
 ): RunKnowledgeContext | null {
   if (session.native_session_id) return null;
-  return knowledgeContext(ctx, session, workspace);
+  return knowledgeContext(ctx, session, workspace, runtime);
 }

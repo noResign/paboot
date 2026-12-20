@@ -55,8 +55,8 @@ describe('run event stream', () => {
   });
 
   it.each([
-    ['default', 'Bash|Write|Edit|MultiEdit|NotebookEdit|WebSearch|WebFetch|mcp__.*'],
-    ['acceptEdits', 'Bash|WebSearch|WebFetch|mcp__.*'],
+    ['default', 'Bash|Write|Edit|MultiEdit|NotebookEdit|mcp__.*'],
+    ['acceptEdits', 'Bash|mcp__.*'],
   ])('passes read grants and remote approval hooks to Claude in %s mode', async (permissionMode, matcher) => {
     const hookPath = path.join(os.tmpdir(), 'permission-hook.js');
     let claudeArgs: string[] = [];

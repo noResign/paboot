@@ -1,5 +1,5 @@
 import type { ProductPermissionMode } from './permission-mode.js';
-import { isProductPermissionMode, PRODUCT_PERMISSION_MODES } from './permission-mode.js';
+import { parseInboundPermissionMode, PRODUCT_PERMISSION_MODES } from './permission-mode.js';
 
 /**
  * The two explicit bypass switches, kept per profile. This is the only config
@@ -37,14 +37,15 @@ export function isBypassAllowed(config: SecurityProfileConfig | undefined | null
  *
  * `server-strict` defaults to disallowing bypass, but `allowServerBypass: true`
  * is an explicit admin override (some servers really do want full access).
- * Without the override, bypass is downgraded to `acceptEdits` so workspace
- * edits keep working while commands/MCP still require approval.
+ * Without the override, bypass is downgraded to `auto` so routine dev stays
+ * smooth while dangerous/irreversible commands and high-impact MCPs still
+ * require approval.
  */
 export function resolveEffectivePermissionMode(
   requested: ProductPermissionMode,
   config?: SecurityProfileConfig | null,
 ): ProductPermissionMode {
-  if (requested === 'bypass' && !isBypassAllowed(config)) return 'acceptEdits';
+  if (requested === 'bypass' && !isBypassAllowed(config)) return 'auto';
   return requested;
 }
 
@@ -52,9 +53,9 @@ export function resolveEffectivePermissionMode(
  * The stricter of two modes.
  *
  * An agent's own ceiling and the session's mode both apply, and neither may
- * widen the other: `ask < acceptEdits < bypass`, so the lower value wins. A
- * room that was opened in "ask" must not silently become "bypass" because a
- * loose agent joined it, and an agent that declares itself `ask` must not be
+ * widen the other: `readOnly < auto < bypass`, so the lower value wins. A
+ * room that was opened in "readOnly" must not silently become "bypass" because a
+ * loose agent joined it, and an agent that declares itself `readOnly` must not be
  * loosened by a room someone else configured.
  */
 export function stricterPermissionMode(
@@ -65,12 +66,11 @@ export function stricterPermissionMode(
   return rank(a) <= rank(b) ? a : b;
 }
 
-/** Same gate for a raw stored mode that may be legacy/invalid. */
+/** Same gate for a raw stored mode that may be legacy/invalid (fail-closed to `auto`). */
 export function resolveEffectiveStoredPermissionMode(
   mode: string,
   config?: SecurityProfileConfig | null,
-): string {
-  return isProductPermissionMode(mode)
-    ? resolveEffectivePermissionMode(mode, config)
-    : mode;
+): ProductPermissionMode {
+  const parsed = parseInboundPermissionMode(mode) ?? 'auto';
+  return resolveEffectivePermissionMode(parsed, config);
 }

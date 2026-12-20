@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { log } from '../platform/log.js';
+import { ENV_KEY_PATTERN, HEADER_KEY_PATTERN, MCP_NAME_PATTERN } from '../mcp/user-servers.js';
 import { isInside, realOrNull } from '../skills/fs-safety.js';
 import type {
   SpaceBotTemplate,
@@ -15,13 +16,12 @@ import type {
 
 const KEY_PATTERN = /^[a-z][a-z0-9-]{1,31}$/;
 const NAV_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/;
-const MCP_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const DEFAULT_CONTENT = {
   workspace: 'content/WORKSPACE.md',
   conventions: 'content/conventions',
   knowledge: 'content/knowledge',
 } as const;
-const ALLOWED_CEILINGS = new Set(['ask', 'acceptEdits', 'bypass']);
+const ALLOWED_CEILINGS = new Set(['readOnly', 'auto', 'bypass']);
 
 interface RawDefinition {
   schemaVersion?: unknown;
@@ -61,8 +61,16 @@ export function loadSpaceDefinitions(sources: readonly string[]): SpaceDefinitio
       continue;
     }
     for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      if (entry.name.startsWith('.')) continue;
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
       const dir = path.join(source, entry.name);
+      if (entry.isSymbolicLink()) {
+        try {
+          if (!fs.statSync(dir).isDirectory()) continue;
+        } catch {
+          continue;
+        }
+      }
       const definition = loadOne(dir);
       if (!definition) continue;
       if (byKey.has(definition.key)) {
@@ -415,14 +423,14 @@ function resolveMcpServers(root: string, raw: unknown): SpaceMcpServerSpec[] | n
     const rec = item as Record<string, unknown>;
     if (typeof rec['name'] !== 'string') return null;
     const name = rec['name'].trim();
-    if (!MCP_NAME_PATTERN.test(name) || name.startsWith('paboot_') || seen.has(name)) return null;
+    if (!MCP_NAME_PATTERN.test(name) || name.toLowerCase().startsWith('paboot_') || seen.has(name)) return null;
     seen.add(name);
     const transport = rec['transport'];
     if (transport === 'stdio') {
       if (typeof rec['command'] !== 'string' || !rec['command'].trim()) return null;
       const rawCommand = rec['command'].trim();
       let command = rawCommand;
-      if (rawCommand.startsWith('./') || rawCommand.startsWith('../')) {
+      if (/^\.{1,2}[/\\]/.test(rawCommand)) {
         const resolved = resolveInside(root, rawCommand);
         if (!resolved) return null;
         command = resolved;
@@ -432,7 +440,7 @@ function resolveMcpServers(root: string, raw: unknown): SpaceMcpServerSpec[] | n
         if (!Array.isArray(rec['args']) || !rec['args'].every((a) => typeof a === 'string')) return null;
         args = [];
         for (const arg of rec['args'] as string[]) {
-          if (arg.startsWith('./') || arg.startsWith('../')) {
+          if (/^\.{1,2}[/\\]/.test(arg)) {
             const resolved = resolveInside(root, arg);
             if (!resolved) return null;
             args.push(resolved);
@@ -441,7 +449,7 @@ function resolveMcpServers(root: string, raw: unknown): SpaceMcpServerSpec[] | n
           }
         }
       }
-      const env = readStringMap(rec['env']);
+      const env = readValidatedEnvMap(rec['env']);
       if (rec['env'] !== undefined && !env) return null;
       out.push({
         name,
@@ -459,7 +467,7 @@ function resolveMcpServers(root: string, raw: unknown): SpaceMcpServerSpec[] | n
         return null;
       }
       if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') return null;
-      const headers = readStringMap(rec['headers']);
+      const headers = readValidatedHeadersMap(rec['headers']);
       if (rec['headers'] !== undefined && !headers) return null;
       out.push({
         name,
@@ -472,6 +480,24 @@ function resolveMcpServers(root: string, raw: unknown): SpaceMcpServerSpec[] | n
     }
   }
   return out;
+}
+
+function readValidatedEnvMap(raw: unknown): Record<string, string> | null {
+  const map = readStringMap(raw);
+  if (!map) return null;
+  for (const key of Object.keys(map)) {
+    if (!ENV_KEY_PATTERN.test(key) || key.toUpperCase().startsWith('PABOOT_')) return null;
+  }
+  return map;
+}
+
+function readValidatedHeadersMap(raw: unknown): Record<string, string> | null {
+  const map = readStringMap(raw);
+  if (!map) return null;
+  for (const [key, value] of Object.entries(map)) {
+    if (!HEADER_KEY_PATTERN.test(key) || /[\r\n]/.test(value)) return null;
+  }
+  return map;
 }
 
 function readStringMap(raw: unknown): Record<string, string> | null {

@@ -213,12 +213,13 @@ describe('agent API', () => {
     for (const hidden of ['permissionCeiling', 'instructions']) {
       expect(row).not.toHaveProperty(hidden);
     }
-    // ...but the detail endpoint is the owner's view and does show them.
+    // ...but the detail endpoint is the owner's view and does show them,
+    // with read-only Bots clamped to `readOnly` even if a looser ceiling was sent.
     const detail = (await (await h.request('GET', `/api/agent-profiles/${row.id as string}`)).json()) as {
       agent: Record<string, unknown>;
     };
     expect(detail.agent.readOnly).toBe(true);
-    expect(detail.agent.permissionCeiling).toBe('bypass');
+    expect(detail.agent.permissionCeiling).toBe('readOnly');
   });
 
   it('lists only user-authored agents, never the implicit stand-ins', async () => {

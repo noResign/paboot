@@ -23,14 +23,15 @@ export function memoryContext(
   ctx: AppContext,
   session: SessionRow,
   workspace: WorkspaceRow,
+  runtime: string = session.runtime,
 ): RunMemoryContext | null {
   if (!ctx.memory) return null;
-  if (session.runtime === 'builtin') return null;
+  if (runtime === 'builtin') return null;
   const resolved = collectResolvedMemoryBlock(ctx, session, workspace);
   if (!resolved) return null;
   const prelude = renderContextPrelude(
     semanticBlocksToSections([resolved.block]),
-    session.runtime,
+    runtime,
   );
   if (!prelude) return null;
   log.info(

@@ -13,6 +13,7 @@ interface CodexModelRow {
   model?: unknown;
   displayName?: unknown;
   hidden?: unknown;
+  isDefault?: unknown;
   defaultReasoningEffort?: unknown;
   supportedReasoningEfforts?: unknown;
 }
@@ -71,7 +72,12 @@ function toModelOption(row: CodexModelRow): ModelOption | null {
   if (!id || row.hidden === true) return null;
   const label = typeof row.displayName === 'string' && row.displayName ? row.displayName : id;
   const parameter = reasoningParameter(row);
-  return { id, label, ...(parameter ? { parameters: [parameter] } : {}) };
+  return {
+    id,
+    label,
+    ...(parameter ? { parameters: [parameter] } : {}),
+    ...(row.isDefault === true ? { isDefault: true } : {}),
+  };
 }
 
 /**

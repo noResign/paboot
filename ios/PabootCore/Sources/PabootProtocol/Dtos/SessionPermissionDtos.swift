@@ -20,7 +20,7 @@ public struct SessionPermissionsResponse: Decodable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        mode = try container.decodeIfPresent(String.self, forKey: .mode) ?? "ask"
+        mode = try container.decodeIfPresent(String.self, forKey: .mode) ?? "auto"
         grants = try container.decodeIfPresent([PermissionGrantDto].self, forKey: .grants) ?? []
     }
 

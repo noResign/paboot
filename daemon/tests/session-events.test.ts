@@ -104,7 +104,7 @@ describe('session creation', () => {
       body: JSON.stringify({
         workspaceId: h.db.sessions.getSession(h.sessionId)!.workspace_id,
         runtime: 'builtin',
-        permissionMode: 'ask',
+        permissionMode: 'auto',
         title: '第一条消息',
       }),
     });

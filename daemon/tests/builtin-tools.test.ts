@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 function tempDir(prefix = 'paboot-tools-'): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
   tempDirs.push(dir);
   return dir;
 }
@@ -56,7 +56,7 @@ function makeAgent(options: {
       allowRoots: [],
       unrestrictedRoots: [],
     },
-    permissionMode: options.permissionMode ?? 'ask',
+    permissionMode: options.permissionMode ?? 'auto',
     readOnly: options.readOnly,
     signal: new AbortController().signal,
     budget: { maxSteps: 10, maxToolCalls: 20 },
@@ -408,7 +408,7 @@ describe('ToolRegistry and executor', () => {
   it('routes calls and emits paired tool events', async () => {
     const root = tempDir();
     const events: AgentEvent[] = [];
-    const agent = makeAgent({ root, permissionMode: 'ask', events });
+    const agent = makeAgent({ root, permissionMode: 'auto', events });
     const registry = new ToolRegistry([
       new NativeToolProvider([
         tool('Echo', 'read', { content: 'hello', isError: false }),
@@ -450,18 +450,18 @@ describe('ToolRegistry and executor', () => {
     expect(emitted).toMatchObject({ content: result.content });
   });
 
-  it('asks before mutations and does not execute when denied', async () => {
+  it('asks before dangerous operations and does not execute when denied', async () => {
     const root = tempDir();
-    const execute = vi.fn(() => ({ content: 'wrote', isError: false }));
+    const execute = vi.fn(() => ({ content: 'ran', isError: false }));
     const broker = vi.fn(async (): Promise<ToolPermissionDecision> => ({ status: 'denied' }));
-    const agent = makeAgent({ root, permissionMode: 'ask', broker });
+    const agent = makeAgent({ root, permissionMode: 'auto', broker });
     const registry = new ToolRegistry([
       new NativeToolProvider([
-        tool('Write', 'write', execute),
+        tool('Bash', 'execute', execute),
       ]),
     ]);
     const result = await new ToolExecutor({ registry }).execute(
-      { id: 't1', name: 'Write', input: { file_path: 'a' } },
+      { id: 't1', name: 'Bash', input: { command: 'rm -rf dist' } },
       agent,
     );
 
@@ -559,31 +559,30 @@ describe('ToolRegistry and executor', () => {
 });
 
 describe('default approval policy', () => {
-  it('allows reads and asks for mutations, except bypass/acceptEdits cases', () => {
-    const descriptor = (sideEffect: ToolDescriptor['sideEffect']): ToolDescriptor => ({
-      name: 'x',
-      title: 'x',
-      description: 'x',
+  it('enforces readOnly / auto / bypass tiers', () => {
+    const descriptor = (sideEffect: ToolDescriptor['sideEffect'], name = 'x'): ToolDescriptor => ({
+      name,
+      title: name,
+      description: name,
       inputSchema: {},
       source: { kind: 'native', id: 'builtin' },
       sideEffect,
       concurrencySafe: true,
     });
     const root = tempDir();
-    const ask = makeAgent({ root, permissionMode: 'ask' });
-    const accept = makeAgent({ root, permissionMode: 'acceptEdits' });
+    const readOnlyMode = makeAgent({ root, permissionMode: 'readOnly' });
+    const autoMode = makeAgent({ root, permissionMode: 'auto' });
     const bypass = makeAgent({ root, permissionMode: 'bypass', policyMode: 'bypass' });
 
-    expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('read'), input: {}, agent: ask })).toBe('allow');
-    expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('write'), input: {}, agent: ask })).toBe('ask');
-    expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('write'), input: {}, agent: accept })).toBe('allow');
-    expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('execute'), input: {}, agent: accept })).toBe('ask');
-    expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('execute'), input: {}, agent: bypass })).toBe('allow');
-    // MCP tools (capability / memory) always ask outside bypass; the MCP server
-    // itself must not gate again for the builtin runtime.
-    expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('mcp'), input: {}, agent: ask })).toBe('ask');
-    expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('mcp'), input: {}, agent: accept })).toBe('ask');
-    expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('mcp'), input: {}, agent: bypass })).toBe('allow');
+    expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('read'), input: {}, agent: readOnlyMode })).toBe('allow');
+    expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('write', 'Write'), input: {}, agent: readOnlyMode })).toBe('deny');
+    expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('write', 'Write'), input: {}, agent: autoMode })).toBe('allow');
+    expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('execute', 'Bash'), input: { command: 'pnpm test' }, agent: autoMode })).toBe('allow');
+    expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('execute', 'Bash'), input: { command: 'rm -rf dist' }, agent: autoMode })).toBe('ask');
+    expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('execute', 'Bash'), input: { command: 'rm -rf dist' }, agent: bypass })).toBe('allow');
+    expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('mcp', 'mcp__custom__create'), input: {}, agent: autoMode })).toBe('allow');
+    expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('mcp', 'mcp__paboot_tasks__schedule_task'), input: {}, agent: autoMode })).toBe('ask');
+    expect(defaultToolApprovalPolicy.decide({ descriptor: descriptor('mcp', 'mcp__paboot_tasks__schedule_task'), input: {}, agent: bypass })).toBe('allow');
   });
 
   it('never lets a read-only agent mutate, even under bypass', () => {

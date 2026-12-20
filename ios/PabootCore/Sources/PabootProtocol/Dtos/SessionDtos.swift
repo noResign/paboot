@@ -37,7 +37,7 @@ public struct SessionDto: Decodable, Equatable, Sendable {
         id = try container.decode(String.self, forKey: .id)
         runtime = try container.decodeIfPresent(String.self, forKey: .runtime) ?? ""
         workspaceId = try container.decodeIfPresent(String.self, forKey: .workspaceId)
-        permissionMode = try container.decodeIfPresent(String.self, forKey: .permissionMode) ?? "ask"
+        permissionMode = try container.decodeIfPresent(String.self, forKey: .permissionMode) ?? "auto"
         model = try container.decodeIfPresent(String.self, forKey: .model)
         modelParameters = try container.decodeIfPresent([String: String].self, forKey: .modelParameters)
         cwd = try container.decodeIfPresent(String.self, forKey: .cwd) ?? ""

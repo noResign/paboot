@@ -333,8 +333,7 @@ final class WorkspaceManagementViewController: UIViewController {
 
         if workspace.sessionCount > 0 {
             alert.message = "「\(name)」下有 \(workspace.sessionCount) 个会话。"
-                + "删除工作区时需同时删除聊天记录、运行事件与会话级授权；"
-                + "电脑上的 Claude Code 会话记录不受影响，目录重新加回来仍能续接。"
+                + "删除工作区时需同时删除聊天记录、运行事件、会话级授权以及对应运行时侧会话记录（Claude / Codex / ACP），不可恢复。"
             alert.addAction(
                 UIAlertAction(
                     title: "同时删除 \(workspace.sessionCount) 个会话",
@@ -676,7 +675,7 @@ private final class WorkspaceCell: UITableViewCell {
             : ""
         sessionCountLabel.text = "\(workspace.sessionCount) 个会话\(templateSuffix)"
         defaultsLabel.text = "新建会话默认：\(workspace.defaultRuntime ?? "跟随全局") · " +
-            (workspace.defaultPermissionMode ?? "跟随全局权限")
+            (workspace.defaultPermissionMode.map { PermissionModeOptions.label(for: $0) } ?? "跟随全局权限")
         // 个人空间的主目录是内部实现细节，不展示它的路径。
         primaryPathButton.isHidden = workspace.displayPath == nil
         if let visiblePath = workspace.displayPath {

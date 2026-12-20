@@ -64,6 +64,7 @@ import com.noresign.paboot.ui.chat.ForwardMessageSheet
 import com.noresign.paboot.ui.chat.QuickPromptBar
 import com.noresign.paboot.ui.chat.QuickPromptsSheet
 import com.noresign.paboot.ui.identity.agentColor
+import com.noresign.paboot.ui.identity.clampPermissionMode
 import com.noresign.paboot.ui.identity.permissionModeLabel
 import com.noresign.paboot.ui.identity.permissionModeOptions
 import androidx.compose.runtime.Composable
@@ -109,8 +110,6 @@ import com.noresign.paboot.ui.chat.MentionOverlayBar
 import com.noresign.paboot.ui.chat.MessageList
 import com.noresign.paboot.ui.chat.VoiceInputOverlay
 import com.noresign.paboot.ui.chat.PermissionDialog
-import com.noresign.paboot.ui.chat.TodoListPanel
-import com.noresign.paboot.ui.chat.todoSignature
 import com.noresign.paboot.ui.chat.toolLabel
 import com.noresign.paboot.model.chat.ContextUsage
 import com.noresign.paboot.ui.component.ContextRing
@@ -160,7 +159,6 @@ fun ChatScreen(
     val workspaceAgents by viewModel.workspaceAgents.collectAsState()
     val agentError by viewModel.agentError.collectAsState()
     var chatTab by remember { mutableStateOf(ChatTab.Conversation) }
-    val todos by viewModel.todos.collectAsState()
     val sessionPermissions by viewModel.sessionPermissions.collectAsState()
     val sessionPermissionMode by viewModel.sessionPermissionMode.collectAsState()
     val sessionMemoryMode by viewModel.sessionMemoryMode.collectAsState()
@@ -191,18 +189,6 @@ fun ChatScreen(
     // transcript scroll and flash the first message before re-attaching to the bottom.
     val messageListState = rememberLazyListState()
     val tabStateHolder = rememberSaveableStateHolder()
-    var todoExpanded by remember { mutableStateOf(false) }
-    /**
-     * 用户主动收起的那份待办清单（[todoSignature]），落 MMKV 按会话存：
-     * 关掉条之后下次进来也不该再冒出来；只有清单内容变了才重新显示。
-     *
-     * 用 `remember(currentSessionId)` 在**组合期间**同步读出来，而不是放进
-     * LaunchedEffect：effect 在首帧之后才跑，待办已经在内存里时会先画出一条再消失。
-     * 按会话做 key，换会话时也会同步重读，不会残留上一个会话的判断。
-     */
-    var dismissedTodo by remember(currentSessionId) {
-        mutableStateOf(currentSessionId?.let { SettingsStore.todoDismissal(it) })
-    }
     var showModels by remember { mutableStateOf(false) }
     var showSessionMenu by remember { mutableStateOf(false) }
     var showQuickPromptsSheet by remember { mutableStateOf(false) }
@@ -225,17 +211,35 @@ fun ChatScreen(
         composerVisible = true
     }
 
-    // The model label is shown in the session menu, beside the permission settings.
-    val selectedModelOption = models.find { it.id == sessionModel }
-    val explicitParameterLabel = selectedModelOption?.parameters?.firstNotNullOfOrNull { parameter ->
-        sessionModelParameters[parameter.id]?.let { valueId ->
-            parameter.values.find { it.id == valueId }?.label ?: valueId
-        }
+    LaunchedEffect(runtime) {
+        if (!runtime.isNullOrBlank()) viewModel.loadModels()
+    }
+
+    // Resolve the actual active model (falling back to the runtime's default
+    // catalogue entry ONLY when `sessionModel` is null; an explicit unknown model
+    // id stays displayed as-is instead of being mislabelled as the default).
+    val activeModelOption = if (sessionModel != null) {
+        models.find { it.id == sessionModel }
+    } else {
+        models.find { it.isDefault } ?: models.firstOrNull()
+    }
+    val activeModelId = sessionModel ?: activeModelOption?.id
+    val isDirectReadOnlyBot = isDirectBot && (
+        sessionAgents.find { it.id == directAgentId }?.readOnly
+            ?: workspaceAgents.find { it.id == directAgentId }?.readOnly
+            ?: false
+    )
+    val primaryParam = activeModelOption?.parameters?.firstOrNull()
+    val activeParamId = primaryParam?.let { param ->
+        sessionModelParameters[param.id] ?: param.defaultId
+    }
+    val activeParameterLabel = primaryParam?.let { param ->
+        activeParamId?.let { id -> param.values.find { it.id == id }?.label?.ifBlank { id } ?: id }
     }
     val modelDisplayLabel = listOfNotNull(
-        sessionModel?.let { id -> selectedModelOption?.label?.ifBlank { id } ?: id } ?: "默认",
-        explicitParameterLabel,
-    ).joinToString(" · ")
+        activeModelOption?.let { it.label.ifBlank { it.id } } ?: sessionModel ?: "模型",
+        activeParameterLabel,
+    ).joinToString(" ")
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -355,10 +359,6 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(currentSessionId) {
-        // 收起状态已经在 remember 里按会话读好了，这里只管展开态。
-        todoExpanded = false
-    }
     LaunchedEffect(sessionId) {
         // 人已经进来了，这条会话的旧提醒就没用了
         sessionId?.let { RunNotifications.clear(context, it) }
@@ -466,7 +466,7 @@ fun ChatScreen(
                                 )
                                 HorizontalDivider()
                             }
-                            if (quickPromptsSupported && currentSessionId != null) {
+                            if (quickPromptsSupported && (currentSessionId != null || isDirectBot)) {
                                 DropdownMenuItem(
                                     text = { Text("快捷输入") },
                                     onClick = {
@@ -483,19 +483,31 @@ fun ChatScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            permissionModeOptions(runtime, bypassAllowed).forEach { (mode, _) ->
+                            if (isDirectReadOnlyBot) {
                                 DropdownMenuItem(
-                                    text = { Text(permissionModeLabel(mode)) },
+                                    text = { Text("Read-only（Bot 只读已锁定）") },
+                                    enabled = false,
                                     trailingIcon = {
-                                        if (sessionPermissionMode == mode) {
-                                            Icon(Icons.Rounded.Check, contentDescription = "当前权限模式")
-                                        }
+                                        Icon(Icons.Rounded.Check, contentDescription = "当前权限模式")
                                     },
-                                    onClick = {
-                                        showSessionMenu = false
-                                        viewModel.updateSessionPermissionMode(mode)
-                                    },
+                                    onClick = {},
                                 )
+                            } else {
+                                val effectiveMode = clampPermissionMode(sessionPermissionMode, bypassAllowed)
+                                permissionModeOptions(runtime, bypassAllowed).forEach { (mode, _) ->
+                                    DropdownMenuItem(
+                                        text = { Text(permissionModeLabel(mode)) },
+                                        trailingIcon = {
+                                            if (effectiveMode == mode) {
+                                                Icon(Icons.Rounded.Check, contentDescription = "当前权限模式")
+                                            }
+                                        },
+                                        onClick = {
+                                            showSessionMenu = false
+                                            viewModel.updateSessionPermissionMode(mode)
+                                        },
+                                    )
+                                }
                             }
                             HorizontalDivider()
                             listOf(
@@ -583,20 +595,6 @@ fun ChatScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
             Column {
-                if (todos.isNotEmpty()) {
-                    TodoListPanel(
-                        todos = todos,
-                        running = streaming,
-                        expanded = todoExpanded,
-                        onToggle = { todoExpanded = !todoExpanded },
-                        dismissedSignature = dismissedTodo,
-                        onDismiss = {
-                            val signature = todoSignature(todos)
-                            dismissedTodo = signature
-                            currentSessionId?.let { SettingsStore.setTodoDismissal(it, signature) }
-                        },
-                    )
-                }
                 if (reconnecting) {
                     ReconnectBanner()
                 }
@@ -822,17 +820,17 @@ fun ChatScreen(
             title = { Text("清空与「$botLabel」的聊天记录？") },
             text = {
                 Text(
-                    "这会永久删除当前 1:1 会话的全部消息、附件以及电脑端对应的 runtime 原生会话记录，" +
-                        "且不可恢复。快捷输入会保留在 Bot 上。",
+                    "这会原地清空当前 1:1 会话的全部消息与附件，并不可恢复地删除电脑端对应的 runtime 原生会话记录。" +
+                        "会话与快捷输入仍会保留。",
                 )
             },
             confirmButton = {
                 TextButton(
                     enabled = !deletingSession,
                     onClick = {
-                        viewModel.deleteCurrentSession {
+                        viewModel.deleteCurrentSession { removedSession ->
                             confirmDirectClearHistory = false
-                            onBack()
+                            if (removedSession) onBack()
                         }
                     },
                 ) { Text(if (deletingSession) "清空中…" else "清空记录", color = MaterialTheme.colorScheme.error) }
@@ -930,17 +928,29 @@ fun ChatScreen(
                         TextButton(onClick = viewModel::closeSessionPermissions) { Text("关闭") }
                     }
                     is SessionPermissionsUiState.Ready -> {
+                        val effectiveMode = if (isDirectReadOnlyBot) {
+                            "readOnly"
+                        } else {
+                            clampPermissionMode(state.mode, bypassAllowed)
+                        }
                         permissionModeOptions(runtime, bypassAllowed).forEach { (mode, desc) ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { viewModel.updateSessionPermissionMode(mode) }
+                                    .clickable(enabled = !isDirectReadOnlyBot) {
+                                        viewModel.updateSessionPermissionMode(mode)
+                                    }
                                     .padding(vertical = 6.dp),
                                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                             ) {
                                 RadioButton(
-                                    selected = state.mode == mode,
-                                    onClick = { viewModel.updateSessionPermissionMode(mode) },
+                                    selected = effectiveMode == mode,
+                                    enabled = !isDirectReadOnlyBot,
+                                    onClick = {
+                                        if (!isDirectReadOnlyBot) {
+                                            viewModel.updateSessionPermissionMode(mode)
+                                        }
+                                    },
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -952,6 +962,14 @@ fun ChatScreen(
                                     )
                                 }
                             }
+                        }
+                        if (isDirectReadOnlyBot) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                "该 Bot 在 Bot 管理页设为只读，会话权限已锁定为 Read-only；如需修改文件或执行写命令，请前往「设置 → Bots」切换为可写。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                         Spacer(modifier = Modifier.height(16.dp))
                         Text("已授权工具", style = MaterialTheme.typography.titleSmall)
@@ -1016,44 +1034,77 @@ fun ChatScreen(
                         )
                         TextButton(onClick = { viewModel.loadModels() }) { Text("重试") }
                     }
-                    val options = buildList<Pair<String?, String>> {
-                        add(null to "默认（沿用电脑端配置）")
-                        models.forEach { add(it.id to it.label.ifBlank { it.id }) }
-                    }
-                    options.forEach { (value, label) ->
-                        SelectionRadioRow(
-                            label = label,
-                            description = value,
-                            selected = sessionModel == value,
-                            onClick = { viewModel.selectSessionModel(value) },
+                    if (models.isEmpty()) {
+                        Text(
+                            "当前 Runtime 暂无可选模型",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    } else {
+                        models.forEach { option ->
+                            val isSelected = activeModelId == option.id
+                            val effortBadge = option.parameters.firstOrNull()?.let { param ->
+                                val id = if (isSelected) {
+                                    sessionModelParameters[param.id] ?: param.defaultId
+                                } else {
+                                    param.defaultId
+                                }
+                                id?.let { v -> param.values.find { it.id == v }?.label?.ifBlank { v } ?: v }
+                            }
+                            SelectionRadioRow(
+                                label = listOfNotNull(
+                                    option.label.ifBlank { option.id },
+                                    effortBadge,
+                                ).joinToString("  "),
+                                description = option.id,
+                                selected = isSelected,
+                                onClick = { viewModel.selectSessionModel(option.id) },
+                            )
+                        }
                     }
 
-                    // 目录里声明的参数（例如推理强度）。没有声明就不显示。
-                    val selectedModel = models.find { it.id == sessionModel }
-                    selectedModel?.parameters?.forEach { parameter ->
+                    // 目录里声明的参数（例如 Thinking effort）。没有声明就不显示。
+                    activeModelOption?.parameters?.forEach { parameter ->
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
                             parameterLabel(parameter.id, parameter.label),
                             style = MaterialTheme.typography.labelLarge,
                         )
-                        val current = sessionModelParameters[parameter.id]
-                        val parameterOptions = buildList<Pair<String?, String>> {
-                            add(null to "默认")
-                            parameter.values.forEach { add(it.id to it.label.ifBlank { it.id }) }
-                        }
-                        parameterOptions.forEach { (value, label) ->
+                        val current = sessionModelParameters[parameter.id] ?: parameter.defaultId
+                        parameter.values.forEach { value ->
                             SelectionRadioRow(
-                                label = label,
-                                description = value,
-                                selected = current == value,
-                                onClick = { viewModel.selectSessionParameter(parameter.id, value) },
+                                label = value.label.ifBlank { value.id },
+                                description = null,
+                                selected = current == value.id,
+                                onClick = {
+                                    viewModel.selectSessionModelAndParameter(
+                                        activeModelOption.id,
+                                        parameter.id,
+                                        value.id,
+                                    )
+                                },
                             )
                         }
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
-                    TextButton(onClick = { showModels = false }) { Text("完成") }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (sessionModel != null) {
+                            TextButton(
+                                onClick = {
+                                    viewModel.selectSessionModel(null)
+                                    showModels = false
+                                },
+                            ) { Text("恢复 Runtime 默认") }
+                        } else {
+                            Spacer(modifier = Modifier.width(1.dp))
+                        }
+                        TextButton(onClick = { showModels = false }) { Text("完成") }
+                    }
                 }
             }
         }
@@ -1121,7 +1172,7 @@ private fun SelectionRadioRow(
 
 /** 已知参数 id 的中文名；新参数沿用 daemon 给的 fallback label。 */
 private fun parameterLabel(id: String, fallback: String): String = when (id) {
-    "reasoningEffort" -> "推理强度"
+    "reasoningEffort" -> "Thinking effort"
     else -> fallback.ifBlank { id }
 }
 

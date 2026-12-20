@@ -28,6 +28,12 @@ struct RuntimeIdentity: Equatable {
             symbolName: "bolt.fill",
             tint: UIColor(hex: 0x4D6BFE)
         ),
+        "antigravity": RuntimeIdentity(
+            id: "antigravity",
+            displayName: "Antigravity",
+            symbolName: "bolt.fill",
+            tint: UIColor(hex: 0x4285F4)
+        ),
         "builtin": RuntimeIdentity(
             id: "builtin",
             displayName: "Builtin",

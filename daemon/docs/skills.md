@@ -94,7 +94,7 @@ builtin runtime 多一个 `save_skill` 原生工具：用户在对话里让 AI �
 `<id>/SKILL.md` 写进对应作用域（默认工作区，`scope=user` 需要 local profile），随后按上面的同步
 配置链接到 runtime 目录。它绕过路径策略（用户级技能在 dataDir 下，普通 Write 够不到），但仍走正常
 写审批；read-only 与 peer run 不挂载这个工具。`scope=user` 会写 dataDir 并链接到 runtime home，
-所以即使 `acceptEdits` 也会强制走审批；工作区作用域仍按普通写处理。工具描述里已写明存放规范和
+所以即使在 `auto` 模式下也会强制走审批；工作区作用域仍按普通写处理。工具描述里已写明存放规范和
 「不要手写 `.claude/.codex/.dsh` 镜像」，因此不需要往系统提示词里塞路径。
 
 ## Agent 白名单

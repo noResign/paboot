@@ -84,7 +84,9 @@ export function BoardPage({ ctx }: { ctx: ShellModuleContext }) {
     const agentsRes = await api.workspaceAgents(workspaceId);
     if (agentsRes.ok) {
       agentId = agentsRes.data.agents.find(
-        (agent) => agent.enabled && agent.templateBotKey === 'planner',
+        (agent) =>
+          agent.enabled &&
+          (agent.templateBotKey === 'custom-demo:planner' || agent.templateBotKey === 'planner'),
       )?.id;
     }
     await ctx.startSession({

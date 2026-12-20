@@ -16,7 +16,6 @@ final class ChatViewController: UIViewController {
     private let bottomBar = ChatBottomBar()
     private let mentionOverlay = ChatMentionOverlayView()
     private var inputBar: ChatInputBar { bottomBar.inputBar }
-    private let todoPanel = TodoPanelView()
     private let quickPromptBar = QuickPromptBarView()
     private let reconnectBanner = UILabel()
     private let loadingOverlay = UIView()
@@ -359,7 +358,6 @@ final class ChatViewController: UIViewController {
         reconnectBanner.isHidden = true
         reconnectBanner.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
 
-        todoPanel.isHidden = true
         quickPromptBar.isHidden = true
         quickPromptBar.onPick = { [weak self] prompt in
             self?.inputBar.setText(prompt.content)
@@ -405,7 +403,7 @@ final class ChatViewController: UIViewController {
             (self.navigationController?.parent as? MainTabBarController)?.navigateFromChat(to: destination)
         }
 
-        bottomStack = UIStackView(arrangedSubviews: [reconnectBanner, todoPanel, quickPromptBar, bottomBar])
+        bottomStack = UIStackView(arrangedSubviews: [reconnectBanner, quickPromptBar, bottomBar])
         bottomStack.axis = .vertical
         bottomStack.spacing = 0
         bottomStack.translatesAutoresizingMaskIntoConstraints = false
@@ -637,7 +635,6 @@ final class ChatViewController: UIViewController {
         inputBar.isUserInteractionEnabled = !state.loadingHistory
         inputBar.alpha = state.loadingHistory ? 0.6 : 1
         reconnectBanner.isHidden = !state.reconnecting
-        todoPanel.configure(state.todos, sessionId: state.sessionId)
         updateQuickPromptBar(state)
         updateMenu(state)
         updateLoading(state)
@@ -750,10 +747,17 @@ final class ChatViewController: UIViewController {
     // MARK: - Header menu
 
     private func updateMenu(_ state: ChatViewModel.State) {
+        let isDirectReadOnlyBot = state.directAgentId.map { id in
+            state.sessionAgents.first(where: { $0.id == id })?.readOnly
+                ?? state.workspaceAgents.first(where: { $0.id == id })?.readOnly
+                ?? false
+        } ?? false
         let signature = [
+            state.runtime,
             state.permissionMode,
             state.memoryMode,
             state.bypassAllowed ? "1" : "0",
+            isDirectReadOnlyBot ? "1" : "0",
             state.model ?? "",
             state.sessionId ?? "",
             state.directAgentId ?? "",
@@ -769,6 +773,10 @@ final class ChatViewController: UIViewController {
         guard signature != menuSignature else { return }
         menuSignature = signature
 
+        let effectivePermissionMode = PermissionModeOptions.clamp(
+            state.permissionMode,
+            bypassAllowed: state.bypassAllowed
+        )
         let permissionOptions = PermissionModeOptions.options(
             runtime: state.runtime,
             bypassAllowed: state.bypassAllowed
@@ -779,7 +787,8 @@ final class ChatViewController: UIViewController {
             permissionActions.append(
                 UIAction(
                     title: option.title,
-                    state: state.permissionMode == option.mode ? .on : .off
+                    subtitle: option.detail,
+                    state: effectivePermissionMode == option.mode ? .on : .off
                 ) { [weak self] _ in
                     self?.viewModel.setPermissionMode(option.mode)
                 }
@@ -806,49 +815,71 @@ final class ChatViewController: UIViewController {
         }
         let memoryMenu = UIMenu(title: "本会话记忆", children: memoryActions)
 
+        let activeModelId = state.model
+            ?? state.models.first(where: { $0.isDefault })?.id
+            ?? state.models.first?.id
         var modelChildren: [UIMenuElement] = []
-        modelChildren.append(
-            UIAction(
-                title: "默认模型",
-                state: state.model == nil ? .on : .off
-            ) { [weak self] _ in
-                self?.viewModel.setModel(nil)
-            }
-        )
-
-        for model in state.models {
+        if state.models.isEmpty {
             modelChildren.append(
-                UIAction(
-                    title: model.label,
-                    state: state.model == model.id ? .on : .off
-                ) { [weak self] _ in
-                    self?.viewModel.setModel(model.id)
-                }
+                UIAction(title: "暂无可选模型", attributes: .disabled) { _ in }
             )
-        }
-
-        if let selected = state.models.first(where: { $0.id == state.model }) {
-            for parameter in selected.parameters where !parameter.values.isEmpty {
-                var children: [UIMenuElement] = []
-                children.append(
-                    UIAction(
-                        title: "默认",
-                        state: state.modelParameters[parameter.id] == nil ? .on : .off
-                    ) { [weak self] _ in
-                        self?.viewModel.setModelParameter(parameter.id, valueId: nil)
-                    }
-                )
-                for value in parameter.values {
-                    children.append(
+        } else {
+            for model in state.models {
+                let modelDisplayName = model.label.isEmpty ? model.id : model.label
+                let isSelectedModel = activeModelId == model.id
+                let nonEmptyParams = model.parameters.filter { !$0.values.isEmpty }
+                if nonEmptyParams.isEmpty {
+                    modelChildren.append(
                         UIAction(
-                            title: value.label,
-                            state: state.modelParameters[parameter.id] == value.id ? .on : .off
+                            title: modelDisplayName,
+                            state: isSelectedModel ? .on : .off
                         ) { [weak self] _ in
-                            self?.viewModel.setModelParameter(parameter.id, valueId: value.id)
+                            self?.viewModel.setModel(model.id)
                         }
                     )
+                } else {
+                    let primary = nonEmptyParams[0]
+                    let activeValueId = isSelectedModel
+                        ? (state.modelParameters[primary.id] ?? primary.defaultId)
+                        : primary.defaultId
+                    let effortSubtitle = activeValueId.flatMap { id -> String? in
+                        let match = primary.values.first(where: { $0.id == id })
+                        if let label = match?.label, !label.isEmpty { return label }
+                        return id
+                    }
+                    var subSections: [UIMenuElement] = []
+                    for parameter in nonEmptyParams {
+                        let heading = parameter.id == "reasoningEffort"
+                            ? "Thinking effort"
+                            : (parameter.label.isEmpty ? parameter.id : parameter.label)
+                        let selectedParamId = isSelectedModel
+                            ? (state.modelParameters[parameter.id] ?? parameter.defaultId)
+                            : nil
+                        let actions = parameter.values.map { value in
+                            UIAction(
+                                title: value.label.isEmpty ? value.id : value.label,
+                                state: (isSelectedModel && selectedParamId == value.id) ? .on : .off
+                            ) { [weak self] _ in
+                                self?.viewModel.setModel(model.id, parameterId: parameter.id, valueId: value.id)
+                            }
+                        }
+                        subSections.append(UIMenu(title: heading, options: .displayInline, children: actions))
+                    }
+                    let title = effortSubtitle.map { "\(modelDisplayName)  \($0)" } ?? modelDisplayName
+                    modelChildren.append(
+                        UIMenu(
+                            title: title,
+                            image: isSelectedModel ? UIImage(systemName: "checkmark") : nil,
+                            children: subSections
+                        )
+                    )
                 }
-                modelChildren.append(UIMenu(title: parameter.label, children: children))
+            }
+            if state.model != nil {
+                let resetModelAction = UIAction(title: "恢复 Runtime 默认") { [weak self] _ in
+                    self?.viewModel.setModel(nil)
+                }
+                modelChildren.append(UIMenu(options: .displayInline, children: [resetModelAction]))
             }
         }
 
@@ -906,15 +937,28 @@ final class ChatViewController: UIViewController {
             }
             topSections.append(UIMenu(options: .displayInline, children: [assistantsAction]))
         }
-        if state.quickPromptsSupported, state.sessionId != nil {
+        if state.quickPromptsSupported, (state.sessionId != nil || state.directAgentId != nil) {
             let quickPromptsAction = UIAction(title: "快捷输入") { [weak self] _ in
                 self?.presentQuickPrompts()
             }
             topSections.append(UIMenu(options: .displayInline, children: [quickPromptsAction]))
         }
 
+        let permissionSection: UIMenu
+        if isDirectReadOnlyBot {
+            let lockedAction = UIAction(
+                title: "Read-only（Bot 只读已锁定）",
+                subtitle: "该 Bot 在 Bot 管理页设为只读；如需修改代码请前往 Bot 管理切换为可写。",
+                attributes: .disabled,
+                state: .on
+            ) { _ in }
+            permissionSection = UIMenu(title: "权限模式", options: .displayInline, children: [lockedAction])
+        } else {
+            permissionSection = UIMenu(title: "权限模式", options: .displayInline, children: permissionActions)
+        }
+
         let menu = UIMenu(children: topSections + [
-            UIMenu(title: "权限模式", options: .displayInline, children: permissionActions),
+            permissionSection,
             modelMenu,
             UIMenu(title: "记忆", options: .displayInline, children: [memoryMenu]),
             UIMenu(options: .displayInline, children: [tasksAction, permissionSettings]),
@@ -1050,14 +1094,14 @@ final class ChatViewController: UIViewController {
         let botName = (viewModel.state.directAgentName?.isEmpty == false ? viewModel.state.directAgentName : nil) ?? "该 Bot"
         let alert = UIAlertController(
             title: "清空与「\(botName)」的聊天记录？",
-            message: "这会永久删除当前 1:1 会话的全部消息、附件以及电脑端对应的 runtime 原生会话记录，且不可恢复。快捷输入会保留在 Bot 上。",
+            message: "这会永久删除该 Bot 对话中的全部历史消息、附件以及电脑端对应的 runtime 原生会话记录，并从空白状态重新开始，且不可恢复。Bot 本身与快捷输入会保留。",
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         alert.addAction(UIAlertAction(title: "清空记录", style: .destructive) { [weak self] _ in
             guard let self else { return }
             Task {
-                if await self.viewModel.deleteCurrentSession() {
+                if await self.viewModel.deleteCurrentSession() == .deletedSession {
                     self.navigationController?.popViewController(animated: true)
                 }
             }
@@ -1075,12 +1119,19 @@ final class ChatViewController: UIViewController {
     }
 
     private func presentPermissionSettings() {
-        guard let sessionId = viewModel.state.sessionId else { return }
+        let state = viewModel.state
+        guard let sessionId = state.sessionId else { return }
+        let isDirectReadOnlyBot = state.directAgentId.map { id in
+            state.sessionAgents.first(where: { $0.id == id })?.readOnly
+                ?? state.workspaceAgents.first(where: { $0.id == id })?.readOnly
+                ?? false
+        } ?? false
 
         let permissions = SessionPermissionsViewController(
             sessionId: sessionId,
-            runtime: viewModel.state.runtime,
-            bypassAllowed: viewModel.state.bypassAllowed
+            runtime: state.runtime,
+            bypassAllowed: state.bypassAllowed,
+            lockedReadOnly: isDirectReadOnlyBot
         )
         permissions.onModeChanged = { [weak self] mode in
             self?.viewModel.applyPermissionMode(mode)

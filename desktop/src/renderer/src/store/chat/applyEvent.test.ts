@@ -112,11 +112,12 @@ describe('invariant 5 — a succeeded status clears a residual error', () => {
 });
 
 describe('transcript structure', () => {
-  it('routes TodoWrite to the todo list instead of a tool card', () => {
+  it('routes TodoWrite to the owning assistant message instead of a tool card', () => {
     const state = run([
       { type: 'tool_use', id: 't1', name: 'TodoWrite', input: { todos: [{ content: 'ship it', status: 'in_progress' }] } },
     ]);
     expect(state.todos).toEqual([{ content: 'ship it', status: 'in_progress' }]);
+    expect(lastAssistant(state.messages)?.todos).toEqual([{ content: 'ship it', status: 'in_progress' }]);
     expect(lastAssistant(state.messages)?.blocks).toEqual([]);
   });
 

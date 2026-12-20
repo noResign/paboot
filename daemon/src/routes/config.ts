@@ -2,7 +2,7 @@ import type { Express } from 'express';
 import type { AppContext } from '../app/context.js';
 import {
   getDefaultPermissionMode,
-  isProductPermissionMode,
+  parseInboundPermissionMode,
   SETTING_DEFAULT_PERMISSION_MODE,
   type ProductPermissionMode,
 } from '../permissions/permission-mode.js';
@@ -86,12 +86,13 @@ export function registerConfigRoutes(app: Express, ctx: AppContext): void {
       let replyStyleCustomToSet: string | null | undefined;
 
       if (body.defaultPermissionMode !== undefined) {
-        if (!isProductPermissionMode(body.defaultPermissionMode)) {
-          res.status(400).json({ error: 'defaultPermissionMode must be ask, acceptEdits or bypass', code: 'bad_request' });
+        const parsedMode = parseInboundPermissionMode(body.defaultPermissionMode);
+        if (!parsedMode) {
+          res.status(400).json({ error: 'defaultPermissionMode must be readOnly, auto or bypass', code: 'bad_request' });
           return;
         }
         permissionModeToSet = resolveEffectivePermissionMode(
-          body.defaultPermissionMode,
+          parsedMode,
           ctx.builtinConfig,
         );
       }

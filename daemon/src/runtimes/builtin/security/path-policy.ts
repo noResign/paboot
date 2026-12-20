@@ -53,25 +53,29 @@ export function resolvePathAccess(request: PathAccessRequest): PathAccessResult 
     throw new PathPolicyError('path is denied by policy', 'denied_root');
   }
   const readLike = request.capability === 'read' || request.capability === 'list';
-  // Workspace knowledge lives under a denied root; reads there stay allowed.
-  const allowRead = readLike && matchesAny(request.policy.allowRoots ?? [], absolute, canonical);
-  if (allowRead) return { path: canonical };
-
   // Deny roots are absolute: they apply even under `local`, where reads are
   // otherwise ungated. Peer runs use this to keep `~/.paboot` out of reach,
-  // while a more-specific `unrestrictedRoot` (such as a built-in space or the
-  // workspace's own knowledge root) can override an ancestor deny without
-  // disabling deeper denies like `knowledge/.meta.json`.
+  // while a more-specific `unrestrictedRoot` (or `allowRoot` for reads) can
+  // override an ancestor deny without disabling deeper denies like
+  // `knowledge/.meta.json` or `.paboot-space.json`.
+  const effectiveUnrestricted = readLike
+    ? [...(request.policy.unrestrictedRoots ?? []), ...(request.policy.allowRoots ?? [])]
+    : (request.policy.unrestrictedRoots ?? []);
   if (
     isDeniedByRoots(
       request.policy.denyRoots,
-      request.policy.unrestrictedRoots ?? [],
+      effectiveUnrestricted,
       absolute,
       canonical,
     )
   ) {
     throw new PathPolicyError('path is denied by policy', 'denied_root');
   }
+
+  // Workspace knowledge lives under a denied root; reads there stay allowed
+  // once deeper denies inside it have been checked above.
+  const allowRead = readLike && matchesAny(request.policy.allowRoots ?? [], absolute, canonical);
+  if (allowRead) return { path: canonical };
 
   // Local product semantics (`builtin.json` securityProfile=local): reads are not
   // gated, matching Claude/Codex; mutations stay inside the granted roots.
@@ -80,8 +84,12 @@ export function resolvePathAccess(request: PathAccessRequest): PathAccessResult 
   }
 
   const matching = request.policy.grants.filter((grant) => {
+    const lexicalRoot = path.resolve(grant.root);
     const canonicalRoot = canonicalizeRoot(grant.root);
-    return isInside(canonicalRoot, canonical) && isInside(canonicalRoot, absolute);
+    return (
+      isInside(canonicalRoot, canonical) &&
+      (isInside(lexicalRoot, absolute) || isInside(canonicalRoot, absolute))
+    );
   });
   if (matching.length === 0) {
     throw new PathPolicyError('path is outside allowed roots', 'outside_allowed_roots');
@@ -139,7 +147,10 @@ function matchesAny(roots: readonly string[], absolute: string, canonical: strin
   return roots.some((root) => {
     const lexicalRoot = path.resolve(root);
     const canonicalRoot = canonicalizeRoot(root);
-    return isInside(lexicalRoot, absolute) && isInside(canonicalRoot, canonical);
+    return (
+      isInside(canonicalRoot, canonical) &&
+      (isInside(lexicalRoot, absolute) || isInside(canonicalRoot, absolute))
+    );
   });
 }
 
@@ -163,7 +174,8 @@ function isDeniedByRoots(
       const lexicalAllow = path.resolve(rawAllow);
       const canonicalAllow = canonicalizeRoot(rawAllow);
       const coversTarget =
-        isInside(lexicalAllow, absolute) && isInside(canonicalAllow, canonical);
+        isInside(canonicalAllow, canonical) &&
+        (isInside(lexicalAllow, absolute) || isInside(canonicalAllow, absolute));
       if (!coversTarget) return false;
       return isInside(lexicalDeny, lexicalAllow) || isInside(canonicalDeny, canonicalAllow);
     });

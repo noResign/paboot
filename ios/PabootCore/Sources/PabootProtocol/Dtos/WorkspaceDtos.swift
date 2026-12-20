@@ -114,11 +114,21 @@ public struct UpdateWorkspaceRequest: Encodable, Equatable, Sendable {
     public let name: String?
     public let isDefault: Bool?
     public let enabled: Bool?
+    public let defaultRuntime: String?
+    public let defaultPermissionMode: String?
 
-    public init(name: String? = nil, isDefault: Bool? = nil, enabled: Bool? = nil) {
+    public init(
+        name: String? = nil,
+        isDefault: Bool? = nil,
+        enabled: Bool? = nil,
+        defaultRuntime: String? = nil,
+        defaultPermissionMode: String? = nil
+    ) {
         self.name = name
         self.isDefault = isDefault
         self.enabled = enabled
+        self.defaultRuntime = defaultRuntime
+        self.defaultPermissionMode = defaultPermissionMode
     }
 }
 
@@ -341,5 +351,37 @@ public struct ResetWorkspaceTemplateResponse: Decodable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case ok, workspace, restoredDocs, restoredBots
+    }
+}
+
+public struct WorkspaceInstructionsDto: Decodable, Equatable, Sendable {
+    public let files: [String]
+    public let source: String?
+    public let content: String
+    public let updatedAt: Int64?
+    public let diverged: Bool
+    /// `"repo"` (`CLAUDE.md` / `AGENTS.md`) or `"workspace_doc"` (`WORKSPACE.md`).
+    public let backing: String?
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        files = try container.decodeIfPresent([String].self, forKey: .files) ?? []
+        source = try container.decodeIfPresent(String.self, forKey: .source)
+        content = try container.decodeIfPresent(String.self, forKey: .content) ?? ""
+        updatedAt = try container.decodeIfPresent(Int64.self, forKey: .updatedAt)
+        diverged = try container.decodeIfPresent(Bool.self, forKey: .diverged) ?? false
+        backing = try container.decodeIfPresent(String.self, forKey: .backing)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case files, source, content, updatedAt, diverged, backing
+    }
+}
+
+public struct UpdateWorkspaceInstructionsRequest: Encodable, Equatable, Sendable {
+    public let content: String
+
+    public init(content: String) {
+        self.content = content
     }
 }

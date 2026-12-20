@@ -20,6 +20,8 @@ export interface ApplyTemplateInput {
   seedDocs?: boolean;
   /** Skip seeding bots (used when resetting docs only). */
   seedBots?: boolean;
+  /** Override the marker's `seededName` (used by singleton spaces so user renames aren't overwritten). */
+  seededName?: string;
 }
 
 export interface ApplyTemplateResult {
@@ -59,11 +61,15 @@ export function applyWorkspaceTemplate(input: ApplyTemplateInput): ApplyTemplate
     const existingNames = new Set(existingAgents.map((agent) => agent.name.toLowerCase()));
 
     for (const bot of definition.bots) {
-      if (existingByTemplateKey.has(bot.key)) {
-        previouslySeededBots.add(bot.key);
+      const namespacedKey = `${definition.key}:${bot.key}`;
+      if (existingByTemplateKey.has(namespacedKey) || existingByTemplateKey.has(bot.key)) {
+        previouslySeededBots.add(namespacedKey);
         continue;
       }
-      if (!input.restoreMissingBots && previouslySeededBots.has(bot.key)) {
+      if (
+        !input.restoreMissingBots &&
+        (previouslySeededBots.has(namespacedKey) || previouslySeededBots.has(bot.key))
+      ) {
         // User intentionally deleted this preset bot; never resurrect automatically.
         continue;
       }
@@ -79,14 +85,14 @@ export function applyWorkspaceTemplate(input: ApplyTemplateInput): ApplyTemplate
           runtime: backend.runtime,
           instructions: bot.instructions,
           readOnly: bot.readOnly === true,
-          permissionCeiling: bot.permissionCeiling ?? (bot.readOnly ? 'ask' : 'acceptEdits'),
+          permissionCeiling: bot.permissionCeiling ?? (bot.readOnly ? 'readOnly' : 'bypass'),
           skills: bot.skills ? [...bot.skills] : null,
-          templateBotKey: bot.key,
+          templateBotKey: namespacedKey,
           enabled: true,
         });
         existingNames.add(uniqueName.toLowerCase());
-        existingByTemplateKey.add(bot.key);
-        previouslySeededBots.add(bot.key);
+        existingByTemplateKey.add(namespacedKey);
+        previouslySeededBots.add(namespacedKey);
         seededBots.push(bot.key);
       } catch (err) {
         log.warn(`space template "${definition.key}": failed to seed bot "${bot.key}"`, err);
@@ -95,17 +101,19 @@ export function applyWorkspaceTemplate(input: ApplyTemplateInput): ApplyTemplate
   }
 
   const seededBotKeys = [...previouslySeededBots];
+  const resolvedSeededName = input.seededName ?? previousMarker?.seededName ?? updated.name;
   let seededDocs: string[] = [];
   if (knowledge && definition.sourceDir && input.seedDocs !== false) {
     const writeRuntimeStubs = Boolean(updated.builtin_key) || updated.is_managed_cwd === 1;
-    const skipWorkspaceDoc =
-      !writeRuntimeStubs && input.overwriteDocs !== true && hasRealRepoInstructions(updated.path);
+    // Never create a competing WORKSPACE.md in a user git repo that already
+    // owns a real CLAUDE.md / AGENTS.md (even on explicit template reset).
+    const skipWorkspaceDoc = !writeRuntimeStubs && hasRealRepoInstructions(updated.path);
     seededDocs = seedSpaceDocuments({
       knowledge,
       definition,
       workspaceId: updated.id,
       cwd: updated.path,
-      seededName: updated.name,
+      seededName: resolvedSeededName,
       writeRuntimeStubs,
       overwrite: input.overwriteDocs === true,
       skipWorkspaceDoc,
@@ -115,7 +123,7 @@ export function applyWorkspaceTemplate(input: ApplyTemplateInput): ApplyTemplate
     writeSpaceMarker(root, {
       key: definition.key,
       version: definition.version,
-      seededName: previousMarker?.seededName ?? updated.name,
+      seededName: resolvedSeededName,
       ...(previousMarker?.fileHashes ? { fileHashes: previousMarker.fileHashes } : {}),
       seededBotKeys,
     });
@@ -151,23 +159,26 @@ function resolveBotBackend(
   bot: SpaceBotTemplate,
   registry: Registry | undefined,
 ): { kind: 'builtin' | 'runtime'; runtime: string | null } {
-  const available = registry
-    ? new Set(
-        registry
-          .list()
-          .filter((item) => registry.detection(item.id)?.available === true)
-          .map((item) => item.id),
-      )
-    : null;
-  const effectiveAvailable = available && available.size > 0 ? available : null;
+  // Distinguish "probed and available", "probed and unavailable", and "never
+  // probed yet". Builtin is in-process so it stays available unless a probe
+  // explicitly marked it unavailable; external CLIs are only chosen when no
+  // registry exists (unit tests) or their detection reported `available === true`
+  // (or no probe has run on the registry at all).
+  const hasAnyProbe =
+    registry !== undefined &&
+    registry.list().some((item) => registry.detection(item.id) !== undefined);
 
   const preferences = bot.preferredBackends ?? ['builtin', 'claude', 'codex', 'deepseek'];
   for (const candidate of preferences) {
+    const detection = registry?.detection(candidate);
     if (candidate === 'builtin') {
-      if (!effectiveAvailable || effectiveAvailable.has('builtin')) return { kind: 'builtin', runtime: null };
+      if (detection?.available !== false) return { kind: 'builtin', runtime: null };
       continue;
     }
-    if (!effectiveAvailable || effectiveAvailable.has(candidate)) {
+    if (!registry || !hasAnyProbe) {
+      return { kind: 'runtime', runtime: candidate };
+    }
+    if (detection?.available === true) {
       return { kind: 'runtime', runtime: candidate };
     }
   }

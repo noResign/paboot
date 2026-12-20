@@ -7,7 +7,7 @@ function session(id: string, over: Partial<SessionDto> = {}): SessionDto {
     id,
     runtime: 'claude',
     workspaceId: 'ws',
-    permissionMode: 'ask',
+    permissionMode: 'auto',
     model: null,
     modelParameters: null,
     cwd: '/p',

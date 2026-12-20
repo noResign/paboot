@@ -245,6 +245,9 @@ export function isRoleAllowed(role: AuthRole, method: string, path: string): boo
   if (role === 'operator') return true;
   const apiPath = path.startsWith('/api/') ? path.slice(4) : path;
   if (role === 'agent') {
+    // Space capability endpoints are operator-only by default so agent
+    // processes cannot scrape cross-workspace plugin data.
+    if (apiPath === '/spaces' || apiPath.startsWith('/spaces/')) return false;
     if (READ_METHODS.has(method.toUpperCase())) return true;
     return apiPath.startsWith('/internal/permissions/');
   }

@@ -11,7 +11,8 @@ export const ROUTES = {
   providerTest: (id: string) => `/api/providers/${encodeURIComponent(id)}/test`,
   providerModelsRefresh: (id: string) => `/api/providers/${encodeURIComponent(id)}/models/refresh`,
   agent: '/api/agent',
-  agentModels: (id: string) => `/api/agents/${encodeURIComponent(id)}/models`,
+  agentModels: (id: string, refresh = false) =>
+    `/api/agents/${encodeURIComponent(id)}/models${refresh ? '?refresh=1' : ''}`,
   // Agent profiles（会话里的「助手」）——与上面 `agents`（runtime 插件清单）区分：
   // 那个列的是能驱动的后端，这个管的是房间里干活的那个助手。
   workspaceAgents: (id: string) => `/api/workspaces/${encodeURIComponent(id)}/agents`,
@@ -105,6 +106,7 @@ export const ROUTES = {
   changesDiff: '/api/changes/diff',
   sessions: '/api/sessions',
   session: (id: string) => `/api/sessions/${encodeURIComponent(id)}`,
+  sessionClearHistory: (id: string) => `/api/sessions/${encodeURIComponent(id)}/clear-history`,
   quickPrompts: '/api/quick-prompts',
   quickPrompt: (id: string) => `/api/quick-prompts/${encodeURIComponent(id)}`,
   sessionEvents: (id: string) => `/api/sessions/${encodeURIComponent(id)}/events`,

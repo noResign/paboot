@@ -142,7 +142,9 @@ export function PreferencesSection() {
             </button>
           ))}
         </div>
-        <div className="hint">只决定新会话的初始值；会话建好后仍可在会话设置里单独改。</div>
+        <div className="hint">
+          只决定新会话的初始值（默认 Auto：日常编辑、常规命令与联网自动放行，高危命令仍需审批）；会话建好后可随时在输入框切换，1:1 只读 Bot 始终锁定 Read-only。
+        </div>
       </div>
       <div className="field">
         <label>回复风格（全局）</label>

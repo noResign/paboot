@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 function tempDir(prefix = 'paboot-bash-'): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
   tempDirs.push(dir);
   return dir;
 }
@@ -42,7 +42,7 @@ function makeAgent(options: {
       grants: [{ root: options.root, capabilities: ['read', 'write', 'list'] }],
       denyRoots: options.denyRoots ?? [],
     },
-    permissionMode: options.permissionMode ?? 'ask',
+    permissionMode: options.permissionMode ?? 'auto',
     signal: options.signal ?? new AbortController().signal,
     budget: { maxSteps: 10, maxToolCalls: 20 },
     eventSink: { emit: () => undefined },
@@ -171,29 +171,35 @@ describe('Bash tool', () => {
 });
 
 describe('Bash approval policy', () => {
-  it('auto-allows read-only commands and asks for the rest', () => {
+  it('auto-allows everyday commands and asks for dangerous ones under auto', () => {
     const root = tempDir();
-    const agent = makeAgent({ root });
+    const agent = makeAgent({ root, permissionMode: 'auto' });
     const descriptor = createBashTool().descriptor;
 
     expect(defaultToolApprovalPolicy.decide({ descriptor, input: { command: 'ls' }, agent })).toBe(
       'allow',
     );
     expect(
+      defaultToolApprovalPolicy.decide({ descriptor, input: { command: 'pnpm test' }, agent }),
+    ).toBe('allow');
+    expect(
       defaultToolApprovalPolicy.decide({ descriptor, input: { command: 'rm -rf build' }, agent }),
     ).toBe('ask');
     expect(
-      defaultToolApprovalPolicy.decide({ descriptor, input: { command: 'ls | xargs rm' }, agent }),
+      defaultToolApprovalPolicy.decide({ descriptor, input: { command: 'git push origin main' }, agent }),
     ).toBe('ask');
 
-    const acceptEdits = makeAgent({ root, permissionMode: 'acceptEdits' });
+    const readOnly = makeAgent({ root, permissionMode: 'readOnly' });
+    expect(
+      defaultToolApprovalPolicy.decide({ descriptor, input: { command: 'ls' }, agent: readOnly }),
+    ).toBe('allow');
     expect(
       defaultToolApprovalPolicy.decide({
         descriptor,
         input: { command: 'rm -rf build' },
-        agent: acceptEdits,
+        agent: readOnly,
       }),
-    ).toBe('ask');
+    ).toBe('deny');
   });
 
   it('gives a read-only agent inspection only', () => {

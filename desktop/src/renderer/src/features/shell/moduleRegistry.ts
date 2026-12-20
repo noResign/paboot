@@ -36,7 +36,7 @@ export interface ShellModuleContext {
   clearTaskFilter(): void;
   switchWorkspace(workspaceId: string): void;
   openSession(sessionId: string): void;
-  openSessionInWorkspace(workspaceId: string, sessionId: string): void;
+  openSessionInWorkspace(sessionId: string, workspaceId: string): void;
   deleteSession(sessionId: string): Promise<void>;
   openSettings(section?: SettingsSection): void;
   /** Create a session (optionally targeting a Bot and prompt) and navigate to it. */
@@ -98,18 +98,25 @@ export function spaceNavPageId(navItemId: string): SpacePageId {
 export class ShellModuleRegistry {
   private readonly modules = new Map<string, ShellModuleDescriptor>();
 
-  register(descriptor: ShellModuleDescriptor): void {
+  register(descriptor: ShellModuleDescriptor): boolean {
     const id = descriptor.id.trim();
     if (!id) throw new Error('shell module id is required');
     const existing = this.modules.get(id);
-    if (
-      descriptor.scope === 'space' &&
-      (BUILTIN_MODULE_IDS.has(id) || existing?.scope === 'global')
-    ) {
+    if (descriptor.scope === 'global' && !BUILTIN_MODULE_IDS.has(id)) {
+      console.warn(`[shellModules] refused non-builtin global module "${id}"`);
+      return false;
+    }
+    if (existing?.scope === 'global') {
+      console.warn(
+        `[shellModules] refused module "${id}": cannot overwrite built-in global module`,
+      );
+      return false;
+    }
+    if (descriptor.scope === 'space' && BUILTIN_MODULE_IDS.has(id)) {
       console.warn(
         `[shellModules] refused space module "${id}": collides with a built-in global module`,
       );
-      return;
+      return false;
     }
     this.modules.set(
       id,
@@ -117,6 +124,7 @@ export class ShellModuleRegistry {
         ? { ...descriptor, id: id as BuiltinModuleId }
         : { ...descriptor, id },
     );
+    return true;
   }
 
   unregister(id: string): void {

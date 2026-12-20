@@ -240,6 +240,14 @@ export class RunRepo extends DbRepo {
     return this.db.prepare(`SELECT * FROM runs WHERE status = 'running'`).all() as unknown as RunRow[];
   }
 
+  /** Fast indexed check for whether one session currently has any running run. */
+  hasRunningRun(sessionId: string): boolean {
+    const row = this.db
+      .prepare(`SELECT 1 AS hit FROM runs WHERE session_id = ? AND status = 'running' LIMIT 1`)
+      .get(sessionId) as { hit: number } | undefined;
+    return row !== undefined;
+  }
+
   /** Running runs for one agent in one session (the reset-context busy check). */
   listRunningRunsForAgent(sessionId: string, agentId: string): RunRow[] {
     return this.db

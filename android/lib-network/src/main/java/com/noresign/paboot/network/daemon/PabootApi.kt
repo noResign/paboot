@@ -66,6 +66,7 @@ import com.noresign.paboot.network.daemon.dto.TodosResponse
 import com.noresign.paboot.network.daemon.dto.UpdateSessionModelRequest
 import com.noresign.paboot.network.daemon.dto.UpdateConfigRequest
 import com.noresign.paboot.network.daemon.dto.UpdateSessionPermissionsRequest
+import com.noresign.paboot.network.daemon.dto.UpdateWorkspaceInstructionsRequest
 import com.noresign.paboot.network.daemon.dto.UpdateWorkspaceRequest
 import com.noresign.paboot.network.daemon.dto.ApplyWorkspaceTemplateRequest
 import com.noresign.paboot.network.daemon.dto.ApplyWorkspaceTemplateResponse
@@ -74,6 +75,7 @@ import com.noresign.paboot.network.daemon.dto.ResetWorkspaceTemplateResponse
 import com.noresign.paboot.network.daemon.dto.SpaceTemplatesResponse
 import com.noresign.paboot.network.daemon.dto.WorkspaceDirsRequest
 import com.noresign.paboot.network.daemon.dto.WorkspaceDirsResponse
+import com.noresign.paboot.network.daemon.dto.WorkspaceInstructionsDto
 import com.noresign.paboot.network.daemon.dto.WorkspaceResponse
 import com.noresign.paboot.network.daemon.dto.WorkspaceShortcutsResponse
 import com.noresign.paboot.network.daemon.dto.CreateQuickPromptRequest
@@ -131,6 +133,9 @@ interface PabootApi {
         @Path("id") id: String,
         @Body body: UpdateSessionModelRequest,
     ): SessionResponse
+
+    @POST("api/sessions/{id}/clear-history")
+    suspend fun clearSessionHistory(@Path("id") id: String): OkResponse
 
     @DELETE("api/sessions/{id}")
     suspend fun deleteSession(@Path("id") id: String): OkResponse
@@ -360,6 +365,15 @@ interface PabootApi {
 
     @PATCH("api/workspaces/{id}")
     suspend fun updateWorkspace(@Path("id") id: String, @Body body: UpdateWorkspaceRequest): WorkspaceResponse
+
+    @GET("api/workspaces/{id}/instructions")
+    suspend fun workspaceInstructions(@Path("id") id: String): WorkspaceInstructionsDto
+
+    @PUT("api/workspaces/{id}/instructions")
+    suspend fun updateWorkspaceInstructions(
+        @Path("id") id: String,
+        @Body body: UpdateWorkspaceInstructionsRequest,
+    ): WorkspaceInstructionsDto
 
     @DELETE("api/workspaces/{id}")
     suspend fun deleteWorkspace(@Path("id") id: String, @Query("cascade") cascade: Boolean? = null): OkResponse

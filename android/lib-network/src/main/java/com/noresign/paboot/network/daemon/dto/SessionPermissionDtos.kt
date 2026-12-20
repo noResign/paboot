@@ -12,7 +12,7 @@ data class PermissionGrantDto(
 
 @Serializable
 data class SessionPermissionsResponse(
-    val mode: String = "ask",
+    val mode: String = "auto",
     val grants: List<PermissionGrantDto> = emptyList(),
 )
 

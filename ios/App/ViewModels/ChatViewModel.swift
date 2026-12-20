@@ -20,7 +20,7 @@ final class ChatViewModel {
         var contextUsage: ContextUsage?
         var error: String?
         var requiresReconnect = false
-        var permissionMode = "ask"
+        var permissionMode = "auto"
         var memoryMode = "normal"
         /// Daemon-wide policy: when false, the UI must not offer bypass.
         var bypassAllowed = true
@@ -106,13 +106,28 @@ final class ChatViewModel {
 
         state.sessionId = sessionId
         state.runtime = runtime ?? ""
-        state.permissionMode = permissionMode ?? "ask"
+        state.permissionMode = permissionMode ?? "auto"
         state.title = title ?? (sessionId == nil ? "新会话" : "会话")
     }
 
     var modelLabel: String {
-        guard let model = state.model, !model.isEmpty else { return "默认模型" }
-        return state.models.first(where: { $0.id == model })?.label ?? model
+        let activeOption: ModelOptionDto?
+        if let model = state.model, !model.isEmpty {
+            activeOption = state.models.first(where: { $0.id == model })
+        } else {
+            activeOption = state.models.first(where: { $0.isDefault }) ?? state.models.first
+        }
+        let name = activeOption?.label.isEmpty == false
+            ? activeOption!.label
+            : (activeOption?.id ?? state.model ?? "模型")
+        if let param = activeOption?.parameters.first {
+            let valueId = state.modelParameters[param.id] ?? param.defaultId
+            if let valueId, !valueId.isEmpty {
+                let valueLabel = param.values.first(where: { $0.id == valueId })?.label ?? valueId
+                return "\(name) \(valueLabel)"
+            }
+        }
+        return name
     }
 
     func start() {
@@ -133,7 +148,7 @@ final class ChatViewModel {
             let config = try await repository.config()
             state.bypassAllowed = config.bypassAllowed
             if !config.bypassAllowed && state.permissionMode == "bypass" {
-                state.permissionMode = "acceptEdits"
+                state.permissionMode = "auto"
             }
         } catch {
             // Older daemons may not expose the field; keep the local default.
@@ -250,7 +265,6 @@ final class ChatViewModel {
                 if case .toolUse(let tool) = event, tool.name == "TodoWrite" {
                     let parsed = parseTodos(tool.input)
                     if !parsed.isEmpty { todos = parsed }
-                    continue
                 }
                 if case .usage(let usage) = event, let tokens = usage.contextTokens {
                     context = ContextUsage(tokens: tokens, window: usage.contextWindow)
@@ -846,7 +860,6 @@ final class ChatViewModel {
         if case .toolUse(let tool) = event, tool.name == "TodoWrite" {
             let parsed = parseTodos(tool.input)
             if !parsed.isEmpty { state.todos = parsed }
-            return
         }
 
         let index: Int
@@ -1286,19 +1299,30 @@ final class ChatViewModel {
         )
     }
 
-    func setModel(_ model: String?) {
-        state.model = model
+    private func filterCompatibleParameters(
+        for model: String?,
+        current: [String: String]
+    ) -> [String: String] {
+        guard let supported = state.models.first(where: { $0.id == model })?.parameters else {
+            return [:]
+        }
+        return current.filter { key, value in
+            supported.first(where: { $0.id == key })?.values.contains(where: { $0.id == value }) == true
+        }
+    }
 
-        // Drop knobs the newly selected model does not declare.
-        let allowed = Set(
-            state.models.first(where: { $0.id == model })?.parameters.map(\.id) ?? []
-        )
-        state.modelParameters = state.modelParameters.filter { allowed.contains($0.key) }
+    func setModel(_ model: String?) {
+        let previousModel = state.model
+        let previousParameters = state.modelParameters
+        state.model = model
+        // Drop knobs or knob values the newly selected model does not support.
+        state.modelParameters = filterCompatibleParameters(for: model, current: state.modelParameters)
 
         guard let sessionId else { return }
         let parameters = state.modelParameters.isEmpty ? nil : state.modelParameters
 
-        Task {
+        Task { [weak self] in
+            guard let self else { return }
             do {
                 if let session = try await repository.updateModel(
                     sessionId: sessionId,
@@ -1309,6 +1333,8 @@ final class ChatViewModel {
                     state.modelParameters = session.modelParameters ?? [:]
                 }
             } catch {
+                state.model = previousModel
+                state.modelParameters = previousParameters
                 state.error = (error as? LocalizedError)?.errorDescription
                     ?? error.localizedDescription
             }
@@ -1316,6 +1342,16 @@ final class ChatViewModel {
     }
 
     func setModelParameter(_ parameterId: String, valueId: String?) {
+        let defaultModel = state.models.first(where: { $0.isDefault == true }) ?? state.models.first
+        let targetModel = state.model ?? defaultModel?.id
+        setModel(targetModel, parameterId: parameterId, valueId: valueId)
+    }
+
+    func setModel(_ model: String?, parameterId: String, valueId: String?) {
+        let previousModel = state.model
+        let previousParameters = state.modelParameters
+        state.model = model
+        state.modelParameters = filterCompatibleParameters(for: model, current: state.modelParameters)
         if let valueId {
             state.modelParameters[parameterId] = valueId
         } else {
@@ -1323,10 +1359,10 @@ final class ChatViewModel {
         }
 
         guard let sessionId else { return }
-        let model = state.model
         let parameters = state.modelParameters.isEmpty ? nil : state.modelParameters
 
-        Task {
+        Task { [weak self] in
+            guard let self else { return }
             do {
                 if let session = try await repository.updateModel(
                     sessionId: sessionId,
@@ -1337,6 +1373,8 @@ final class ChatViewModel {
                     state.modelParameters = session.modelParameters ?? [:]
                 }
             } catch {
+                state.model = previousModel
+                state.modelParameters = previousParameters
                 state.error = (error as? LocalizedError)?.errorDescription
                     ?? error.localizedDescription
             }
@@ -1352,7 +1390,8 @@ final class ChatViewModel {
         let runtime = state.runtime
         guard !runtime.isEmpty else { return }
 
-        Task {
+        Task { [weak self] in
+            guard let self else { return }
             do {
                 state.models = try await repository.models(agentId: runtime)
             } catch {
@@ -1485,18 +1524,36 @@ final class ChatViewModel {
         }
     }
 
-    /// 1:1 会话清空聊天记录：永久删除该会话（含消息、附件及 runtime 侧原生记录）。
-    func deleteCurrentSession() async -> Bool {
-        guard let id = state.sessionId, !state.deletingSession else { return false }
+    enum ClearSessionOutcome {
+        case failed
+        case clearedInPlace
+        case deletedSession
+    }
+
+    /// 1:1 会话清空聊天记录：优先原地清空并留在当前会话，旧版 daemon 回退删除会话。
+    func deleteCurrentSession() async -> ClearSessionOutcome {
+        guard let id = state.sessionId, !state.deletingSession else { return .failed }
         state.deletingSession = true
         defer { state.deletingSession = false }
         do {
-            try await sessionRepository.delete(id: id)
-            stopStreamingLocally()
-            return true
+            if let directId = state.directAgentId, !directId.isEmpty {
+                let clearedInPlace = try await sessionRepository.clearHistory(id: id)
+                stopStreamingLocally()
+                if clearedInPlace {
+                    state.contextUsage = nil
+                    state.messages = []
+                    await loadHistory(sessionId: id)
+                    return .clearedInPlace
+                }
+                return .deletedSession
+            } else {
+                try await sessionRepository.delete(id: id)
+                stopStreamingLocally()
+                return .deletedSession
+            }
         } catch {
             state.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            return false
+            return .failed
         }
     }
 

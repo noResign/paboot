@@ -13,6 +13,9 @@ import type { PermissionGrantDto, ProductPermissionMode } from '../../../../shar
 interface Props {
   sessionId: string;
   runtime: string | null;
+  /** True for 1:1 direct chats with a read-only Bot: locks mode switching to Read-only. */
+  lockedReadOnly?: boolean;
+  lockedReason?: string | null;
   onClose(): void;
   /** Tell the chat view the mode changed so its badge follows. */
   onModeChanged(mode: ProductPermissionMode): void;
@@ -22,13 +25,24 @@ interface Props {
  * Per-session approval settings. This is the only place a "allow all" grant can
  * be revoked — and revoking never un-approves anything already approved.
  */
-export function SessionPermissionsDialog({ sessionId, runtime, onClose, onModeChanged }: Props) {
+export function SessionPermissionsDialog({
+  sessionId,
+  runtime,
+  lockedReadOnly = false,
+  lockedReason = null,
+  onClose,
+  onModeChanged,
+}: Props) {
   const [mode, setMode] = useState<ProductPermissionMode | null>(null);
   const [grants, setGrants] = useState<PermissionGrantDto[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const bypassAllowed = bypassAllowedOf(useConfig((state) => state.config));
-  const effectiveMode = mode === null ? null : clampPermissionMode(mode, bypassAllowed);
+  const effectiveMode = lockedReadOnly
+    ? 'readOnly'
+    : mode === null
+      ? null
+      : clampPermissionMode(mode, bypassAllowed);
 
   async function refresh(): Promise<void> {
     const res = await api.sessionPermissions(sessionId);
@@ -45,12 +59,17 @@ export function SessionPermissionsDialog({ sessionId, runtime, onClose, onModeCh
   }, [sessionId]);
 
   async function changeMode(next: ProductPermissionMode): Promise<void> {
+    if (lockedReadOnly) return;
     setBusy(true);
     const res = await api.setSessionPermissionMode(sessionId, next);
     setBusy(false);
     if (!res.ok) {
       const { apiCode, message } = apiErrorOf(res.data);
-      setError(friendlyMessage(apiCode, res.status, message));
+      setError(
+        res.status === 400 && (next === 'readOnly' || next === 'auto')
+          ? '切换权限模式失败：当前运行的 daemon 版本较旧，暂不支持该模式，请更新并重启 daemon 后重试。'
+          : friendlyMessage(apiCode, res.status, message),
+      );
       return;
     }
     setMode(next);
@@ -98,7 +117,7 @@ export function SessionPermissionsDialog({ sessionId, runtime, onClose, onModeCh
               <button
                 key={option.mode}
                 className={`mode-option${option.mode === effectiveMode ? ' active' : ''}`}
-                disabled={busy || effectiveMode === null}
+                disabled={busy || effectiveMode === null || lockedReadOnly}
                 onClick={() => void changeMode(option.mode)}
               >
                 <b>{PERMISSION_MODE_LABEL[option.mode]}</b>
@@ -106,7 +125,13 @@ export function SessionPermissionsDialog({ sessionId, runtime, onClose, onModeCh
               </button>
             ))}
           </div>
-          <div className="hint">改模式只影响<b>下一次</b>运行，不会打断正在跑的 run。</div>
+          {lockedReadOnly ? (
+            <div className="hint">
+              {lockedReason ?? '该 Bot 已设为只读，会话权限已锁定为 Read-only。'}
+            </div>
+          ) : (
+            <div className="hint">改模式只影响<b>下一次</b>运行，不会打断正在跑的 run。</div>
+          )}
         </div>
 
         <div className="field">

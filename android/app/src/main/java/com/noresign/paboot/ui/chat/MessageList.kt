@@ -46,11 +46,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
-import com.noresign.paboot.model.chat.AssistantSegment
 import com.noresign.paboot.model.chat.ChatUiMessage
 import com.noresign.paboot.model.chat.ContentBlock
+import com.noresign.paboot.model.chat.splitAssistantTrace
 import com.noresign.paboot.util.formatMessageTime
-import com.noresign.paboot.model.chat.segmentBlocks
 import com.noresign.paboot.ui.identity.agentColor
 import kotlinx.coroutines.launch
 
@@ -259,22 +258,27 @@ internal fun AssistantBlock(
                 )
             }
         }
-        val segments = remember(message.blocks) { segmentBlocks(message.blocks) }
-        segments.forEach { segment ->
-            when (segment) {
-                is AssistantSegment.Text -> TextBlock(segment.text, streaming = !message.done)
-                is AssistantSegment.Thinking -> ThinkingBlock(active = segment.active)
-                is AssistantSegment.ToolGroup -> ToolGroupView(segment.tools)
-                is AssistantSegment.Question -> QuestionCard(segment.block, streaming, onAnswer)
-                is AssistantSegment.Notice -> NoticeLine(segment.text)
-            }
+        val live = streaming && !message.done
+        val split = remember(message.blocks) { splitAssistantTrace(message.blocks) }
+        val hasAnyTrace = split.traceBlocks.isNotEmpty() || message.todos.isNotEmpty()
+        if (hasAnyTrace || live) {
+            RunTraceSection(
+                traceKey = message.runId ?: "${message.agentId.orEmpty()}-${message.blocks.size}",
+                traceBlocks = split.traceBlocks,
+                allBlocks = message.blocks,
+                todos = message.todos,
+                live = live,
+            )
         }
-        // DeepSeek Harness only reports its reasoning after the server-side turn
-        // finishes, so between run start and the first block there is no
-        // thinking_start to spin. Show a transient thinking card while the run
-        // is live and this reply hasn't produced anything yet.
-        if (streaming && !message.done && message.blocks.isEmpty() && message.error == null) {
-            ThinkingBlock(active = true)
+        if (split.finalText.isNotEmpty()) {
+            TextBlock(split.finalText, streaming = !message.done)
+        }
+        split.outsideBlocks.forEach { block ->
+            when (block) {
+                is ContentBlock.Question -> QuestionCard(block, streaming, onAnswer)
+                is ContentBlock.Notice -> NoticeLine(block.text)
+                else -> Unit
+            }
         }
         if (message.error != null) {
             Text(
@@ -283,20 +287,21 @@ internal fun AssistantBlock(
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        if (message.done && message.blocks.isEmpty() && message.error == null) {
+        if (message.done && !hasAnyTrace && split.finalText.isEmpty() && split.outsideBlocks.isEmpty() && message.error == null) {
             Text(
                 text = "（无回复）",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        message.usage?.let { UsageLine(it) }
-        val forwardText = remember(message.blocks) {
-            message.blocks
-                .filterIsInstance<ContentBlock.Text>()
-                .map { it.text.trim() }
-                .filter { it.isNotEmpty() }
-                .joinToString("\n\n")
+        val forwardText = remember(split.finalText, message.blocks) {
+            split.finalText.ifEmpty {
+                message.blocks
+                    .filterIsInstance<ContentBlock.Text>()
+                    .map { it.text.trim() }
+                    .filter { it.isNotEmpty() }
+                    .joinToString("\n\n")
+            }
         }
         if (onForward != null && message.done && forwardText.isNotEmpty()) {
             val resolvedSpeaker = speaker ?: defaultSpeakerName

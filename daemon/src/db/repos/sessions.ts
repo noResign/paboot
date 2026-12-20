@@ -190,68 +190,242 @@ export class SessionRepo extends DbRepo {
   }
 
   /**
-   * Prune historical records older than `cutoffMs` inside one session while
-   * leaving any active/running work and the session shell itself intact.
+   * Prune historical records wholly older than `cutoffMs` inside one session
+   * while leaving active/running work, cross-boundary turns, and the session
+   * shell itself intact.
    */
   pruneSessionHistoryBefore(
     sessionId: string,
     cutoffMs: number,
   ): { prunedMessages: number; prunedRuns: number } {
     return this.root.transaction(() => {
-      // Preserve the room-stream high-water mark before deleting old events so
-      // `nextRoomSeq` never resets below an open client's reconnect cursor.
-      const currentFloor = this.maxRoomSeq(sessionId);
-      if (currentFloor > 0) {
+      // Identify settled turns that finished wholly before `cutoffMs` so a turn
+      // spanning the cutoff boundary is never split into an orphaned answer.
+      // Each correlated EXISTS filters by `(session_id, turn_id)` to hit the
+      // composite indexes in O(log n).
+      const expiredTurnIds = (
+        this.db
+          .prepare(
+            `SELECT t.id
+             FROM session_turns t
+             WHERE t.session_id = ?
+               AND t.status <> 'running'
+               AND t.created_at < ?
+               AND NOT EXISTS (
+                 SELECT 1 FROM agent_tasks k
+                 WHERE k.session_id = t.session_id AND k.turn_id = t.id
+                   AND (k.status IN ('queued', 'running') OR COALESCE(k.ended_at, k.started_at, k.created_at) >= ?)
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM runs r
+                 WHERE r.session_id = t.session_id AND r.turn_id = t.id
+                   AND (r.status = 'running' OR COALESCE(r.ended_at, r.started_at) >= ?)
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM messages m
+                 WHERE m.session_id = t.session_id AND m.turn_id = t.id AND m.created_at >= ?
+               )`,
+          )
+          .all(sessionId, cutoffMs, cutoffMs, cutoffMs, cutoffMs) as unknown as { id: string }[]
+      ).map((row) => row.id);
+
+      const expiredStandaloneRuns = (
+        this.db
+          .prepare(
+            `SELECT id FROM runs
+             WHERE session_id = ? AND turn_id IS NULL
+               AND status <> 'running'
+               AND COALESCE(ended_at, started_at) < ?`,
+          )
+          .all(sessionId, cutoffMs) as unknown as { id: string }[]
+      ).map((row) => row.id);
+
+      const expiredStandaloneMsgCount = Number(
+        (
+          this.db
+            .prepare(
+              `SELECT COUNT(*) AS cnt FROM messages
+               WHERE session_id = ? AND turn_id IS NULL AND created_at < ?`,
+            )
+            .get(sessionId, cutoffMs) as unknown as { cnt: number } | undefined
+        )?.cnt ?? 0,
+      );
+
+      const expiredOrphanEventCount = Number(
+        (
+          this.db
+            .prepare(
+              `SELECT COUNT(*) AS cnt FROM events
+               WHERE session_id = ? AND created_at < ?
+                 AND (run_id IS NULL OR NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = events.run_id))`,
+            )
+            .get(sessionId, cutoffMs) as unknown as { cnt: number } | undefined
+        )?.cnt ?? 0,
+      );
+
+      if (
+        expiredTurnIds.length === 0 &&
+        expiredStandaloneRuns.length === 0 &&
+        expiredStandaloneMsgCount === 0 &&
+        expiredOrphanEventCount === 0
+      ) {
+        return { prunedMessages: 0, prunedRuns: 0 };
+      }
+
+      // Preserve monotonic high-water marks before deleting rows so room_seq
+      // and committed_seq never wrap back below open clients or thread cursors.
+      const currentRoomFloor = this.maxRoomSeq(sessionId);
+      const currentCommittedFloor = this.root.messages.maxCommittedSeq(sessionId);
+      if (currentRoomFloor > 0 || currentCommittedFloor > 0) {
         this.db
           .prepare(
             `UPDATE sessions
-             SET room_seq_floor = MAX(COALESCE(room_seq_floor, 0), ?)
+             SET room_seq_floor = MAX(COALESCE(room_seq_floor, 0), ?),
+                 committed_seq_floor = MAX(COALESCE(committed_seq_floor, 0), ?)
              WHERE id = ?`,
           )
-          .run(currentFloor, sessionId);
+          .run(currentRoomFloor, currentCommittedFloor, sessionId);
       }
-      const oldRuns = this.db
-        .prepare(
-          `SELECT id FROM runs
-           WHERE session_id = ? AND started_at < ? AND status <> 'running'`,
-        )
-        .all(sessionId, cutoffMs) as unknown as { id: string }[];
-      for (const run of oldRuns) {
-        this.deleteEventsForRun(run.id);
+
+      let prunedRuns = 0;
+      let prunedMessages = 0;
+      const CHUNK = 200;
+
+      // Batch-delete expired turns in chunks to stay well under SQLite's bind
+      // parameter limit while avoiding per-turn round trips.
+      for (let i = 0; i < expiredTurnIds.length; i += CHUNK) {
+        const batch = expiredTurnIds.slice(i, i + CHUNK);
+        const ph = batch.map(() => '?').join(', ');
+        const turnRunIds = (
+          this.db
+            .prepare(`SELECT id FROM runs WHERE session_id = ? AND turn_id IN (${ph})`)
+            .all(sessionId, ...batch) as unknown as { id: string }[]
+        ).map((row) => row.id);
+        for (let j = 0; j < turnRunIds.length; j += CHUNK) {
+          const runBatch = turnRunIds.slice(j, j + CHUNK);
+          const runPh = runBatch.map(() => '?').join(', ');
+          this.db.prepare(`DELETE FROM events WHERE run_id IN (${runPh})`).run(...runBatch);
+        }
+        const runInfo = this.db
+          .prepare(`DELETE FROM runs WHERE session_id = ? AND turn_id IN (${ph})`)
+          .run(sessionId, ...batch);
+        prunedRuns += Number(runInfo.changes ?? 0);
+        this.db
+          .prepare(`DELETE FROM agent_tasks WHERE session_id = ? AND turn_id IN (${ph})`)
+          .run(sessionId, ...batch);
+        const msgInfo = this.db
+          .prepare(`DELETE FROM messages WHERE session_id = ? AND turn_id IN (${ph})`)
+          .run(sessionId, ...batch);
+        prunedMessages += Number(msgInfo.changes ?? 0);
+        this.db.prepare(`DELETE FROM session_turns WHERE id IN (${ph})`).run(...batch);
       }
+
+      for (let i = 0; i < expiredStandaloneRuns.length; i += CHUNK) {
+        const runBatch = expiredStandaloneRuns.slice(i, i + CHUNK);
+        const runPh = runBatch.map(() => '?').join(', ');
+        this.db.prepare(`DELETE FROM events WHERE run_id IN (${runPh})`).run(...runBatch);
+        const runInfo = this.db.prepare(`DELETE FROM runs WHERE id IN (${runPh})`).run(...runBatch);
+        prunedRuns += Number(runInfo.changes ?? 0);
+      }
+
+      if (expiredStandaloneMsgCount > 0) {
+        const msgInfo = this.db
+          .prepare(`DELETE FROM messages WHERE session_id = ? AND turn_id IS NULL AND created_at < ?`)
+          .run(sessionId, cutoffMs);
+        prunedMessages += Number(msgInfo.changes ?? 0);
+      }
+
+      // Clean up any orphaned events (no run_id, or run_id whose run row no
+      // longer exists) that predate cutoffMs without touching retained runs or
+      // room-level events belonging to a retained cross-boundary turn.
+      const oldestRetainedTurnRow = this.db
+        .prepare(`SELECT MIN(created_at) AS min_at FROM session_turns WHERE session_id = ?`)
+        .get(sessionId) as { min_at: number | null } | undefined;
+      const orphanRoomCutoff =
+        oldestRetainedTurnRow?.min_at != null
+          ? Math.min(cutoffMs, oldestRetainedTurnRow.min_at)
+          : cutoffMs;
       this.db
         .prepare(
           `DELETE FROM events
-           WHERE session_id = ? AND created_at < ?
-             AND (run_id IS NULL OR run_id NOT IN (SELECT id FROM runs WHERE session_id = ? AND status = 'running'))`,
+           WHERE session_id = ?
+             AND (
+               (run_id IS NULL AND created_at < ?)
+               OR (run_id IS NOT NULL AND created_at < ? AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = events.run_id))
+             )`,
         )
-        .run(sessionId, cutoffMs, sessionId);
-      const runInfo = this.db
-        .prepare(
-          `DELETE FROM runs
-           WHERE session_id = ? AND started_at < ? AND status <> 'running'`,
-        )
-        .run(sessionId, cutoffMs);
+        .run(sessionId, orphanRoomCutoff, cutoffMs);
+
+      return { prunedMessages, prunedRuns };
+    });
+  }
+
+  /**
+   * Clear all display history, settled runs/events/turns, and native session
+   * bindings in-place inside a single atomic transaction while preserving the
+   * permanent session shell, monotonic sequence floors, membership, and grants.
+   */
+  clearSessionHistory(sessionId: string): {
+    prunedMessages: number;
+    prunedRuns: number;
+    attachmentIds: string[];
+  } {
+    return this.root.transaction(() => {
+      const currentRoomFloor = this.maxRoomSeq(sessionId);
+      const currentCommittedFloor = this.root.messages.maxCommittedSeq(sessionId);
+      const now = Date.now();
       this.db
         .prepare(
-          `DELETE FROM agent_tasks
-           WHERE session_id = ? AND created_at < ? AND status NOT IN ('queued', 'running')`,
+          `UPDATE sessions
+           SET room_seq_floor = MAX(COALESCE(room_seq_floor, 0), ?),
+               committed_seq_floor = MAX(COALESCE(committed_seq_floor, 0), ?),
+               native_session_id = NULL
+           WHERE id = ?`,
         )
-        .run(sessionId, cutoffMs);
+        .run(currentRoomFloor, currentCommittedFloor, sessionId);
       this.db
         .prepare(
-          `DELETE FROM session_turns
-           WHERE session_id = ? AND created_at < ? AND status <> 'running'`,
+          `UPDATE agent_threads
+           SET native_session_id = NULL, remote_thread_key = NULL, status = 'broken', last_used_at = ?
+           WHERE session_id = ?`,
         )
-        .run(sessionId, cutoffMs);
-      const msgInfo = this.db
-        .prepare(`DELETE FROM messages WHERE session_id = ? AND created_at < ?`)
-        .run(sessionId, cutoffMs);
+        .run(now, sessionId);
+      this.db
+        .prepare(
+          `DELETE FROM native_compactions
+           WHERE thread_id IN (SELECT id FROM native_threads WHERE session_id = ?)`,
+        )
+        .run(sessionId);
+      this.db
+        .prepare(
+          `DELETE FROM native_messages
+           WHERE thread_id IN (SELECT id FROM native_threads WHERE session_id = ?)`,
+        )
+        .run(sessionId);
+      this.db.prepare(`DELETE FROM native_threads WHERE session_id = ?`).run(sessionId);
+      const attachmentIds = (
+        this.db
+          .prepare(`SELECT id FROM attachments WHERE session_id = ?`)
+          .all(sessionId) as unknown as { id: string }[]
+      ).map((row) => row.id);
+      this.db.prepare(`DELETE FROM events WHERE session_id = ?`).run(sessionId);
+      this.db
+        .prepare(`DELETE FROM events WHERE run_id IN (SELECT id FROM runs WHERE session_id = ?)`)
+        .run(sessionId);
+      const runInfo = this.db.prepare(`DELETE FROM runs WHERE session_id = ?`).run(sessionId);
+      this.db.prepare(`DELETE FROM agent_tasks WHERE session_id = ?`).run(sessionId);
+      this.db.prepare(`DELETE FROM session_turns WHERE session_id = ?`).run(sessionId);
+      const msgInfo = this.db.prepare(`DELETE FROM messages WHERE session_id = ?`).run(sessionId);
       return {
         prunedMessages: Number(msgInfo.changes ?? 0),
         prunedRuns: Number(runInfo.changes ?? 0),
+        attachmentIds,
       };
     });
+  }
+
+  updateSessionCwd(id: string, cwd: string): void {
+    this.db.prepare(`UPDATE sessions SET cwd = ? WHERE id = ?`).run(cwd, id);
   }
 
   touchSession(id: string): void {

@@ -101,7 +101,7 @@ export function createPanel(ctx: AppContext, input: CreatePanelInput): CreatedPa
       id: sessionId,
       runtime: 'builtin',
       workspaceId: workspace.id,
-      permissionMode: 'ask',
+      permissionMode: 'readOnly',
       model: null,
       modelParameters: null,
       cwd: workspace.path,

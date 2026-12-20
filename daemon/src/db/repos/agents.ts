@@ -407,8 +407,9 @@ export class AgentRepo extends DbRepo {
   clearAgentThreadByOwner(sessionId: string, agentId: string): void {
     this.db
       .prepare(
-        `UPDATE agent_threads SET native_session_id = NULL, status = 'broken', last_used_at = ?
-         WHERE session_id = ? AND agent_id = ?`,
+        `UPDATE agent_threads
+            SET native_session_id = NULL, remote_thread_key = NULL, status = 'broken', last_used_at = ?
+          WHERE session_id = ? AND agent_id = ?`,
       )
       .run(Date.now(), sessionId, agentId);
     // `sessions.native_session_id` mirrors the leader's thread for readers that

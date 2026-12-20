@@ -3,27 +3,34 @@ package com.noresign.paboot.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.noresign.paboot.data.repository.KnowledgeRepository
+import com.noresign.paboot.data.repository.WorkspaceRepository
 import com.noresign.paboot.network.daemon.dto.KnowledgeDocDetailDto
 import com.noresign.paboot.network.daemon.dto.KnowledgeDocDto
+import com.noresign.paboot.network.daemon.dto.WorkspaceInstructionsDto
 import com.noresign.paboot.network.http.NetworkResult
 import com.noresign.paboot.util.friendlyError
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 sealed class KnowledgeListUiState {
     object Loading : KnowledgeListUiState()
-    data class Content(val documents: List<KnowledgeDocDto>) : KnowledgeListUiState()
+    data class Content(
+        val documents: List<KnowledgeDocDto>,
+        val repoInstructions: WorkspaceInstructionsDto? = null,
+    ) : KnowledgeListUiState()
     data class Error(val message: String) : KnowledgeListUiState()
 }
 
 /**
- * K0 knowledge for mobile: list / detail + the human-verification toggle.
+ * K0 knowledge for mobile: list / detail + repo CLAUDE.md/AGENTS.md overview.
  * Editing stays on desktop so the phone never becomes a half-featured editor.
  */
 class KnowledgeViewModel(
     private val repository: KnowledgeRepository = KnowledgeRepository(),
+    private val workspaceRepository: WorkspaceRepository = WorkspaceRepository(),
 ) : ViewModel() {
 
     private val _listState = MutableStateFlow<KnowledgeListUiState>(KnowledgeListUiState.Loading)
@@ -74,12 +81,30 @@ class KnowledgeViewModel(
         }
 
         loadJob = viewModelScope.launch {
-            when (val result = repository.list(workspaceId, status, verified, q)) {
+            val docsDeferred = async { repository.list(workspaceId, status, verified, q) }
+            val instructionsDeferred = async { workspaceRepository.getInstructions(workspaceId) }
+            val docsResult = docsDeferred.await()
+            val instructionsResult = instructionsDeferred.await()
+            when (docsResult) {
                 is NetworkResult.Success -> if (generation == loadGeneration) {
-                    _listState.value = KnowledgeListUiState.Content(result.data)
+                    val docs = docsResult.data
+                    val hasWorkspaceOverview = docs.any {
+                        it.path == "WORKSPACE.md" && it.reviewStatus != "missing"
+                    }
+                    val repoInst = (instructionsResult as? NetworkResult.Success)?.data
+                        ?.takeIf { inst ->
+                            val source = inst.source
+                            !hasWorkspaceOverview &&
+                                inst.backing != "workspace_doc" &&
+                                source != null &&
+                                (q.isNullOrBlank() ||
+                                    source.contains(q, ignoreCase = true) ||
+                                    inst.content.contains(q, ignoreCase = true))
+                        }
+                    _listState.value = KnowledgeListUiState.Content(docs, repoInst)
                 }
                 is NetworkResult.Error -> if (generation == loadGeneration) {
-                    _listState.value = KnowledgeListUiState.Error(friendlyError(result))
+                    _listState.value = KnowledgeListUiState.Error(friendlyError(docsResult))
                 }
             }
         }
@@ -100,6 +125,22 @@ class KnowledgeViewModel(
             }
             _detailLoading.value = false
         }
+    }
+
+    fun openRepoInstructions(instructions: WorkspaceInstructionsDto) {
+        val source = instructions.source ?: return
+        _detailLoading.value = false
+        _detail.value = KnowledgeDocDetailDto(
+            id = "__repo_instructions__",
+            workspaceId = workspaceId ?: "",
+            kind = "overview",
+            title = source,
+            origin = "user",
+            reviewStatus = "confirmed",
+            path = source,
+            updatedAt = instructions.updatedAt ?: 0L,
+            body = instructions.content,
+        )
     }
 
     fun closeDetail() {

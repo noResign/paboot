@@ -182,7 +182,9 @@ data class SpaceTemplatesResponse(
 
 @Serializable
 data class ApplyWorkspaceTemplateRequest(
-    val templateKey: String? = null,
+    // Omit default value so kotlinx.serialization (encodeDefaults = false) always
+    // emits `"templateKey": null` when unbinding a template.
+    val templateKey: String?,
 )
 
 @Serializable
@@ -205,4 +207,20 @@ data class ResetWorkspaceTemplateResponse(
     val workspace: WorkspaceDto? = null,
     val restoredDocs: List<String> = emptyList(),
     val restoredBots: List<String> = emptyList(),
+)
+
+@Serializable
+data class WorkspaceInstructionsDto(
+    val files: List<String> = emptyList(),
+    val source: String? = null,
+    val content: String = "",
+    val updatedAt: Long? = null,
+    val diverged: Boolean = false,
+    /** `"repo"` (CLAUDE.md / AGENTS.md) or `"workspace_doc"` (WORKSPACE.md). */
+    val backing: String? = null,
+)
+
+@Serializable
+data class UpdateWorkspaceInstructionsRequest(
+    val content: String,
 )

@@ -46,6 +46,7 @@ data class ModelOptionDto(
     val parameters: List<ModelParameterDto> = emptyList(),
     /** False when the model cannot accept image input. */
     val supportsImages: Boolean? = null,
+    val isDefault: Boolean = false,
 )
 
 @Serializable
@@ -87,6 +88,8 @@ data class AgentProfileDto(
     val readOnly: Boolean = false,
     /** 1:1 Bot 聊天记录自动清理天数；null = 永久保留。 */
     val historyRetentionDays: Int? = null,
+    /** 模版预设 Bot 标识；用户自建 Bot 为 null。 */
+    val templateBotKey: String? = null,
     /** 会话隐式主答（名字为「默认」）：进名册，但不作为 @ 候选。 */
     val isImplicit: Boolean = false,
 )
@@ -118,11 +121,13 @@ data class AgentProfileDetailDto(
     /** 附加可操作目录，每项都在 workspace 内。 */
     val extraDirs: List<String> = emptyList(),
     val readOnly: Boolean = false,
-    /** ask | acceptEdits | bypass —— 这个 agent 的权限上限。 */
-    val permissionCeiling: String = "ask",
+    /** readOnly | auto | bypass —— 这个 agent 的权限上限。 */
+    val permissionCeiling: String = "auto",
     val skills: List<String>? = null,
     /** 1:1 Bot 聊天记录自动清理天数；null = 永久保留。 */
     val historyRetentionDays: Int? = null,
+    /** 模版预设 Bot 标识；用户自建 Bot 为 null。 */
+    val templateBotKey: String? = null,
     val version: Int = 1,
     val isImplicit: Boolean = false,
     val createdAt: Long = 0,
@@ -148,6 +153,7 @@ data class SessionAgentDto(
     val enabled: Boolean = true,
     val online: Boolean = true,
     val available: Boolean = true,
+    val readOnly: Boolean = false,
     /** leader | member */
     val role: String = "member",
     /** 这个 agent 在本会话是否已有自己的对话（「重置对话」作用的对象）。 */

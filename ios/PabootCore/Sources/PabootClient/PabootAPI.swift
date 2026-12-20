@@ -87,6 +87,23 @@ public final class PabootAPI {
         )
     }
 
+    public func workspaceInstructions(id: String) async throws -> WorkspaceInstructionsDto {
+        try await get("api/workspaces/\(id)/instructions", authenticated: true, as: WorkspaceInstructionsDto.self)
+    }
+
+    public func updateWorkspaceInstructions(
+        id: String,
+        content: String
+    ) async throws -> WorkspaceInstructionsDto {
+        try await request(
+            "PUT",
+            path: "api/workspaces/\(id)/instructions",
+            body: try encode(UpdateWorkspaceInstructionsRequest(content: content)),
+            authenticated: true,
+            as: WorkspaceInstructionsDto.self
+        )
+    }
+
     public func deleteWorkspace(id: String, cascade: Bool = false) async throws -> OkResponse {
         var query: [URLQueryItem] = []
         if cascade {
@@ -880,6 +897,10 @@ public final class PabootAPI {
             authenticated: true,
             as: RenameResponse.self
         )
+    }
+
+    public func clearSessionHistory(id: String) async throws -> OkResponse {
+        try await request("POST", path: "api/sessions/\(id)/clear-history", authenticated: true, as: OkResponse.self)
     }
 
     public func deleteSession(id: String) async throws -> OkResponse {

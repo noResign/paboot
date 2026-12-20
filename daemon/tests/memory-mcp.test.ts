@@ -56,7 +56,11 @@ async function fakeDaemon(): Promise<string> {
   });
   app.post('/api/internal/permissions/create', (req, res) => {
     calls.push({ method: 'POST', path: req.path, query: req.body });
-    res.json({ id: 'p1', status: 'pending' });
+    res.json({ id: 'p1', status: 'allowed' });
+  });
+  app.get('/api/internal/permissions/:id/status', (req, res) => {
+    calls.push({ method: 'GET', path: req.path, query: {} });
+    res.json({ id: req.params.id, status: 'allowed' });
   });
   const server = app.listen(0);
   servers.push(server);
@@ -131,7 +135,7 @@ describe('paboot_memory MCP server v2', () => {
     client.stop();
   });
 
-  it('executes search, timeline, source, memory_save and memory_forget directly without approval gate', async () => {
+  it('executes search, timeline, source and memory_save directly while gating memory_forget', async () => {
     const client = startClient(daemonEnv(await fakeDaemon()));
     const search = await client.rpc('tools/call', {
       name: 'search_memory',
@@ -155,6 +159,8 @@ describe('paboot_memory MCP server v2', () => {
       },
     });
     expect(saved.result.isError).toBeUndefined();
+    // Search, timeline, and memory_save do not trigger the approval gate.
+    expect(calls.some((call) => call.path === '/api/internal/permissions/create')).toBe(false);
 
     const forgotten = await client.rpc('tools/call', {
       name: 'memory_forget',
@@ -162,8 +168,14 @@ describe('paboot_memory MCP server v2', () => {
     });
     expect(forgotten.result.isError).toBeUndefined();
 
-    // Zero permission gate requests created!
-    expect(calls.some((call) => call.path === '/api/internal/permissions/create')).toBe(false);
+    // memory_forget must pass through the permission gate before mutating.
+    expect(
+      calls.some(
+        (call) =>
+          call.path === '/api/internal/permissions/create' &&
+          call.query['toolName'] === 'mcp__paboot_memory__memory_forget',
+      ),
+    ).toBe(true);
     client.stop();
   });
 

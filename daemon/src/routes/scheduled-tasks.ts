@@ -18,7 +18,7 @@ import { runDto } from '../db/dto.js';
 import { normalizeModel, parseStoredModelParameters } from '../db/model-selection.js';
 import { ScheduleError, nextRunAt, normalizeSchedule, scheduleLabel, type NormalizedSchedule } from '../scheduling/schedule.js';
 import { fireScheduledTask } from '../scheduling/scheduler.js';
-import { workspaceContains } from '../workspaces/workspace-service.js';
+import { workspaceContainsAny, workspaceRoots } from '../workspaces/workspace-service.js';
 import {
   resolveNewSessionPermissionMode,
   resolveNewSessionRuntime,
@@ -463,12 +463,21 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
           sendError(res, 404, 'session_not_found', 'session not found');
           return;
         }
+        if (session.direct_agent_id) {
+          sendError(res, 400, 'direct_bot_session_unsupported', 'scheduled tasks cannot target a 1:1 direct Bot session');
+          return;
+        }
+        const sessionDriver = ctx.registry.driver(session.runtime);
+        if (!sessionDriver || sessionDriver.internal) {
+          sendError(res, 400, 'unknown_runtime', `unsupported session runtime for scheduled task: ${session.runtime}`);
+          return;
+        }
         workspace = ctx.db.workspaces.getWorkspace(session.workspace_id ?? '');
         if (!workspace) {
           sendError(res, 404, 'workspace_not_found', 'workspace not found');
           return;
         }
-        if (!workspaceContains(workspace.path, session.cwd)) {
+        if (!workspaceContainsAny(workspaceRoots(ctx.db, workspace), session.cwd)) {
           sendError(res, 400, 'cwd_not_allowed', 'session cwd is outside its workspace');
           return;
         }
@@ -680,6 +689,15 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
           sendError(res, 404, 'session_not_found', 'target session not found');
           return;
         }
+        if (session.direct_agent_id) {
+          sendError(res, 400, 'direct_bot_session_unsupported', 'scheduled tasks cannot target a 1:1 direct Bot session');
+          return;
+        }
+        const sessionDriver = ctx.registry.driver(session.runtime);
+        if (!sessionDriver || sessionDriver.internal) {
+          sendError(res, 400, 'unknown_runtime', `unsupported session runtime for scheduled task: ${session.runtime}`);
+          return;
+        }
         if (session.workspace_id !== task.workspace_id) {
           sendError(res, 400, 'workspace_mismatch', 'target session belongs to another workspace');
           return;
@@ -689,7 +707,7 @@ export function registerScheduledTaskRoutes(app: Express, ctx: AppContext): void
           sendError(res, 409, 'workspace_deleted', 'workspace no longer exists');
           return;
         }
-        if (!workspaceContains(workspace.path, session.cwd)) {
+        if (!workspaceContainsAny(workspaceRoots(ctx.db, workspace), session.cwd)) {
           sendError(res, 400, 'cwd_not_allowed', 'target session cwd is outside the workspace');
           return;
         }

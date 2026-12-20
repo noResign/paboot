@@ -43,7 +43,7 @@
 | `PABOOT_TOKEN` | 自动生成 | operator Bearer token（客户端连接用） |
 | `PABOOT_AUTH_MAX_FAILURES` | `5` | 同一来源连续认证失败多少次后进入冷却；`0` = 关闭冷却 |
 | `PABOOT_AUTH_LOCKOUT_SECONDS` | `60` | 首次冷却时长（秒）；同一来源再次触发翻倍，上限 15 分钟 |
-| `PABOOT_PERMISSION_MODE` | `default` | 新 Session 默认权限模式的 seed；`default` 对应产品模式 `ask` |
+| `PABOOT_PERMISSION_MODE` | `auto` | 新 Session 默认权限模式的 seed（`readOnly` / `auto` / `bypass`；兼容旧值 `default`/`ask`/`acceptEdits` 映射为 `auto`） |
 | `PABOOT_PERMISSION_TIMEOUT_SECONDS` | `120` | 工具审批决策窗口（秒，超时自动拒绝；`0`/非法值回退 `120`） |
 | `PABOOT_RUN_IDLE_TIMEOUT_SECONDS` | `900` | 空闲看门狗（无事件多少秒自动取消；`0` = 禁用） |
 | `PABOOT_MEMORY_MODEL` | 无 | 无 UI 部署的后台模型（记忆抽取 + 直连 runtime 的会话标题），格式 `<provider>:<model>`；设置页选择优先，未配置 = 仅记录 |
@@ -85,9 +85,9 @@ fallback 已移除：启动时若发现空的历史行会清理，若该行仍�
 
 | 产品模式 | Claude 参数 | 含义 |
 |---|---|---|
-| `ask` | `default` | **默认**。Write/Edit/Bash 修改类操作询问；只读 Bash 自动放行 |
-| `acceptEdits` | `acceptEdits` | 自动接受文件编辑；Bash 等命令仍询问 |
-| `bypass` | `bypassPermissions` | 完全放开（⚠️ 危险，需用户在手机上明确切换） |
+| `readOnly` | `default` | 只读分析与规划；放行只读工具与只读 Bash，硬拒绝文件写入与写命令 |
+| `auto` | `acceptEdits` | **默认**。编辑、常规开发命令、联网与常用 MCP 自动放行；高危命令、用户级技能保存与 `memory_forget` 仍需审批 |
+| `bypass` | `bypassPermissions` | 完全放开（⚠️ 危险，`server-strict` 默认降级为 `auto`） |
 
 ### token 角色
 
@@ -143,7 +143,7 @@ token 本身就是 256 位随机值，在线穷举不可行；冷却的作用是
 PABOOT_HOST=0.0.0.0
 PABOOT_PORT=4780
 PABOOT_WORKSPACE=/path/to/your/workspace
-PABOOT_PERMISSION_MODE=default
+PABOOT_PERMISSION_MODE=auto
 PABOOT_RUN_IDLE_TIMEOUT_SECONDS=900
 # PABOOT_MEMORY_MODEL=deepseek:deepseek-chat
 # PABOOT_TOKEN=
@@ -291,11 +291,11 @@ projectDocsTokens = min(ceil(runtimeTokens × shareOfRuntimeContext), projectDoc
 | | `local`（默认，单用户本机） | `server-strict`（服务器部署） |
 |---|---|---|
 | 读 | 不受路径限制、不审批（OS 权限边界） | 仅 workspace 根 + 用户工作区知识根 |
-| 写/执行 | 仅 workspace 根 + 附加目录（dev 知识根也作为附加目录）；**按 session 权限模式审批**（ask 询问 / acceptEdits 放行编辑 / bypass 放行） | 同左，且仅限授权根 |
+| 写/执行 | 仅 workspace 根 + 附加目录（dev 知识根也作为附加目录）；**按 session 权限模式裁决**（`readOnly` 硬拒写入 / `auto` 放行常规编辑与命令、高危审批 / `bypass` 全放行） | 同左，且仅限授权根 |
 | workspace 外写入 | 路径拒绝（除非 bypass 被允许并被选中） | 路径拒绝（除非 allowServerBypass=true 且选中 bypass） |
-| `bypass` | 受 `allowLocalBypass` 控制（默认允许） | 受 `allowServerBypass` 控制（默认**静默降级为 `acceptEdits`**） |
+| `bypass` | 受 `allowLocalBypass` 控制（默认允许） | 受 `allowServerBypass` 控制（默认**静默降级为 `auto`**） |
 | daemon 敏感文件 | 不在 grant 内（写拒绝） | 硬拒绝 `token` / `paboot.sqlite*` / `providers.json` / `builtin.json` / `paboot.lock` / `attachments`，即使工作区重叠也不放行 |
-| 定时任务 | 以 bypass 运行 | 以 bypass 请求，但同样降级为 `acceptEdits`（Bash/MCP 无人审批时会超时拒绝） |
+| 定时任务 | 以 bypass 运行 | 以 bypass 请求，但同样降级为 `auto`（常规编辑与非高危命令可自动执行；高危 Bash/MCP 无人审批时会超时拒绝） |
 | 外部 runtime（Claude/Codex/DeepSeek） | 按原权限模式 | 同样禁止 bypass；各自的沙箱/审批继续生效 |
 
 注意：`server-strict` 是**应用层**约束，不是完整沙箱。外部 runtime、MCP 子进程、

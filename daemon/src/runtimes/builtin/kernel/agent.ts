@@ -70,6 +70,7 @@ export interface AgentKernelDeps {
   provider: LlmProvider;
   model: string;
   modelSnapshot: ModelSnapshot;
+  reasoningEffort?: LlmRequest['reasoningEffort'];
   threadId: string;
   transcript: TranscriptStore;
   toolDescriptors: readonly ToolDescriptor[];
@@ -165,6 +166,7 @@ export class AgentKernel {
           messages,
           tools: toolSchemas,
           ...(this.deps.modelSnapshot.maxOutput ? { maxTokens: this.deps.modelSnapshot.maxOutput } : {}),
+          ...(this.deps.reasoningEffort ? { reasoningEffort: this.deps.reasoningEffort } : {}),
           signal: agent.signal,
         };
         const requestEstimate = estimateRequestTokens({

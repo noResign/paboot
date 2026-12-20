@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import { registerActiveRun } from '../active-runs.js';
-import { grantKeyCandidates } from '../../permissions/tool-grants.js';
-import { blocksAfterUntrustedInput } from '../../permissions/taint.js';
+import { evaluateToolPermission } from '../../permissions/evaluator.js';
 import { log } from '../../platform/log.js';
 import type { ProductPermissionMode } from '../../permissions/permission-mode.js';
 import type { PermissionManager } from '../../permissions/permissions.js';
@@ -84,9 +83,9 @@ const SESSION_CLOSE_TIMEOUT_MS = 5_000;
  */
 function dshPermissionMode(mode: ProductPermissionMode): string {
   switch (mode) {
-    case 'ask':
+    case 'readOnly':
       return 'read-only';
-    case 'acceptEdits':
+    case 'auto':
       return 'workspace-write';
     case 'bypass':
       return 'danger-full-access';
@@ -128,9 +127,6 @@ function offeredOptionId(options: unknown, prefix: 'allow' | 'reject'): string |
   }
   return null;
 }
-
-/** Tools whose edits are auto-approved under `acceptEdits`. */
-const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit']);
 
 export function startDeepSeekRun(req: DeepSeekRunRequest): DeepSeekActiveRun {
   const { permissions, notifier, db } = req.deps;
@@ -208,26 +204,6 @@ export function startDeepSeekRun(req: DeepSeekRunRequest): DeepSeekActiveRun {
     emit({ type: 'error', code: 'deepseek_stderr', message: `DeepSeek Harness：${message}`, terminal: false });
   };
 
-  const autoAllowed = (toolName: string): boolean => {
-    if (
-      toolName === 'mcp__paboot_memory__search_memory' ||
-      toolName === 'mcp__paboot_memory__memory_timeline' ||
-      toolName === 'mcp__paboot_memory__memory_source'
-    ) {
-      return true;
-    }
-    if (
-      !req.readOnly &&
-      (toolName === 'mcp__paboot_memory__memory_save' ||
-        toolName === 'mcp__paboot_memory__memory_forget')
-    ) {
-      return true;
-    }
-    if (req.permissionMode === 'bypass') return true;
-    if (grantKeyCandidates(toolName).some((key) => db.hasPermissionGrant(req.sessionId, key))) return true;
-    return req.permissionMode === 'acceptEdits' && EDIT_TOOLS.has(toolName);
-  };
-
   /**
    * ACP asks are one-shot and carry only the tool-call id. The bridge sends the
    * `tool_call` update first (it drains updates before asking), so the cached
@@ -247,12 +223,21 @@ export function startDeepSeekRun(req: DeepSeekRunRequest): DeepSeekActiveRun {
     const allowOption = offeredOptionId(options, 'allow');
     const rejectOption = offeredOptionId(options, 'reject');
 
-    if (req.isUntrustedInput?.() && blocksAfterUntrustedInput(toolName)) {
+    const verdict = evaluateToolPermission(
+      {
+        permissionMode: req.permissionMode,
+        readOnly: req.readOnly === true,
+        untrustedInput: req.isUntrustedInput?.() === true,
+        hasGrant: (key) => db.hasPermissionGrant(req.sessionId, key),
+      },
+      { toolName, toolInput },
+    );
+    if (verdict.decision === 'deny') {
       return rejectOption
         ? { outcome: { outcome: 'selected', optionId: rejectOption } }
         : { outcome: { outcome: 'cancelled' } };
     }
-    if (autoAllowed(toolName)) {
+    if (verdict.decision === 'allow') {
       return allowOption
         ? { outcome: { outcome: 'selected', optionId: allowOption } }
         : { outcome: { outcome: 'cancelled' } };

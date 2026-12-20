@@ -5,9 +5,10 @@ import type { StdioToolServerSpec, RemoteToolServerSpec, ToolServerSpec } from '
 
 export type McpTransport = 'stdio' | 'http' | 'sse';
 
-const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const HEADER_KEY_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+export const MCP_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+export const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+export const HEADER_KEY_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const NAME_PATTERN = MCP_NAME_PATTERN;
 const RESERVED_PREFIX = 'paboot_';
 
 export type McpServerErrorCode =
@@ -139,7 +140,7 @@ export function inheritedMcpEnv(): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue;
-    if (key.startsWith('PABOOT_')) continue;
+    if (key.toUpperCase().startsWith('PABOOT_')) continue;
     if (INHERITED_ENV_KEYS.has(key.toUpperCase()) || /^npm(_config)?_/i.test(key)) {
       out[key] = value;
     }
@@ -185,7 +186,7 @@ function normalizeInput(input: McpServerInput, existing: McpServerRow | null): N
   if (!NAME_PATTERN.test(name)) {
     throw invalid('name must match ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$');
   }
-  if (name.startsWith(RESERVED_PREFIX)) {
+  if (name.toLowerCase().startsWith(RESERVED_PREFIX)) {
     throw new McpServerError(`name is reserved for internal servers: ${name}`, 'reserved_name', 409);
   }
   const transport = input.transport;
@@ -221,7 +222,7 @@ function normalizeEnv(value: unknown): Record<string, string> {
   const record = normalizeStringMap(value, 'env');
   for (const key of Object.keys(record)) {
     if (!ENV_KEY_PATTERN.test(key)) throw invalid(`invalid env key: ${key}`);
-    if (key.startsWith('PABOOT_')) throw invalid(`env key is reserved: ${key}`);
+    if (key.toUpperCase().startsWith('PABOOT_')) throw invalid(`env key is reserved: ${key}`);
   }
   return record;
 }
@@ -246,6 +247,41 @@ function normalizeStringMap(value: unknown, field: string): Record<string, strin
     out[key] = item;
   }
   return out;
+}
+
+/**
+ * Validate a dynamically-constructed external `ToolServerSpec` (e.g. returned
+ * by a space capability module) against the same name, env, header, and URL
+ * hygiene enforced on user/space-configured MCP servers.
+ */
+export function isValidExternalToolServerSpec(spec: unknown): spec is ToolServerSpec {
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return false;
+  const rec = spec as Record<string, unknown>;
+  if (typeof rec['name'] !== 'string') return false;
+  const name = rec['name'].trim();
+  if (!NAME_PATTERN.test(name) || name.toLowerCase().startsWith(RESERVED_PREFIX)) return false;
+
+  const transport = rec['transport'];
+  if (transport === 'stdio') {
+    if (typeof rec['command'] !== 'string' || !rec['command'].trim()) return false;
+    if (!Array.isArray(rec['args']) || !rec['args'].every((item) => typeof item === 'string')) return false;
+    if (!rec['env'] || typeof rec['env'] !== 'object' || Array.isArray(rec['env'])) return false;
+    for (const [key, value] of Object.entries(rec['env'] as Record<string, unknown>)) {
+      if (typeof value !== 'string') return false;
+      if (!ENV_KEY_PATTERN.test(key) || key.toUpperCase().startsWith('PABOOT_')) return false;
+    }
+    return true;
+  }
+  if (transport === 'http' || transport === 'sse') {
+    if (typeof rec['url'] !== 'string' || !isHttpUrl(rec['url'].trim())) return false;
+    if (!rec['headers'] || typeof rec['headers'] !== 'object' || Array.isArray(rec['headers'])) return false;
+    for (const [key, value] of Object.entries(rec['headers'] as Record<string, unknown>)) {
+      if (typeof value !== 'string') return false;
+      if (!HEADER_KEY_PATTERN.test(key) || /[\r\n]/.test(value)) return false;
+    }
+    return true;
+  }
+  return false;
 }
 
 function isHttpUrl(value: string): boolean {

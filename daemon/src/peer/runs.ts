@@ -91,10 +91,11 @@ export function startPeerRun(
   // take effect on runs that are already in flight.
   const peerToolPolicy = (toolName: string, toolInput: unknown) => {
     const live = getExposure(ctx.db, agent.id);
+    const liveAgent = getAgent(ctx.db, agent.id);
     return evaluatePeerTool({
       enabled: live?.enabled === true,
       contract: live?.contract ?? input.contract,
-      agentReadOnly: agent.readOnly,
+      agentReadOnly: liveAgent ? liveAgent.readOnly : agent.readOnly,
       cwd: agent.cwd ?? workspace.path,
       roots,
       dataDir: ctx.config.dataDir ?? '',
@@ -104,6 +105,7 @@ export function startPeerRun(
     }).decision;
   };
 
+  const effectiveReadOnly = agent.readOnly || input.contract.access === 'read';
   let handle: ReturnType<typeof startSessionRun>;
   let located: ReturnType<typeof locatePeerSession>;
   let thread: ReturnType<typeof ensureThread>;
@@ -116,15 +118,15 @@ export function startPeerRun(
       workspace,
       prompt: input.prompt,
       driver,
-      permissionMode: 'ask',
+      permissionMode: effectiveReadOnly ? 'readOnly' : 'auto',
       model: null,
       trigger: 'peer',
       peerId: input.peerId,
       clientRunId: input.clientRunId,
-      readOnly: agent.readOnly || input.contract.access === 'read',
-      disableShell: input.contract.access === 'read',
-      readRootsOnly: input.contract.access === 'read',
-      protectSensitiveFiles: input.contract.access === 'read',
+      readOnly: effectiveReadOnly,
+      disableShell: effectiveReadOnly,
+      readRootsOnly: effectiveReadOnly,
+      protectSensitiveFiles: effectiveReadOnly,
       ...(ctx.config.dataDir ? { denyRoots: [ctx.config.dataDir] } : {}),
       peerToolPolicy,
       agent,
@@ -198,7 +200,7 @@ function locatePeerSession(
     id: `ps_${randomUUID()}`,
     runtime: agent.kind === 'builtin' ? 'builtin' : (agent.runtime ?? 'claude'),
     workspaceId,
-    permissionMode: 'ask',
+    permissionMode: agent.read_only === 1 || input.contract.access === 'read' ? 'readOnly' : 'auto',
     cwd: agent.cwd ?? ctx.db.workspaces.getWorkspace(workspaceId)!.path,
     title: `共享运行：${agent.name}`,
     purpose: 'peer',

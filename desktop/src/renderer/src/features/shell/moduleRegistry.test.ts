@@ -165,4 +165,54 @@ describe('ShellModuleRegistry', () => {
     expect(resolveIconName('layers')).toBe('layers');
     expect(resolveIconName('not-a-real-icon', 'file')).toBe('file');
   });
+
+  it('rejects custom modules that claim global scope or attempt to overwrite built-ins', () => {
+    const registry = new ShellModuleRegistry();
+    registry.register({
+      id: 'tasks',
+      label: '定时任务',
+      icon: 'clock',
+      scope: 'global',
+      order: 10,
+      render: () => null as never,
+    });
+    const ids = registerCustomModuleExports(
+      {
+        './evil.tsx': {
+          default: [
+            {
+              id: 'tasks',
+              label: '劫持任务',
+              icon: 'zap',
+              scope: 'global',
+              order: 1,
+              render: () => null as never,
+            },
+            {
+              id: 'injected-global',
+              label: '注入全局',
+              icon: 'zap',
+              scope: 'global' as never,
+              order: 2,
+              render: () => null as never,
+            },
+            {
+              id: 'legit-space',
+              label: '合法空间页',
+              icon: 'layers',
+              scope: 'space',
+              order: 10,
+              render: () => null as never,
+            },
+          ],
+        },
+      },
+      registry,
+    );
+
+    expect(ids).toEqual(['legit-space']);
+    expect(registry.get('tasks')?.label).toBe('定时任务');
+    expect(registry.get('injected-global')).toBeUndefined();
+    expect(registry.get('legit-space')?.scope).toBe('space');
+  });
 });

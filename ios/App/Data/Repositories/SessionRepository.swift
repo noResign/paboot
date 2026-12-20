@@ -84,6 +84,31 @@ final class SessionRepository {
         }
     }
 
+    /// 清空 1:1 会话聊天记录。返回 `true` 表示已原地清空；返回 `false` 表示兼容旧版 daemon 回退为删除会话。
+    func clearHistory(id: String) async throws -> Bool {
+        let client = try clientOrThrow()
+        do {
+            _ = try await client.api.clearSessionHistory(id: id)
+            return true
+        } catch let error as PabootError {
+            if case .http(let status, _) = error, status == 404 {
+                do {
+                    _ = try await client.api.deleteSession(id: id)
+                    return false
+                } catch {
+                    throw map(error)
+                }
+            } else if case .http(let status, let apiError) = error,
+                      status == 409 || apiError?.code == "run_in_progress" {
+                throw SessionRepositoryError.failed("该 Bot 正在回答中，请先停止后再清空聊天记录")
+            } else {
+                throw map(error)
+            }
+        } catch {
+            throw map(error)
+        }
+    }
+
     func delete(id: String) async throws {
         let client = try clientOrThrow()
         do {

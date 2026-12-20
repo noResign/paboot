@@ -54,7 +54,7 @@ final class NewSessionViewController: UIViewController {
         workspaceHintLabel.numberOfLines = 0
         workspaceHintLabel.isHidden = true
 
-        rebuildPermissionControl(selected: "ask")
+        rebuildPermissionControl(selected: "auto")
         permissionControl.addTarget(self, action: #selector(permissionChanged), for: .valueChanged)
 
         startButton.setTitle("开始会话", for: .normal)
@@ -252,7 +252,7 @@ final class NewSessionViewController: UIViewController {
 
     private var currentPermissionMode: String {
         let index = permissionControl.selectedSegmentIndex
-        guard index >= 0, index < permissionOptions.count else { return "ask" }
+        guard index >= 0, index < permissionOptions.count else { return "auto" }
         return permissionOptions[index].mode
     }
 
@@ -266,7 +266,7 @@ final class NewSessionViewController: UIViewController {
         for (index, option) in options.enumerated() {
             permissionControl.insertSegment(withTitle: option.title, at: index, animated: false)
         }
-        let mode = options.contains(where: { $0.mode == selected }) ? selected : "acceptEdits"
+        let mode = options.contains(where: { $0.mode == selected }) ? selected : "auto"
         if let index = options.firstIndex(where: { $0.mode == mode }) {
             permissionControl.selectedSegmentIndex = index
         } else {

@@ -119,7 +119,7 @@ export function createAgent(
     cwd: paths.cwd,
     extraDirs: paths.extraDirs,
     readOnly: input.readOnly ?? false,
-    permissionCeiling: normalizeCeiling(input.permissionCeiling, kind),
+    permissionCeiling: normalizeCeiling(input.permissionCeiling, kind, input.readOnly ?? false),
     skills: input.skills ?? null,
     budget: input.budget ?? null,
     historyRetentionDays: normalizeHistoryRetentionDays(input.historyRetentionDays),
@@ -205,6 +205,7 @@ export function updateAgent(db: Db, workspace: WorkspaceRow, id: string, patch: 
     }
   }
 
+  const nextReadOnly = patch.readOnly !== undefined ? patch.readOnly : current.readOnly;
   const next: Agent = {
     ...current,
     name,
@@ -229,10 +230,11 @@ export function updateAgent(db: Db, workspace: WorkspaceRow, id: string, patch: 
       patch.instructions !== undefined ? normalizeInstructions(patch.instructions) : current.instructions,
     cwd: paths.cwd,
     extraDirs: paths.extraDirs,
-    readOnly: patch.readOnly !== undefined ? patch.readOnly : current.readOnly,
-    permissionCeiling:
-      patch.permissionCeiling !== undefined
-        ? normalizeCeiling(patch.permissionCeiling, nextKind)
+    readOnly: nextReadOnly,
+    permissionCeiling: nextReadOnly
+      ? 'readOnly'
+      : patch.permissionCeiling !== undefined
+        ? normalizeCeiling(patch.permissionCeiling, nextKind, nextReadOnly)
         : current.permissionCeiling,
     skills: patch.skills !== undefined ? patch.skills : current.skills,
     budget: patch.budget !== undefined ? patch.budget : current.budget,
@@ -263,9 +265,13 @@ export function updateAgent(db: Db, workspace: WorkspaceRow, id: string, patch: 
   // conversation may still be resumable, but it must run where the agent now
   // points. Threads stay open (no native id reset) — only the path moves.
   if (paths.cwd !== current.cwd) {
+    const nextCwd = paths.cwd ?? workspace.path;
     for (const sessionId of db.agents.listSessionsForAgent(id)) {
       const thread = db.agents.getAgentThread(sessionId, id);
-      if (thread) db.agents.updateAgentThread(thread.id, { cwd: paths.cwd ?? workspace.path });
+      if (thread) db.agents.updateAgentThread(thread.id, { cwd: nextCwd });
+      if (getLeader(db, sessionId)?.id === id) {
+        db.sessions.updateSessionCwd(sessionId, nextCwd);
+      }
     }
   }
   return next;
@@ -446,10 +452,12 @@ function normalizeInstructions(raw: string | undefined): string {
 function normalizeCeiling(
   value: ProductPermissionMode | undefined,
   kind: Agent['kind'],
+  readOnly: boolean,
 ): ProductPermissionMode {
   // A peer agent runs elsewhere; its ceiling is the contract's, not ours.
-  if (kind === 'peer') return 'ask';
-  return value ?? 'ask';
+  // A read-only agent is unconditionally clamped to `readOnly`.
+  if (kind === 'peer' || readOnly) return 'readOnly';
+  return value ?? 'bypass';
 }
 
 /**

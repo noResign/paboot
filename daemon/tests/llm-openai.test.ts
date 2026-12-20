@@ -216,6 +216,38 @@ describe('OpenAI-compatible provider', () => {
     expect(body).not.toHaveProperty('stream_options');
   });
 
+  it('forwards reasoningEffort and retries without reasoning_effort when a gateway rejects it', async () => {
+    expect(buildOpenAIBody({ ...request(), reasoningEffort: 'xhigh' })['reasoning_effort']).toBe('high');
+    expect(buildOpenAIBody({ ...request(), reasoningEffort: 'medium' })['reasoning_effort']).toBe('medium');
+
+    const bodies: Array<Record<string, unknown>> = [];
+    let calls = 0;
+    const baseUrl = await listen((req, res) => {
+      let raw = '';
+      req.setEncoding('utf8');
+      req.on('data', (chunk) => (raw += chunk));
+      req.on('end', () => {
+        calls += 1;
+        bodies.push(JSON.parse(raw) as Record<string, unknown>);
+        if (calls === 1) {
+          res.writeHead(400, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: "Unknown parameter: 'reasoning_effort'" } }));
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        for (const frame of openAIFrames) res.write(frame);
+        res.end();
+      });
+    });
+    const provider = new OpenAIProvider({ id: 'gateway', baseUrl, apiKey: 'sk-test' });
+    const chunks = await collect(provider.stream({ ...request(), reasoningEffort: 'high' }));
+
+    expect(calls).toBe(2);
+    expect(bodies[0]).toMatchObject({ reasoning_effort: 'high' });
+    expect(bodies[1]).not.toHaveProperty('reasoning_effort');
+    expect(chunks.some((chunk) => chunk.type === 'text_delta')).toBe(true);
+  });
+
   it('does not retry after a text chunk was emitted', async () => {
     let calls = 0;
     const baseUrl = await listen((_req, res) => {

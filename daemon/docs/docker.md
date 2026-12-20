@@ -124,7 +124,7 @@ docker run -d --name paboot --init --restart unless-stopped \
 或者用 `-e ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY"` 这类环境变量。
 
 `ENTRYPOINT` 是 `node dist/index.js`，要传 flag 直接追加在镜像名后，例如
-`paboot-daemon:local --permission-mode acceptEdits`。
+`paboot-daemon:local --permission-mode auto`。
 
 ### 镜像内容
 
@@ -318,5 +318,5 @@ docker build -t my-paboot .
    `docker compose down -v` 会**一并删除**这些卷。客户端里新加的“容器内目录”若不在任何卷上，
    重建容器后就会消失；要长期可用，就挂宿主目录（override）或给它单独建一个命名卷。
 7. **安全**：容器隔离的是宿主机文件系统，不是强安全沙箱；agent 在容器里仍有 shell 权限。
-   默认不挂宿主机代码；需要挂宿主机项目时，明确知道该目录会被容器读写。默认 `ask` 审批、
+   默认不挂宿主机代码；需要挂宿主机项目时，明确知道该目录会被容器读写。默认 `auto` 权限策略（高危命令审批）、
    Bearer token 仍然有效；跨网络请走加密组网或反代加 TLS，不要把 4780 直接暴露到公网。

@@ -235,12 +235,15 @@ export class MessageRepo extends DbRepo {
   // `id` would leave its card stranded far above the conversation, so a card
   // takes its place on the timeline only when it commits.
 
-  /** Highest timeline position in this session, or 0 when nothing is committed. */
+  /** Highest timeline position in this session, respecting any preserved floor. */
   maxCommittedSeq(sessionId: string): number {
     const row = this.db
       .prepare(`SELECT MAX(committed_seq) AS seq FROM messages WHERE session_id = ?`)
       .get(sessionId) as unknown as { seq: number | null } | undefined;
-    return row?.seq ?? 0;
+    const floorRow = this.db
+      .prepare(`SELECT committed_seq_floor AS floor FROM sessions WHERE id = ?`)
+      .get(sessionId) as unknown as { floor: number | null } | undefined;
+    return Math.max(Number(row?.seq ?? 0), Number(floorRow?.floor ?? 0));
   }
 
   /** Timeline position of the newest committed user message, or 0 when none. */

@@ -30,6 +30,8 @@ struct ChatUiMessage: Equatable, Identifiable {
     var agentId: String?
     /// 显示名；由会话成员列表解析，避免每条消息各带一份。
     var agentName: String?
+    /// 本轮 run 产出的任务步骤清单（来自 TodoWrite / plan 更新）。
+    var todos: [TodoItem] = []
 }
 
 /// One image picked in the composer, before or after upload.
@@ -142,6 +144,102 @@ func parseTodos(_ input: JSONValue?) -> [TodoItem] {
         }
         return TodoItem(content: content, status: status)
     }
+}
+
+/// 与桌面端 / Android 对齐的助手回复轨迹拆分。
+struct AssistantTraceSplit: Equatable {
+    var traceBlocks: [ContentBlock]
+    var finalText: String
+    var outsideBlocks: [ContentBlock]
+}
+
+func splitAssistantTrace(_ blocks: [ContentBlock]) -> AssistantTraceSplit {
+    var lastWorkIdx = -1
+    for (idx, block) in blocks.enumerated() {
+        switch block {
+        case .thinking, .tool:
+            lastWorkIdx = idx
+        default:
+            break
+        }
+    }
+
+    var finalTextIdx = -1
+    for idx in blocks.indices.reversed() {
+        if idx > lastWorkIdx, case .text(let text) = blocks[idx],
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            finalTextIdx = idx
+            break
+        }
+    }
+
+    var traceBlocks: [ContentBlock] = []
+    var outsideBlocks: [ContentBlock] = []
+    var finalParts: [String] = []
+
+    for (idx, block) in blocks.enumerated() {
+        switch block {
+        case .question, .notice:
+            outsideBlocks.append(block)
+        case .text(let text):
+            if finalTextIdx >= 0 && idx >= finalTextIdx {
+                finalParts.append(text)
+            } else if lastWorkIdx < 0 {
+                finalParts.append(text)
+            } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                traceBlocks.append(block)
+            }
+        case .thinking, .tool:
+            traceBlocks.append(block)
+        }
+    }
+
+    return AssistantTraceSplit(
+        traceBlocks: traceBlocks,
+        finalText: finalParts.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines),
+        outsideBlocks: outsideBlocks
+    )
+}
+
+func describeTraceSummary(
+    live: Bool,
+    traceBlocks: [ContentBlock],
+    allBlocks: [ContentBlock]
+) -> String {
+    if live {
+        if let activeTool = allBlocks.reversed().compactMap({ block -> ToolUseBlock? in
+            if case .tool(let tool) = block, tool.running { return tool }
+            return nil
+        }).first {
+            return "正在调用 \(activeTool.name)…"
+        }
+        let isThinking = allBlocks.contains { block in
+            if case .thinking(let t) = block { return t.active }
+            return false
+        }
+        if isThinking { return "思考中…" }
+        let hasText = allBlocks.contains { block in
+            if case .text(let text) = block {
+                return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            return false
+        }
+        if hasText { return "正在生成回答…" }
+        return "处理中…"
+    }
+
+    let toolCount = traceBlocks.reduce(0) { acc, block in
+        if case .tool = block { return acc + 1 }
+        return acc
+    }
+    let hadThinking = traceBlocks.contains { block in
+        if case .thinking = block { return true }
+        return false
+    }
+    if toolCount > 0 && hadThinking { return "已思考并执行 \(toolCount) 个工具" }
+    if toolCount > 0 { return "已执行 \(toolCount) 个工具" }
+    if hadThinking { return "已完成思考" }
+    return "执行过程"
 }
 
 /// 快捷输入栏显隐状态本地持久化（按 `agent:<id>` 或 `session:<id>` 分别记录）。

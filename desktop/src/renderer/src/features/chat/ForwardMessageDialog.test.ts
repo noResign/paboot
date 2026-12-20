@@ -7,7 +7,7 @@ function makeSession(overrides: Partial<SessionDto>): SessionDto {
     id: 's1',
     runtime: 'claude',
     workspaceId: 'w1',
-    permissionMode: 'ask',
+    permissionMode: 'auto',
     model: null,
     modelParameters: null,
     cwd: '/tmp/w1',

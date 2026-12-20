@@ -30,12 +30,12 @@ async function harness(permissionMode: string | null) {
   dirs.push(dir);
   const db = new Db(':memory:');
   dbs.push(db);
-  const workspace = db.workspaces.seedDefaultWorkspace(dir, 'ask')!;
+  const workspace = db.workspaces.seedDefaultWorkspace(dir, 'auto')!;
   db.sessions.createSession({
     id: 'session-1',
     runtime: 'claude',
     workspaceId: workspace.id,
-    permissionMode: 'ask',
+    permissionMode: 'auto',
     cwd: dir,
   });
   db.runs.createRun({
@@ -71,15 +71,15 @@ async function harness(permissionMode: string | null) {
 
 describe('internal permission create', () => {
   it('rejects an unknown run instead of parking an invisible request', async () => {
-    const h = await harness('ask');
-    const response = await h.create({ runId: 'missing', toolName: 'mcp__paboot_memory__remember' });
+    const h = await harness('auto');
+    const response = await h.create({ runId: 'missing', toolName: 'mcp__paboot_tasks__schedule_task' });
     expect(response.status).toBe(404);
     expect(h.permissions.get('missing')).toBeUndefined();
   });
 
-  it('asks under ask and announces the request to the run stream', async () => {
-    const h = await harness('ask');
-    const response = await h.create({ runId: 'run-1', toolName: 'mcp__paboot_memory__remember' });
+  it('asks for high-impact tools under auto and announces the request to the run stream', async () => {
+    const h = await harness('auto');
+    const response = await h.create({ runId: 'run-1', toolName: 'mcp__paboot_tasks__schedule_task' });
     expect(response.status).toBe(200);
     const body = (await response.json()) as { id: string; status: string };
     expect(body.status).toBe('pending');
@@ -89,7 +89,7 @@ describe('internal permission create', () => {
 
   it('auto-allows under bypass without announcing', async () => {
     const h = await harness('bypass');
-    const response = await h.create({ runId: 'run-1', toolName: 'mcp__paboot_memory__remember' });
+    const response = await h.create({ runId: 'run-1', toolName: 'mcp__paboot_tasks__schedule_task' });
     expect(response.status).toBe(200);
     const body = (await response.json()) as { id: string; status: string };
     expect(body.status).toBe('allowed');
@@ -98,17 +98,17 @@ describe('internal permission create', () => {
   });
 
   it('auto-allows a tool covered by a saved grant', async () => {
-    const h = await harness('ask');
-    h.db.sessions.addPermissionGrant('session-1', 'mcp__paboot_memory__remember');
-    const response = await h.create({ runId: 'run-1', toolName: 'mcp__paboot_memory__remember' });
+    const h = await harness('auto');
+    h.db.sessions.addPermissionGrant('session-1', 'mcp__paboot_tasks__schedule_task');
+    const response = await h.create({ runId: 'run-1', toolName: 'mcp__paboot_tasks__schedule_task' });
     const body = (await response.json()) as { id: string; status: string };
     expect(body.status).toBe('allowed');
     expect(h.events).toEqual([]);
   });
 
   it('reports the current status for a pending request', async () => {
-    const h = await harness('ask');
-    const response = await h.create({ runId: 'run-1', toolName: 'mcp__paboot_memory__remember' });
+    const h = await harness('auto');
+    const response = await h.create({ runId: 'run-1', toolName: 'mcp__paboot_tasks__schedule_task' });
     const { id } = (await response.json()) as { id: string };
     const status = await fetch(`${h.base}/api/internal/permissions/${id}/status`);
     expect(await status.json()).toMatchObject({ status: 'pending' });

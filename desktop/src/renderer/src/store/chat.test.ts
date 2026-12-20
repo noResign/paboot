@@ -126,7 +126,7 @@ describe('model selection before the session exists', () => {
         [newKey]: {
           ...emptyChat(newKey, 'host'),
           runtime: 'builtin',
-          pendingNew: { runtime: 'builtin', workspaceId: 'w', permissionMode: 'ask' },
+          pendingNew: { runtime: 'builtin', workspaceId: 'w', permissionMode: 'auto' },
         },
       },
     });
@@ -149,7 +149,7 @@ describe('model selection before the session exists', () => {
           id: 's-new',
           runtime: 'builtin',
           workspaceId: 'w',
-          permissionMode: 'ask',
+          permissionMode: 'auto',
           model: 'p:m',
           modelParameters: { reasoningEffort: 'high' },
           cwd: '/w',
@@ -180,7 +180,7 @@ describe('model selection before the session exists', () => {
       expect.objectContaining({
         workspaceId: 'w',
         runtime: 'builtin',
-        permissionMode: 'ask',
+        permissionMode: 'auto',
         model: 'p:m',
         modelParameters: { reasoningEffort: 'high' },
         title: 'hi',
@@ -221,7 +221,7 @@ describe('model selection before the session exists', () => {
           id: 's-new',
           runtime: 'builtin',
           workspaceId: 'w',
-          permissionMode: 'ask',
+          permissionMode: 'auto',
           model: null,
           modelParameters: null,
           cwd: '/w',
@@ -276,7 +276,7 @@ describe('permission mode before the session exists', () => {
         [newKey]: {
           ...emptyChat(newKey, 'host'),
           runtime: 'builtin',
-          pendingNew: { runtime: 'builtin', workspaceId: 'w', permissionMode: 'ask' },
+          pendingNew: { runtime: 'builtin', workspaceId: 'w', permissionMode: 'auto' },
         },
       },
     });
@@ -286,10 +286,10 @@ describe('permission mode before the session exists', () => {
   // the pending page has to land there too — patching only the visible field
   // would show a mode the first run does not use.
   it('updates the creation parameter, not just the visible one', () => {
-    useChat.getState().setPermissionMode('acceptEdits');
+    useChat.getState().setPermissionMode('readOnly');
     const chat = useChat.getState().byKey[newKey]!;
-    expect(chat.permissionMode).toBe('acceptEdits');
-    expect(chat.pendingNew?.permissionMode).toBe('acceptEdits');
+    expect(chat.permissionMode).toBe('readOnly');
+    expect(chat.pendingNew?.permissionMode).toBe('readOnly');
   });
 
   it('carries the mode into session creation and the subsequent room turn', async () => {
@@ -341,7 +341,7 @@ describe('permission mode before the session exists', () => {
   it('leaves an existing session without creation parameters', () => {
     const chat = { ...emptyChat(newKey, 'host'), sessionId: 's' };
     useChat.setState({ byKey: { [newKey]: chat } });
-    useChat.getState().setPermissionMode('ask');
+    useChat.getState().setPermissionMode('auto');
     expect(useChat.getState().byKey[newKey]!.pendingNew).toBeNull();
   });
 });
@@ -358,7 +358,7 @@ describe('host switch while a send is in flight', () => {
         [switchKey]: {
           ...emptyChat(switchKey, 'host'),
           runtime: 'builtin',
-          pendingNew: { runtime: 'builtin', workspaceId: 'w', permissionMode: 'ask' },
+          pendingNew: { runtime: 'builtin', workspaceId: 'w', permissionMode: 'auto' },
         },
       },
     });
@@ -399,7 +399,7 @@ describe('host switch while a send is in flight', () => {
           id: 's-new',
           runtime: 'builtin',
           workspaceId: 'w',
-          permissionMode: 'ask',
+          permissionMode: 'auto',
           model: null,
           modelParameters: null,
           cwd: '/w',
@@ -1770,7 +1770,7 @@ describe('re-opening a session with a pending approval', () => {
           title: '切换中的会话',
           runtime: 'codex',
           cwd: '/w',
-          permissionMode: 'acceptEdits',
+          permissionMode: 'auto',
           running: false,
           runningRunId: null,
         },
@@ -1855,7 +1855,7 @@ describe('re-opening a session with a pending approval', () => {
           title: '移动端会话',
           runtime: 'codex',
           cwd: '/w',
-          permissionMode: 'acceptEdits',
+          permissionMode: 'auto',
           running: false,
           runningRunId: null,
         },
@@ -1920,7 +1920,7 @@ describe('re-opening a session with a pending approval', () => {
           title: '顺序测试',
           runtime: 'codex',
           cwd: '/w',
-          permissionMode: 'acceptEdits',
+          permissionMode: 'auto',
           running: false,
           runningRunId: null,
         },
@@ -1993,7 +1993,7 @@ describe('re-opening a session with a pending approval', () => {
           title: '历史会话',
           runtime: 'claude',
           cwd: '/w',
-          permissionMode: 'acceptEdits',
+          permissionMode: 'auto',
           running: false,
           runningRunId: null,
         },
@@ -2055,7 +2055,7 @@ describe('re-opening a session with a pending approval', () => {
           title: '审阅远程代理方案',
           runtime: 'codex',
           cwd: '/w',
-          permissionMode: 'acceptEdits',
+          permissionMode: 'auto',
           running: true,
           runningRunId: 'run-1',
         },
@@ -2123,7 +2123,7 @@ describe('re-opening a session with a pending approval', () => {
           title: 't',
           runtime: 'codex',
           cwd: '/w',
-          permissionMode: 'acceptEdits',
+          permissionMode: 'auto',
           running: false,
           runningRunId: null,
         },
@@ -2169,7 +2169,7 @@ describe('re-opening a session with a pending approval', () => {
           title: '审阅',
           runtime: 'claude',
           cwd: '/w',
-          permissionMode: 'ask',
+          permissionMode: 'auto',
           running: false,
           runningRunId: null,
           directAgentId: 'bot-1',
@@ -2237,7 +2237,7 @@ describe('re-opening a session with a pending approval', () => {
           title: '长会话',
           runtime: 'claude',
           cwd: '/w',
-          permissionMode: 'ask',
+          permissionMode: 'auto',
           running: false,
           runningRunId: null,
         },

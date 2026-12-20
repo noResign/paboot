@@ -37,22 +37,29 @@ describe('builtin detection', () => {
     const detection = await detectBuiltin(await env({ ANTHROPIC_API_KEY: 'sk-test' }));
     expect(detection.available).toBe(true);
     expect(detection.authed).toBe(true);
-    expect(detection.models).toContainEqual({
-      id: 'anthropic:claude-sonnet-4-6',
-      label: 'Claude Sonnet 4.6',
-      supportsImages: true,
-    });
+    expect(detection.capabilities.effort).toBe(true);
+    expect(detection.models[0]?.isDefault).toBe(true);
+    expect(detection.models).toContainEqual(
+      expect.objectContaining({
+        id: 'anthropic:claude-sonnet-4-6',
+        label: 'Claude Sonnet 4.6',
+        supportsImages: true,
+        parameters: [expect.objectContaining({ id: 'reasoningEffort' })],
+      }),
+    );
     expect(detection.error).toBeNull();
   });
 
   it('exposes DeepSeek Flash as a vision-capable configured model', async () => {
     const detection = await detectBuiltin(await env({ DEEPSEEK_API_KEY: 'sk-test' }));
     expect(detection.available).toBe(true);
-    expect(detection.models).toContainEqual({
-      id: 'deepseek:deepseek-flash',
-      label: 'DeepSeek Flash',
-      supportsImages: true,
-    });
+    expect(detection.models).toContainEqual(
+      expect.objectContaining({
+        id: 'deepseek:deepseek-flash',
+        label: 'DeepSeek Flash',
+        supportsImages: true,
+      }),
+    );
   });
 
   it('honours models from providers.json and excludes disabled models', async () => {
@@ -69,7 +76,13 @@ describe('builtin detection', () => {
 
     const detection = await detectBuiltin(runtimeEnv);
     expect(detection.available).toBe(true);
-    expect(detection.models).toEqual([{ id: 'anthropic:custom-model', label: 'Custom' }]);
+    expect(detection.models).toEqual([
+      expect.objectContaining({
+        id: 'anthropic:custom-model',
+        label: 'Custom',
+        isDefault: true,
+      }),
+    ]);
   });
 
   it('keeps builtin in the runtime registry', () => {

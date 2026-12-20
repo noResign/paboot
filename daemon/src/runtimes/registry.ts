@@ -78,7 +78,7 @@ const DETECTORS: RuntimeDetector[] = [
     name: 'Antigravity',
     bin: ANTIGRAVITY_BIN,
     detect: (env) => detectAntigravity(ANTIGRAVITY_BIN, env),
-    listModels: async (env) => listAntigravityModels(env),
+    listModels: (env) => listAntigravityModels(ANTIGRAVITY_BIN, env),
   },
 ];
 

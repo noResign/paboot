@@ -116,7 +116,7 @@ async function startApi(): Promise<Harness> {
     permissions: new PermissionManager(1000, () => {}),
     notifier: new RunNotifier(),
     sessionNotifier: new SessionNotifier(),
-    config: { permissionMode: 'ask', host: '127.0.0.1', port: 1, runIdleTimeoutMs: 0 },
+    config: { permissionMode: 'auto', host: '127.0.0.1', port: 1, runIdleTimeoutMs: 0 },
   } as unknown as AppContext;
 
   const app = express();
@@ -182,7 +182,7 @@ async function runAgent(
   session: SessionRow,
   agent: Agent,
   prompt: string,
-  options: { permissionMode?: 'ask' | 'acceptEdits' | 'bypass'; model?: string | null } = {},
+  options: { permissionMode?: 'readOnly' | 'auto' | 'bypass'; model?: string | null } = {},
 ): Promise<void> {
   const workspace = workspaceOf(h.db, h.workspaceId);
   const thread = ensureThread(h.db, session, agent, workspace);
@@ -195,7 +195,7 @@ async function runAgent(
     prompt,
     driver,
     permissionMode:
-      options.permissionMode ?? (current.permission_mode as 'ask' | 'acceptEdits' | 'bypass'),
+      options.permissionMode ?? (current.permission_mode as 'readOnly' | 'auto' | 'bypass'),
     model: options.model ?? null,
     modelParameters: null,
     trigger: 'user',
@@ -207,13 +207,13 @@ async function runAgent(
 }
 
 describe('agent definitions', () => {
-  it('creates an agent with defaults that fail closed', () => {
+  it('creates an agent with defaults matching readOnly / writable ceiling', () => {
     const h = new Db(':memory:');
     const workspace = h.workspaces.createWorkspace({ name: 'w', path: tempDir('agent-crud-') });
     const agent = createAgent(h, workspace, { workspaceId: workspace.id, name: '审阅', kind: 'builtin' });
 
     expect(agent.readOnly).toBe(false);
-    expect(agent.permissionCeiling).toBe('ask');
+    expect(agent.permissionCeiling).toBe('bypass');
     expect(agent.enabled).toBe(true);
     expect(agent.version).toBe(1);
     expect(agent.isImplicit).toBe(false);
@@ -499,13 +499,14 @@ describe('resolution behaves like the daemon before agents existed', () => {
 });
 
 describe('agent permission ceiling', () => {
-  async function seed(h: Harness, ceiling: 'ask' | 'acceptEdits' | 'bypass') {
+  async function seed(h: Harness, ceiling: 'readOnly' | 'auto' | 'bypass') {
     const workspace = workspaceOf(h.db, h.workspaceId);
     const agent = createAgent(h.db, workspace, {
       workspaceId: h.workspaceId,
       name: `ceil-${ceiling}`,
       kind: 'runtime',
       runtime: 'claude',
+      readOnly: ceiling === 'readOnly',
       permissionCeiling: ceiling,
     });
     await (await chat(h.base, { prompt: 'a' })).text();
@@ -516,24 +517,24 @@ describe('agent permission ceiling', () => {
 
   it('tightens a looser request down to the agent ceiling', async () => {
     const h = await startApi();
-    const { session, agent } = await seed(h, 'ask');
+    const { session, agent } = await seed(h, 'readOnly');
     await runAgent(h, session, agent, 'b', { permissionMode: 'bypass' });
-    expect(h.starts.at(-1)!.permissionMode).toBe('ask');
+    expect(h.starts.at(-1)!.permissionMode).toBe('readOnly');
   });
 
   it('does not loosen a stricter request up to the agent ceiling', async () => {
     const h = await startApi();
     const { session, agent } = await seed(h, 'bypass');
-    await runAgent(h, session, agent, 'b', { permissionMode: 'ask' });
-    expect(h.starts.at(-1)!.permissionMode).toBe('ask');
+    await runAgent(h, session, agent, 'b', { permissionMode: 'readOnly' });
+    expect(h.starts.at(-1)!.permissionMode).toBe('readOnly');
   });
 
   it('leaves the implicit agent out of the comparison', async () => {
     const h = await startApi();
     // No explicit agent: the workspace's implicit stand-in must not narrow the
     // request, or every existing session would silently lose its mode.
-    await (await chat(h.base, { prompt: 'a', permissionMode: 'acceptEdits' })).text();
-    expect(h.starts.at(-1)!.permissionMode).toBe('acceptEdits');
+    await (await chat(h.base, { prompt: 'a', permissionMode: 'auto' })).text();
+    expect(h.starts.at(-1)!.permissionMode).toBe('auto');
   });
 });
 
@@ -633,7 +634,7 @@ describe("a new session's leader follows the runtime the user picked", () => {
 });
 
 describe('read-only agents', () => {
-  async function seed(h: Harness, runtime: 'claude' | 'codex', mode: 'ask' | 'acceptEdits') {
+  async function seed(h: Harness, runtime: 'claude' | 'codex', mode: 'readOnly' | 'auto') {
     const workspace = workspaceOf(h.db, h.workspaceId);
     await (await chat(h.base, { prompt: 'a', runtime })).text();
     const session = h.db.sessions.listSessions()[0]!;
@@ -643,9 +644,6 @@ describe('read-only agents', () => {
       kind: 'runtime',
       runtime,
       readOnly: true,
-      // Lift the ceiling so this test measures read-only handling, not the
-      // default `ask` ceiling.
-      permissionCeiling: 'bypass',
     });
     addToSession(h.db, { id: session.id, workspaceId: h.workspaceId }, agent.id);
     h.db.sessions.setSessionPermissionMode(session.id, mode);
@@ -654,23 +652,24 @@ describe('read-only agents', () => {
 
   it('passes readOnly to the driver', async () => {
     const h = await startApi();
-    const { session, agent } = await seed(h, 'claude', 'ask');
+    const { session, agent } = await seed(h, 'claude', 'readOnly');
     await runAgent(h, session, agent, 'b');
     expect(h.starts.at(-1)!.readOnly).toBe(true);
   });
 
-  it('clamps a backend without a read-only primitive to approval', async () => {
+  it('clamps Claude runs of a read-only agent to readOnly mode', async () => {
     const h = await startApi();
-    const { session, agent } = await seed(h, 'claude', 'acceptEdits');
+    const { session, agent } = await seed(h, 'claude', 'auto');
     await runAgent(h, session, agent, 'b');
-    expect(h.starts.at(-1)!.permissionMode).toBe('ask');
+    expect(h.starts.at(-1)!.permissionMode).toBe('readOnly');
+    expect(h.starts.at(-1)!.readOnly).toBe(true);
   });
 
-  it('leaves Codex on its own mode because its sandbox enforces it', async () => {
+  it('clamps Codex runs of a read-only agent to readOnly mode alongside sandbox readOnly', async () => {
     const h = await startApi();
-    const { session, agent } = await seed(h, 'codex', 'acceptEdits');
+    const { session, agent } = await seed(h, 'codex', 'auto');
     await runAgent(h, session, agent, 'b');
-    expect(h.starts.at(-1)!.permissionMode).toBe('acceptEdits');
+    expect(h.starts.at(-1)!.permissionMode).toBe('readOnly');
     expect(h.starts.at(-1)!.readOnly).toBe(true);
   });
 });

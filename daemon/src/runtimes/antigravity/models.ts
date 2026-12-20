@@ -1,4 +1,7 @@
-import type { ModelOption, ModelParameter } from '../types.js';
+import { runExecutable } from '../../platform/executable.js';
+import type { ModelOption, ModelParameter, ModelParameterValue } from '../types.js';
+
+const LIST_MODELS_TIMEOUT_MS = 8_000;
 
 const NEON_EFFORT: ModelParameter = {
   id: 'reasoningEffort',
@@ -7,7 +10,7 @@ const NEON_EFFORT: ModelParameter = {
     { id: 'low', label: 'Low' },
     { id: 'medium', label: 'Medium' },
     { id: 'high', label: 'High' },
-    { id: 'xhigh', label: 'Extra' },
+    { id: 'xhigh', label: 'Extra High' },
   ],
   defaultId: 'high',
 };
@@ -29,27 +32,125 @@ const HYDROGEN_EFFORT: ModelParameter = {
   values: [
     { id: 'medium', label: 'Medium' },
     { id: 'high', label: 'High' },
-    { id: 'xhigh', label: 'Extra' },
+    { id: 'xhigh', label: 'Extra High' },
   ],
   defaultId: 'high',
 };
 
 /**
- * Default Antigravity model catalogue. Leaving the session model unset always
- * lets `agy acp` pick the user's configured default for their plan.
+ * Fallback Antigravity model catalogue used when `agy models` is unavailable
+ * (e.g. offline or not signed in yet).
  */
 export const ANTIGRAVITY_MODELS: ModelOption[] = [
-  { id: 'gemini-4-neon', label: 'Gemini 4 Neon', parameters: [NEON_EFFORT], supportsImages: true },
-  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', parameters: [CARBON_EFFORT], supportsImages: true },
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', parameters: [HYDROGEN_EFFORT], supportsImages: true },
+  { id: 'gemini-4-neon', label: 'Gemini Neon', parameters: [NEON_EFFORT], supportsImages: true, isDefault: true },
+  { id: 'gemini-4-carbon', label: 'Gemini Carbon', parameters: [CARBON_EFFORT], supportsImages: true },
+  { id: 'gemini-4-hydrogen', label: 'Gemini Hydrogen', parameters: [HYDROGEN_EFFORT], supportsImages: true },
   { id: 'gemini-pro-orchestrator', label: 'Orchestrator', supportsImages: true },
 ];
 
-export function listAntigravityModels(_env: NodeJS.ProcessEnv = process.env): ModelOption[] {
-  return ANTIGRAVITY_MODELS;
+const EFFORT_SUFFIX = /-(low|medium|high|xhigh)$/;
+const EFFORT_LABEL_SUFFIX = /\s*\((?:Low|Medium|High|XHigh|Extra High)\)\s*$/i;
+const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh'] as const;
+const EFFORT_LABELS: Record<string, string> = {
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra High',
+};
+
+/**
+ * Parse `agy models` stdout (lines like `gemini-4-neon-high  Gemini Neon (High)`)
+ * into grouped `ModelOption[]` with `reasoningEffort` parameters.
+ * The first effort seen per model family is preserved as `defaultId`, and the
+ * first model family is marked `isDefault: true`.
+ */
+export function parseAntigravityModelsOutput(stdout: string): ModelOption[] {
+  const groups = new Map<
+    string,
+    { id: string; label: string; efforts: Set<string>; defaultEffort?: string }
+  >();
+  const order: string[] = [];
+
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    // Strip spinner segments separated by `\r` and ANSI escape codes.
+    const clean = rawLine
+      .replace(/.*\r/, '')
+      .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+      .trim();
+    if (!clean || clean.startsWith('Fetching ') || clean.startsWith('ERROR:') || clean.startsWith('Failed ')) {
+      continue;
+    }
+    const match = /^([a-z0-9][a-z0-9._-]*)\s{2,}(.+)$/.exec(clean);
+    if (!match) continue;
+    const rawId = match[1]!;
+    const rawLabel = match[2]!.trim();
+
+    const effortMatch = EFFORT_SUFFIX.exec(rawId);
+    if (effortMatch) {
+      const effort = effortMatch[1]!;
+      const baseId = rawId.slice(0, -effortMatch[0].length);
+      const baseLabel = rawLabel.replace(EFFORT_LABEL_SUFFIX, '').trim() || baseId;
+      let group = groups.get(baseId);
+      if (!group) {
+        group = { id: baseId, label: baseLabel, efforts: new Set(), defaultEffort: effort };
+        groups.set(baseId, group);
+        order.push(baseId);
+      }
+      group.efforts.add(effort);
+    } else if (!groups.has(rawId)) {
+      groups.set(rawId, { id: rawId, label: rawLabel, efforts: new Set() });
+      order.push(rawId);
+    }
+  }
+
+  return order.map((id, index) => {
+    const group = groups.get(id)!;
+    const values: ModelParameterValue[] = EFFORT_ORDER
+      .filter((level) => group.efforts.has(level))
+      .map((level) => ({ id: level, label: EFFORT_LABELS[level] ?? level }));
+    const parameters: ModelParameter[] | undefined =
+      values.length > 0
+        ? [
+            {
+              id: 'reasoningEffort',
+              label: 'Reasoning effort',
+              values,
+              ...(group.defaultEffort ? { defaultId: group.defaultEffort } : {}),
+            },
+          ]
+        : undefined;
+    return {
+      id: group.id,
+      label: group.label,
+      ...(parameters ? { parameters } : {}),
+      supportsImages: true,
+      ...(index === 0 ? { isDefault: true } : {}),
+    };
+  });
 }
 
-const EFFORT_SUFFIX = /-(low|medium|high|xhigh)$/;
+/**
+ * Query `agy models` for the account's live model list; fall back to
+ * {@link ANTIGRAVITY_MODELS} when offline or unavailable.
+ */
+export async function listAntigravityModels(
+  bin?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<ModelOption[]> {
+  if (!bin) return ANTIGRAVITY_MODELS;
+  try {
+    const result = await runExecutable(bin, ['models'], {
+      env,
+      timeoutMs: LIST_MODELS_TIMEOUT_MS,
+      maxBuffer: 1024 * 1024,
+    });
+    if (!result.ok) return ANTIGRAVITY_MODELS;
+    const parsed = parseAntigravityModelsOutput(result.stdout);
+    return parsed.length > 0 ? parsed : ANTIGRAVITY_MODELS;
+  } catch {
+    return ANTIGRAVITY_MODELS;
+  }
+}
 
 /**
  * Resolve model + effort against whatever `configOptions` the ACP server

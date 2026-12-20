@@ -80,7 +80,7 @@
 | `/api/sessions/:id` | PATCH | 是 | 重命名，body `{title}` |
 | `/api/sessions/:id` | DELETE | 是 | 删除会话 |
 | `/api/sessions/:id/permissions` | GET | 是 | `{mode, grants:[{toolName,createdAt}]}` |
-| `/api/sessions/:id/permissions` | PATCH | 是 | body `{mode:"ask" \| "acceptEdits" \| "bypass"}`；仅影响后续 Run |
+| `/api/sessions/:id/permissions` | PATCH | 是 | body `{mode:"readOnly" \| "auto" \| "bypass"}`；仅影响后续 Run |
 | `/api/sessions/:id/permissions/grants/:toolName` | DELETE | 是 | 撤销单个工具授权 |
 | `/api/sessions/:id/permissions/grants` | DELETE | 是 | 撤销全部授权 |
 | `/api/chat` | POST | 是 | SSE 流；body `{sessionId?, workspaceId?, prompt, model?, runtime?, permissionMode?}` |
@@ -105,7 +105,7 @@
 | 能力 | UI 依赖 | 状态 |
 |---|---|---|
 | Bash 有副作用时审批 | Ⓟ 审批浮层 | 🟢 已支持 |
-| Write/Edit 在 `ask` 模式下审批 | 审批浮层、工具卡片 | 🟡 需扩展 PreToolUse hook matcher |
+| 高危命令 / 写操作权限裁决 | 审批浮层、工具卡片 | 🟢 已统一由 `evaluator.ts` 与 PreToolUse hook 处理 |
 | 三档 Session 权限模式 | ⑩ 会话权限设置 | 🟡 需新增 Session 字段和 API |
 | “允许全部”Session 级持久化、可撤销 | 审批浮层、⑩ 会话权限设置 | 🟡 当前仅内存，需改 DB |
 | Workspace 注册与切换 | 工作区管理、顶部切换器 | 🟡 未实现 |
@@ -133,6 +133,6 @@
 | run | 一次「发消息 → 跑完」的执行单元；一个会话可包含多次 run |
 | 工作区（workspace） | agent 干活的根目录；daemon 启动时把 `--workspace` 注册为第一个 Workspace，之后可在手机上切换 |
 | Session Cwd | Session 实际启动目录；v1 必须位于所属工作区主目录内（子目录允许），附加目录只扩大可达范围 |
-| 权限模式（permission mode） | **Session 级**配置：`ask` / `acceptEdits` / `bypass` |
+| 权限模式（permission mode） | **Session 级**配置：`readOnly`（Read-only）/ `auto`（Auto，默认）/ `bypass`（Bypass） |
 | Permission Grant | Session 级“允许全部”授权，按 toolName 持久化，可撤销 |
 | token | 连接鉴权密钥（64 位 hex），**不是** LLM 计费的 token |

@@ -49,6 +49,11 @@ export interface CreateSessionRequest {
    * `agentId`: a group without a chosen leader is rejected.
    */
   memberAgentIds?: string[];
+  /**
+   * Set to `false` to open a fresh task-scoped session with `agentId` instead
+   * of reusing that Bot's permanent 1:1 direct chat session.
+   */
+  direct?: boolean;
   permissionMode?: ProductPermissionMode;
   model?: string | null;
   modelParameters?: Record<string, string> | null;
@@ -61,6 +66,8 @@ export interface CreateSessionRequest {
    */
   prompt?: string;
   mentions?: string[];
+  /** When `false`, ignore free-text `@name` / `@all` tokens inside `prompt`. */
+  parseMentions?: boolean;
   /** Idempotency key for the first turn; same semantics as `POST /turns`. */
   commandId?: string;
   attachmentIds?: string[];
@@ -72,6 +79,14 @@ export interface CreateSessionResponse {
   session: SessionDto;
   /** Present only when the request carried `prompt` and the daemon supports it. */
   turn?: CreateTurnResponse;
+}
+
+/** `POST /api/sessions/:id/clear-history` — in-place history & native context reset. */
+export interface ClearSessionHistoryResponse {
+  ok: true;
+  id: string;
+  prunedMessages: number;
+  prunedRuns: number;
 }
 
 export interface WorkspaceDto {

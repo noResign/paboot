@@ -1,4 +1,5 @@
 import type { NormalizedEvent } from '../../types/api.js';
+import { normalizePlanTodos } from '../plan-todos.js';
 import { formatToolResult } from '../tool-result.js';
 
 /**
@@ -238,6 +239,7 @@ export function createCodexStreamMapper(
   const textStreamed = new Set<string>();
   const thinkingStarted = new Set<string>();
   const thinkingStreamed = new Set<string>();
+  let planSeq = 0;
 
   const startThinking = (itemId: string | null): void => {
     if (itemId === null || thinkingStarted.has(itemId)) return;
@@ -391,6 +393,20 @@ export function createCodexStreamMapper(
             ...(context ?? {}),
           });
           onEvent({ type: 'turn_end', stopReason: status });
+          return;
+        }
+
+        case 'turn/plan/updated': {
+          const todos = normalizePlanTodos(p?.['plan']);
+          if (todos.length > 0) {
+            planSeq += 1;
+            onEvent({
+              type: 'tool_use',
+              id: `codex-plan-${planSeq}`,
+              name: 'TodoWrite',
+              input: { todos },
+            });
+          }
           return;
         }
 

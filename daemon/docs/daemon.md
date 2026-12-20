@@ -80,7 +80,7 @@ provider 的 HTTP 接口，自带工具 / MCP / Skill）。
 | `spaces/` | 内置空间与空间模版：`load`（`space.json` / `bots/*.json` / `skills/` / `bin/` / `mcpServers` / `ui`）、`bundled`（随包 + `<dataDir>/custom-spaces/` + `PABOOT_EXTRA_SPACES_DIRS` 扫描）、`capabilities`（`SpaceCapabilityRegistry` + `capability.mjs` 自动加载，路由强制 `/api/` 鉴权边界）、`ensure`（单例启动 ensure、增量同步与下线降级）、`seed`（按 SHA-256 hash 落盘与平滑升级）、`apply`（套用 / 切换 / 解绑 / 重置）、`registry`（运行期模版与空间 MCP 注册表）、`run-env`（per-run `bin` PATH）、`identity`（`isBuiltinSpace` / `isPersonalSpace` / `workspaceSpaceKey`） |
 | `runs/` | run / session 领域：`run-service`（chat/scheduler/command 共用生命周期）、`space-context`（空间能力上下文 prelude 与空间级 MCP 组装）、`run-notifier`（SSE fan-out）、`session-runs`（在跑 run 按 session 索引）、`session-title`、`session-destroy`（会话删除唯一入口：取消 run → 关房间流 / 拒审批 → 事务删库 → 清 spill 与附件；`db/` 以外不得直接调 `db.sessions.deleteSession`，覆盖面由 `tests/session-delete.test.ts` 守护）、`native-session-cleanup`（删会话后在后台删除各 runtime 自身的会话记录） |
 | `rooms/` | 房间流与 turn 派发：`session-events`（订阅者 fan-out、帧落库、回放游标）、`dispatch-turn`（`/turns` 与「建会话带首条 prompt」共用的校验 + `createTurn` + 启动 run） |
-| `permissions/` | 权限领域：`permissions`（`PermissionManager`）、`permission-mode`（产品模式 ↔ CLI 模式）、`tool-grants`（grant key 映射）、`command-safety`（Bash 只读白名单） |
+| `permissions/` | 权限领域：`permissions`（`PermissionManager`）、`evaluator`（统一工具审批裁决与高危操作守卫）、`read-only`（只读工具名与 ACP 别名白名单）、`permission-mode`（产品模式 ↔ CLI 模式与旧值兼容）、`hook-matcher`（Claude PreToolUse hook 匹配器）、`security-profile`（`local` / `server-strict`）、`tool-grants`（grant key 映射）、`command-safety`（只读与高危 Bash 判定） |
 | `context/` | 上下文装配：`types`（section / 排序 / 预算）、`assembler`（合并 / 去重 / 整段裁剪）、`prelude`（`<paboot-memory-context>` 包装）、`semantic`（runtime 无关的语义上下文收集层：knowledge / plan / memory index） |
 | `memory/` | Memory M0 – M2：`memory.db` schema / store、`settings`（workspace 开关）、`read-policy`（dev / life 跨读）、scope 解析、捕获过滤与 ingest、LLM 抽取 worker、observation / summary、去重与冲突 / 实体、brief / 按轮召回 / 检索阶梯；见 [memory.md](memory.md) |
 | `llm/` | 共享 LLM 层：`types`（request / chunk / completion / usage）、`catalog`（provider / 模型 id）、`credentials`（env / providers.json，密钥只写不读）、`registry`（含 `none`）；adapter 在 P3.1 |
@@ -109,7 +109,7 @@ daemon/
 │  ├─ workspaces/         workspace / workspace-service / changes / file-browser
 │  ├─ spaces/             内置空间与模版：load / ensure / seed / apply / registry / run-env / identity
 │  ├─ runs/               run-service / run-notifier / session-runs / session-title / session-destroy / native-session-cleanup
-│  ├─ permissions/        permissions / permission-mode / tool-grants / command-safety
+│  ├─ permissions/        permissions / evaluator / read-only / permission-mode / hook-matcher / security-profile / tool-grants / command-safety
 │  ├─ context/            ContextAssembler 契约 + 纯函数（顺序 / 去重 / 预算）+ semantic 语义上下文收集层
 │  ├─ llm/                共享 LLM 层：types / catalog / credentials / registry（adapter 在 P3.1）
 │  ├─ memory/             Memory scope 解析 helper（P4 路由的前置）

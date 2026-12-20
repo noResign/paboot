@@ -29,7 +29,7 @@ import type {
   AgentProfileDto,
   SessionAgentDto,
 } from '../types/api.js';
-import { isProductPermissionMode } from '../permissions/permission-mode.js';
+import { parseInboundPermissionMode } from '../permissions/permission-mode.js';
 import { asyncRoute } from '../http/async-route.js';
 import {
   cleanupNativeSessions,
@@ -240,7 +240,20 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
       });
       return;
     }
+    let requestedCeiling: ProductPermissionMode | undefined;
+    if (body.permissionCeiling !== undefined) {
+      const parsed = parseInboundPermissionMode(body.permissionCeiling);
+      if (!parsed) {
+        res.status(400).json({
+          error: 'permissionCeiling must be readOnly, auto or bypass',
+          code: 'bad_request',
+        });
+        return;
+      }
+      requestedCeiling = parsed;
+    }
     try {
+      const readOnly = body.readOnly === true;
       const agent = createAgent(ctx.db, workspace, {
         workspaceId: workspace.id,
         name: String(body.name ?? ''),
@@ -258,8 +271,11 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
         instructions: typeof body.instructions === 'string' ? body.instructions : '',
         cwd: typeof body.cwd === 'string' ? body.cwd : null,
         extraDirs: Array.isArray(body.extraDirs) ? body.extraDirs.map(String) : null,
-        readOnly: body.readOnly === true,
-        permissionCeiling: isProductPermissionMode(body.permissionCeiling) ? body.permissionCeiling : undefined,
+        readOnly,
+        // Writable Bots follow the session's permission mode by default instead
+        // of silently clamping `auto`/`bypass` sessions. Read-only Bots are
+        // always clamped to `readOnly`.
+        permissionCeiling: readOnly ? 'readOnly' : (requestedCeiling ?? 'bypass'),
         skills: Array.isArray(body.skills) ? body.skills.map(String) : null,
         budget:
           body.budget && typeof body.budget === 'object' ? (body.budget as { maxSteps?: number; maxToolCalls?: number }) : null,
@@ -370,6 +386,19 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
           .listSessionsForAgent(agent.id)
           .flatMap((sessionId) => collectAgentNativeSessions(ctx, sessionId, agent.id))
       : [];
+    let requestedPatchCeiling: ProductPermissionMode | undefined;
+    if (body.permissionCeiling !== undefined) {
+      const parsed = parseInboundPermissionMode(body.permissionCeiling);
+      if (!parsed) {
+        res.status(400).json({
+          error: 'permissionCeiling must be readOnly, auto or bypass',
+          code: 'bad_request',
+        });
+        return;
+      }
+      requestedPatchCeiling = parsed;
+    }
+    const nextReadOnly = typeof body.readOnly === 'boolean' ? body.readOnly : agent.readOnly;
     try {
       const updated = updateAgent(ctx.db, workspace, agent.id, {
         ...(typeof body.name === 'string' ? { name: body.name } : {}),
@@ -384,9 +413,13 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
         ...(body.cwd === null || typeof body.cwd === 'string' ? { cwd: body.cwd } : {}),
         ...(Array.isArray(body.extraDirs) ? { extraDirs: body.extraDirs.map(String) } : {}),
         ...(typeof body.readOnly === 'boolean' ? { readOnly: body.readOnly } : {}),
-        ...(isProductPermissionMode(body.permissionCeiling)
-          ? { permissionCeiling: body.permissionCeiling as ProductPermissionMode }
-          : {}),
+        ...(nextReadOnly
+          ? { permissionCeiling: 'readOnly' as ProductPermissionMode }
+          : requestedPatchCeiling !== undefined
+            ? { permissionCeiling: requestedPatchCeiling }
+            : body.readOnly === false && agent.readOnly && agent.permissionCeiling === 'readOnly'
+              ? { permissionCeiling: 'bypass' as ProductPermissionMode }
+              : {}),
         ...(Array.isArray(body.skills) ? { skills: body.skills.map(String) } : {}),
         ...(body.modelParameters === null
           ? { modelParameters: null }
@@ -433,32 +466,82 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
       if (!existing) {
         throw new AgentValidationError('not_found', `no agent ${id}`);
       }
+      if (existing.isImplicit) {
+        throw new AgentValidationError('invalid_agent', 'implicit runtime agent cannot be deleted');
+      }
       // If this Bot still leads any non-direct (group/cabinet) room, refuse
-      // before touching its own 1:1 direct-bot sessions.
+      // before touching its own 1:1 direct-bot sessions. Also refuse if it is
+      // actively running as a member of any non-direct room.
       const boundSessions = ctx.db.agents.listSessionsForAgent(id);
-      const directSessionIds: string[] = [];
+      const directSessionIdSet = new Set<string>(
+        ctx.db.sessions
+          .listDirectBotSessions()
+          .filter((session) => session.direct_agent_id === id)
+          .map((session) => session.id),
+      );
+      const memberSessions: string[] = [];
       for (const sessionId of boundSessions) {
         const session = ctx.db.sessions.getSession(sessionId);
         const isLeader = ctx.db.agents.getSessionLeader(sessionId)?.agent_id === id;
-        if (!isLeader) continue;
         if (session?.direct_agent_id === id) {
-          directSessionIds.push(sessionId);
-        } else {
+          directSessionIdSet.add(sessionId);
+          continue;
+        }
+        if (isLeader) {
           throw new AgentValidationError(
             'leader_required',
             'this agent is a room leader; hand the room to another agent before removing it',
           );
         }
+        const busy =
+          ctx.db.turns.listOpenTasks(sessionId).some((task) => task.agent_id === id) ||
+          ctx.db.runs.listRunningRunsForAgent(sessionId, id).length > 0;
+        if (busy) {
+          res.status(409).json({
+            error: 'this agent is still working in a room; wait for it to finish before deleting',
+            code: 'run_in_progress',
+          });
+          return;
+        }
+        memberSessions.push(sessionId);
+      }
+      const discardedMemberSessions: OwnedNativeSession[] = [];
+      for (const sessionId of memberSessions) {
+        discardedMemberSessions.push(...collectAgentNativeSessions(ctx, sessionId, id));
       }
       // 1:1 direct-bot sessions cannot hand leadership away; deleting the Bot
       // cleanly tears down its own direct session(s) with it.
-      for (const sessionId of directSessionIds) {
+      for (const sessionId of directSessionIdSet) {
         await destroySession(ctx, sessionId, 'bot deleted');
+      }
+      // Re-check leader and busy constraints after awaiting async session
+      // teardown so a concurrent room join/handoff or turn dispatch cannot be
+      // clobbered mid-delete.
+      for (const sessionId of ctx.db.agents.listSessionsForAgent(id)) {
+        const session = ctx.db.sessions.getSession(sessionId);
+        if (session?.direct_agent_id === id) continue;
+        if (ctx.db.agents.getSessionLeader(sessionId)?.agent_id === id) {
+          throw new AgentValidationError(
+            'leader_required',
+            'this agent is a room leader; hand the room to another agent before removing it',
+          );
+        }
+        const busy =
+          ctx.db.turns.listOpenTasks(sessionId).some((task) => task.agent_id === id) ||
+          ctx.db.runs.listRunningRunsForAgent(sessionId, id).length > 0;
+        if (busy) {
+          res.status(409).json({
+            error: 'this agent is still working in a room; wait for it to finish before deleting',
+            code: 'run_in_progress',
+          });
+          return;
+        }
       }
       removeAgent(ctx.db, id);
       // `agents/` cannot import `peer/`; the composition point does the
       // cross-domain cleanup. A deleted agent must not linger in /peer/info.
       removeExposure(ctx.db, id);
+      void cleanupNativeSessions(ctx, discardedMemberSessions);
       res.status(204).end();
     } catch (err) {
       sendAgentError(res, err);
@@ -654,7 +737,9 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
   });
 }
 
-/** `hasContext` means "this agent has a provider conversation here". */
-function threadCount(thread: { nativeSessionId: string | null } | undefined): boolean {
-  return thread !== undefined && thread.nativeSessionId !== null;
+/** `hasContext` means "this agent has a provider or peer conversation here". */
+function threadCount(
+  thread: { nativeSessionId: string | null; remoteThreadKey?: string | null } | undefined,
+): boolean {
+  return thread !== undefined && (thread.nativeSessionId !== null || Boolean(thread.remoteThreadKey));
 }

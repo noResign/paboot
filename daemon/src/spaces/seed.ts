@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -91,9 +91,18 @@ export function readSpaceMarker(root: string): SpaceMarker | null {
 export function writeSpaceMarker(root: string, marker: SpaceMarker): void {
   fs.mkdirSync(root, { recursive: true });
   const file = path.join(root, MARKER_FILE);
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(marker, null, 2)}\n`, 'utf8');
-  fs.renameSync(tmp, file);
+  const tmp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+  try {
+    fs.writeFileSync(tmp, `${JSON.stringify(marker, null, 2)}\n`, 'utf8');
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      // ignore cleanup errors
+    }
+    throw err;
+  }
 }
 
 function sha256Buffer(buf: Buffer): string {
@@ -237,9 +246,19 @@ export function seedBuiltinSpace(input: {
  * Claude reads CLAUDE.md and Codex/DeepSeek read AGENTS.md; builtin skips this
  * stub because it already receives WORKSPACE.md via knowledge injection.
  */
+function realOrResolved(target: string): string {
+  try {
+    return fs.realpathSync.native(target);
+  } catch {
+    return path.resolve(target);
+  }
+}
+
 function writeRuntimeInstructions(cwd: string, workspaceDoc: string): void {
   if (!fs.existsSync(workspaceDoc)) return;
-  const relative = path.relative(cwd, workspaceDoc).split(path.sep).join('/');
+  const realCwd = realOrResolved(cwd);
+  const realDoc = realOrResolved(workspaceDoc);
+  const relative = path.relative(realCwd, realDoc).split(path.sep).join('/');
   const body = `${SPACE_INSTRUCTION_STUB_PREFIX}${relative}\`；需要时请读取该文件。\n`;
   for (const fileName of ['CLAUDE.md', 'AGENTS.md'] as const) {
     const target = path.join(cwd, fileName);
@@ -258,15 +277,23 @@ function seedDirectory(
   copy: (source: string, relative: string) => void,
 ): void {
   if (!dir) return;
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    if (!entry.isFile() || entry.isSymbolicLink()) continue;
-    if (entry.name.startsWith('.') || !entry.name.endsWith('.md')) continue;
-    copy(path.join(dir, entry.name), `${targetDir}/${entry.name}`);
-  }
+  const walk = (currentDir: string, prefix: string): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || entry.name.startsWith('.')) continue;
+      const fullPath = path.join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath, `${prefix}/${entry.name}`);
+        continue;
+      }
+      if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+      copy(fullPath, `${prefix}/${entry.name}`);
+    }
+  };
+  walk(dir, targetDir);
 }

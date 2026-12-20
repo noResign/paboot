@@ -57,25 +57,36 @@ export class AnthropicProvider implements LlmProvider {
   }
 
   private async *streamOnce(request: LlmRequest): AsyncGenerator<LlmChunk> {
-    const response = await requestSse(
-      `${trimTrailingSlash(this.options.baseUrl)}/v1/messages`,
-      {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'text/event-stream',
-          'x-api-key': this.options.apiKey,
-          'anthropic-version': ANTHROPIC_VERSION,
+    const send = (includeThinking: boolean) =>
+      requestSse(
+        `${trimTrailingSlash(this.options.baseUrl)}/v1/messages`,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'text/event-stream',
+            'x-api-key': this.options.apiKey,
+            'anthropic-version': ANTHROPIC_VERSION,
+          },
+          body: JSON.stringify(buildAnthropicBody(request, { includeThinking })),
         },
-        body: JSON.stringify(buildAnthropicBody(request)),
-      },
-      {
-        signal: request.signal,
-        connectTimeoutMs: this.options.connectTimeoutMs,
-        idleTimeoutMs: this.options.idleTimeoutMs,
-        fetch: this.options.fetch,
-      },
-    );
+        {
+          signal: request.signal,
+          connectTimeoutMs: this.options.connectTimeoutMs,
+          idleTimeoutMs: this.options.idleTimeoutMs,
+          fetch: this.options.fetch,
+        },
+      );
+
+    let response = await send(true);
+    if (!response.ok && request.reasoningEffort) {
+      const body = await response.text().catch(() => '');
+      if (response.status === 400 && /thinking|budget_tokens|max_tokens/i.test(body)) {
+        response = await send(false);
+      } else {
+        throw errorFromResponse(response, body);
+      }
+    }
     if (!response.ok) {
       throw errorFromResponse(response, await response.text().catch(() => ''));
     }
@@ -191,21 +202,68 @@ export class AnthropicProvider implements LlmProvider {
 
 const CACHE_CONTROL = { type: 'ephemeral' } as const;
 
-export function buildAnthropicBody(request: LlmRequest): Record<string, unknown> {
+const ANTHROPIC_THINKING_BUDGETS: Record<NonNullable<LlmRequest['reasoningEffort']>, number> = {
+  low: 2_048,
+  medium: 8_192,
+  high: 16_384,
+  xhigh: 32_768,
+};
+
+function hasUnsignedAssistantToolUseInCurrentTurn(messages: readonly LlmMessage[]): boolean {
+  // Anthropic requires every assistant message with tool_use in the active
+  // tool-use turn (since the last non-tool_result user message) to start with
+  // a signed thinking block when `thinking` is enabled. Because transcripts do
+  // not store cryptographic thinking signatures, skip `thinking` on continuation
+  // steps to avoid a guaranteed 400 roundtrip before fallback.
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i]!;
+    if (msg.role === 'user') {
+      const isToolResultOnly =
+        Array.isArray(msg.content) &&
+        msg.content.length > 0 &&
+        msg.content.every((b) => b.type === 'tool_result');
+      if (!isToolResultOnly) break;
+    } else if (msg.role === 'assistant' && Array.isArray(msg.content)) {
+      if (msg.content.some((b) => b.type === 'tool_use')) return true;
+    }
+  }
+  return false;
+}
+
+export function buildAnthropicBody(
+  request: LlmRequest,
+  options: { includeThinking?: boolean } = {},
+): Record<string, unknown> {
   const messages = request.messages.map(renderAnthropicMessage);
   // One breakpoint at the tail caches the whole prefix for the next step.
   if (request.promptCache && messages.length > 0) {
     applyCacheControl(messages[messages.length - 1]!);
   }
+  let maxTokens = request.maxTokens ?? DEFAULT_MAX_TOKENS;
+  const allowThinking =
+    options.includeThinking !== false &&
+    Boolean(request.reasoningEffort) &&
+    !hasUnsignedAssistantToolUseInCurrentTurn(request.messages);
+  const thinkingBudget = allowThinking && request.reasoningEffort
+    ? ANTHROPIC_THINKING_BUDGETS[request.reasoningEffort]
+    : undefined;
+  if (thinkingBudget !== undefined && maxTokens <= thinkingBudget) {
+    maxTokens = thinkingBudget + 4_096;
+  }
   const body: Record<string, unknown> = {
     model: request.model,
-    max_tokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
+    max_tokens: maxTokens,
     messages,
     stream: true,
   };
+  if (thinkingBudget !== undefined) {
+    body['thinking'] = { type: 'enabled', budget_tokens: thinkingBudget };
+  }
   const system = renderAnthropicSystem(request);
   if (system !== null) body['system'] = system;
-  if (request.temperature !== undefined) body['temperature'] = request.temperature;
+  if (request.temperature !== undefined && thinkingBudget === undefined) {
+    body['temperature'] = request.temperature;
+  }
   if (request.tools.length > 0) {
     body['tools'] = request.tools.map((tool) => ({
       name: tool.name,

@@ -113,6 +113,15 @@ final class WorkspaceRepository {
         }
     }
 
+    func instructions(workspaceId: String) async throws -> WorkspaceInstructionsDto {
+        let client = try clientOrThrow()
+        do {
+            return try await client.api.workspaceInstructions(id: workspaceId)
+        } catch {
+            throw map(error)
+        }
+    }
+
     func applyWorkspaceTemplate(id: String, templateKey: String?) async throws {
         let client = try clientOrThrow()
         do {

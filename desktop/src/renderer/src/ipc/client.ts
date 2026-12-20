@@ -228,8 +228,8 @@ export const connectionApi = {
 export const api = {
   health: () => request<HealthDto>({ method: 'GET', path: ROUTES.health }),
   agents: () => request<AgentsResponse>({ method: 'GET', path: ROUTES.agents }),
-  agentModels: (id: string) =>
-    request<AgentModelsResponse>({ method: 'GET', path: ROUTES.agentModels(id) }),
+  agentModels: (id: string, opts?: { refresh?: boolean }) =>
+    request<AgentModelsResponse>({ method: 'GET', path: ROUTES.agentModels(id, opts?.refresh) }),
   providers: () => request<ProvidersResponse>({ method: 'GET', path: ROUTES.providers }),
   createProvider: (body: {
     id: string;
@@ -589,6 +589,8 @@ export const api = {
     request<{ ok: boolean }>({ method: 'PATCH', path: ROUTES.session(id), body: { title } }),
   deleteSession: (id: string) =>
     request<{ ok: boolean }>({ method: 'DELETE', path: ROUTES.session(id) }),
+  clearSessionHistory: (id: string) =>
+    request<{ ok: boolean; id: string }>({ method: 'POST', path: ROUTES.sessionClearHistory(id) }),
   quickPrompts: (scopeType: QuickPromptScopeType, scopeId: string) =>
     request<QuickPromptsResponse>({
       method: 'GET',
@@ -623,7 +625,7 @@ export const api = {
       path: ROUTES.sessionPermissions(sessionId),
     }),
   setSessionPermissionMode: (sessionId: string, mode: ProductPermissionMode) =>
-    request<{ ok: boolean }>({
+    request<{ ok: boolean; mode?: ProductPermissionMode }>({
       method: 'PATCH',
       path: ROUTES.sessionPermissions(sessionId),
       body: { mode },

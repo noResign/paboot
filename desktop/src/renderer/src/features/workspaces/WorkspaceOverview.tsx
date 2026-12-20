@@ -204,7 +204,11 @@ export function WorkspaceOverview({
     }
     setInstructions(res.data);
     setEditingDoc(false);
-    setNotice('已保存到 CLAUDE.md 和 AGENTS.md');
+    setNotice(
+      res.data.backing === 'workspace_doc'
+        ? '已保存到空间介绍（WORKSPACE.md）'
+        : '已保存到 CLAUDE.md 和 AGENTS.md',
+    );
   }
 
   const pickerDialog = picker && (
@@ -300,30 +304,41 @@ export function WorkspaceOverview({
           <div className="section-head">
             <div className="wo-doc-head-left">
               <h3>工作区介绍</h3>
-              {instructions && instructions.files.length > 0 && (
-                <span className="wo-doc-files">
-                  {instructions.files.map((file) => (
-                    <span
-                      key={file}
-                      className={`wo-doc-chip${instructions.source === file ? ' is-source' : ''}`}
-                      title={instructions.source === file ? '当前展示此文件内容' : '工作区根目录存在此文件'}
-                    >
-                      {file}
+              {instructions?.backing === 'workspace_doc' ? (
+                (instructions.source || instructions.content.trim().length > 0) && (
+                  <span className="wo-doc-files">
+                    <span className="wo-doc-chip is-source" title="空间内置介绍文档">
+                      WORKSPACE.md
                     </span>
-                  ))}
-                  {instructions.diverged && (
-                    <span
-                      className="wo-doc-chip is-warn"
-                      title="CLAUDE.md 与 AGENTS.md 内容不同；编辑并保存后会同步为同一份内容"
-                    >
-                      两份内容不同
-                    </span>
-                  )}
-                </span>
+                  </span>
+                )
+              ) : (
+                instructions &&
+                instructions.files.length > 0 && (
+                  <span className="wo-doc-files">
+                    {instructions.files.map((file) => (
+                      <span
+                        key={file}
+                        className={`wo-doc-chip${instructions.source === file ? ' is-source' : ''}`}
+                        title={instructions.source === file ? '当前展示此文件内容' : '工作区根目录存在此文件'}
+                      >
+                        {file}
+                      </span>
+                    ))}
+                    {instructions.diverged && (
+                      <span
+                        className="wo-doc-chip is-warn"
+                        title="CLAUDE.md 与 AGENTS.md 内容不同；编辑并保存后会同步为同一份内容"
+                      >
+                        两份内容不同
+                      </span>
+                    )}
+                  </span>
+                )
               )}
             </div>
             {!editingDoc && !instructionsLoading && !instructionsError && (
-              instructions?.source ? (
+              (instructions?.source || (instructions?.backing === 'workspace_doc' && instructions.content.trim().length > 0)) ? (
                 <button className="btn ghost" onClick={startEditDoc}>
                   编辑
                 </button>
@@ -353,7 +368,11 @@ export function WorkspaceOverview({
                 autoFocus
               />
               <div className="wo-doc-editor-foot">
-                <span className="hint">保存后会同时写入工作区根目录的 CLAUDE.md 和 AGENTS.md</span>
+                <span className="hint">
+                  {instructions?.backing === 'workspace_doc'
+                    ? '保存后会更新当前空间的 WORKSPACE.md'
+                    : '保存后会同时写入工作区根目录的 CLAUDE.md 和 AGENTS.md'}
+                </span>
                 <div className="wo-doc-editor-actions">
                   <button
                     className="btn ghost"
@@ -379,13 +398,21 @@ export function WorkspaceOverview({
               {docSaveError && <p className="wo-doc-error">{docSaveError}</p>}
             </div>
           ) : instructionsLoading ? (
-            <p className="hint">正在读取 CLAUDE.md / AGENTS.md…</p>
+            <p className="hint">正在读取工作区介绍…</p>
           ) : instructionsError ? (
             <p className="wo-doc-error">{instructionsError}</p>
-          ) : !instructions?.source ? (
+          ) : !instructions?.source && !(instructions?.backing === 'workspace_doc' && instructions.content.trim().length > 0) ? (
             <div className="wo-doc-empty">
               <p className="hint">
-                根目录暂无 <code>CLAUDE.md</code> 或 <code>AGENTS.md</code>。新建后会同时写入这两个文件，作为工作区介绍与 Bot 默认上下文。
+                {instructions?.backing === 'workspace_doc' ? (
+                  <>
+                    当前空间暂无 <code>WORKSPACE.md</code>。新建后会作为空间介绍与 Bot 默认上下文。
+                  </>
+                ) : (
+                  <>
+                    根目录暂无 <code>CLAUDE.md</code> 或 <code>AGENTS.md</code>。新建后会同时写入这两个文件，作为工作区介绍与 Bot 默认上下文。
+                  </>
+                )}
               </p>
             </div>
           ) : (
@@ -534,7 +561,6 @@ export function WorkspaceOverview({
             <span className="wo-knowledge-meta">
               <span className="wo-knowledge-chip">自动收录</span>
               <span className="wo-knowledge-chip">按路径注入</span>
-              <span className="wo-knowledge-chip">未核验标注</span>
               {!isLife && (
                 <span className="wo-knowledge-path mono">~/.paboot/workspaces/&lt;id&gt;/</span>
               )}

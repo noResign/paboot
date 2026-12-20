@@ -39,7 +39,7 @@ class NewSessionViewModel(
     private val _selectedWorkspaceId = MutableStateFlow(WorkspaceSelection.current())
     val selectedWorkspaceId = _selectedWorkspaceId.asStateFlow()
 
-    private val _permissionMode = MutableStateFlow("ask")
+    private val _permissionMode = MutableStateFlow("auto")
     val permissionMode = _permissionMode.asStateFlow()
 
     /** The workspace whose defaults have already been applied to this form. */
