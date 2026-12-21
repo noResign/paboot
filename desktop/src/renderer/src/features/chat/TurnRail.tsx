@@ -10,6 +10,10 @@ interface HoverState {
 
 const CARD_ESTIMATED_HEIGHT = 148;
 const CARD_EDGE_MARGIN = 12;
+/** Height budget the dots try to fit into before the rail scrolls internally. */
+const RAIL_FIT_HEIGHT = 400;
+const BASE_PITCH = 13;
+const MIN_PITCH = 4;
 
 /**
  * Left-margin conversation turn minimap: one dot per user turn with a hover
@@ -100,12 +104,17 @@ export function TurnRail({
   }
 
   const lastId = turns[turns.length - 1]!.id;
+  const pitch = Math.max(
+    MIN_PITCH,
+    Math.min(BASE_PITCH, Math.floor(RAIL_FIT_HEIGHT / Math.max(turns.length, 1))),
+  );
 
   return (
     <>
       <nav
         ref={navRef}
-        className="turn-rail"
+        className={`turn-rail${pitch <= 6 ? ' is-dense' : ''}`}
+        style={{ ['--turn-rail-pitch' as string]: `${pitch}px` }}
         aria-label="对话轮次导航"
         onMouseLeave={() => setHovered(null)}
       >

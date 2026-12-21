@@ -112,6 +112,7 @@ import com.noresign.paboot.ui.chat.VoiceInputOverlay
 import com.noresign.paboot.ui.chat.PermissionDialog
 import com.noresign.paboot.ui.chat.toolLabel
 import com.noresign.paboot.model.chat.ContextUsage
+import com.noresign.paboot.model.chat.runtimeQuotaBadge
 import com.noresign.paboot.ui.component.ContextRing
 import com.noresign.paboot.util.formatTokens
 import com.noresign.paboot.viewmodel.ChatViewModel
@@ -170,6 +171,7 @@ fun ChatScreen(
     val models by viewModel.models.collectAsState()
     val modelsLoading by viewModel.modelsLoading.collectAsState()
     val modelsError by viewModel.modelsError.collectAsState()
+    val quota by viewModel.quota.collectAsState()
     val transcribing by viewModel.transcribing.collectAsState()
     val voiceError by viewModel.voiceError.collectAsState()
     val currentSessionId = activeSessionId ?: sessionId
@@ -1039,6 +1041,18 @@ fun ChatScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // 订阅额度：只有订阅套餐登录才有数值，API key 登录不占位。
+                runtimeQuotaBadge(quota)?.let { badge ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        badge.text,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.semantics {
+                            contentDescription = badge.detail.replace('\n', ' ')
+                        },
+                    )
+                }
                 Spacer(modifier = Modifier.height(12.dp))
 
                 if (modelsLoading && models.isEmpty()) {

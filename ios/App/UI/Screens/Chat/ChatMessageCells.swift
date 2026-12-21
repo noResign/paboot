@@ -281,11 +281,8 @@ final class AssistantMessageCell: UITableViewCell {
         }
         let traceChanged = wasTraceHidden != traceView.isHidden
 
-        var visibleBlocks: [ContentBlock] = []
-        if !split.finalText.isEmpty {
-            visibleBlocks.append(.text(split.finalText))
-        }
-        visibleBlocks.append(contentsOf: split.outsideBlocks)
+        // 正文与提问卡按真实先后顺序渲染：回答提问后继续写出的正文留在卡片下方。
+        let visibleBlocks = split.bubbleItems
 
         let items = Self.renderItems(visibleBlocks)
         let kinds = items.map(Self.kind)

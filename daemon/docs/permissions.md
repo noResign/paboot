@@ -113,8 +113,10 @@ claude 要执行工具 → hook(dist/permission-hook.js) → POST /api/internal/
 - 切换权限模式不会清空已有 grant；切到 `bypass` 时 grant 暂时不生效，切回后继续生效；
 - 权限模式只影响后续 Run，当前 Run 已经在使用的 hook/模式不会热切换。
 
-- **超时三层对齐**：审批决策窗口由 `PABOOT_PERMISSION_TIMEOUT_SECONDS` 统一控制（默认 120 秒），
-  daemon 定时器、hook 轮询兜底、Claude hook 的 `timeout` 都从它推导。
+- **超时三层对齐**：审批决策窗口由 `PABOOT_PERMISSION_TIMEOUT_SECONDS` 统一控制（**默认 300 秒 /
+  5 分钟**：人不在电脑前也来得及看到手机上的卡片），daemon 定时器、hook 轮询兜底、Claude hook 的
+  `timeout` 都从它推导；builtin 的 `AskUserQuestion` 用同一个窗口等答案，它的工具级超时自动取
+  `窗口 + 15s`，不会在卡片还挂着的时候先被工具超时打断。
 - **审批解决广播**：被审批的请求如果已经广播给客户端，之后无论用户决策、`allow-all`、超时还是
   run 清理导致状态变化，daemon 都会向该 run 的 SSE 推送一条同 `permissionId` 的状态帧。
 

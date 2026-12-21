@@ -14,9 +14,18 @@ struct ProviderDraft {
 
 @MainActor
 final class ProviderViewModel {
+    struct RuntimeQuotaEntry {
+        var loading = true
+        var quota: RuntimeQuotaDto?
+        var unsupportedByDaemon = false
+    }
+
     struct State {
         var isLoading = true
         var providers: [ProviderDto] = []
+        var runtimes: [AgentDto] = []
+        var runtimesLoading = true
+        var runtimeQuotas: [String: RuntimeQuotaEntry] = [:]
         var defaultModel: String?
         var memoryModel: String?
         var busy = false
@@ -29,6 +38,7 @@ final class ProviderViewModel {
     private let repository: ProviderRepository
     private let workspaceRepository: WorkspaceRepository
     private var generation = 0
+    private var quotaGeneration = 0
 
     init(
         repository: ProviderRepository = ProviderRepository(),
@@ -36,6 +46,82 @@ final class ProviderViewModel {
     ) {
         self.repository = repository
         self.workspaceRepository = workspaceRepository
+    }
+
+    func loadRuntimeQuotas(forceRefresh: Bool = false) async {
+        quotaGeneration += 1
+        let current = quotaGeneration
+        state.runtimesLoading = true
+        do {
+            let agents = try await repository.agents()
+            guard current == quotaGeneration else { return }
+            let available = agents
+                .filter(\.available)
+                .sorted { lhs, rhs in
+                    if lhs.id == rhs.id { return false }
+                    if lhs.id == "builtin" { return true }
+                    if rhs.id == "builtin" { return false }
+                    return false
+                }
+            var initial: [String: RuntimeQuotaEntry] = [:]
+            for agent in available {
+                initial[agent.id] = RuntimeQuotaEntry(loading: true)
+            }
+            state.runtimes = available
+            state.runtimesLoading = false
+            state.runtimeQuotas = initial
+
+            for agent in available {
+                Task { [weak self] in
+                    guard let self else { return }
+                    let entry: RuntimeQuotaEntry
+                    do {
+                        let quota = try await repository.quota(agentId: agent.id, refresh: forceRefresh)
+                        entry = RuntimeQuotaEntry(loading: false, quota: quota)
+                    } catch ProviderRepositoryError.unsupported {
+                        entry = RuntimeQuotaEntry(loading: false, quota: nil, unsupportedByDaemon: true)
+                    } catch {
+                        entry = RuntimeQuotaEntry(loading: false, quota: nil, unsupportedByDaemon: false)
+                    }
+                    guard current == quotaGeneration else { return }
+                    state.runtimeQuotas[agent.id] = entry
+                }
+            }
+        } catch {
+            guard current == quotaGeneration else { return }
+            state.runtimesLoading = false
+        }
+    }
+
+    func refreshRuntimeQuotas() async {
+        await loadRuntimeQuotas(forceRefresh: true)
+    }
+
+    static func remainingPercent(_ window: QuotaWindowDto) -> Int {
+        max(0, min(100, Int((100.0 - window.utilization).rounded())))
+    }
+
+    static func quotaUnavailableLabel(for entry: RuntimeQuotaEntry) -> String {
+        guard let quota = entry.quota else {
+            return entry.unsupportedByDaemon ? "当前 daemon 暂不支持额度查询" : "额度查询失败"
+        }
+        if quota.reason == "custom_provider" { return "自定义中转（按量计费）" }
+        if quota.reason == "custom_model" { return "自定义模型（按量计费）" }
+        if quota.billing == "api_key" { return "API Key 计费（无滚动额度）" }
+        switch quota.reason {
+        case "not_logged_in":
+            return "未登录订阅账号"
+        case "token_expired":
+            return "订阅凭据已过期"
+        case "disabled":
+            return "已关闭非对话流量"
+        case "fetch_failed":
+            return "额度获取失败"
+        case "no_data":
+            return "暂无额度数据"
+        default:
+            return "不支持订阅额度"
+        }
     }
 
     func load() async {

@@ -768,6 +768,8 @@ final class ChatViewController: UIViewController {
             "\(state.sessionAgents.count)",
             state.models.map(\.id).joined(separator: ","),
             state.modelParameters.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: ","),
+            ChatViewModel.quotaSummary(for: state.quota) ?? "",
+            ChatViewModel.quotaMenuSubtitle(for: state.quota) ?? "",
         ].joined(separator: "|")
 
         guard signature != menuSignature else { return }
@@ -819,6 +821,16 @@ final class ChatViewController: UIViewController {
             ?? state.models.first(where: { $0.isDefault })?.id
             ?? state.models.first?.id
         var modelChildren: [UIMenuElement] = []
+        // 订阅额度：只有订阅套餐才有这一行；API key 登录时菜单里不占位。
+        if let summary = ChatViewModel.quotaSummary(for: state.quota) {
+            modelChildren.append(
+                UIAction(
+                    title: summary,
+                    subtitle: ChatViewModel.quotaMenuSubtitle(for: state.quota),
+                    attributes: .disabled
+                ) { _ in }
+            )
+        }
         if state.models.isEmpty {
             modelChildren.append(
                 UIAction(title: "暂无可选模型", attributes: .disabled) { _ in }

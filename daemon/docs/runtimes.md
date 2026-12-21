@@ -209,3 +209,44 @@ daemon 按 run 组装 `ToolServerSpec[]`（内置 `paboot_tasks` / `paboot_todos
 
 新增 runtime 时，只要它的 `listModels` 返回带 `parameters` 的目录，并在 spawn/RPC 参数里消费
 `modelParameters`，就自动获得模型与参数选择能力。
+
+## 订阅额度（`GET /api/agents/:id/quota`）
+
+回答「这个 runtime 的订阅套餐还剩多少」，供客户端的模型选择浮层展示。实现在
+`runtimes/quota.ts`，由 `Registry.quota()` 缓存（成功 60 秒 / 失败 20 秒）。
+
+**只有订阅（`billing: 'subscription'`）才展示**：自己填 API key 的运行时按 token 计费、没有滚动
+窗口，客户端此时不占位（空徽标比没有徽标更糟）。各 runtime 的取值方式：
+
+| runtime | 数据来源 | 结论 |
+|---|---|---|
+| Codex | `codex app-server` 的 RPC `account/rateLimits/read`（`rateLimitsByLimitId.codex` 优先，回退兼容的 `rateLimits`）；`auth.json` 的 `auth_mode === 'chatgpt'` 才算订阅 | 有 5 小时 / 每周窗口 + `planType`；`auth_mode: 'apikey'` 或 `OPENAI_API_KEY` → `api_key`，不出网 |
+| Claude Code | CLI `/usage` 调的同一个端点 `GET https://api.anthropic.com/api/oauth/usage`（bearer = `~/.claude/.credentials.json` 的 `claudeAiOauth.accessToken`，需 `anthropic-beta: oauth-2025-04-20`）。响应优先读通用 `limits[]`（含按模型分的周窗），没有则回退 `five_hour` / `seven_day` | 见下「自定义 provider / 自定义模型」；凭据过期不代刷（要写用户凭据库），答 `token_expired` |
+| DeepSeek Harness | 无订阅面；`/user/balance` 报的是余额（钱）不是窗口 | 恒答 `api_key` + `supported: false` |
+| Antigravity | 执行 `agy usage --json`，解析 `command.data.groups[].buckets[]`（`remaining_fraction` 0–1 取反为 `utilization`、`reset_time` 转 epoch ms） | 按模型分组（如 `Gemini 5 小时` / `Gemini 每周`、`Claude/GPT 5 小时` / `Claude/GPT 每周`）；未登录答 `not_logged_in`，超时（25 秒）或失败答 `fetch_failed` |
+| Builtin | 走 `providers.json` 里的 API key | 恒答 `api_key` + `supported: false` |
+
+**自定义 provider / 自定义模型一律判为 `api_key`**（不出网、不占位）：Codex 和 Claude Code 都能挂
+第三方模型路由，那种情况下根本没有「订阅套餐的滚动窗口」可看。为避免误把按量计费伪装成订阅额度，
+判定采取保守策略——**进程 env 与 CLI 配置文件取并集，任一来源指向自定义路由即隐藏额度**：
+
+- **Claude Code**（`claudeCustomRoute`，合并进程 env 与 `$CLAUDE_CONFIG_DIR` 下 `settings.json` /
+  `settings.local.json` 的 `env`）：任一来源出现 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_AUTH_TOKEN` →
+  `api_key`；启用了 `CLAUDE_CODE_USE_BEDROCK` / `CLAUDE_CODE_USE_VERTEX` / `CLAUDE_CODE_USE_FOUNDRY`，
+  或 `ANTHROPIC_BASE_URL` 的主机不是 `api.anthropic.com` → `custom_provider`；`ANTHROPIC_MODEL` /
+  `ANTHROPIC_SMALL_FAST_MODEL` / `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` 不是 Claude 模型或官方别名
+  （`sonnet` / `opus` / `haiku` / `default`，兼容 `[1m]` 等后缀）→ `custom_model`。
+- **Codex**（`codexCustomRoute`）：`$CODEX_HOME/config.toml` 的**顶层** `model_provider`（第一个
+  `[section]` 之前）不是 `openai`，或环境变量 `OPENAI_BASE_URL` 的主机不是 `api.openai.com` → `custom_provider`。
+- Claude Code 的 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` 打开时也不去调用量端点
+  （`reason: 'disabled'`）——那是用户自己关掉非对话流量的开关。
+
+**安全与隐私**：凭据只在 daemon 内读，不落日志、不进响应、不缓存；对外只有百分比与重置时间。
+`Authorization` / `x-api-key` 一类的值不会出现在 `error` 字段里。
+
+**失败即隐藏**：`supported: false`（`reason` 给 `api_key` / `custom_provider` / `custom_model` /
+`not_logged_in` / `token_expired` / `no_data` / `fetch_failed` / `disabled` / `unsupported`）不是
+错误，客户端渲染前必须检查 `billing === 'subscription' && supported`，两种登录方式之间不要互相顶替。
+
+Claude 的 `/api/oauth/usage` 不在 Anthropic 公开 API 文档里，是与 CLI 的 `/usage` 对齐的私有端点：
+它一旦发生变化，这里只会退化成「没有徽标」，不会让模型选择器报错。

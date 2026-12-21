@@ -6,9 +6,16 @@ import { ANTIGRAVITY_BIN, detectAntigravity } from './antigravity/detect.js';
 import { listAntigravityModels } from './antigravity/models.js';
 import { DEEPSEEK_BIN, detectDeepSeek } from './deepseek/detect.js';
 import { listDeepSeekModels } from './deepseek/models.js';
+import {
+  probeAntigravityQuota,
+  probeClaudeQuota,
+  probeCodexQuota,
+  unsupportedQuota,
+} from './quota.js';
 import { log } from '../platform/log.js';
 import type { RuntimeDriver } from './RuntimeDriver.js';
 import type { ModelOption, RuntimeAdapter, RuntimeDetection } from './types.js';
+import type { RuntimeQuotaDto } from '../types/api.js';
 
 /**
  * A runtime the daemon knows about but which cannot implement `RuntimeAdapter`.
@@ -41,10 +48,19 @@ export interface Registry {
   detection(id: string): RuntimeDetection | undefined;
   /** Models offered by a runtime, or `undefined` for an unknown runtime. */
   listModels(id: string, env: NodeJS.ProcessEnv): Promise<ModelOption[] | undefined>;
+  /**
+   * Subscription quota (how much of the plan is left) for a runtime, or
+   * `undefined` for an unknown runtime. Runtimes without a plan surface — an
+   * API-key login, DeepSeek Harness, the builtin runtime — answer with
+   * `supported: false`, which is not an error.
+   */
+  quota(id: string, env: NodeJS.ProcessEnv): Promise<RuntimeQuotaDto | undefined>;
   /** Register the execution driver for a runtime id (argv or RPC). */
   registerDriver(driver: RuntimeDriver): void;
-  /** Drop detection/model caches after provider configuration changes. */
+  /** Drop detection/model/quota caches after provider configuration changes. */
   invalidate(id: string): void;
+  /** Drop only the cached quota snapshot (e.g. `?refresh=1` on the quota route). */
+  invalidateQuota(id: string): void;
   /** The driver for a runtime, if one is registered. */
   driver(id: string): RuntimeDriver | undefined;
 }
@@ -157,6 +173,66 @@ export function createRegistry(options: RegistryOptions = {}): Registry {
     return promise;
   };
 
+  // A quota read is a network round-trip (Anthropic) or a process spawn (Codex),
+  // so a picker opened twice must not pay for it twice.
+  const QUOTA_CACHE_MS = 60_000;
+  const QUOTA_FAILURE_CACHE_MS = 20_000;
+  const quotaCache = new Map<string, { at: number; ttl: number; quota: RuntimeQuotaDto }>();
+  const quotaInflight = new Map<string, Promise<RuntimeQuotaDto>>();
+  const quotaGeneration = new Map<string, number>();
+
+  const bumpQuotaGeneration = (id: string): void => {
+    quotaGeneration.set(id, (quotaGeneration.get(id) ?? 0) + 1);
+  };
+
+  const quotaProbes = new Map<string, (env: NodeJS.ProcessEnv) => Promise<RuntimeQuotaDto>>([
+    ['claude', (env) => probeClaudeQuota(env)],
+    ['codex', (env) => probeCodexQuota({ bin: CODEX_BIN, env })],
+    ['antigravity', (env) => probeAntigravityQuota({ bin: ANTIGRAVITY_BIN, env })],
+    // The builtin runtime talks to whatever `providers.json` holds, and DeepSeek
+    // Harness authenticates with an API key: neither has a plan to report.
+    [BUILTIN_RUNTIME_ID, async () => unsupportedQuota(BUILTIN_RUNTIME_ID, 'api_key', 'api_key')],
+    ['deepseek', async () => unsupportedQuota('deepseek', 'api_key', 'api_key')],
+  ]);
+
+  const quota = async (id: string, env: NodeJS.ProcessEnv): Promise<RuntimeQuotaDto | undefined> => {
+    const probe = quotaProbes.get(id);
+    if (!probe) return undefined;
+
+    const cached = quotaCache.get(id);
+    if (cached && Date.now() - cached.at < cached.ttl) return cached.quota;
+
+    const inflight = quotaInflight.get(id);
+    if (inflight) return inflight;
+
+    const gen = quotaGeneration.get(id) ?? 0;
+    const promise = probe(env)
+      .then((result) => {
+        if ((quotaGeneration.get(id) ?? 0) === gen) {
+          quotaCache.set(id, {
+            at: Date.now(),
+            ttl: result.supported ? QUOTA_CACHE_MS : QUOTA_FAILURE_CACHE_MS,
+            quota: result,
+          });
+        }
+        return result;
+      })
+      .catch((err: unknown) => {
+        log.warn(`failed to read quota for ${id}: ${err instanceof Error ? err.message : String(err)}`);
+        const fallback = unsupportedQuota(id, 'unknown', 'fetch_failed');
+        if ((quotaGeneration.get(id) ?? 0) === gen) {
+          quotaCache.set(id, { at: Date.now(), ttl: QUOTA_FAILURE_CACHE_MS, quota: fallback });
+        }
+        return fallback;
+      })
+      .finally(() => {
+        if (quotaInflight.get(id) === promise) quotaInflight.delete(id);
+      });
+
+    quotaInflight.set(id, promise);
+    return promise;
+  };
+
   return {
     adapters() {
       return [...adapters.values()];
@@ -169,6 +245,7 @@ export function createRegistry(options: RegistryOptions = {}): Registry {
       return detections.get(id);
     },
     listModels,
+    quota,
     registerDriver(driver) {
       drivers.set(driver.id, driver);
     },
@@ -176,6 +253,14 @@ export function createRegistry(options: RegistryOptions = {}): Registry {
       detections.delete(id);
       modelCache.delete(id);
       modelInflight.delete(id);
+      bumpQuotaGeneration(id);
+      quotaCache.delete(id);
+      quotaInflight.delete(id);
+    },
+    invalidateQuota(id) {
+      bumpQuotaGeneration(id);
+      quotaCache.delete(id);
+      quotaInflight.delete(id);
     },
     driver(id) {
       return drivers.get(id);

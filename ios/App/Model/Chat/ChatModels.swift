@@ -151,6 +151,10 @@ struct AssistantTraceSplit: Equatable {
     var traceBlocks: [ContentBlock]
     var finalText: String
     var outsideBlocks: [ContentBlock]
+    /// 气泡内按真实先后顺序排列的正文与提问/提示卡。提问卡会阻塞 run，回答后
+    /// 模型在同一条消息里继续输出，所以正文必须留在卡片下方（对齐桌面端
+    /// `outsideItems` / Android `bubbleItems`）。
+    var bubbleItems: [ContentBlock]
 }
 
 func splitAssistantTrace(_ blocks: [ContentBlock]) -> AssistantTraceSplit {
@@ -164,29 +168,23 @@ func splitAssistantTrace(_ blocks: [ContentBlock]) -> AssistantTraceSplit {
         }
     }
 
-    var finalTextIdx = -1
-    for idx in blocks.indices.reversed() {
-        if idx > lastWorkIdx, case .text(let text) = blocks[idx],
-           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            finalTextIdx = idx
-            break
-        }
-    }
-
     var traceBlocks: [ContentBlock] = []
     var outsideBlocks: [ContentBlock] = []
+    var bubbleItems: [ContentBlock] = []
     var finalParts: [String] = []
 
     for (idx, block) in blocks.enumerated() {
         switch block {
         case .question, .notice:
             outsideBlocks.append(block)
+            bubbleItems.append(block)
         case .text(let text):
-            if finalTextIdx >= 0 && idx >= finalTextIdx {
-                finalParts.append(text)
-            } else if lastWorkIdx < 0 {
-                finalParts.append(text)
-            } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if idx > lastWorkIdx {
+                if !isBlankText(text) {
+                    bubbleItems.append(block)
+                    finalParts.append(text)
+                }
+            } else if !isBlankText(text) {
                 traceBlocks.append(block)
             }
         case .thinking, .tool:
@@ -197,8 +195,13 @@ func splitAssistantTrace(_ blocks: [ContentBlock]) -> AssistantTraceSplit {
     return AssistantTraceSplit(
         traceBlocks: traceBlocks,
         finalText: finalParts.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines),
-        outsideBlocks: outsideBlocks
+        outsideBlocks: outsideBlocks,
+        bubbleItems: bubbleItems
     )
+}
+
+private func isBlankText(_ text: String) -> Bool {
+    text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 }
 
 func describeTraceSummary(

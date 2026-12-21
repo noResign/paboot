@@ -44,7 +44,8 @@ export class PermissionManager {
   private readonly timeoutMs: number;
   private readonly onResolved?: (req: PermissionRequest) => void;
 
-  constructor(timeoutMs = 120_000, onResolved?: (req: PermissionRequest) => void) {
+  /** Default window is 5 minutes; production always passes `config.permissionTimeoutMs`. */
+  constructor(timeoutMs = 300_000, onResolved?: (req: PermissionRequest) => void) {
     this.timeoutMs = timeoutMs;
     this.onResolved = onResolved;
   }

@@ -61,9 +61,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.noresign.paboot.data.local.SecretStore
+import com.noresign.paboot.model.chat.quotaRemainingPercent
+import com.noresign.paboot.model.chat.quotaUnavailableLabel
+import com.noresign.paboot.model.chat.resetCountdown
+import com.noresign.paboot.network.daemon.dto.AgentDto
 import com.noresign.paboot.network.daemon.dto.ProviderDto
+import com.noresign.paboot.ui.identity.RuntimeIdentities
 import com.noresign.paboot.ui.theme.LocalSemanticColors
 import com.noresign.paboot.viewmodel.ProviderDraft
+import com.noresign.paboot.viewmodel.ProviderUiState
 import com.noresign.paboot.viewmodel.ProviderViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -151,6 +157,16 @@ fun ProviderManagementScreen(
             contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (state.runtimesLoading || state.runtimes.isNotEmpty()) {
+                item {
+                    RuntimeQuotasCard(
+                        runtimes = state.runtimes,
+                        runtimesLoading = state.runtimesLoading,
+                        quotas = state.runtimeQuotas,
+                        onRefresh = { viewModel.refreshRuntimeQuotas() },
+                    )
+                }
+            }
             if (availableDefaultChoices.isNotEmpty()) {
                 item {
                     GlobalModelRolesCard(
@@ -470,6 +486,145 @@ private fun GlobalModelRolesCard(
                     )
                 }
                 TextButton(onClick = onPickMemory, enabled = !busy) { Text("选择") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RuntimeQuotasCard(
+    runtimes: List<AgentDto>,
+    runtimesLoading: Boolean,
+    quotas: Map<String, ProviderUiState.RuntimeQuotaEntry>,
+    onRefresh: () -> Unit,
+) {
+    val anyLoading = runtimesLoading || quotas.values.any { it.loading }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "已接入 Runtime",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onRefresh, enabled = !anyLoading) {
+                    Text(if (anyLoading) "刷新中…" else "刷新额度")
+                }
+            }
+            if (runtimesLoading && runtimes.isEmpty()) {
+                Text(
+                    "正在检测本机已接入的 Runtime…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                runtimes.forEachIndexed { index, agent ->
+                    if (index > 0) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    val identity = RuntimeIdentities.of(agent.id)
+                    val entry = quotas[agent.id]
+                    val quota = entry?.quota
+                    val planType = quota?.planType?.takeIf { it.isNotBlank() }
+                    val windows = if (quota != null && quota.billing == "subscription" && quota.supported) {
+                        quota.windows.filter { it.utilization.isFinite() && (it.label.isNotBlank() || it.id.isNotBlank()) }
+                    } else {
+                        emptyList()
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(identity.color),
+                            )
+                            Text(
+                                identity.displayName.ifBlank { agent.name },
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (planType != null) {
+                                ProviderBadge(
+                                    text = planType,
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        when {
+                            entry == null || entry.loading -> {
+                                Text(
+                                    "查询中…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            windows.isNotEmpty() -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    windows.forEach { window ->
+                                        val label = window.label.ifBlank { window.id.ifBlank { "额度" } }
+                                        val left = quotaRemainingPercent(window)
+                                        val reset = resetCountdown(window.resetsAt)
+                                        val leftColor = when {
+                                            left == 0 -> MaterialTheme.colorScheme.error
+                                            left <= 20 -> LocalSemanticColors.current.warning
+                                            else -> MaterialTheme.colorScheme.primary
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text(
+                                                label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                "剩 $left%",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = leftColor,
+                                            )
+                                            if (reset.isNotEmpty()) {
+                                                Text(
+                                                    reset,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            else -> {
+                                Text(
+                                    quotaUnavailableLabel(quota, entry.failedCode),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

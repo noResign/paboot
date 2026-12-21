@@ -56,6 +56,43 @@ data class AgentModelsResponse(
     val models: List<ModelOptionDto> = emptyList(),
 )
 
+/** 订阅套餐里一个计量窗口（5 小时 / 每周 / 限定模型的每周…）。 */
+@Serializable
+data class QuotaWindowDto(
+    val id: String,
+    /** 可直接渲染的标签：`5 小时`、`每周`、`每周 · Sonnet`。 */
+    val label: String = "",
+    /** 该窗口已用掉的百分比，0–100。 */
+    val utilization: Double = 0.0,
+    /** 窗口重置时间（epoch ms）；runtime 不提供时为 null。 */
+    val resetsAt: Long? = null,
+    val windowMins: Long? = null,
+)
+
+/**
+ * `GET /api/agents/:id/quota` —— 订阅套餐还剩多少。
+ *
+ * 只有 `billing == "subscription"` 才值得展示：自己填 API key 的 runtime（DeepSeek
+ * Harness、内置 runtime）按 token 计费，没有滚动窗口。
+ */
+@Serializable
+data class RuntimeQuotaDto(
+    val runtime: String = "",
+    /** subscription / api_key / none / unknown。 */
+    val billing: String = "unknown",
+    val supported: Boolean = false,
+    val reason: String? = null,
+    val planType: String? = null,
+    val windows: List<QuotaWindowDto> = emptyList(),
+    val fetchedAt: Long? = null,
+    val error: String? = null,
+)
+
+@Serializable
+data class RuntimeQuotaResponse(
+    val quota: RuntimeQuotaDto = RuntimeQuotaDto(),
+)
+
 // ── 会话里的 agent（一份可复用的助手定义）──────────────────────────
 //
 // 与上面的 [AgentDto] 区分：那个是「后端插件的 runtime」（claude / codex），

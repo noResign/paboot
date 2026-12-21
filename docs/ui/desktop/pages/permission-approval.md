@@ -41,7 +41,7 @@
 
 **其余完全沿用移动端**：按工具类型渲染（`Bash` 全文等宽可滚动、`Write` 路径+内容、
 `Edit` 路径+diff、Codex `Permissions` 的路径/网络/`special` 中文标签、其他通用 JSON）、
-警示图标 + 「⟨Agent⟩ 请求执行」、安全提示小字、`超时未处理将自动拒绝`（**不写死 120 秒**）、
+警示图标 + 「⟨Agent⟩ 请求执行」、安全提示小字、`超时未处理将自动拒绝`（**不写死秒数**，实际窗口由 daemon 的 `PABOOT_PERMISSION_TIMEOUT_SECONDS` 决定，默认 5 分钟）、
 三个按钮（允许 / 允许全部（本 Session）/ 拒绝 + 理由输入）、以及「允许全部」的作用域说明与
 Codex `Permissions` 的例外文案。
 

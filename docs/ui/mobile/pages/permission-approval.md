@@ -28,7 +28,7 @@
 2. 工具名（如 `Bash` / `Write`）。
 3. **工具参数主体**：按上表渲染。
 4. 安全提示小字："此操作可能修改文件或系统，请确认安全后再允许。"
-5. 超时提示：`超时未处理将自动拒绝`（不写死 120 秒，超时值由 daemon 配置决定）。
+5. 超时提示：`超时未处理将自动拒绝`（不写死秒数，超时值由 daemon 的 `PABOOT_PERMISSION_TIMEOUT_SECONDS` 决定，默认 5 分钟）。
 6. 操作按钮：
    - **允许**（primary）→ `{decision: "allow"}`；
    - **允许全部（本 Session）**（secondary）→ `{decision: "allow_all"}`；

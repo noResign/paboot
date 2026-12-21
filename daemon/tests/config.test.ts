@@ -80,4 +80,22 @@ describe('loadConfig', () => {
       path.join(dir, '.paboot'),
     );
   });
+
+  it('defaults the approval window to five minutes and still honours the env override', () => {
+    const dir = tempHome();
+    const base = { workspace: path.join(dir, 'proj'), port: 4780 };
+
+    // 5 minutes: an operator away from the desk still has time to answer.
+    expect(loadConfig({}, base).permissionTimeoutMs).toBe(300_000);
+    expect(loadConfig({ PABOOT_PERMISSION_TIMEOUT_SECONDS: '45' }, base).permissionTimeoutMs).toBe(
+      45_000,
+    );
+    // 0 / garbage fall back to the default instead of disabling the window.
+    expect(loadConfig({ PABOOT_PERMISSION_TIMEOUT_SECONDS: '0' }, base).permissionTimeoutMs).toBe(
+      300_000,
+    );
+    expect(loadConfig({ PABOOT_PERMISSION_TIMEOUT_SECONDS: 'nope' }, base).permissionTimeoutMs).toBe(
+      300_000,
+    );
+  });
 });

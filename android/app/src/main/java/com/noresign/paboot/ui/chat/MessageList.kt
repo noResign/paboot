@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
+import com.noresign.paboot.model.chat.BubbleItem
 import com.noresign.paboot.model.chat.ChatUiMessage
 import com.noresign.paboot.model.chat.ContentBlock
 import com.noresign.paboot.model.chat.splitAssistantTrace
@@ -270,14 +271,12 @@ internal fun AssistantBlock(
                 live = live,
             )
         }
-        if (split.finalText.isNotEmpty()) {
-            TextBlock(split.finalText, streaming = !message.done)
-        }
-        split.outsideBlocks.forEach { block ->
-            when (block) {
-                is ContentBlock.Question -> QuestionCard(block, streaming, onAnswer)
-                is ContentBlock.Notice -> NoticeLine(block.text)
-                else -> Unit
+        // 按真实先后顺序渲染：提问卡之后模型继续写出的正文留在卡片下方。
+        split.bubbleItems.forEach { item ->
+            when (item) {
+                is BubbleItem.Text -> TextBlock(item.text, streaming = !message.done)
+                is BubbleItem.Question -> QuestionCard(item.block, streaming, onAnswer)
+                is BubbleItem.Notice -> NoticeLine(item.text)
             }
         }
         if (message.error != null) {
@@ -287,7 +286,7 @@ internal fun AssistantBlock(
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        if (message.done && !hasAnyTrace && split.finalText.isEmpty() && split.outsideBlocks.isEmpty() && message.error == null) {
+        if (message.done && !hasAnyTrace && split.bubbleItems.isEmpty() && message.error == null) {
             Text(
                 text = "（无回复）",
                 style = MaterialTheme.typography.bodySmall,

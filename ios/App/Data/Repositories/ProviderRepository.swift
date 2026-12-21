@@ -5,6 +5,7 @@ import PabootProtocol
 enum ProviderRepositoryError: Error, Equatable {
     case notConnected
     case unauthorized
+    case unsupported
     case failed(String)
 }
 
@@ -15,6 +16,8 @@ extension ProviderRepositoryError: LocalizedError {
             return "当前没有连接，请先连接 daemon"
         case .unauthorized:
             return "token 已失效，请重新连接 daemon"
+        case .unsupported:
+            return "当前 daemon 暂不支持此能力"
         case .failed(let message):
             return message
         }
@@ -27,6 +30,26 @@ final class ProviderRepository {
 
     init(session: DaemonSession = .shared) {
         self.session = session
+    }
+
+    func agents() async throws -> [AgentDto] {
+        let client = try clientOrThrow()
+        do {
+            return try await client.api.agents().agents
+        } catch {
+            throw map(error)
+        }
+    }
+
+    func quota(agentId: String, refresh: Bool = false) async throws -> RuntimeQuotaDto {
+        let client = try clientOrThrow()
+        do {
+            return try await client.api.quota(agentId: agentId, refresh: refresh).quota
+        } catch PabootError.http(let status, _) where status == 404 {
+            throw ProviderRepositoryError.unsupported
+        } catch {
+            throw map(error)
+        }
     }
 
     func list() async throws -> [ProviderDto] {

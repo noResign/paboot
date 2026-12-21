@@ -65,12 +65,14 @@ fun describeToolGroup(tools: List<ContentBlock.ToolUse>): String {
  * 与桌面端 `splitAssistantContent` 一致的执行轨迹拆分：
  * - 最后一个思考/工具块之后的最终正文留在气泡外作为回答主体；
  * - 之前的思考、工具调用与过程说明归入可折叠的运行轨迹；
- * - 提问卡（Question）与系统提示（Notice）始终展示在气泡外，不被折叠遮住。
+ * - 提问卡（Question）与系统提示（Notice）始终展示在气泡外，不被折叠遮住；
+ * - `bubbleItems` 保持气泡内的真实先后顺序（对齐桌面端 `outsideItems`）。
  */
 data class AssistantTraceSplit(
     val traceBlocks: List<ContentBlock>,
     val finalText: String,
     val outsideBlocks: List<ContentBlock>,
+    val bubbleItems: List<BubbleItem>,
 )
 
 fun splitAssistantTrace(blocks: List<ContentBlock>): AssistantTraceSplit {
@@ -80,26 +82,27 @@ fun splitAssistantTrace(blocks: List<ContentBlock>): AssistantTraceSplit {
             lastWorkIdx = idx
         }
     }
-    var finalTextIdx = -1
-    for (idx in blocks.indices.reversed()) {
-        val block = blocks[idx]
-        if (idx > lastWorkIdx && block is ContentBlock.Text && block.text.isNotBlank()) {
-            finalTextIdx = idx
-            break
-        }
-    }
     val traceBlocks = mutableListOf<ContentBlock>()
     val outsideBlocks = mutableListOf<ContentBlock>()
+    val bubbleItems = mutableListOf<BubbleItem>()
     val finalParts = mutableListOf<String>()
 
     blocks.forEachIndexed { idx, block ->
         when (block) {
-            is ContentBlock.Question, is ContentBlock.Notice -> outsideBlocks += block
+            is ContentBlock.Question -> {
+                outsideBlocks += block
+                bubbleItems += BubbleItem.Question(block)
+            }
+            is ContentBlock.Notice -> {
+                outsideBlocks += block
+                bubbleItems += BubbleItem.Notice(block.text)
+            }
             is ContentBlock.Text -> {
-                if (finalTextIdx >= 0 && idx >= finalTextIdx) {
-                    finalParts += block.text
-                } else if (lastWorkIdx < 0) {
-                    finalParts += block.text
+                if (idx > lastWorkIdx) {
+                    if (block.text.isNotBlank()) {
+                        bubbleItems += BubbleItem.Text(block.text)
+                        finalParts += block.text
+                    }
                 } else if (block.text.isNotBlank()) {
                     traceBlocks += block
                 }
@@ -111,6 +114,7 @@ fun splitAssistantTrace(blocks: List<ContentBlock>): AssistantTraceSplit {
         traceBlocks = traceBlocks,
         finalText = finalParts.joinToString("\n\n").trim(),
         outsideBlocks = outsideBlocks,
+        bubbleItems = bubbleItems,
     )
 }
 

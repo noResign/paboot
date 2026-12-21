@@ -22,6 +22,7 @@ import type {
   ModelOptionDto,
   ProductPermissionMode,
   QuickPromptDto,
+  RuntimeQuotaDto,
 } from '../../../../shared/contract';
 
 export interface SlashCommand {
@@ -40,12 +41,15 @@ interface Props {
   models: ModelOptionDto[];
   modelsLoading?: boolean;
   modelsError: string | null;
+  /** Subscription quota of the active runtime, shown in the model picker header. */
+  quota?: RuntimeQuotaDto | null;
   /** False when the selected model cannot receive images. */
   imagesSupported: boolean;
   /** Active per-model knobs (e.g. reasoning effort). */
   modelParameters: Record<string, string>;
   onModelSelectionChange(model: string | null, parameters: Record<string, string>): void;
   onRefreshModels?(): void;
+  onModelPickerOpen?(): void;
   onSend(
     text: string,
     attachmentIds?: string[],
@@ -120,10 +124,12 @@ export function Composer({
   models,
   modelsLoading = false,
   modelsError,
+  quota = null,
   imagesSupported,
   modelParameters,
   onModelSelectionChange,
   onRefreshModels,
+  onModelPickerOpen,
   onSend,
   canStop = false,
   onStop,
@@ -675,10 +681,12 @@ export function Composer({
                 models={models}
                 modelsLoading={modelsLoading}
                 modelsError={modelsError}
+                quota={quota}
                 modelParameters={modelParameters}
                 disabled={modelDisabled}
                 onSelect={onModelSelectionChange}
                 onRefresh={modelDisabled ? undefined : onRefreshModels}
+                onOpen={modelDisabled ? undefined : onModelPickerOpen}
               />
             )}
           </div>

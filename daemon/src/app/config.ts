@@ -148,12 +148,15 @@ function resolveAuthLockoutMs(env: NodeJS.ProcessEnv): number {
   return seconds * 1000;
 }
 
-/** `PABOOT_PERMISSION_TIMEOUT_SECONDS`，默认 120；0 或非法值回退 120。 */
+/** 审批决策窗口默认 300 秒（5 分钟）：人在另一个房间也可能要几分钟才看到手机。 */
+const DEFAULT_PERMISSION_TIMEOUT_MS = 300 * 1000;
+
+/** `PABOOT_PERMISSION_TIMEOUT_SECONDS`，默认 300；0 或非法值回退 300。 */
 function resolvePermissionTimeoutMs(env: NodeJS.ProcessEnv): number {
   const raw = env.PABOOT_PERMISSION_TIMEOUT_SECONDS?.trim();
-  if (!raw) return 120 * 1000;
+  if (!raw) return DEFAULT_PERMISSION_TIMEOUT_MS;
   const seconds = Number(raw);
-  if (!Number.isFinite(seconds) || seconds < 1) return 120 * 1000;
+  if (!Number.isFinite(seconds) || seconds < 1) return DEFAULT_PERMISSION_TIMEOUT_MS;
   return seconds * 1000;
 }
 

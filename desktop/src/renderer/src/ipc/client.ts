@@ -20,6 +20,7 @@ import type {
   AgentDraftResponse,
   AgentModelsResponse,
   AgentProfileDetailResponse,
+  RuntimeQuotaResponse,
   AgentProfileRequest,
   AgentProfilesResponse,
   AgentsResponse,
@@ -230,6 +231,15 @@ export const api = {
   agents: () => request<AgentsResponse>({ method: 'GET', path: ROUTES.agents }),
   agentModels: (id: string, opts?: { refresh?: boolean }) =>
     request<AgentModelsResponse>({ method: 'GET', path: ROUTES.agentModels(id, opts?.refresh) }),
+  /** Subscription quota for a runtime; `supported: false` is the normal answer. */
+  agentQuota: (id: string, opts?: { refresh?: boolean }) =>
+    request<RuntimeQuotaResponse>({
+      method: 'GET',
+      path: ROUTES.agentQuota(id, opts?.refresh),
+      // Antigravity (`agy usage --json`) allows up to 25s on daemon; exceed that
+      // so the client does not abort a probe that is still running normally.
+      timeoutMs: 30_000,
+    }),
   providers: () => request<ProvidersResponse>({ method: 'GET', path: ROUTES.providers }),
   createProvider: (body: {
     id: string;

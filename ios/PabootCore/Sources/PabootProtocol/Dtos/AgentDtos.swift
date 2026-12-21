@@ -106,6 +106,76 @@ public struct AgentModelsResponse: Decodable, Equatable, Sendable {
     }
 }
 
+/// 订阅套餐里的一个计量窗口（5 小时 / 每周 / 限定模型的每周…）。
+public struct QuotaWindowDto: Decodable, Equatable, Sendable {
+    public let id: String
+    /// 可直接渲染的标签：`5 小时`、`每周`、`每周 · Sonnet`。
+    public let label: String
+    /// 该窗口已用掉的百分比，0–100。
+    public let utilization: Double
+    /// 窗口重置时间（epoch ms）；runtime 不提供时为 nil。
+    public let resetsAt: Int64?
+    public let windowMins: Int64?
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(String.self, forKey: .id) ?? ""
+        label = try container.decodeIfPresent(String.self, forKey: .label) ?? ""
+        utilization = try container.decodeIfPresent(Double.self, forKey: .utilization) ?? 0
+        resetsAt = try container.decodeIfPresent(Int64.self, forKey: .resetsAt)
+        windowMins = try container.decodeIfPresent(Int64.self, forKey: .windowMins)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, label, utilization, resetsAt, windowMins
+    }
+}
+
+/// `GET /api/agents/:id/quota` —— 订阅套餐还剩多少。
+///
+/// 只有 `billing == "subscription"` 才值得展示：自己填 API key 的 runtime（DeepSeek
+/// Harness、内置 runtime）按 token 计费、没有滚动窗口。
+public struct RuntimeQuotaDto: Decodable, Equatable, Sendable {
+    public let runtime: String
+    /// subscription / api_key / none / unknown。
+    public let billing: String
+    public let supported: Bool
+    public let reason: String?
+    public let planType: String?
+    public let windows: [QuotaWindowDto]
+    public let fetchedAt: Int64?
+    public let error: String?
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        runtime = try container.decodeIfPresent(String.self, forKey: .runtime) ?? ""
+        billing = try container.decodeIfPresent(String.self, forKey: .billing) ?? "unknown"
+        supported = try container.decodeIfPresent(Bool.self, forKey: .supported) ?? false
+        reason = try container.decodeIfPresent(String.self, forKey: .reason)
+        planType = try container.decodeIfPresent(String.self, forKey: .planType)
+        windows = try container.decodeIfPresent([QuotaWindowDto].self, forKey: .windows) ?? []
+        fetchedAt = try container.decodeIfPresent(Int64.self, forKey: .fetchedAt)
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case runtime, billing, supported, reason, planType, windows, fetchedAt, error
+    }
+}
+
+public struct RuntimeQuotaResponse: Decodable, Equatable, Sendable {
+    public let quota: RuntimeQuotaDto
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        quota = try container.decode(RuntimeQuotaDto.self, forKey: .quota)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case quota
+    }
+}
+
 // MARK: - 会话里的 agent（一份可复用的助手定义）
 //
 // 与上面的 `AgentDto` 区分：那个是「后端插件的 runtime」（claude / codex），

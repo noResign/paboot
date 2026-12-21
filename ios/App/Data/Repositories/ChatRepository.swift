@@ -39,6 +39,7 @@ protocol ChatRepositoryProtocol {
     func updatePermissionMode(sessionId: String, mode: String) async throws
     func updateMemoryMode(sessionId: String, mode: String) async throws
     func models(agentId: String) async throws -> [ModelOptionDto]
+    func quota(agentId: String) async throws -> RuntimeQuotaDto
     func uploadAttachment(data: Data, contentType: String) async throws -> AttachmentDto
     func attachmentData(id: String) async throws -> Data
 }
@@ -213,6 +214,16 @@ final class ChatRepository: ChatRepositoryProtocol, RunWatchingRepository {
         let client = try clientOrThrow()
         do {
             return try await client.api.models(agentId: agentId).models
+        } catch {
+            throw map(error)
+        }
+    }
+
+    /// 订阅额度：拉不到就当没有，不影响模型列表。
+    func quota(agentId: String) async throws -> RuntimeQuotaDto {
+        let client = try clientOrThrow()
+        do {
+            return try await client.api.quota(agentId: agentId).quota
         } catch {
             throw map(error)
         }

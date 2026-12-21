@@ -1,8 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../ipc/client';
 import { apiErrorOf, friendlyMessage } from '../../../../shared/errors';
+import { runtimeIdentity, sortRuntimes } from '../../../../shared/runtime-identity';
 import { Icon } from '../../ui/Icon';
-import type { ConfigResponse, ProviderDto, ProviderModelDto } from '../../../../shared/contract';
+import {
+  quotaUnavailableLabel,
+  remainingPercent,
+  resetCountdown,
+} from '../chat/quotaBadge';
+import type {
+  AgentDto,
+  ConfigResponse,
+  ProviderDto,
+  ProviderModelDto,
+  RuntimeQuotaDto,
+} from '../../../../shared/contract';
 
 type ProviderKind = 'anthropic' | 'openai';
 
@@ -77,6 +89,12 @@ interface TestStatus {
   text: string;
 }
 
+interface RuntimeQuotaEntry {
+  loading: boolean;
+  quota: RuntimeQuotaDto | null;
+  failedStatus: number | null;
+}
+
 /**
  * Provider management for the builtin runtime and Memory. The daemon's provider
  * catalog is global: one key set and one model catalog feed both consumers.
@@ -98,10 +116,18 @@ export function ProviderSection() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, TestStatus>>({});
+  const [runtimes, setRuntimes] = useState<AgentDto[]>([]);
+  const [runtimesLoading, setRuntimesLoading] = useState(true);
+  const [runtimeQuotas, setRuntimeQuotas] = useState<Record<string, RuntimeQuotaEntry>>({});
+  const quotaGenRef = useRef(0);
   const apiKeyInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     void refresh();
+    void refreshRuntimeQuotas(false);
+    return () => {
+      quotaGenRef.current += 1;
+    };
   }, []);
 
   useEffect(() => {
@@ -162,6 +188,44 @@ export function ProviderSection() {
     setDefaultModelTouched(false);
     setMemoryModelTouched(false);
     setError(null);
+  }
+
+  const anyQuotaLoading = useMemo(
+    () => runtimesLoading || Object.values(runtimeQuotas).some((entry) => entry.loading),
+    [runtimesLoading, runtimeQuotas],
+  );
+
+  async function refreshRuntimeQuotas(forceRefresh: boolean): Promise<void> {
+    const gen = ++quotaGenRef.current;
+    setRuntimesLoading(true);
+    const agentsRes = await api.agents();
+    if (quotaGenRef.current !== gen) return;
+    setRuntimesLoading(false);
+    if (!agentsRes.ok) return;
+
+    const available = sortRuntimes(agentsRes.data.agents.filter((agent) => agent.available));
+    setRuntimes(available);
+    setRuntimeQuotas(() => {
+      const next: Record<string, RuntimeQuotaEntry> = {};
+      for (const agent of available) {
+        next[agent.id] = { loading: true, quota: null, failedStatus: null };
+      }
+      return next;
+    });
+
+    for (const agent of available) {
+      void api.agentQuota(agent.id, { refresh: forceRefresh }).then((res) => {
+        if (quotaGenRef.current !== gen) return;
+        setRuntimeQuotas((current) => ({
+          ...current,
+          [agent.id]: {
+            loading: false,
+            quota: res.ok ? res.data.quota : null,
+            failedStatus: res.ok ? null : res.status,
+          },
+        }));
+      });
+    }
   }
 
   async function refresh(): Promise<void> {
@@ -431,6 +495,95 @@ export function ProviderSection() {
         </div>
         <button className="btn soft" disabled={busy} onClick={openCreate}>新增 Provider</button>
       </div>
+
+      {(runtimesLoading || runtimes.length > 0) && (
+        <div className="runtime-quota-card">
+          <div className="runtime-quota-head">
+            <div className="runtime-quota-head-left">
+              <span className="runtime-quota-title">已接入 Runtime</span>
+              {!runtimesLoading && (
+                <span className="badge subtle">{runtimes.length}</span>
+              )}
+            </div>
+            <button
+              type="button"
+              className={`btn ghost tiny runtime-quota-refresh${anyQuotaLoading ? ' is-spinning' : ''}`}
+              disabled={anyQuotaLoading}
+              onClick={() => void refreshRuntimeQuotas(true)}
+            >
+              <Icon name="refresh" size={12} />
+              <span>刷新额度</span>
+            </button>
+          </div>
+          {runtimesLoading && runtimes.length === 0 ? (
+            <div className="runtime-quota-empty">正在检测本机已接入的 Runtime…</div>
+          ) : (
+            <div className="runtime-quota-rows">
+              {runtimes.map((agent) => {
+                const identity = runtimeIdentity(agent.id);
+                const entry = runtimeQuotas[agent.id];
+                const quota = entry?.quota ?? null;
+                const windows =
+                  quota && quota.billing === 'subscription' && quota.supported
+                    ? quota.windows.filter((w) => Number.isFinite(w.utilization))
+                    : [];
+                return (
+                  <div className="runtime-quota-row" key={agent.id}>
+                    <div className="runtime-quota-id">
+                      <span
+                        className="runtime-quota-dot"
+                        style={{ background: identity.color }}
+                        aria-hidden="true"
+                      />
+                      <span className="runtime-quota-name">
+                        {identity.displayName || agent.name}
+                      </span>
+                      {quota?.planType && (
+                        <span className="badge subtle">{quota.planType}</span>
+                      )}
+                    </div>
+                    <div className="runtime-quota-detail">
+                      {!entry || entry.loading ? (
+                        <span className="runtime-quota-note">查询中…</span>
+                      ) : windows.length > 0 ? (
+                        <div className="runtime-quota-windows">
+                          {windows.map((window) => {
+                            const left = remainingPercent(window);
+                            const reset = resetCountdown(window.resetsAt);
+                            const tone =
+                              left === 0 ? ' is-empty' : left <= 20 ? ' is-low' : '';
+                            return (
+                              <span
+                                className={`runtime-quota-pill${tone}`}
+                                key={window.id}
+                                title={`${window.label}：已用 ${window.utilization}% · 剩 ${left}%${reset ? ` · ${reset}` : ''}`}
+                              >
+                                <span className="runtime-quota-win-label">{window.label}</span>
+                                <span className="runtime-quota-win-left">剩 {left}%</span>
+                                {reset && (
+                                  <span className="runtime-quota-win-reset">{reset}</span>
+                                )}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <span className="runtime-quota-note">
+                          {quotaUnavailableLabel(quota, entry.failedStatus)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {(configuredProviders.length > 0 || unconfiguredProviders.length > 0) && (
+        <div className="provider-group-label">模型 Provider</div>
+      )}
 
       {configuredProviders.length > 0 && (
         <div className="provider-list">

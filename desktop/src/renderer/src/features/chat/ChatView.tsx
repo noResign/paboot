@@ -42,6 +42,7 @@ import type {
   AgentProfileDto,
   ModelOptionDto,
   ProductPermissionMode,
+  RuntimeQuotaDto,
   SessionAgentDto,
   SessionDto,
 } from '../../../../shared/contract';
@@ -141,6 +142,8 @@ export function ChatView({
   const [workspaceAgents, setWorkspaceAgents] = useState<AgentProfileDto[]>([]);
   const [models, setModels] = useState<ModelOptionDto[]>([]);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  /** 订阅额度（模型浮层头部展示）；API key 登录时 daemon 直接答 `supported: false`。 */
+  const [quota, setQuota] = useState<RuntimeQuotaDto | null>(null);
   const { menu, open: openMenu, close: closeMenu } = useContextMenu();
 
   // Refresh the roster used by both the transcript labels and the 助手 tab.
@@ -350,6 +353,8 @@ export function ChatView({
   // header and the composer's model picker follow it immediately.
   const leaderBackend = sessionAgents.find((agent) => agent.role === 'leader')?.backend ?? null;
   const activeRuntime = leaderBackend ?? chat?.runtime ?? null;
+  const activeRuntimeRef = useRef<string | null>(activeRuntime);
+  activeRuntimeRef.current = activeRuntime;
 
   const [modelsNonce, setModelsNonce] = useState(0);
   const forceModelRefreshRef = useRef(false);
@@ -363,12 +368,14 @@ export function ChatView({
     setModelsError(null);
     if (!runtime) {
       setModels([]);
+      setQuota(null);
       setModelsLoading(false);
       return;
     }
     let live = true;
     const forceRefresh = forceModelRefreshRef.current;
     forceModelRefreshRef.current = false;
+    if (!forceRefresh) setQuota(null);
     setModelsLoading(true);
     void api.agentModels(runtime, { refresh: forceRefresh }).then((res) => {
       if (!live) return;
@@ -379,6 +386,12 @@ export function ChatView({
         setModels([]);
         setModelsError('模型列表加载失败');
       }
+    });
+    // Subscription quota is best-effort and can take 10–15s (e.g. Antigravity),
+    // so it updates independently without holding up the model catalogue state.
+    void api.agentQuota(runtime, { refresh: forceRefresh }).then((res) => {
+      if (!live) return;
+      setQuota(res.ok ? res.data.quota : null);
     });
     return () => {
       live = false;
@@ -1053,6 +1066,7 @@ export function ChatView({
             models={models}
             modelsLoading={modelsLoading}
             modelsError={modelsError}
+            quota={quota}
             imagesSupported={resolveActiveModel(chat.model, models)?.supportsImages !== false}
             modelParameters={chat.modelParameters}
             onModelSelectionChange={(nextModel, nextParams) => {
@@ -1061,6 +1075,15 @@ export function ChatView({
             onRefreshModels={() => {
               forceModelRefreshRef.current = true;
               setModelsNonce((n) => n + 1);
+            }}
+            onModelPickerOpen={() => {
+              const runtime = activeRuntimeRef.current;
+              if (!runtime) return;
+              // Hits the daemon's 60s cache when warm; refreshes silently in long sessions.
+              void api.agentQuota(runtime).then((res) => {
+                if (activeRuntimeRef.current !== runtime) return;
+                if (res.ok) setQuota(res.data.quota);
+              });
             }}
             onSend={(text, attachmentIds, mentionIds, planId) => {
               if (inNoteMode && panel) {

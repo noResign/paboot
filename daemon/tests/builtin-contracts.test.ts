@@ -209,6 +209,16 @@ describe('agent budget', () => {
     usage.toolCalls = 0;
     expect(budgetExhaustedReason(budget, usage, 1000)).toBe('deadline');
   });
+
+  it('treats a null ceiling as unlimited', () => {
+    // The shipped default: long refactors run past 200 steps, so neither
+    // dimension is capped unless a deployment sets one in `builtin.json`.
+    const budget = { maxSteps: null, maxToolCalls: null };
+    const usage = createBudgetUsage(0);
+    usage.steps = 100_000;
+    usage.toolCalls = 100_000;
+    expect(budgetExhaustedReason(budget, usage, 10)).toBeNull();
+  });
 });
 
 function contribution(source: string, priority: number, content: string): RuntimeContextContribution {

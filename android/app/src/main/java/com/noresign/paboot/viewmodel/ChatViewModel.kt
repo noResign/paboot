@@ -18,6 +18,7 @@ import com.noresign.paboot.network.daemon.dto.CreateSessionRequest
 import com.noresign.paboot.network.daemon.dto.CreateTurnRequest
 import com.noresign.paboot.network.daemon.dto.ModelOptionDto
 import com.noresign.paboot.network.daemon.dto.QuickPromptDto
+import com.noresign.paboot.network.daemon.dto.RuntimeQuotaDto
 import com.noresign.paboot.network.daemon.dto.SessionDto
 import com.noresign.paboot.network.daemon.dto.TurnDroppedAgentDto
 import com.noresign.paboot.network.daemon.dto.AgentProfileDto
@@ -241,6 +242,11 @@ class ChatViewModel(
     private val _modelsError = MutableStateFlow<String?>(null)
     val modelsError = _modelsError.asStateFlow()
 
+    /** 订阅额度；只有订阅套餐登录才有数值，自己填 API key 的 runtime 恒为 null。 */
+    private val _quota = MutableStateFlow<RuntimeQuotaDto?>(null)
+    val quota = _quota.asStateFlow()
+    private var quotaGeneration = 0L
+
     /** 目录对应的 runtime；同名时不重复请求。 */
     private var modelsRuntime: String? = null
 
@@ -317,6 +323,8 @@ class ChatViewModel(
         _models.value = emptyList()
         _modelsError.value = null
         modelsRuntime = null
+        _quota.value = null
+        quotaGeneration += 1
         sessionWatchJob?.cancel()
         sessionWatchJob = null
         closeRoomStream()
@@ -1229,9 +1237,10 @@ class ChatViewModel(
         _sessionPermissions.value = null
     }
 
-    /** 打开模型选择器时调用；目录只拉一次，失败则下次重试。 */
+    /** 打开模型选择器时调用；目录只拉一次，失败则下次重试，额度每次刷新。 */
     fun loadModels() {
         val runtime = _sessionRuntime.value ?: return
+        loadQuota()
         if (modelsRuntime == runtime) return
         _modelsLoading.value = true
         _modelsError.value = null
@@ -1248,6 +1257,22 @@ class ChatViewModel(
                 }
             }
             _modelsLoading.value = false
+        }
+    }
+
+    /** 订阅额度是附带的展示：拉不到就当作没有，不该打断模型列表。 */
+    private fun loadQuota() {
+        val runtime = _sessionRuntime.value ?: return
+        if (_quota.value?.runtime != runtime) _quota.value = null
+        val gen = ++quotaGeneration
+        viewModelScope.launch {
+            val next = when (val q = metaRepository.quota(runtime)) {
+                is NetworkResult.Success -> q.data.quota
+                is NetworkResult.Error -> null
+            }
+            if (quotaGeneration == gen && _sessionRuntime.value == runtime) {
+                _quota.value = next
+            }
         }
     }
 

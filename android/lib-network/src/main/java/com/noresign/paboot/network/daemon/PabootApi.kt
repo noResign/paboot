@@ -5,6 +5,7 @@ import com.noresign.paboot.network.daemon.dto.AgentProfileDetailResponse
 import com.noresign.paboot.network.daemon.dto.AgentProfileRequest
 import com.noresign.paboot.network.daemon.dto.AgentProfilesResponse
 import com.noresign.paboot.network.daemon.dto.AgentsResponse
+import com.noresign.paboot.network.daemon.dto.RuntimeQuotaResponse
 import com.noresign.paboot.network.daemon.dto.SessionAgentsResponse
 import com.noresign.paboot.network.daemon.dto.AttachmentDto
 import com.noresign.paboot.network.daemon.dto.ChangesResponse
@@ -145,6 +146,13 @@ interface PabootApi {
 
     @GET("api/agents/{id}/models")
     suspend fun agentModels(@Path("id") id: String): AgentModelsResponse
+
+    /** 订阅额度（只有订阅套餐的 runtime 才有数值，其余答 `supported=false`）。 */
+    @GET("api/agents/{id}/quota")
+    suspend fun agentQuota(
+        @Path("id") id: String,
+        @Query("refresh") refresh: Int? = null,
+    ): RuntimeQuotaResponse
 
     // ── 会话里的 agent（可复用的助手定义）──────────────────────────
     //

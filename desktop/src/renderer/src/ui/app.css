@@ -1157,15 +1157,36 @@ kbd {
 .composer-model-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
   padding: 4px 8px 6px;
 }
 .composer-model-head-title {
+  flex: none;
   font-size: 12px;
   font-weight: 500;
   color: var(--text-secondary);
 }
+/* Subscription quota: only rendered for a plan login, so it must not reserve
+   space when a runtime bills against an API key. */
+.composer-model-quota {
+  min-width: 0;
+  margin-left: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+.composer-model-head .composer-model-refresh {
+  margin-left: auto;
+}
+.composer-model-quota + .composer-model-refresh {
+  margin-left: 0;
+}
 .composer-model-refresh {
+  flex: none;
   width: 24px;
   height: 24px;
   border-radius: 999px;
@@ -5523,7 +5544,7 @@ a.btn {
   left: 8px;
   top: 50%;
   transform: translateY(-50%);
-  max-height: calc(100% - 40px);
+  max-height: min(calc(100% - 40px), 55vh, 420px);
   overflow-y: auto;
   scrollbar-width: none;
   display: flex;
@@ -5537,7 +5558,7 @@ a.btn {
 }
 .turn-rail-btn {
   width: 18px;
-  height: 13px;
+  height: var(--turn-rail-pitch, 13px);
   flex: none;
   display: grid;
   place-items: center;
@@ -5547,7 +5568,7 @@ a.btn {
   cursor: pointer;
 }
 .turn-rail-btn.is-active {
-  height: 18px;
+  height: calc(var(--turn-rail-pitch, 13px) + 5px);
 }
 .turn-rail-dot {
   width: 5px;
@@ -5556,12 +5577,16 @@ a.btn {
   background: color-mix(in srgb, var(--text-muted) 42%, transparent);
   transition: width 120ms ease, height 120ms ease, background-color 120ms ease;
 }
+.turn-rail.is-dense .turn-rail-dot {
+  width: 3px;
+  height: 3px;
+}
 .turn-rail-btn.is-latest .turn-rail-dot {
   background: var(--text-primary);
 }
 .turn-rail-btn.is-active .turn-rail-dot {
   width: 4px;
-  height: 13px;
+  height: var(--turn-rail-pitch, 13px);
   background: var(--text-secondary);
 }
 .turn-rail-btn.is-hovered .turn-rail-dot,
@@ -5570,10 +5595,15 @@ a.btn {
   height: 7px;
   background: var(--text-primary);
 }
+.turn-rail.is-dense .turn-rail-btn.is-hovered .turn-rail-dot,
+.turn-rail.is-dense .turn-rail-btn:hover .turn-rail-dot {
+  width: 5px;
+  height: 5px;
+}
 .turn-rail-btn.is-active.is-hovered .turn-rail-dot,
 .turn-rail-btn.is-active:hover .turn-rail-dot {
   width: 5px;
-  height: 14px;
+  height: calc(var(--turn-rail-pitch, 13px) + 1px);
   background: var(--text-primary);
 }
 .turn-rail-card {
@@ -8556,6 +8586,124 @@ a.btn {
   margin-top: 16px;
   font-size: 11.5px;
   font-weight: 500;
+  color: var(--text-muted);
+}
+.runtime-quota-card {
+  margin-top: 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  padding: 12px 14px;
+}
+.runtime-quota-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.runtime-quota-head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.runtime-quota-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.runtime-quota-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.runtime-quota-refresh.is-spinning svg {
+  animation: composer-spin 0.65s linear infinite;
+}
+.runtime-quota-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 4px 0;
+}
+.runtime-quota-rows {
+  display: flex;
+  flex-direction: column;
+}
+.runtime-quota-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--hairline);
+}
+.runtime-quota-row:first-child {
+  border-top: none;
+  padding-top: 2px;
+}
+.runtime-quota-row:last-child {
+  padding-bottom: 2px;
+}
+.runtime-quota-id {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+}
+.runtime-quota-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: none;
+}
+.runtime-quota-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.runtime-quota-detail {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  justify-content: flex-end;
+}
+.runtime-quota-windows {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.runtime-quota-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-2);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.runtime-quota-win-label {
+  color: var(--text-secondary);
+}
+.runtime-quota-win-left {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.runtime-quota-pill.is-low .runtime-quota-win-left {
+  color: var(--warning, #d97706);
+}
+.runtime-quota-pill.is-empty .runtime-quota-win-left {
+  color: var(--danger);
+}
+.runtime-quota-win-reset {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.runtime-quota-note {
+  font-size: 12px;
   color: var(--text-muted);
 }
 .provider-list,

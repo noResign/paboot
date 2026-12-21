@@ -40,4 +40,19 @@ export function registerAgentRoutes(app: Express, ctx: AppContext): void {
     }
     res.json({ models });
   });
+
+  // How much of a *subscription* plan is left. Most runtimes have nothing to
+  // report (`supported: false`) because they bill against a user-supplied API
+  // key; the clients render the badge only for `billing === 'subscription'`.
+  app.get('/api/agents/:id/quota', async (req, res) => {
+    if (req.query.refresh === '1' || req.query.refresh === 'true') {
+      ctx.registry.invalidateQuota(req.params.id);
+    }
+    const quota = await ctx.registry.quota(req.params.id, process.env);
+    if (!quota) {
+      res.status(404).json({ error: `unknown runtime: ${req.params.id}`, code: 'unknown_runtime' });
+      return;
+    }
+    res.json({ quota });
+  });
 }

@@ -493,23 +493,34 @@ export function AssistantRow({
   const { menu, open, close } = useContextMenu();
   const id = message.id;
   const live = !message.done;
-  const { traceBlocks, finalText, outsideBlocks, hasTrace } = splitAssistantContent(message.blocks);
+  const { traceBlocks, outsideItems, hasTrace } = splitAssistantContent(message.blocks);
 
   const speaker =
     message.agentName ?? (message.agentId ? agentNames?.get(message.agentId) : undefined);
   const memberNames = agentNames ? [...agentNames.values()] : [];
   // Any member in a room may hand off with a line-start @ (leader → member,
   // member → member at depth 2); in a 1:1 the single speaker keeps the old rule.
-  const split =
-    message.agentId === leaderAgentId || memberNames.length > 1
-      ? splitSummonLines(finalText, memberNames)
-      : { body: finalText, summons: [] as string[] };
+  const summonsAllowed = message.agentId === leaderAgentId || memberNames.length > 1;
+
+  // Prose keeps its chronological place around the question cards, so summon
+  // lines are stripped per segment rather than from one joined string.
+  const summons: string[] = [];
+  const bubbleItems = outsideItems.flatMap((item) => {
+    if (item.kind !== 'text' || !summonsAllowed) return [item];
+    const { body, summons: found } = splitSummonLines(item.text, memberNames);
+    summons.push(...found);
+    return body.trim() === '' ? [] : [{ ...item, text: body }];
+  });
+  const copyBody = bubbleItems
+    .filter((item): item is Extract<typeof item, { kind: 'text' }> => item.kind === 'text')
+    .map((item) => item.text)
+    .join('\n\n');
 
   const hasBubbleContent =
-    split.body.trim() !== '' || outsideBlocks.length > 0 || Boolean(message.error);
+    bubbleItems.length > 0 || Boolean(message.error);
   const hasAnyTrace = hasTrace || (message.todos?.length ?? 0) > 0;
   const showTrace = hasAnyTrace || live;
-  const showEmptyFallback = !live && !hasAnyTrace && !hasBubbleContent && split.summons.length === 0;
+  const showEmptyFallback = !live && !hasAnyTrace && !hasBubbleContent && summons.length === 0;
   const showMainRow = showTrace || hasBubbleContent || showEmptyFallback;
 
   /**
@@ -582,28 +593,29 @@ export function AssistantRow({
 
             {(hasBubbleContent || showEmptyFallback) && (
               <div className="assistant-bubble">
-                {split.body && <Markdown text={split.body} />}
-                {outsideBlocks.map((block, index) => {
-                  switch (block.kind) {
+                {bubbleItems.map((item) => {
+                  switch (item.kind) {
+                    case 'text':
+                      return <Markdown key={item.key} text={item.text} />;
                     case 'question':
                       return (
                         <QuestionBlock
-                          key={block.toolUseId || index}
-                          toolUseId={block.toolUseId}
-                          questions={block.questions}
-                          answered={block.answered}
-                          answerStatus={block.answerStatus ?? null}
-                          answers={block.answers ?? null}
-                          answerText={block.answerText ?? null}
-                          permissionId={block.permissionId}
+                          key={item.key}
+                          toolUseId={item.block.toolUseId}
+                          questions={item.block.questions}
+                          answered={item.block.answered}
+                          answerStatus={item.block.answerStatus ?? null}
+                          answers={item.block.answers ?? null}
+                          answerText={item.block.answerText ?? null}
+                          permissionId={item.block.permissionId}
                           interactive={interactive}
-                          closed={questionClosed(block)}
+                          closed={questionClosed(item.block)}
                         />
                       );
                     case 'notice':
                       return (
-                        <div key={index} className="chat-notice">
-                          {block.text}
+                        <div key={item.key} className="chat-notice">
+                          {item.block.text}
                         </div>
                       );
                   }
@@ -613,15 +625,15 @@ export function AssistantRow({
               </div>
             )}
 
-            {!live && split.body && (
+            {!live && copyBody && (
               <div className="msg-actions assistant-actions">
-                <CopyButton text={split.body} />
+                <CopyButton text={copyBody} />
                 {onForward && (
                   <button
                     className="icon-btn"
                     title="发送到其他会话"
                     aria-label="发送到其他会话"
-                    onClick={() => onForward(speaker ?? 'Bot', split.body)}
+                    onClick={() => onForward(speaker ?? 'Bot', copyBody)}
                   >
                     <Icon name="send" size={14} />
                   </button>
@@ -636,7 +648,7 @@ export function AssistantRow({
                         {
                           id: 'quote',
                           label: '引用',
-                          run: () => onQuote(speaker ?? 'Bot', split.body),
+                          run: () => onQuote(speaker ?? 'Bot', copyBody),
                         },
                       ])
                     }
@@ -652,7 +664,7 @@ export function AssistantRow({
 
       <ContextMenu menu={menu} onClose={close} />
 
-      {split.summons.map((line, index) => (
+      {summons.map((line, index) => (
         <div className="msg assistant chat-message summon-message" key={`${id}-summon-${index}`}>
           {showSpeakerName && (
             <div className="msg-avatar" style={{ background: avatarColor }} aria-hidden="true">

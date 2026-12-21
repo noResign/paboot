@@ -70,6 +70,8 @@ export type ChatMessage =
       done: boolean;
       /** Which run produced this answer; room frames route by it. */
       runId?: string | null;
+      /** Room task behind this run; preserved across displayQueue drain for turn reconciliation. */
+      taskId?: string | null;
       /**
        * 谁说的。null / undefined = 未知（老 daemon 历史，或单聊里唯一的那个）。
        *

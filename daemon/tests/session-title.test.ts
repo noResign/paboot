@@ -33,6 +33,16 @@ describe('cleanTitle', () => {
     expect(cleanTitle('   ')).toBeNull();
     expect(cleanTitle('""')).toBeNull();
   });
+
+  it('rejects assistant refusals, code blocks and lead-in replies', () => {
+    expect(cleanTitle('我目前无法直接读取你的本地工作区。请在项目根目录运行：')).toBeNull();
+    expect(cleanTitle('可以这样排查：\n```bash\ngit status\n```')).toBeNull();
+    expect(cleanTitle("I cannot access your local workspace. Please run git status.")).toBeNull();
+    expect(cleanTitle('Sorry, I do not have access to local files.')).toBeNull();
+    // Legitimate titles mentioning "无法" in the topic itself stay intact.
+    expect(cleanTitle('排查接口无法访问问题')).toBe('排查接口无法访问问题');
+    expect(cleanTitle('查看当前代码改动')).toBe('查看当前代码改动');
+  });
 });
 
 function fakeProvider(complete: LlmProvider['complete']): LlmProvider {
@@ -64,7 +74,11 @@ describe('generateSessionTitle', () => {
     expect(seen?.model).toBe('deepseek-flash');
     expect(seen?.tools).toEqual([]);
     expect(seen?.temperature).toBe(0);
-    expect(seen?.messages[0]?.content).toContain('login page');
+    expect(seen?.system).toContain('NEVER answer');
+    const userMsg = String(seen?.messages[0]?.content ?? '');
+    expect(userMsg).toContain('<user_message>');
+    expect(userMsg).toContain('login page');
+    expect(userMsg).toContain('Do NOT answer');
   });
 
   it('skips the request when the prompt is empty', async () => {
@@ -83,7 +97,7 @@ describe('generateSessionTitle', () => {
     expect(calls).toBe(0);
   });
 
-  it('caps the prompt sent to the model', async () => {
+  it('caps the prompt sent to the model inside the wrapper', async () => {
     let seen: LlmRequest | undefined;
     const provider = fakeProvider(async (request) => {
       seen = request;
@@ -96,6 +110,8 @@ describe('generateSessionTitle', () => {
       maxPromptChars: 100,
       signal: new AbortController().signal,
     });
-    expect(String(seen?.messages[0]?.content)).toHaveLength(100);
+    const content = String(seen?.messages[0]?.content ?? '');
+    const match = content.match(/<user_message>\n([\s\S]*)\n<\/user_message>/);
+    expect(match?.[1]).toHaveLength(100);
   });
 });

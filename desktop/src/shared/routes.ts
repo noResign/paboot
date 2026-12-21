@@ -13,6 +13,8 @@ export const ROUTES = {
   agent: '/api/agent',
   agentModels: (id: string, refresh = false) =>
     `/api/agents/${encodeURIComponent(id)}/models${refresh ? '?refresh=1' : ''}`,
+  agentQuota: (id: string, refresh = false) =>
+    `/api/agents/${encodeURIComponent(id)}/quota${refresh ? '?refresh=1' : ''}`,
   // Agent profiles（会话里的「助手」）——与上面 `agents`（runtime 插件清单）区分：
   // 那个列的是能驱动的后端，这个管的是房间里干活的那个助手。
   workspaceAgents: (id: string) => `/api/workspaces/${encodeURIComponent(id)}/agents`,

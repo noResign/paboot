@@ -56,6 +56,7 @@
 
 **3. 底部输入区**：
 - **输入框左下角**：`+`（图片附件）+ **模型选择器（`ComposerModelPicker`）**（直接展示当前实际生效模型与推理强度，hover 或方向键展开二级 `Thinking effort` 浮层，底部提供「恢复 Runtime 默认」与穿透缓存的刷新按钮）。切换写入 `sessions.model` / `sessions.model_parameters`，**从下一轮开始生效**；只读监控视图禁用切换。
+- **浮层头部的订阅额度**：`Model` 那一行右侧显示当前 Runtime 的订阅套餐余量（`5 小时 剩 61% · 每周 剩 86%`，hover 出套餐名 + 每个窗口的已用/剩余/重置倒计时），跟刷新按钮共用一次刷新。数据来自 `GET /api/agents/:id/quota`，**只有订阅登录（`billing === 'subscription'`）才有**：自填 API key、以及在 `settings.json` / `config.toml` 里挂了自定义 provider 或自定义模型的运行时（照 CLI 的优先级判定）都按 token 计费、没有滚动窗口，此时不占位（见 `daemon/docs/runtimes.md` 的订阅额度一节）。
 - **输入框右下角**：**内联权限模式选择器**（`Read-only` / `Auto` / `Bypass`，`!bypassAllowed` 时隐藏 `Bypass`；1:1 直连只读 Bot 时自动锁定为 `Read-only`，与会话权限弹窗一致，并提供「管理已保存授权…」入口）+ 圆形发送/停止按钮。
 
 - **输入框左下角「+」**：选择图片，也支持直接粘贴 / 拖入；最多 8 张，png/jpeg/webp/gif，

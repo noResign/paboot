@@ -256,7 +256,7 @@ object RunWatchCenter {
      * 一条审批事件：pending 就提醒（若人没在看），已决就把之前那条提醒撤掉。
      *
      * 已决帧（allowed / denied / timed_out）会在重连回放里原样出现；daemon 侧超时自动拒绝
-     * （默认 120s）也走这一帧。不撤的话，那条高优先级「需要审批」会一直挂在通知栏里，
+     * （默认 5 分钟）也走这一帧。不撤的话，那条高优先级「需要审批」会一直挂在通知栏里，
      * 点开却没有什么可审批的。
      */
     private fun onPermissionEvent(run: WatchedRun, e: NormalizedEvent.PermissionRequest) {

@@ -21,7 +21,9 @@ const POLL_INTERVAL_MS = 250;
 // 等到 daemon 先定论（timed_out），只有 daemon 不可达时才走兜底 deny。
 const DAEMON_TIMEOUT_MS = (() => {
   const raw = Number(process.env.PABOOT_PERMISSION_TIMEOUT_MS);
-  return Number.isFinite(raw) && raw > 0 ? raw : 120_000;
+  // Fallback matches the daemon's default window (5 minutes); engine spawn
+  // always sets the env, so this only covers a hand-invoked hook.
+  return Number.isFinite(raw) && raw > 0 ? raw : 300_000;
 })();
 const POLL_TIMEOUT_MS = DAEMON_TIMEOUT_MS + 15_000;
 

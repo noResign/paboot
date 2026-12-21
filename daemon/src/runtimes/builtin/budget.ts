@@ -11,8 +11,10 @@ export interface BuiltinContextBudget {
   projectDocsTokens: number;
   /** Per-tool-result cap, applied before events/transcript storage. */
   maxResultTokens: number;
-  maxSteps: number;
-  maxToolCalls: number;
+  /** `null` = no step ceiling for this run. */
+  maxSteps: number | null;
+  /** `null` = no tool-call ceiling for this run. */
+  maxToolCalls: number | null;
 }
 
 const MIN_SYSTEM_TOKENS = 256;
@@ -66,8 +68,8 @@ export function budgetExhaustedReason(
   usage: AgentBudgetUsage,
   now: number = Date.now(),
 ): BudgetExhaustedReason | null {
-  if (usage.steps >= budget.maxSteps) return 'steps';
-  if (usage.toolCalls >= budget.maxToolCalls) return 'tool_calls';
+  if (budget.maxSteps !== null && usage.steps >= budget.maxSteps) return 'steps';
+  if (budget.maxToolCalls !== null && usage.toolCalls >= budget.maxToolCalls) return 'tool_calls';
   if (budget.maxInputTokens !== undefined && usage.inputTokens >= budget.maxInputTokens) {
     return 'input_tokens';
   }

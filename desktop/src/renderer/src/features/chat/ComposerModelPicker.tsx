@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../ui/Icon';
-import type { ModelOptionDto, ModelParameterDto } from '../../../../shared/contract';
+import { quotaBadge } from './quotaBadge';
+import type { ModelOptionDto, ModelParameterDto, RuntimeQuotaDto } from '../../../../shared/contract';
 
 interface Props {
   model: string | null;
   models: ModelOptionDto[];
   modelsLoading?: boolean;
   modelsError: string | null;
+  /** Subscription quota of the active runtime; absent for API-key runtimes. */
+  quota?: RuntimeQuotaDto | null;
   modelParameters: Record<string, string>;
   disabled?: boolean;
   onSelect(model: string | null, parameters: Record<string, string>): void;
   onRefresh?(): void;
+  onOpen?(): void;
 }
 
 export interface Point {
@@ -164,10 +168,12 @@ export function ComposerModelPicker({
   models,
   modelsLoading = false,
   modelsError,
+  quota = null,
   modelParameters,
   disabled = false,
   onSelect,
   onRefresh,
+  onOpen,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -185,6 +191,8 @@ export function ComposerModelPicker({
   const providerGroups = groupModelsByProvider(models);
   const hasMultipleProviders = providerGroups.length > 1;
   const orderedModels = providerGroups.flatMap((group) => group.items.map((item) => item.option));
+  // Only a subscription reports a rolling window; an API-key login gets none.
+  const badge = quotaBadge(quota);
 
   function clearSwitchTimer(): void {
     if (switchTimerRef.current !== null) {
@@ -384,7 +392,12 @@ export function ComposerModelPicker({
             ? `${triggerProvider} · ${triggerName}（从下一轮开始生效）`
             : '切换模型或推理强度（从下一轮开始生效）')
         }
-        onClick={() => setOpen((wasOpen) => !wasOpen)}
+        onClick={() =>
+          setOpen((wasOpen) => {
+            if (!wasOpen) onOpen?.();
+            return !wasOpen;
+          })
+        }
       >
         {triggerProvider && <span className="composer-model-provider">{triggerProvider}</span>}
         <span className="composer-model-name">{triggerName}</span>
@@ -403,13 +416,18 @@ export function ComposerModelPicker({
         >
           <div className="composer-model-head" onMouseEnter={() => activateHover(null)}>
             <span className="composer-model-head-title">Model</span>
+            {badge && (
+              <span className="composer-model-quota" title={badge.title}>
+                {badge.text}
+              </span>
+            )}
             {onRefresh && (
               <button
                 type="button"
                 className={`icon-btn composer-model-refresh${modelsLoading ? ' is-spinning' : ''}`}
                 disabled={modelsLoading}
-                title="刷新模型列表"
-                aria-label="刷新模型列表"
+                title="刷新模型与订阅额度"
+                aria-label="刷新模型与订阅额度"
                 onClick={handleRefresh}
               >
                 <Icon name="refresh" size={13} />

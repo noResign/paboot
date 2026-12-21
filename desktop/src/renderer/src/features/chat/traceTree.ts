@@ -2,9 +2,21 @@ import { toolSummary } from './segments';
 import type { ContentBlock } from '../../store/chat/types';
 
 export type ToolBlock = Extract<ContentBlock, { kind: 'tool' }>;
+export type QuestionBlock = Extract<ContentBlock, { kind: 'question' }>;
 export type OutsideBlock = Extract<ContentBlock, { kind: 'question' | 'notice' }>;
 
 export type ToolCategory = 'command' | 'read' | 'search' | 'edit' | 'web' | 'agent' | 'other';
+
+/**
+ * One visible bubble item, in the order the runtime produced it. Prose is split
+ * into segments so it stays on its own side of a question card: a blocking ask
+ * keeps the run alive, so the text the model writes *after* the answer belongs
+ * below the card, not above it.
+ */
+export type BubbleItem =
+  | { kind: 'text'; key: string; text: string }
+  | { kind: 'question'; key: string; block: QuestionBlock }
+  | { kind: 'notice'; key: string; block: Extract<ContentBlock, { kind: 'notice' }> };
 
 export interface SplitAssistantContent {
   /** Chronological blocks that belong inside the collapsible run trace. */
@@ -13,6 +25,11 @@ export interface SplitAssistantContent {
   finalText: string;
   /** Questions and system notices are always shown outside the collapsed trace. */
   outsideBlocks: OutsideBlock[];
+  /**
+   * Bubble content in chronological order: prose segments interleaved with the
+   * question/notice cards. Render this, not "all prose then all cards".
+   */
+  outsideItems: BubbleItem[];
   /** True when the message contains at least one thinking or tool block. */
   hasTrace: boolean;
 }
@@ -51,47 +68,61 @@ export interface TraceHeaderSummary {
  * order. Any text after that stays outside as the final reply, while questions
  * and system notices always remain outside so they are never hidden behind a
  * collapsed trace.
+ *
+ * `outsideItems` keeps that outside content chronological, which matters for a
+ * blocking question (builtin / Codex): the run pauses on the ask and resumes in
+ * the same message, so the answer prose follows the card and must render below
+ * it.
  */
 export function splitAssistantContent(blocks: readonly ContentBlock[]): SplitAssistantContent {
   let lastTraceIndex = -1;
-  const outsideBlocks: OutsideBlock[] = [];
-
   for (let index = 0; index < blocks.length; index += 1) {
     const block = blocks[index]!;
-    if (block.kind === 'thinking' || block.kind === 'tool') {
-      lastTraceIndex = index;
-    } else if (block.kind === 'question' || block.kind === 'notice') {
-      outsideBlocks.push(block);
-    }
-  }
-
-  if (lastTraceIndex < 0) {
-    const finalText = blocks
-      .filter((block): block is Extract<ContentBlock, { kind: 'text' }> => block.kind === 'text')
-      .map((block) => block.text)
-      .join('\n\n');
-    return { traceBlocks: [], finalText, outsideBlocks, hasTrace: false };
+    if (block.kind === 'thinking' || block.kind === 'tool') lastTraceIndex = index;
   }
 
   const traceBlocks: ContentBlock[] = [];
+  const outsideBlocks: OutsideBlock[] = [];
+  const outsideItems: BubbleItem[] = [];
   const finalParts: string[] = [];
 
   for (let index = 0; index < blocks.length; index += 1) {
     const block = blocks[index]!;
-    if (block.kind === 'question' || block.kind === 'notice') continue;
-    if (index <= lastTraceIndex) {
-      if (block.kind === 'text' && block.text.trim() === '') continue;
-      traceBlocks.push(block);
-    } else if (block.kind === 'text') {
-      finalParts.push(block.text);
+
+    // Cards stay outside the trace wherever they landed in the run.
+    if (block.kind === 'question') {
+      outsideBlocks.push(block);
+      outsideItems.push({ kind: 'question', key: block.toolUseId || `question-${index}`, block });
+      continue;
     }
+    if (block.kind === 'notice') {
+      outsideBlocks.push(block);
+      outsideItems.push({ kind: 'notice', key: `notice-${index}`, block });
+      continue;
+    }
+
+    if (block.kind === 'thinking' || block.kind === 'tool') {
+      traceBlocks.push(block);
+      continue;
+    }
+
+    if (index <= lastTraceIndex) {
+      // Intermediate narration belongs inside the collapsed trace.
+      if (block.text.trim() !== '') traceBlocks.push(block);
+      continue;
+    }
+
+    if (block.text.trim() === '') continue;
+    finalParts.push(block.text);
+    outsideItems.push({ kind: 'text', key: `text-${index}`, text: block.text });
   }
 
   return {
     traceBlocks,
     finalText: finalParts.join('\n\n'),
     outsideBlocks,
-    hasTrace: true,
+    outsideItems,
+    hasTrace: lastTraceIndex >= 0,
   };
 }
 

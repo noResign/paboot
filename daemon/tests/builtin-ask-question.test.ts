@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { AgentEvent } from '../src/runtimes/builtin/types';
 import {
+  answerTimeoutMs,
   createAskUserQuestionTool,
   type QuestionExchange,
   type QuestionOutcome,
@@ -86,6 +87,25 @@ describe('AskUserQuestion tool', () => {
     });
     const result = await tool.call({ questions }, context([], controller.signal));
     expect(result).toMatchObject({ isError: true, interrupted: true });
+  });
+
+  it('lets the answer wait outlive the approval window', () => {
+    // The card is served by the same PermissionManager window as a tool
+    // approval, so the tool's own limit must not cut it short.
+    const defaultTool = createAskUserQuestionTool(exchange({ status: 'denied', answer: null }));
+    const windowed = createAskUserQuestionTool(exchange({ status: 'denied', answer: null }), {
+      timeoutMs: 300_000 + 15_000,
+    });
+
+    expect(answerTimeoutMs(null)).toBe(315_000);
+    expect(answerTimeoutMs(300_000)).toBe(315_000);
+    expect(answerTimeoutMs(60_000)).toBe(75_000);
+    // A missing/garbage window falls back to the five-minute default.
+    expect(answerTimeoutMs(Number.NaN)).toBe(315_000);
+    expect(answerTimeoutMs(0)).toBe(315_000);
+
+    expect(defaultTool.descriptor.timeoutMs).toBeGreaterThan(120_000);
+    expect(windowed.descriptor.timeoutMs).toBe(315_000);
   });
 
   it('validates the question shape', async () => {

@@ -8,6 +8,7 @@ import {
   formatTraceDuration,
   splitAssistantContent,
 } from './traceTree';
+import type { BubbleItem } from './traceTree';
 import type { ContentBlock } from '../../store/chat/types';
 
 type ToolBlock = Extract<ContentBlock, { kind: 'tool' }>;
@@ -66,7 +67,51 @@ describe('splitAssistantContent', () => {
     expect(split.traceBlocks).toHaveLength(1);
     expect(split.finalText).toBe('');
   });
+
+  it('keeps the prose written after a blocking question below the card', () => {
+    const split = splitAssistantContent([
+      { kind: 'text', text: '先问你一句' },
+      tool('ask', 'AskUserQuestion'),
+      { kind: 'question', toolUseId: 'q1', questions: [], answered: true, permissionId: 'p1' },
+      { kind: 'text', text: '按你的选择继续做完了。' },
+    ]);
+
+    // The pre-ask line is narration, so it folds into the trace; the answer
+    // prose stays below the card instead of jumping above it.
+    expect(split.finalText).toBe('按你的选择继续做完了。');
+    expect(split.outsideItems.map(itemKey)).toEqual(['question:q1', 'text:按你的选择继续做完了。']);
+  });
+
+  it('interleaves prose and notices around a question when there is no trace at all', () => {
+    const split = splitAssistantContent([
+      { kind: 'text', text: '开头' },
+      { kind: 'question', toolUseId: 'q1', questions: [], answered: true },
+      { kind: 'notice', text: '上下文已压缩' },
+      { kind: 'text', text: '结尾' },
+    ]);
+
+    expect(split.hasTrace).toBe(false);
+    expect(split.traceBlocks).toEqual([]);
+    expect(split.outsideItems.map(itemKey)).toEqual([
+      'text:开头',
+      'question:q1',
+      'notice:上下文已压缩',
+      'text:结尾',
+    ]);
+  });
 });
+
+/** Readable identity of a bubble item, so order assertions stay obvious. */
+function itemKey(item: BubbleItem): string {
+  switch (item.kind) {
+    case 'text':
+      return `text:${item.text}`;
+    case 'question':
+      return `question:${item.block.toolUseId}`;
+    case 'notice':
+      return `notice:${item.block.text}`;
+  }
+}
 
 describe('buildTraceNodes', () => {
   it('groups 2+ consecutive tools of the same semantic category and leaves a lone tool unnested', () => {

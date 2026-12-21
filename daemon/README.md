@@ -47,7 +47,7 @@ pnpm test             # Vitest
 | `--permission-mode` | `PABOOT_PERMISSION_MODE` | `auto` | 新 Session 权限模式 seed（`readOnly` / `auto` / `bypass`） |
 | `--env-file` | `PABOOT_ENV_FILE` | `./.env` | `.env` 路径 |
 
-其他常用变量：`PABOOT_PERMISSION_TIMEOUT_SECONDS`（审批超时，默认 120）、
+其他常用变量：`PABOOT_PERMISSION_TIMEOUT_SECONDS`（审批超时，默认 300 / 5 分钟）、
 `PABOOT_RUN_IDLE_TIMEOUT_SECONDS`（空闲看门狗，默认 900，0=禁用）、
 `PABOOT_ALLOW_DEPLOY`（允许手机触发部署，默认关闭）。
 

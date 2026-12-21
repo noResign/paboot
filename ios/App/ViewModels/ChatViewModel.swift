@@ -27,6 +27,8 @@ final class ChatViewModel {
         var model: String?
         var modelParameters: [String: String] = [:]
         var models: [ModelOptionDto] = []
+        /// 订阅额度；只有订阅套餐登录才有数值，API key 登录不占位。
+        var quota: RuntimeQuotaDto?
         var sessionId: String?
         var runId: String?
         var attachments: [ChatAttachmentDraft] = []
@@ -82,6 +84,7 @@ final class ChatViewModel {
     private var permissionQueue: [PendingPermission] = []
     private var seenPermissionIds: Set<String> = []
     private var didStart = false
+    private var quotaGeneration = 0
 
     init(
         sessionId: String?,
@@ -141,6 +144,84 @@ final class ChatViewModel {
             return nil
         }
         return String(option.id[..<colon])
+    }
+
+    /// 模型菜单里那行订阅额度（对齐桌面端 `quotaBadge` / Android `runtimeQuotaBadge`）。
+    ///
+    /// 只有订阅套餐（`billing == "subscription"` 且 `supported`）才给内容：自己填 API key
+    /// 的 runtime 按 token 计费、没有滚动窗口，返回 nil，菜单里就不占位。
+    static func quotaSummary(for quota: RuntimeQuotaDto?) -> String? {
+        guard let quota, quota.billing == "subscription", quota.supported else { return nil }
+        let windows = quota.windows.filter {
+            $0.utilization.isFinite && (!$0.label.isEmpty || !$0.id.isEmpty)
+        }
+        guard !windows.isEmpty else { return nil }
+        return windows
+            .map { "\(windowLabel($0)) 剩 \(remainingPercent($0))%" }
+            .joined(separator: " · ")
+    }
+
+    /// 额度的细节（套餐名 + 每个窗口的已用/剩余/重置时间），用于辅助说明文案。
+    static func quotaDetail(for quota: RuntimeQuotaDto?, now: Date = Date()) -> String? {
+        guard let quota, quota.billing == "subscription", quota.supported else { return nil }
+        let windows = quota.windows.filter {
+            $0.utilization.isFinite && (!$0.label.isEmpty || !$0.id.isEmpty)
+        }
+        guard !windows.isEmpty else { return nil }
+        var lines: [String] = []
+        if let plan = quota.planType, !plan.isEmpty { lines.append("套餐 \(plan)") }
+        for window in windows {
+            var line = "\(windowLabel(window))：已用 \(formatPercent(window.utilization))% · 剩 \(remainingPercent(window))%"
+            let reset = resetCountdown(window.resetsAt, now: now)
+            if !reset.isEmpty { line += " · \(reset)" }
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// 适合放进 `UIAction.subtitle` 的单行精简副标题（避免多行 `\n` 在 UIMenu 里被截断）。
+    static func quotaMenuSubtitle(for quota: RuntimeQuotaDto?, now: Date = Date()) -> String? {
+        guard let quota, quota.billing == "subscription", quota.supported else { return nil }
+        let windows = quota.windows.filter {
+            $0.utilization.isFinite && (!$0.label.isEmpty || !$0.id.isEmpty)
+        }
+        guard !windows.isEmpty else { return nil }
+        var parts: [String] = []
+        if let plan = quota.planType, !plan.isEmpty { parts.append("套餐 \(plan)") }
+        for window in windows {
+            let reset = resetCountdown(window.resetsAt, now: now)
+            if !reset.isEmpty { parts.append("\(windowLabel(window)) \(reset)") }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private static func windowLabel(_ window: QuotaWindowDto) -> String {
+        if !window.label.isEmpty { return window.label }
+        if !window.id.isEmpty { return window.id }
+        return "额度"
+    }
+
+    private static func remainingPercent(_ window: QuotaWindowDto) -> Int {
+        max(0, min(100, Int((100.0 - window.utilization).rounded())))
+    }
+
+    private static func formatPercent(_ value: Double) -> String {
+        value == value.rounded()
+            ? String(Int(value.rounded()))
+            : String(format: "%.1f", value)
+    }
+
+    /// `2 小时后重置` / `3 天后重置`；runtime 没给重置时间时为空串。
+    static func resetCountdown(_ resetsAt: Int64?, now: Date = Date()) -> String {
+        guard let resetsAt else { return "" }
+        let delta = Double(resetsAt) / 1000.0 - now.timeIntervalSince1970
+        if delta <= 0 { return "即将重置" }
+        let minutes = Int((delta / 60.0).rounded())
+        if minutes < 1 { return "即将重置" }
+        if minutes < 60 { return "\(minutes) 分钟后重置" }
+        let hours = Int((Double(minutes) / 60.0).rounded())
+        if hours < 48 { return "\(hours) 小时后重置" }
+        return "\(Int((Double(hours) / 24.0).rounded())) 天后重置"
     }
 
     func start() {
@@ -1410,6 +1491,16 @@ final class ChatViewModel {
             } catch {
                 // A model catalogue is optional; leave the menu empty.
             }
+        }
+        // 订阅额度是附带的展示：老 daemon 没有这个端点（404），静默当作没有。
+        if state.quota?.runtime != runtime { state.quota = nil }
+        quotaGeneration += 1
+        let gen = quotaGeneration
+        Task { [weak self] in
+            guard let self else { return }
+            let next = try? await repository.quota(agentId: runtime)
+            guard quotaGeneration == gen, state.runtime == runtime else { return }
+            state.quota = next
         }
     }
     // MARK: - 会话里的助手（agent）

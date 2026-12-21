@@ -2,10 +2,13 @@ package com.noresign.paboot.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.noresign.paboot.data.repository.MetaRepository
 import com.noresign.paboot.data.repository.ProviderRepository
 import com.noresign.paboot.data.repository.WorkspaceRepository
+import com.noresign.paboot.network.daemon.dto.AgentDto
 import com.noresign.paboot.network.daemon.dto.ProviderDto
 import com.noresign.paboot.network.daemon.dto.ProviderModelDto
+import com.noresign.paboot.network.daemon.dto.RuntimeQuotaDto
 import com.noresign.paboot.network.daemon.dto.UpdateConfigRequest
 import com.noresign.paboot.network.http.NetworkResult
 import com.noresign.paboot.util.friendlyError
@@ -31,23 +34,84 @@ data class ProviderDraft(
 data class ProviderUiState(
     val loading: Boolean = true,
     val providers: List<ProviderDto> = emptyList(),
+    val runtimes: List<AgentDto> = emptyList(),
+    val runtimesLoading: Boolean = true,
+    val runtimeQuotas: Map<String, RuntimeQuotaEntry> = emptyMap(),
     val defaultModel: String? = null,
     val memoryModel: String? = null,
     val busy: Boolean = false,
     val error: String? = null,
     val notice: String? = null,
-)
+) {
+    data class RuntimeQuotaEntry(
+        val loading: Boolean = true,
+        val quota: RuntimeQuotaDto? = null,
+        val failedCode: Int? = null,
+    )
+}
 
 /** Provider CRUD/test state for the settings screen. */
 class ProviderViewModel(
     private val repository: ProviderRepository = ProviderRepository(),
     private val workspaceRepository: WorkspaceRepository = WorkspaceRepository(),
+    private val metaRepository: MetaRepository = MetaRepository(),
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(ProviderUiState())
     val uiState = _uiState.asStateFlow()
+    private var quotaGeneration = 0L
 
     init {
         load()
+        loadRuntimeQuotas(forceRefresh = false)
+    }
+
+    fun refreshRuntimeQuotas() {
+        loadRuntimeQuotas(forceRefresh = true)
+    }
+
+    private fun loadRuntimeQuotas(forceRefresh: Boolean) {
+        val gen = ++quotaGeneration
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(runtimesLoading = true)
+            when (val agentsResult = metaRepository.agents()) {
+                is NetworkResult.Success -> {
+                    if (quotaGeneration != gen) return@launch
+                    val available = agentsResult.data.agents
+                        .filter { it.available }
+                        .sortedBy { if (it.id == "builtin") 0 else 1 }
+                    val initialQuotas = available.associate {
+                        it.id to ProviderUiState.RuntimeQuotaEntry(loading = true)
+                    }
+                    _uiState.value = _uiState.value.copy(
+                        runtimes = available,
+                        runtimesLoading = false,
+                        runtimeQuotas = initialQuotas,
+                    )
+                    available.forEach { agent ->
+                        viewModelScope.launch {
+                            val entry = when (val q = metaRepository.quota(agent.id, refresh = forceRefresh)) {
+                                is NetworkResult.Success -> ProviderUiState.RuntimeQuotaEntry(
+                                    loading = false,
+                                    quota = q.data.quota,
+                                )
+                                is NetworkResult.Error -> ProviderUiState.RuntimeQuotaEntry(
+                                    loading = false,
+                                    failedCode = q.code,
+                                )
+                            }
+                            if (quotaGeneration != gen) return@launch
+                            _uiState.value = _uiState.value.copy(
+                                runtimeQuotas = _uiState.value.runtimeQuotas + (agent.id to entry),
+                            )
+                        }
+                    }
+                }
+                is NetworkResult.Error -> {
+                    if (quotaGeneration != gen) return@launch
+                    _uiState.value = _uiState.value.copy(runtimesLoading = false)
+                }
+            }
+        }
     }
 
     fun load() {

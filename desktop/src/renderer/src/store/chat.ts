@@ -1459,6 +1459,7 @@ export function reduceRoomFrames(chat: ChatSessionState, frames: SseFrame[]): Ch
             existing ?? {
               ...newAssistant(nextId('a')),
               runId,
+              taskId: frame.taskId ?? null,
               agentId: frame.agentId ?? null,
               startedAt: Date.now(),
             },
@@ -1494,13 +1495,20 @@ export function reduceRoomFrames(chat: ChatSessionState, frames: SseFrame[]): Ch
       // The final message joins the presentation queue. Room answers held back
       // only by *another agent still running* drain immediately; the queue waits
       // only for an answer the transcript itself is still writing.
+      const finishedTaskId = pending[index]?.taskId ?? frame.taskId ?? null;
       updated = {
         ...(finalizeLast([updated])[0] as Assistant),
+        taskId: updated.taskId ?? finishedTaskId,
         endedAt: updated.endedAt ?? Date.now(),
       };
       displayQueue = [
         ...displayQueue.filter((answer) => answer.runId !== runId),
-        { runId, agentId: updated.agentId ?? frame.agentId ?? null, message: updated },
+        {
+          runId,
+          agentId: updated.agentId ?? frame.agentId ?? null,
+          taskId: finishedTaskId,
+          message: updated,
+        },
       ];
       pending = pending.filter((answer) => answer.runId !== runId);
     } else {
@@ -1660,6 +1668,7 @@ async function rebuildHistory(
       pendingAnswers.push({
         runId: run.id,
         agentId: run.agentId ?? null,
+        taskId: run.taskId ?? null,
         message: assistant,
       });
     } else {
@@ -2245,15 +2254,27 @@ function markTurnSent(
   turn: CreateTurnResponse,
   connectionId: string,
 ): void {
-  const dispatchedTasks = turn.tasks.map((task) => ({
-    taskId: task.id,
-    agentId: task.agentId,
-  }));
   // An addressed agent that got no task is a fact the user has to see:
   // otherwise a full room or a disabled agent looks like a dead mention.
   const droppedNotice = describeDropped(turn.dropped ?? []);
   set((state) => ({
     byKey: patch(state, key, (chatState) => {
+      // The room stream can deliver a task's first frame before this HTTP ack
+      // resolves, so the task may already be live (or even finished). Only the
+      // tasks that have not started yet need a queued placeholder.
+      const startedTaskIds = new Set<string>();
+      for (const answer of [...chatState.pendingAnswers, ...chatState.displayQueue]) {
+        if (answer.taskId) startedTaskIds.add(answer.taskId);
+      }
+      for (const message of chatState.messages) {
+        if (message.kind === 'assistant' && message.taskId) startedTaskIds.add(message.taskId);
+      }
+      for (const run of chatState.runs) {
+        if (run.taskId) startedTaskIds.add(run.taskId);
+      }
+      const dispatchedTasks = turn.tasks
+        .filter((task) => !startedTaskIds.has(task.id))
+        .map((task) => ({ taskId: task.id, agentId: task.agentId }));
       // Preserve earlier turns' still-queued tasks so sending a second prompt
       // does not hide an agent that is still waiting for its first frame.
       const existingIds = new Set(chatState.dispatchedTasks.map((task) => task.taskId));

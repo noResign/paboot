@@ -23,6 +23,7 @@ final class ProviderManagementViewController: UIViewController {
         configureLayout()
         bind()
         Task { await viewModel.load() }
+        Task { await viewModel.loadRuntimeQuotas(forceRefresh: false) }
     }
 
     private func configureLayout() {
@@ -65,6 +66,10 @@ final class ProviderManagementViewController: UIViewController {
         }
         if let notice = state.notice {
             contentStack.addArrangedSubview(messageLabel(notice, color: Theme.Colors.primary))
+        }
+
+        if state.runtimesLoading || !state.runtimes.isEmpty {
+            contentStack.addArrangedSubview(makeRuntimeQuotasCard(state))
         }
 
         if state.isLoading && state.providers.isEmpty {
@@ -243,6 +248,167 @@ final class ProviderManagementViewController: UIViewController {
             }
         }
         return choices
+    }
+
+    private func makeRuntimeQuotasCard(_ state: ProviderViewModel.State) -> UIView {
+        let card = UIView()
+        card.backgroundColor = Theme.Colors.surface
+        card.layer.cornerRadius = Radius.card
+        card.layer.borderWidth = 1
+        card.layer.borderColor = Theme.Colors.border.resolvedColor(with: traitCollection).cgColor
+
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: Spacing.sm),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -Spacing.sm),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: Spacing.md),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -Spacing.md),
+        ])
+
+        let anyLoading = state.runtimesLoading || state.runtimeQuotas.values.contains(where: \.loading)
+        let header = UIStackView()
+        header.axis = .horizontal
+        header.alignment = .center
+        header.spacing = Spacing.xs
+        let titleLabel = UILabel()
+        titleLabel.text = "已接入 Runtime"
+        titleLabel.font = Typography.cardTitle
+        titleLabel.textColor = Theme.Colors.textPrimary
+        header.addArrangedSubview(titleLabel)
+        header.addArrangedSubview(UIView())
+        let refreshButton = makeActionButton(anyLoading ? "刷新中…" : "刷新额度", color: Theme.Colors.primary)
+        refreshButton.isEnabled = !anyLoading
+        refreshButton.addAction(
+            UIAction { [weak self] _ in
+                Task { await self?.viewModel.refreshRuntimeQuotas() }
+            },
+            for: .touchUpInside
+        )
+        header.addArrangedSubview(refreshButton)
+        stack.addArrangedSubview(header)
+
+        if state.runtimesLoading && state.runtimes.isEmpty {
+            let loadingLabel = UILabel()
+            loadingLabel.text = "正在检测本机已接入的 Runtime…"
+            loadingLabel.font = Typography.caption
+            loadingLabel.textColor = Theme.Colors.textSecondary
+            stack.addArrangedSubview(loadingLabel)
+            return card
+        }
+
+        for (index, agent) in state.runtimes.enumerated() {
+            if index > 0 {
+                let divider = UIView()
+                divider.backgroundColor = Theme.Colors.border
+                divider.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale).isActive = true
+                stack.addArrangedSubview(divider)
+            }
+            let identity = RuntimeIdentity.resolve(id: agent.id, fallbackName: agent.name)
+            let entry = state.runtimeQuotas[agent.id]
+            let quota = entry?.quota
+            let windows: [QuotaWindowDto]
+            if let quota, quota.billing == "subscription", quota.supported {
+                windows = quota.windows.filter {
+                    $0.utilization.isFinite && (!$0.label.isEmpty || !$0.id.isEmpty)
+                }
+            } else {
+                windows = []
+            }
+
+            let rowStack = UIStackView()
+            rowStack.axis = .vertical
+            rowStack.spacing = 4
+
+            let nameRow = UIStackView()
+            nameRow.axis = .horizontal
+            nameRow.alignment = .center
+            nameRow.spacing = 7
+            let dot = UIView()
+            dot.backgroundColor = identity.tint
+            dot.layer.cornerRadius = 4
+            dot.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                dot.widthAnchor.constraint(equalToConstant: 8),
+                dot.heightAnchor.constraint(equalToConstant: 8),
+            ])
+            let nameLabel = UILabel()
+            nameLabel.text = identity.displayName.isEmpty ? agent.name : identity.displayName
+            nameLabel.font = Typography.body
+            nameLabel.textColor = Theme.Colors.textPrimary
+            nameRow.addArrangedSubview(dot)
+            nameRow.addArrangedSubview(nameLabel)
+            if let planType = quota?.planType, !planType.isEmpty {
+                let planLabel = UILabel()
+                planLabel.text = " \(planType) "
+                planLabel.font = Typography.caption
+                planLabel.textColor = Theme.Colors.textSecondary
+                planLabel.backgroundColor = Theme.Colors.surface2
+                planLabel.layer.cornerRadius = 6
+                planLabel.layer.masksToBounds = true
+                nameRow.addArrangedSubview(planLabel)
+            }
+            nameRow.addArrangedSubview(UIView())
+            rowStack.addArrangedSubview(nameRow)
+
+            if entry == nil || entry?.loading == true {
+                let note = UILabel()
+                note.text = "查询中…"
+                note.font = Typography.caption
+                note.textColor = Theme.Colors.textSecondary
+                rowStack.addArrangedSubview(note)
+            } else if !windows.isEmpty {
+                for window in windows {
+                    let line = UIStackView()
+                    line.axis = .horizontal
+                    line.alignment = .center
+                    line.spacing = 8
+                    let label = UILabel()
+                    label.text = !window.label.isEmpty ? window.label : (!window.id.isEmpty ? window.id : "额度")
+                    label.font = Typography.caption
+                    label.textColor = Theme.Colors.textSecondary
+                    label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+                    let left = ProviderViewModel.remainingPercent(window)
+                    let leftLabel = UILabel()
+                    leftLabel.text = "剩 \(left)%"
+                    leftLabel.font = Typography.caption
+                    leftLabel.textColor = left == 0
+                        ? Theme.Colors.error
+                        : (left <= 20 ? Theme.Colors.warning : Theme.Colors.primary)
+                    leftLabel.setContentHuggingPriority(.required, for: .horizontal)
+                    leftLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+                    line.addArrangedSubview(label)
+                    line.addArrangedSubview(leftLabel)
+
+                    let reset = ChatViewModel.resetCountdown(window.resetsAt)
+                    if !reset.isEmpty {
+                        let resetLabel = UILabel()
+                        resetLabel.text = reset
+                        resetLabel.font = Typography.caption
+                        resetLabel.textColor = Theme.Colors.textSecondary
+                        resetLabel.setContentHuggingPriority(.required, for: .horizontal)
+                        resetLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+                        line.addArrangedSubview(resetLabel)
+                    }
+                    rowStack.addArrangedSubview(line)
+                }
+            } else if let entry {
+                let note = UILabel()
+                note.text = ProviderViewModel.quotaUnavailableLabel(for: entry)
+                note.font = Typography.caption
+                note.textColor = Theme.Colors.textSecondary
+                rowStack.addArrangedSubview(note)
+            }
+
+            stack.addArrangedSubview(rowStack)
+        }
+
+        return card
     }
 
     private func makeGlobalModelRolesCard(

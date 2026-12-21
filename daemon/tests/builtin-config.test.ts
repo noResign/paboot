@@ -182,6 +182,18 @@ describe('builtin config', () => {
     expect(loaded.config).toEqual(DEFAULT_BUILTIN_CONFIG);
     expect(loaded.warnings.join('\n')).toContain('not valid JSON');
   });
+
+  it('defaults agent maxSteps to 1000 with uncapped tool calls and allows null/0 to lift the cap', () => {
+    expect(DEFAULT_BUILTIN_CONFIG.agent).toEqual({ maxSteps: 1_000, maxToolCalls: null });
+    expect(parseBuiltinConfig({ version: 1, agent: { maxSteps: 0, maxToolCalls: 0 } }).config.agent).toEqual({
+      maxSteps: null,
+      maxToolCalls: null,
+    });
+    expect(parseBuiltinConfig({ version: 1, agent: { maxSteps: null, maxToolCalls: 50 } }).config.agent).toEqual({
+      maxSteps: null,
+      maxToolCalls: 50,
+    });
+  });
 });
 
 describe('builtin context budget derivation', () => {

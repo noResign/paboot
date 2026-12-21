@@ -434,6 +434,12 @@ public final class PabootAPI {
         try await get("api/agents/\(agentId)/models", authenticated: true, as: AgentModelsResponse.self)
     }
 
+    /// 订阅额度（只有订阅套餐的 runtime 有数值，其余答 `supported=false`）。
+    public func quota(agentId: String, refresh: Bool = false) async throws -> RuntimeQuotaResponse {
+        let suffix = refresh ? "?refresh=1" : ""
+        return try await get("api/agents/\(agentId)/quota\(suffix)", authenticated: true, as: RuntimeQuotaResponse.self)
+    }
+
     // MARK: - 会话里的 agent（可复用的助手定义）
     //
     // 与上面的 `agents()`（runtime 插件清单）不同：这里是「房间里干活的那个助手」。

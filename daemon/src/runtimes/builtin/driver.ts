@@ -42,6 +42,7 @@ import { createGrepTool } from './tools/grep.js';
 import { createGlobTool } from './tools/glob.js';
 import { createTodoTool } from './tools/todo.js';
 import {
+  answerTimeoutMs,
   createAskUserQuestionTool,
   type QuestionExchange,
 } from './tools/ask-user-question.js';
@@ -381,7 +382,12 @@ async function runBuiltin(
               allowUserScope: builtinConfig.securityProfile === 'local',
             }),
           ]),
-      createAskUserQuestionTool(questionExchange),
+      // The answer wait is served by the same PermissionManager window as a tool
+      // approval, so the tool's own limit sits above it (buffer included) and
+      // the card never dies with `tool timed out` while the operator reads it.
+      createAskUserQuestionTool(questionExchange, {
+        timeoutMs: answerTimeoutMs(ctx.config.permissionTimeoutMs),
+      }),
     ];
     // Register WebFetch when a backend is usable. An explicitly configured but
     // unusable backend is still registered so its call returns the reason
@@ -640,7 +646,7 @@ function makeAgentContext(input: {
   session: SessionRow;
   workspace: WorkspaceRow;
   signal: AbortSignal;
-  budget: { maxSteps: number; maxToolCalls: number };
+  budget: { maxSteps: number | null; maxToolCalls: number | null };
   securityProfile: 'server-strict' | 'local';
   allowBypass: boolean;
   denyRoots: string[];

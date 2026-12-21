@@ -15,12 +15,37 @@ export interface QuestionExchange {
   wait(permissionId: string, signal: AbortSignal): Promise<QuestionOutcome>;
 }
 
+/** Fallback approval window when the caller does not pass one (5 minutes). */
+const DEFAULT_APPROVAL_WINDOW_MS = 300_000;
+/** Slack above the approval window so the daemon's own timeout always lands first. */
+const ANSWER_WINDOW_BUFFER_MS = 15_000;
+
+/**
+ * How long the `AskUserQuestion` tool may wait for an answer.
+ *
+ * The wait is served by the same `PermissionManager` window as a tool approval,
+ * so the tool's own execution limit has to sit *above* it — otherwise the card
+ * dies with `tool timed out` while the operator is still looking at it.
+ */
+export function answerTimeoutMs(approvalWindowMs?: number | null): number {
+  const window =
+    typeof approvalWindowMs === 'number' &&
+    Number.isFinite(approvalWindowMs) &&
+    approvalWindowMs > 0
+      ? approvalWindowMs
+      : DEFAULT_APPROVAL_WINDOW_MS;
+  return window + ANSWER_WINDOW_BUFFER_MS;
+}
+
 /**
  * `AskUserQuestion`: renders the same question card as Claude and blocks the
  * run until the operator answers (Codex-style), so the answer becomes this
  * call's tool result and the model continues in the same run.
  */
-export function createAskUserQuestionTool(exchange: QuestionExchange): ToolImplementation {
+export function createAskUserQuestionTool(
+  exchange: QuestionExchange,
+  options: { timeoutMs?: number } = {},
+): ToolImplementation {
   const descriptor: ToolDescriptor = {
     name: 'AskUserQuestion',
     title: 'AskUserQuestion',
@@ -66,7 +91,7 @@ export function createAskUserQuestionTool(exchange: QuestionExchange): ToolImple
     source: { kind: 'native', id: 'builtin' },
     sideEffect: 'control',
     concurrencySafe: false,
-    timeoutMs: 120_000,
+    timeoutMs: options.timeoutMs ?? answerTimeoutMs(null),
   };
 
   return {

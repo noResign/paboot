@@ -104,8 +104,14 @@ export interface BuiltinRuntimeConfig {
     };
   };
   agent: {
-    maxSteps: number;
-    maxToolCalls: number;
+    /**
+     * Hard ceiling per run. `null` = no ceiling: a long refactor legitimately
+     * needs hundreds of steps, and the loop already has real guards (doom-loop
+     * detection, context compaction, permission prompts, user cancel). Set a
+     * number here to clamp a deployment.
+     */
+    maxSteps: number | null;
+    maxToolCalls: number | null;
   };
 }
 
@@ -186,7 +192,11 @@ export const DEFAULT_BUILTIN_CONFIG: BuiltinRuntimeConfig = {
     },
   },
   agent: {
-    maxSteps: 200,
-    maxToolCalls: 200,
+    // 1000 steps is large enough for big refactors while still acting as a
+    // circuit-breaker against runaway API-key loops; tool calls stay uncapped
+    // so parallel read batches never hit an artificial limit early. Both knobs
+    // accept `null` / `0` in `builtin.json` to lift the cap completely.
+    maxSteps: 1_000,
+    maxToolCalls: null,
   },
 };

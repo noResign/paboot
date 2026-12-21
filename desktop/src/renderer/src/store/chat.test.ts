@@ -1145,6 +1145,118 @@ describe('room turns', () => {
     expect(useChat.getState().byKey[roomKey]!.dispatchedTasks).toHaveLength(0);
   });
 
+  it('skips the queued placeholder when a task frame beats the turn ack', async () => {
+    vi.mocked(connectionApi.streamStart).mockResolvedValue({ ok: true } as never);
+    vi.mocked(api.sessionAgents).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { leaderId: 'a1', agents: [] },
+    } as never);
+    let release!: (value: unknown) => void;
+    vi.mocked(api.sendTurn).mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      }) as never,
+    );
+
+    const sending = useChat.getState().sendTurn('hi', []);
+    await vi.waitFor(() => {
+      expect(api.sendTurn).toHaveBeenCalled();
+    });
+    const streamId = useChat.getState().byKey[roomKey]!.roomStreamId;
+    useChat.getState().applyStreamEvent({
+      streamId,
+      kind: 'frames',
+      frames: [
+        {
+          runId: 'r1',
+          seq: 1,
+          taskId: 'task-1',
+          agentId: 'a1',
+          event: { type: 'status', label: 'starting' },
+        },
+      ],
+    } as never);
+    expect(useChat.getState().byKey[roomKey]!.pendingAnswers).toHaveLength(1);
+
+    release({
+      ok: true,
+      status: 202,
+      data: {
+        turnId: 't1',
+        tasks: [
+          { id: 'task-1', agentId: 'a1' },
+          { id: 'task-2', agentId: 'a2' },
+        ],
+      },
+    });
+    await sending;
+
+    expect(useChat.getState().byKey[roomKey]!.dispatchedTasks).toEqual([
+      { taskId: 'task-2', agentId: 'a2' },
+    ]);
+  });
+
+  it('skips the queued placeholder even when a task finishes before the turn ack', async () => {
+    vi.mocked(connectionApi.streamStart).mockResolvedValue({ ok: true } as never);
+    vi.mocked(api.sessionAgents).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { leaderId: 'a1', agents: [] },
+    } as never);
+    let release!: (value: unknown) => void;
+    vi.mocked(api.sendTurn).mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      }) as never,
+    );
+
+    const sending = useChat.getState().sendTurn('hi', []);
+    await vi.waitFor(() => {
+      expect(api.sendTurn).toHaveBeenCalled();
+    });
+    const streamId = useChat.getState().byKey[roomKey]!.roomStreamId;
+    // Task-1 completes (terminal) and drains out of `displayQueue` into
+    // `messages` before `sendTurn` resolves.
+    useChat.getState().applyStreamEvent({
+      streamId,
+      kind: 'frames',
+      frames: [
+        {
+          runId: 'r1',
+          seq: 1,
+          taskId: 'task-1',
+          agentId: 'a1',
+          event: { type: 'text', delta: 'done' },
+        },
+        {
+          runId: 'r1',
+          seq: 2,
+          taskId: 'task-1',
+          agentId: 'a1',
+          event: { type: 'status', label: 'completed', terminal: true },
+        },
+      ],
+    } as never);
+
+    release({
+      ok: true,
+      status: 202,
+      data: {
+        turnId: 't1',
+        tasks: [
+          { id: 'task-1', agentId: 'a1' },
+          { id: 'task-2', agentId: 'a2' },
+        ],
+      },
+    });
+    await sending;
+
+    expect(useChat.getState().byKey[roomKey]!.dispatchedTasks).toEqual([
+      { taskId: 'task-2', agentId: 'a2' },
+    ]);
+  });
+
   it('merges dispatchedTasks across concurrent turns without dropping earlier queued tasks', async () => {
     vi.mocked(connectionApi.streamStart).mockResolvedValue({ ok: true } as never);
     vi.mocked(api.sendTurn)

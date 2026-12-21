@@ -14,8 +14,10 @@ export interface AgentIdentity {
 
 /** Hard ceilings for one agent run. Usage is tracked separately. */
 export interface AgentBudget {
-  maxSteps: number;
-  maxToolCalls: number;
+  /** `null` = no ceiling: long tasks legitimately need hundreds of steps. */
+  maxSteps: number | null;
+  /** `null` = no ceiling. */
+  maxToolCalls: number | null;
   maxInputTokens?: number;
   maxOutputTokens?: number;
   maxCostUsd?: number;

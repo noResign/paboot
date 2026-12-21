@@ -518,17 +518,16 @@ export function parseBuiltinConfig(raw: unknown): {
   const agent = section(raw['agent'], 'agent', warnings);
   if (agent) {
     warnUnknown(agent, ['maxSteps', 'maxToolCalls'], 'agent', warnings);
-    config.agent.maxSteps = intField(
+    // `null` (or 0) lifts the ceiling; a positive integer sets a per-run cap.
+    config.agent.maxSteps = optionalCapField(
       agent['maxSteps'],
       'agent.maxSteps',
-      1,
       config.agent.maxSteps,
       warnings,
     );
-    config.agent.maxToolCalls = intField(
+    config.agent.maxToolCalls = optionalCapField(
       agent['maxToolCalls'],
       'agent.maxToolCalls',
-      1,
       config.agent.maxToolCalls,
       warnings,
     );
@@ -606,6 +605,25 @@ function intField(
   if (value === undefined) return fallback;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < minimum) {
     warnings.push(`${label} must be an integer >= ${minimum}; using ${fallback}`);
+    return fallback;
+  }
+  return value;
+}
+
+/**
+ * A ceiling that may be absent: `null` (or `0`) lifts it, a positive integer
+ * clamps the run, and anything else warns and keeps the default.
+ */
+function optionalCapField(
+  value: unknown,
+  label: string,
+  fallback: number | null,
+  warnings: string[],
+): number | null {
+  if (value === undefined) return fallback;
+  if (value === null || value === 0) return null;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    warnings.push(`${label} must be a positive integer, null or 0 (unlimited); using ${fallback ?? 'unlimited'}`);
     return fallback;
   }
   return value;

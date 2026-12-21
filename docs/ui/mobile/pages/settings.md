@@ -124,7 +124,8 @@
 
 **关键元素**：
 1. 顶栏：标题「模型 Provider」+ 右上「+ 新增」。
-2. **全局模型角色卡片（存在已配 Key 且有启用模型时置顶）**：
+2. **已接入 Runtime 卡片（置顶）**：展示当前主机已接入的 runtime（`GET /api/agents` 过滤 `available`，Builtin 排首位）及各自额度余量（并行拉取 `GET /api/agents/:id/quota`）：订阅类 runtime 按窗口列出剩余百分比与重置倒计时（如 `5 小时 剩 61% · 2 小时后重置`），API Key / 未登录 / 自定义中转等展示清晰说明；顶部提供「刷新额度」按钮（带 `?refresh=1`）。
+3. **全局模型角色卡片（存在已配 Key 且有启用模型时展示）**：
    - **默认模型**：展示当前全局 `defaultModel`（或「自动（首个已配置模型）」），点击弹出选择器（多 Provider 时附带 Provider 名称）更新 `PATCH /api/config`。
    - **记忆模型**：展示当前全局 `memoryModel`（或「关闭（不自动整理）」），点击弹出选择器切换模型或显式关闭记忆提取（`PATCH /api/config { memoryModel: null / "" }`）。
    - 首次配置出可用模型时，daemon 会自动将第一个可用模型同时设为默认模型和记忆模型。

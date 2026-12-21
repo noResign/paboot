@@ -139,17 +139,16 @@ export class AgentKernel {
         const exhausted = budgetExhaustedReason(agent.budget, usage);
         // If only `tool_calls` ran out while at least one step remains, give the
         // model a tool-free final step to wrap up instead of hard-failing.
+        const stepCap = agent.budget.maxSteps;
         const toolBudgetWrapUp =
-          exhausted === 'tool_calls' && usage.steps < agent.budget.maxSteps;
+          exhausted === 'tool_calls' && (stepCap === null || usage.steps < stepCap);
         if (exhausted && !toolBudgetWrapUp) {
           emitTurnEnd(agent.eventSink, `budget_exceeded:${exhausted}`);
           return { status: 'failed', error: `agent budget exceeded: ${exhausted}` };
         }
         const finalStepWrapUp =
           toolBudgetWrapUp ||
-          (usage.steps > 0 &&
-            agent.budget.maxSteps >= 2 &&
-            usage.steps === agent.budget.maxSteps - 1);
+          (usage.steps > 0 && stepCap !== null && stepCap >= 2 && usage.steps === stepCap - 1);
 
         if (!cachedContext || contextDirty) {
           cachedContext = await this.deps.assembleContext(this.deps.toolDescriptors);
@@ -349,7 +348,7 @@ export class AgentKernel {
         }
 
         const afterStepBudget = budgetExhaustedReason(agent.budget, usage);
-        if (afterStepBudget && afterStepBudget !== 'tool_calls') {
+        if (afterStepBudget && (afterStepBudget !== 'tool_calls' || finalStepWrapUp)) {
           this.persistMissingToolResults(
             agent,
             step.toolCalls,
@@ -364,8 +363,9 @@ export class AgentKernel {
         // executor once. Consecutive concurrency-safe reads run in parallel;
         // writes and shell commands act as serial barriers inside executeBatch.
         const parsedCalls = step.toolCalls.map((call) => parseToolInput(call.arguments));
+        const toolCap = agent.budget.maxToolCalls;
         const batchFitsBudget =
-          agent.budget.maxToolCalls - usage.toolCalls >= step.toolCalls.length;
+          toolCap === null || toolCap - usage.toolCalls >= step.toolCalls.length;
         if (!agent.signal.aborted && batchFitsBudget && parsedCalls.every((parsed) => parsed.ok)) {
           usage.toolCalls += step.toolCalls.length;
           const calls = step.toolCalls.map((call, index) => ({
@@ -415,14 +415,14 @@ export class AgentKernel {
             emitTurnEnd(agent.eventSink, 'cancelled');
             return { status: 'cancelled', error: 'cancelled' };
           }
-          if (usage.toolCalls >= agent.budget.maxToolCalls) {
+          if (toolCap !== null && usage.toolCalls >= toolCap) {
             this.persistMissingToolResults(
               agent,
               step.toolCalls.slice(index),
               'agent budget exceeded before tool execution: tool_calls',
               usage.steps,
             );
-            if (usage.steps < agent.budget.maxSteps) {
+            if (stepCap === null || usage.steps < stepCap) {
               break;
             }
             emitTurnEnd(agent.eventSink, 'budget_exceeded:tool_calls');
