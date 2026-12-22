@@ -5,6 +5,20 @@ import { MemoryEpisodeRepo } from './episodes.js';
 import { MemoryDocumentRepo } from './documents.js';
 import { MemorySearchRepo } from './search.js';
 import { openMemoryConnection, type MemoryConn } from './connection.js';
+import {
+  purgeExpiredStorage,
+  type PurgeExpiredStorageOptions,
+  type PurgeExpiredStorageResult,
+} from './gc.js';
+
+export {
+  DEFAULT_ARCHIVED_ITEM_RETENTION_MS,
+  DEFAULT_OPS_RETENTION_MS,
+  DEFAULT_SNAPSHOT_RETENTION_MS,
+  DEFAULT_SOURCE_RETENTION_MS,
+  type PurgeExpiredStorageOptions,
+  type PurgeExpiredStorageResult,
+} from './gc.js';
 
 export {
   type MemorySearchKind,
@@ -64,5 +78,9 @@ export class MemoryStore {
          ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
       )
       .run(key, value);
+  }
+
+  purgeExpiredStorage(options?: PurgeExpiredStorageOptions): PurgeExpiredStorageResult {
+    return purgeExpiredStorage(this, options);
   }
 }

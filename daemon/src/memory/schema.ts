@@ -101,6 +101,8 @@ CREATE TABLE IF NOT EXISTS mem_item_evidence (
   quote     TEXT,
   PRIMARY KEY (item_id, source_id)
 );
+CREATE INDEX IF NOT EXISTS ix_mem_item_evidence_source
+  ON mem_item_evidence(source_id);
 
 CREATE TABLE IF NOT EXISTS mem_episodes (
   id                  TEXT PRIMARY KEY,

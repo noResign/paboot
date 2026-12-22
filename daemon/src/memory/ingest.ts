@@ -31,7 +31,11 @@ export function captureRunMessages(input: CaptureRunInput): number {
   if (!scope) return 0;
 
   const seen = input.store.sources.capturedMessageIds(scope.scope, scope.sessionId);
-  const afterMessageId = Number(input.session.memory_capture_after_message_id ?? 0);
+  const purgedWatermark = input.store.sources.purgedMessageWatermark(scope.scope, scope.sessionId);
+  const afterMessageId = Math.max(
+    Number(input.session.memory_capture_after_message_id ?? 0),
+    purgedWatermark,
+  );
   let captured = 0;
 
   for (const message of input.messages) {

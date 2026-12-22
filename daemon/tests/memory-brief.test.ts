@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../src/app/context';
 import { Db } from '../src/db/db';
-import { buildMemoryBrief, resolveSessionMemoryPrompt } from '../src/memory/brief';
+import { buildMemoryBrief, rankItem, resolveSessionMemoryPrompt } from '../src/memory/brief';
 import type { MemoryReadPolicy } from '../src/memory/read-policy';
 import { MemoryStore } from '../src/memory/store/index';
 import { memoryContext } from '../src/runs/memory-context';
@@ -155,5 +155,41 @@ describe('L1 Core Profile & Session-Frozen Snapshot', () => {
 
     const frozen = resolveSessionMemoryPrompt(store, 's-budget', policy);
     expect(frozen.content).toContain('长期记忆工具');
+  });
+
+  it('applies spaced-repetition decay using lastUsedAt, hitCount stability, and faster context decay', () => {
+    const day = 86_400_000;
+    const now = 1_800_000_000_000;
+    const base = {
+      id: 'id-1',
+      scope: 'workspace:life-1' as const,
+      endId: null,
+      category: 'preference' as const,
+      topicKey: 'topic',
+      content: 'test',
+      keywords: [],
+      authority: 'derived' as const,
+      shareClass: null,
+      promotedFrom: null,
+      confidence: 0.8,
+      importance: 0.6,
+      sensitivity: 'normal' as const,
+      status: 'active' as const,
+      hitCount: 0,
+      lastUsedAt: null,
+      createdAt: now - 30 * day,
+      updatedAt: now - 30 * day,
+    };
+
+    const staleUnused = rankItem(base, now);
+    const recalledRecently = rankItem({ ...base, hitCount: 1, lastUsedAt: now - 1 * day }, now);
+    const recalledLongAgoHighHits = rankItem({ ...base, hitCount: 6, lastUsedAt: now - 25 * day }, now);
+    const staleContext = rankItem({ ...base, category: 'context' }, now);
+    const confirmedOld = rankItem({ ...base, authority: 'user_confirmed', updatedAt: now - 365 * day }, now);
+
+    expect(recalledRecently).toBeGreaterThan(staleUnused);
+    expect(recalledLongAgoHighHits).toBeGreaterThan(staleUnused);
+    expect(staleUnused).toBeGreaterThan(staleContext);
+    expect(confirmedOld).toBeGreaterThan(recalledRecently);
   });
 });

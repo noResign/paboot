@@ -23,6 +23,18 @@ import {
 } from './mappers.js';
 import type { MemoryStore } from './index.js';
 
+export const DEFAULT_UNUSED_DERIVED_TTL_MS = 30 * 86_400_000;
+export const DEFAULT_CONTEXT_DERIVED_TTL_MS = 14 * 86_400_000;
+export const DEFAULT_DORMANT_DERIVED_TTL_MS = 90 * 86_400_000;
+
+export interface PruneStaleDerivedOptions {
+  now?: number;
+  unusedTtlMs?: number;
+  contextTtlMs?: number;
+  dormantTtlMs?: number;
+  scope?: MemoryScope;
+}
+
 /** L2 topic-keyed semantic memory items + L1 session-frozen profile snapshots. */
 export class MemoryItemRepo {
   constructor(private readonly root: MemoryStore) {}
@@ -334,6 +346,67 @@ export class MemoryItemRepo {
       });
       this.sql.exec('COMMIT');
       return true;
+    } catch (err) {
+      this.sql.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  /**
+   * Natural forgetting GC for background-derived workspace items:
+   * - Never touches `user_confirmed` items or promoted `user` scope items.
+   * - Archives `hit_count = 0` derived items after `unusedTtlMs` (30d, or 14d
+   *   for ephemeral `context`), and dormant items unused for `dormantTtlMs` (90d).
+   * - Does NOT write tombstones so naturally faded topics can be re-learned if
+   *   they become relevant again later.
+   */
+  pruneStaleDerivedItems(options: PruneStaleDerivedOptions = {}): number {
+    const now = options.now ?? Date.now();
+    const unusedCutoff = now - (options.unusedTtlMs ?? DEFAULT_UNUSED_DERIVED_TTL_MS);
+    const contextCutoff = now - (options.contextTtlMs ?? DEFAULT_CONTEXT_DERIVED_TTL_MS);
+    const dormantCutoff = now - (options.dormantTtlMs ?? DEFAULT_DORMANT_DERIVED_TTL_MS);
+
+    const scopeClause = options.scope ? 'AND scope = ?' : '';
+    const params: (string | number)[] = [contextCutoff, unusedCutoff, dormantCutoff];
+    if (options.scope) params.push(options.scope);
+
+    const stale = this.sql
+      .prepare(
+        `SELECT id, category, topic_key AS topicKey
+           FROM mem_items
+          WHERE status = 'active'
+            AND authority = 'derived'
+            AND scope <> 'user'
+            AND (
+              (hit_count = 0 AND category = 'context' AND updated_at <= ?)
+              OR (hit_count = 0 AND category <> 'context' AND updated_at <= ?)
+              OR (hit_count > 0 AND MAX(updated_at, COALESCE(last_used_at, 0)) <= ?)
+            )
+            ${scopeClause}`,
+      )
+      .all(...params) as unknown as { id: string; category: string; topicKey: string }[];
+
+    if (stale.length === 0) return 0;
+
+    this.sql.exec('BEGIN');
+    try {
+      const archiveStmt = this.sql.prepare(
+        `UPDATE mem_items SET status = 'archived', updated_at = ? WHERE id = ?`,
+      );
+      for (const row of stale) {
+        archiveStmt.run(now, row.id);
+        this.root.search.removeSearch('item', row.id);
+        this.root.sources.recordOp({
+          batchKey: `decay:${row.id}:${now}`,
+          opIndex: 0,
+          op: 'decay_archive',
+          targetType: 'item',
+          targetId: row.id,
+          payload: { topicKey: row.topicKey, category: row.category },
+        });
+      }
+      this.sql.exec('COMMIT');
+      return stale.length;
     } catch (err) {
       this.sql.exec('ROLLBACK');
       throw err;

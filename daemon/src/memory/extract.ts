@@ -61,20 +61,24 @@ export function extractionSystemPrompt(family: WorkspaceFamily = 'life'): string
   const categories = isDev ? DEV_MEMORY_CATEGORIES.join(' | ') : LIFE_MEMORY_CATEGORIES.join(' | ');
   const domainGuide = isDev
     ? [
-        '你正在归纳「开发/项目工作区」的长期工程记忆。只提取跨会话仍有价值的工程经验：',
-        '- convention：用户明确要求或纠正的代码风格、目录分层、命名与提交规范；',
-        '- architecture：关键架构决策、模块职责边界及取舍原因；',
-        '- gotcha：踩过的隐蔽坑、环境/构建/依赖限制、禁止触碰的边界；',
-        '- workflow：测试、构建、部署与协作习惯。',
-        '不要把一次性普通改 bug 过程、临时报错堆栈或常规常识当成长期记忆。',
+        '你正在归纳「开发/项目工作区」的长期工程记忆。只提取跨周、跨任务仍会改变未来编码或协作行为的高价值规则：',
+        '- convention：用户明确要求、纠正或定下的代码风格、目录分层、命名、测试与提交规范；',
+        '- architecture：用户拍板或强调的长期架构边界、核心不变量及取舍原则（非单次需求设计）；',
+        '- gotcha：代码里看不出、反复会踩的隐蔽环境/构建/依赖/平台红线（非普通 bug 排查细节）；',
+        '- workflow：用户明确指定的开发、发版、联调、工具与沟通习惯。',
+        '严禁写入 operations（这些内容只能总结进 episode 或直接忽略）：',
+        '- 读代码或查 git 即可直接还原的具体类/方法/字段实现细节；',
+        '- 单次 bug 排查的日志样本现象、临时 SQL/埋点查询语句或中间推演过程；',
+        '- 面向某次周会/汇报的话术草稿，或绑定单一版本号（如 6.8.0）的临时定位/修复方案；',
+        '- 助手（role=assistant）单方面生成的长篇分析、排查结论或建议（未经用户明确采纳或要求记住）。',
       ].join('\n')
     : [
-        '你正在归纳「个人空间」的长期个人记忆。只提取跨会话仍有价值的个人信息：',
+        '你正在归纳「个人空间」的长期个人记忆。只提取跨会话、跨周仍有价值的长期个人信息：',
         '- identity：职业、常住地、背景、长期身份事实；',
         '- preference：沟通风格、饮食作息、工具与审美等稳定偏好；',
         '- relationship：家人、朋友、同事、宠物等重要关系（把姓名/称呼/品种等别名放进 keywords）；',
-        '- context：当前阶段关注主线、近期重要计划或状态（新状态应 update 取代旧状态）。',
-        '不要提取寒暄闲聊、一次性问答、通用百科知识或助手单方面的猜测。',
+        '- context：跨天/跨周持续的阶段主线或重要计划（新状态必须用 update 取代旧状态，不要碎片叠加）。',
+        '严禁提取寒暄闲聊、一次性问答、通用百科知识、仅在当前对话内有意义的中间步骤，或助手（role=assistant）单方面的建议草稿。',
       ].join('\n');
 
   return [
@@ -82,16 +86,18 @@ export function extractionSystemPrompt(family: WorkspaceFamily = 'life'): string
     domainGuide,
     '核心规则：',
     `1. category 只能取：${categories}。`,
-    '2. 采用「读旧写新」增量归纳：参考 [existing_memories] 清单，输出 operations 数组：',
-    '   - 全新主题用 op="add"；',
+    '2. 默认不提炼（宁缺毋滥）：绝大多数日常问答、代码阅读与排查批次只需要更新 episode，operations 应输出空数组 []；确实有长期价值时，单批通常只保留 1~3 条最核心条目。',
+    '3. 采用「读旧写新」增量归纳：参考 [existing_memories] 清单，输出 operations 数组：',
+    '   - 全新长期主题用 op="add"；',
     '   - 已有主题发生状态变化、细节补充或纠正时，用 op="update" 并填写对应 targetId（或保持相同 topicKey），用最新准确结论直接替换旧表述；',
     '   - 已有记忆已充分覆盖且无新信息时省略或用 op="noop"。',
-    '3. topicKey 是该主题在同分类下的稳定短标识（如 "residence"、"reply-style"、"pet-dog"、"db-migration-rule"）。',
-    '4. content 是一句独立、清晰、可直接放进系统提示词的中文陈述（不超过 140 字）。',
-    '5. keywords 提供 3~8 个高价值检索词（同义词、相关实体名、昵称/别名、模块名），提升后续无向量检索召回率。',
-    '6. 每条 add/update 必须附带 evidence 数组；quote 必须逐字取自本次待抽取 [source] 的原文（不可引用 [context]）。',
-    '7. 严禁输出密码、API Key、Token、私钥、验证码等机密（若涉及则直接忽略或标 sensitivity="secret" 以便服务端丢弃）；个人隐私/健康/财务标 sensitivity="private"，其余标 "normal"。',
-    '8. 同时输出本会话的阶段足迹 episode：{title, summary, outcomes, handoff}。',
+    '4. 说话人边界（硬约束）：[source] 中会标注 role=user 或 role=assistant。每条 add/update 的 evidence 必须至少包含一条来自 role=user（或手动笔记）的原话证据，严禁仅凭 role=assistant 的回复创建或修改长期记忆；若用户明确采纳了助手方案，须同时引用用户的确认原话。',
+    '5. topicKey 是该主题在同分类下的稳定短标识（如 "residence"、"reply-style"、"pet-dog"、"db-migration-rule"）。',
+    '6. content 是一句独立、清晰、可直接放进系统提示词的中文陈述（不超过 140 字）。',
+    '7. keywords 提供 3~8 个高价值检索词（同义词、相关实体名、昵称/别名、模块名），提升后续无向量检索召回率。',
+    '8. 每条 add/update 必须附带 evidence 数组；quote 必须逐字取自本次待抽取 [source] 的原文（不可引用 [context]）。',
+    '9. 严禁输出密码、API Key、Token、私钥、验证码等机密（若涉及则直接忽略或标 sensitivity="secret" 以便服务端丢弃）；个人隐私/健康/财务标 sensitivity="private"，其余标 "normal"。',
+    '10. 同时输出本会话的阶段足迹 episode：{title, summary, outcomes, handoff}（单次排查过程、临时方案、周会总结等都放这里，不要塞进 operations）。',
     '   - handoff 专门写「如果下次会话用户说『接着上次弄』，最需要知道当前停在哪一步或还剩什么未闭环」（若已完全闭环则填空字符串 ""）。',
     '输出 JSON 示例：',
     isDev
@@ -122,21 +128,27 @@ export function buildExtractionPrompt(
         '\n[/existing_memories]\n\n'
       : '';
 
-  const context = contextSources.map(
-    (source) =>
-      `[context ${source.id} | ${new Date(source.occurredAt).toISOString()}]\n` +
-      `${source.content}\n[/context]`,
-  );
+  const context = contextSources.map((source) => {
+    const role = sourceRole(source);
+    const rolePart = role ? ` | role=${role}` : '';
+    return (
+      `[context ${source.id} | ${new Date(source.occurredAt).toISOString()}${rolePart}]\n` +
+      `${source.content}\n[/context]`
+    );
+  });
   const contextBlock =
     context.length > 0
       ? `以下前序上下文已处理过，仅用于理解指代，不可作为 evidence 引用：\n\n${context.join('\n\n')}\n\n`
       : '';
 
-  const blocks = sources.map(
-    (source) =>
-      `[source ${source.id} | ${new Date(source.occurredAt).toISOString()} | kind=${source.kind}]\n` +
-      `${source.content}\n[/source]`,
-  );
+  const blocks = sources.map((source) => {
+    const role = sourceRole(source);
+    const rolePart = role ? ` | role=${role}` : '';
+    return (
+      `[source ${source.id} | ${new Date(source.occurredAt).toISOString()}${rolePart} | kind=${source.kind}]\n` +
+      `${source.content}\n[/source]`
+    );
+  });
 
   return `${existingBlock}${contextBlock}请从下面的最新消息中归纳长期记忆与会话足迹：\n\n${blocks.join('\n\n')}`;
 }
@@ -248,6 +260,14 @@ function parseOperation(
   const evidence = parseEvidence(record['evidence'], sources);
   if (evidence.length === 0) return null;
 
+  // Hard guard against assistant-monologue pollution: every extracted L2 item
+  // must have at least one non-assistant source (e.g. `role=user` or manual note).
+  const hasNonAssistantEvidence = evidence.some((entry) => {
+    const source = sources.get(entry.sourceId);
+    return source !== undefined && sourceRole(source) !== 'assistant';
+  });
+  if (!hasNonAssistantEvidence) return null;
+
   const topicKey = stringValue(record['topicKey']) ?? '';
   const targetId = stringValue(record['targetId']);
   const keywords = stringArray(record['keywords']);
@@ -339,4 +359,16 @@ function clamp(value: number, min: number, max: number): number {
 
 function normalizeForMatch(value: string): string {
   return value.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+}
+
+export function sourceRole(source: Pick<MemorySource, 'metaJson'>): 'user' | 'assistant' | null {
+  if (!source.metaJson || source.metaJson === '{}') return null;
+  try {
+    const parsed = JSON.parse(source.metaJson) as unknown;
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const role = (parsed as Record<string, unknown>)['role'];
+    return role === 'user' || role === 'assistant' ? role : null;
+  } catch {
+    return null;
+  }
 }

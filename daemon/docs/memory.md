@@ -48,18 +48,24 @@ Memory v2 采用 **四层结构（L0–L3）**，通过「新会话前缀冻结 
   - `life` 空间聚焦：`identity`（身份背景）、`preference`（习惯偏好）、`relationship`（人物关系）、`context`（近期状态）。
   - `dev` 空间聚焦：`convention`（编码约定）、`architecture`（架构决策）、`gotcha`（踩坑记录）、`workflow`（工作流程）。
 - **Read-Modify-Write 一步到位归纳（`memory/extract.ts`）**：
-  - Worker 按会话防抖批处理（同会话满 6 条 pending 立即触发，否则空闲 30s 触发；同一 `run_id` 的 user/assistant 永不拆半）。
-  - 抽取前先查出当前 scope 相关的已有 `active` 记忆（`[existing_memories]`，带 `id / category / topicKey / authority / content`）一并交给 LLM，由 LLM 直接输出结构化决策：
-    - `add`：新增稳定事实/约定，生成规范化 `topicKey`、精炼 `content`、3–8 个检索别名 `keywords`（同义词、缩写、关联实体名）及原文 `quote`；
+  - Worker 按会话防抖批处理（默认同会话满 20 条 pending 或空闲 5 分钟触发，且后台调度按会话独立判断就绪状态，不提前切分正在活跃对话的会话；同一 `run_id` 的 user/assistant 永不拆半）。
+  - 说话人边界与高门槛过滤：`[source]` 显式标注 `role=user / role=assistant`，服务端硬约束每条后台 `add`/`update` 必须至少包含一条非 `assistant` 原话证据，杜绝仅凭助手长篇排查分析或周会草稿生成 L2 记忆；单次排查细节、读代码可还原的实现细节与临时版本方案归入 L3 `episode` 而不写入 L2。
+  - 抽取前选出当前 scope 最相关的已有 `active` 记忆（超过 60 条时先按当前批次词项检索相关 Top-36，再补足最近更新/用户确认条目至 60 条）作为 `[existing_memories]` 一并交给 LLM，由 LLM 直接输出结构化决策：
+    - `add`：新增跨周/跨任务仍有价值的稳定事实或约定，生成规范化 `topicKey`、精炼 `content`、3–8 个检索别名 `keywords`（同义词、缩写、关联实体名）及原文 `quote`；
     - `update`：补充或修正已有条目（**硬约束**：`authority = 'user_confirmed'` 的条目永远禁止被后台 LLM 自动覆盖或降级）；
-    - `noop`：一次性闲聊或已有记忆已覆盖，直接忽略。
+    - `noop`：日常排查/一次性闲聊或已有记忆已覆盖，直接忽略（默认优先返回空 `operations`）。
   - 同一次调用同时精炼当前会话的 `episode`（`title`、`summary`、`outcomes`、`handoff` 上次未完衔接点）；文件列表始终合并服务端机械提取结果，不依赖模型猜测。
+- **遗忘曲线、自动衰落归档与物理回收 GC（`memory/brief.ts` + `memory/store/items.ts` + `memory/store/gc.ts`）**：
+  - L1 排序采用间隔重复式指数衰减（`2^(-ageDays / halfLifeDays)`）：以 `max(updated_at, last_used_at)` 计算未活跃时长，每次召回命中刷新时钟并拉长半衰期（基础半衰期 14 天，`context` 7 天，随 `hit_count` 最高放宽至 5 倍）；`user_confirmed` 享有 `+1000` 权威加权。
+  - Worker 定期（默认每 24 小时）执行自然遗忘与物理存储 GC：
+    1. **自然遗忘（`pruneStaleDerivedItems`）**：仅针对工作区内的自动提炼条目（`authority='derived'` 且 `scope<>'user'`），0 命中超过 30 天（`context` 超过 14 天）或虽命中过但超过 90 天未再使用则自动软归档并移出检索索引。自然遗忘**不写墓碑**（后续再次提及仍可重新习得），`user_confirmed` 与 `user` 全局画像永不自动淘汰。
+    2. **物理回收（`purgeExpiredStorage`）**：防止 `memory.db` 无限膨胀——物理删除超过 30 天的 `archived` 条目及其证据关联（墓碑保留）；物理删除超过 90 天、已处理且不再被任何记忆引用的 `mem_sources` 与对应 FTS5 `mem_search(kind='source')` 索引，并在 `mem_state` 推进会话级清理水位防止旧消息被重复捕获；同步裁剪超过 90 天的 `mem_ops` 与过期 `mem_session_snapshots`，并在批量回收后执行 WAL checkpoint / `VACUUM`。
 
 ## 5. 上下文注入与按轮召回
 
 ### 5.1 会话冻结 L1 核心画像（`memory/brief.ts` + `runs/memory-context.ts`）
 
-- 新会话首次组装语义上下文时，按 `authority = 'user_confirmed'` → `importance` → `hit_count` → `updated_at` 选取高价值 `mem_items` 编译为紧凑的 `## 核心记忆` 列表（默认预算 1000 字符），附上简短的 `paboot_memory` 工具说明，并持久化写入 `mem_session_snapshots(session_id)`。
+- 新会话首次组装语义上下文时，按 `authority = 'user_confirmed'` → 重要度与基于 `max(updated_at, last_used_at)` 的间隔重复衰减分 → `hit_count` 选取高价值 `mem_items` 编译为紧凑的 `## 长期记忆画像` 列表（默认预算 1400 字符），附上简短的 `paboot_memory` 工具说明，并持久化写入 `mem_session_snapshots(session_id)`。
 - **字节级稳定**：同一会话后续轮次直接复用 `mem_session_snapshots` 中的冻结文本，即使后台归纳了新记忆也不会改动当前会话的 system prompt 前缀，避免破坏 LLM Prefix Cache。
 - **本会话回声过滤**：证据仅来自当前会话的新条目不进入该会话的实时编译或召回。
 

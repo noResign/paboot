@@ -205,10 +205,23 @@ function renderBriefMarkdown(items: readonly MemoryItem[]): string {
   return sections.join('\n\n');
 }
 
-function rankItem(item: MemoryItem, now: number): number {
+/**
+ * Spaced-repetition Ebbinghaus decay score for L1 Core Profile ranking.
+ *
+ * - `user_confirmed` items receive a +1000 authority bonus so explicit user
+ *   memories are never evicted by background-derived entries.
+ * - The forgetting clock resets on either update or recall hit
+ *   (`max(updatedAt, lastUsedAt)`), and repeated recalls extend the half-life.
+ * - Ephemeral `context` items decay twice as fast (7d base half-life vs 14d).
+ */
+export function rankItem(item: MemoryItem, now: number): number {
   const authorityBonus = item.authority === 'user_confirmed' ? 1000 : 0;
-  const ageDays = Math.max(1, (now - item.updatedAt) / 86_400_000);
-  const recency = Math.log(1 + 1 / Math.sqrt(ageDays));
+  const lastActiveAt = Math.max(item.updatedAt, item.lastUsedAt ?? 0);
+  const ageDays = Math.max(0, (now - lastActiveAt) / 86_400_000);
+  const baseHalfLifeDays = item.category === 'context' ? 7 : 14;
+  const stabilityMultiplier = 1 + Math.min(item.hitCount, 8) * 0.5;
+  const halfLifeDays = baseHalfLifeDays * stabilityMultiplier;
+  const recency = Math.pow(0.5, ageDays / halfLifeDays);
   const hitBonus = Math.min(item.hitCount * 5, 40);
   return (
     authorityBonus +

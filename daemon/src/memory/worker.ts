@@ -6,6 +6,7 @@ import {
 } from './extract.js';
 import type { LlmCompletion, LlmRequest } from '../llm/types.js';
 import type { MemoryModelSelection } from './model.js';
+import { recallQuery } from './recall.js';
 import type { MemoryStore } from './store/index.js';
 import type { MemoryItem, MemoryScope, MemorySource } from './types.js';
 import { log } from '../platform/log.js';
@@ -63,6 +64,7 @@ export interface MemoryWorkerOptions {
   maxBatchChars?: number;
   contextSources?: number;
   failureLimit?: number;
+  pruneIntervalMs?: number;
   now?: () => number;
   /** [debug] Observability hook for the `/debug` live page. Never throws. */
   onExtractionCall?: (record: MemoryExtractionDebugRecord) => void;
@@ -112,6 +114,7 @@ export class MemoryWorker {
   private readonly maxBatchChars: number | undefined;
   private readonly contextSources: number;
   private readonly failureLimit: number;
+  private readonly pruneIntervalMs: number;
   private readonly now: () => number;
   private readonly onExtractionCall:
     | ((record: MemoryExtractionDebugRecord) => void)
@@ -128,13 +131,14 @@ export class MemoryWorker {
     this.resolveFamily = options.resolveFamily ?? (() => 'life');
     this.isScopeEnabled = options.isScopeEnabled ?? (() => true);
     this.intervalMs = options.intervalMs ?? 30_000;
-    this.debounceMs = options.debounceMs ?? 30_000;
-    this.minBatchSources = options.minBatchSources ?? 6;
+    this.debounceMs = options.debounceMs ?? 300_000;
+    this.minBatchSources = options.minBatchSources ?? 20;
     this.batchSize = options.batchSize ?? 200;
     this.maxBatchSources = options.maxBatchSources ?? 20;
     this.maxBatchChars = options.maxBatchChars;
     this.contextSources = options.contextSources ?? 4;
     this.failureLimit = options.failureLimit ?? 3;
+    this.pruneIntervalMs = options.pruneIntervalMs ?? 24 * 3_600_000;
     this.now = options.now ?? Date.now;
     this.onExtractionCall = options.onExtractionCall;
   }
@@ -176,9 +180,9 @@ export class MemoryWorker {
     });
   }
 
-  private safeRun(): void {
+  private safeRun(options: { respectDebounce?: boolean } = {}): void {
     if (this.stopped || this.running) return;
-    const run = this.runOnce();
+    const run = this.runOnce(options);
     this.activeRun = run;
     void run
       .catch((err: unknown) => log.warn('memory worker run failed', err))
@@ -205,12 +209,12 @@ export class MemoryWorker {
         .filter((session) => this.isScopeEnabled(session.scope));
       if (stats.length === 0) return;
       if (stats.some((session) => session.count >= this.minBatchSources)) {
-        setImmediate(() => this.safeRun());
+        setImmediate(() => this.safeRun({ respectDebounce: true }));
         return;
       }
       this.debounceTimer = setTimeout(() => {
         this.debounceTimer = null;
-        this.safeRun();
+        this.safeRun({ respectDebounce: true });
       }, this.debounceMs);
       this.debounceTimer.unref?.();
     } catch (err) {
@@ -220,6 +224,7 @@ export class MemoryWorker {
 
   tick(): void {
     if (this.running) return;
+    this.maybePruneStaleItems();
     const stats = this.store.sources
       .pendingSessionStats()
       .filter((session) => this.isScopeEnabled(session.scope));
@@ -230,26 +235,60 @@ export class MemoryWorker {
         session.count >= this.minBatchSources ||
         now - session.lastCreatedAt >= this.debounceMs,
     );
-    if (ready) this.safeRun();
+    if (ready) this.safeRun({ respectDebounce: true });
   }
 
-  async runOnce(): Promise<MemoryWorkerResult> {
+  maybePruneStaleItems(): number {
+    if (this.pruneIntervalMs <= 0) return 0;
+    const now = this.now();
+    const lastPrunedAt = Number(this.store.getState('last_decay_prune_at') ?? 0);
+    if (lastPrunedAt > 0 && now - lastPrunedAt < this.pruneIntervalMs) return 0;
+    const archived = this.store.items.pruneStaleDerivedItems({ now });
+    const purged = this.store.purgeExpiredStorage({ now });
+    this.store.setState('last_decay_prune_at', String(now));
+    if (archived > 0) {
+      log.info(`memory decay: archived ${archived} stale derived item(s)`);
+    }
+    if (
+      purged.archivedItems > 0 ||
+      purged.sources > 0 ||
+      purged.ops > 0 ||
+      purged.snapshots > 0
+    ) {
+      log.info(
+        `memory gc: purged ${purged.archivedItems} archived item(s), ${purged.sources} source(s), ` +
+          `${purged.ops} op(s), ${purged.snapshots} snapshot(s)${purged.vacuumed ? ' (vacuumed)' : ''}`,
+      );
+    }
+    return archived;
+  }
+
+  async runOnce(options: { respectDebounce?: boolean } = {}): Promise<MemoryWorkerResult> {
     if (this.running) return BUSY;
     this.running = true;
     this.clearDebounce();
     try {
       // Filter scopes before applying LIMIT in SQL so a disabled workspace with
       // >= batchSize stale pending rows can never starve enabled workspaces.
-      const enabledScopes = [
-        ...new Set(
-          this.store.sources
-            .pendingSessionStats()
-            .map((session) => session.scope)
-            .filter((scope) => this.isScopeEnabled(scope)),
-        ),
-      ];
-      if (enabledScopes.length === 0) return BUSY;
-      const pending = this.store.sources.listPendingSources(this.batchSize, enabledScopes);
+      const now = this.now();
+      const enabledStats = this.store.sources
+        .pendingSessionStats()
+        .filter((session) => this.isScopeEnabled(session.scope));
+      const readyStats = options.respectDebounce
+        ? enabledStats.filter(
+            (session) =>
+              session.count >= this.minBatchSources ||
+              now - session.lastCreatedAt >= this.debounceMs,
+          )
+        : enabledStats;
+      if (readyStats.length === 0) return BUSY;
+
+      const pending = options.respectDebounce
+        ? this.store.sources.listPendingSourcesForSessions(readyStats, this.batchSize)
+        : this.store.sources.listPendingSources(
+            this.batchSize,
+            [...new Set(readyStats.map((session) => session.scope))],
+          );
       if (pending.length === 0) return BUSY;
 
       const model = await this.resolveModel().catch((err: unknown) => {
@@ -304,7 +343,7 @@ export class MemoryWorker {
   ): Promise<void> {
     const first = sources[0]!;
     const family = this.resolveFamily(first.scope);
-    const existingItems = this.store.items.listItems(first.scope, 'active');
+    const existingItems = selectExistingItems(this.store, first.scope, sources);
     const batchKey = `extract:${first.scope}:${first.id}:${sources.length}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 60_000);
@@ -568,6 +607,56 @@ function groupTurns(sources: readonly MemorySource[]): SourceTurn[] {
     turns.set(key, turn);
   }
   return [...turns.values()];
+}
+
+/**
+ * Pick up to `maxItems` existing active items to supply as `[existing_memories]`
+ * during Read-Modify-Write extraction. When a scope grows past `maxItems`,
+ * prioritizes items matched by the current batch's terms via FTS/LIKE so older
+ * topics still merge/dedupe cleanly, then fills remaining slots with the most
+ * recently updated / user-confirmed items.
+ */
+function selectExistingItems(
+  store: MemoryStore,
+  scope: MemoryScope,
+  sources: readonly MemorySource[],
+  maxItems = 60,
+): MemoryItem[] {
+  const all = store.items.listItems(scope, 'active');
+  if (all.length <= maxItems) return all;
+
+  const byId = new Map(all.map((item) => [item.id, item]));
+  const selected: MemoryItem[] = [];
+  const seen = new Set<string>();
+
+  const combined = sources
+    .map((source) => source.content.slice(0, 600))
+    .join('\n');
+  const query = recallQuery(combined, 48);
+  const relevantBudget = Math.floor(maxItems * 0.6);
+  if (query !== '') {
+    const hits = store.search.searchMemory({
+      scopes: [scope],
+      query,
+      limit: relevantBudget + 10,
+    });
+    for (const hit of hits) {
+      if (selected.length >= relevantBudget) break;
+      if (hit.kind !== 'item' || seen.has(hit.refId)) continue;
+      const item = byId.get(hit.refId);
+      if (!item) continue;
+      seen.add(item.id);
+      selected.push(item);
+    }
+  }
+
+  for (const item of all) {
+    if (selected.length >= maxItems) break;
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    selected.push(item);
+  }
+  return selected;
 }
 
 function groupBySession(sources: readonly MemorySource[]): SessionTurns[] {

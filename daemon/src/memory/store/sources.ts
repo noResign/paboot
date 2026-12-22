@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { CreateSourceInput, MemoryScope, MemorySource, SourceStatus } from '../types.js';
 import { SOURCE_COLUMNS } from './shared.js';
 import { hashContent } from './mappers.js';
+import { purgedWatermarkKey } from './gc.js';
 import type { MemoryStore } from '../store/index.js';
 
 /** Captured L0 sources, op log (audit + replay idempotency) and tombstones. */
@@ -111,6 +112,40 @@ export class MemorySourceRepo {
       .all(limit) as unknown as MemorySource[];
   }
 
+  /**
+   * Fetch up to `limit` pending sources restricted to specific ready sessions
+   * before applying `LIMIT`, so older unready sessions in the same scope can
+   * never starve ready sessions.
+   */
+  listPendingSourcesForSessions(
+    sessions: readonly { scope: MemoryScope; endId: string | null; sessionId: string | null }[],
+    limit = 20,
+  ): MemorySource[] {
+    if (sessions.length === 0 || limit <= 0) return [];
+    const stmt = this.sql.prepare(
+      `SELECT ${SOURCE_COLUMNS} FROM mem_sources
+        WHERE scope = ?
+          AND COALESCE(end_id, '') = ?
+          AND COALESCE(session_id, '') = ?
+          AND status = 'pending'
+        ORDER BY rowid ASC
+        LIMIT ?`,
+    );
+    const out: MemorySource[] = [];
+    for (const session of sessions) {
+      const remaining = limit - out.length;
+      if (remaining <= 0) break;
+      const rows = stmt.all(
+        session.scope,
+        session.endId ?? '',
+        session.sessionId ?? '',
+        remaining,
+      ) as unknown as MemorySource[];
+      out.push(...rows);
+    }
+    return out.sort((a, b) => a.rowId - b.rowId);
+  }
+
   /** Pending counts per session, for threshold/debounce decisions. */
   pendingSessionStats(): {
     scope: MemoryScope;
@@ -125,7 +160,8 @@ export class MemorySourceRepo {
                 COUNT(*) AS count, MAX(created_at) AS lastCreatedAt
          FROM mem_sources
          WHERE status = 'pending'
-         GROUP BY scope, COALESCE(end_id, ''), COALESCE(session_id, '')`,
+         GROUP BY scope, COALESCE(end_id, ''), COALESCE(session_id, '')
+         ORDER BY MIN(rowid) ASC`,
       )
       .all() as unknown as {
       scope: MemoryScope;
@@ -165,6 +201,13 @@ export class MemorySourceRepo {
     if (status === 'excluded') {
       this.sql.prepare(`DELETE FROM mem_search WHERE kind = 'source' AND ref_id = ?`).run(id);
     }
+  }
+
+  /** Highest `messages.id` physically purged for `(scope, sessionId)` by storage GC. */
+  purgedMessageWatermark(scope: MemoryScope, sessionId: string): number {
+    const raw = this.root.getState(purgedWatermarkKey(scope, sessionId));
+    const parsed = Number(raw ?? 0);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
   }
 
   /** Message ids already captured from the main `messages` table. */
