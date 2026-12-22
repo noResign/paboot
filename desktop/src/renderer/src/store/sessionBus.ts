@@ -42,3 +42,21 @@ export function subscribeMembersChanged(listener: MembersListener): () => void {
   membersListeners.add(listener);
   return () => membersListeners.delete(listener);
 }
+
+type OpenSessionListener = (sessionId: string) => void;
+const openSessionListeners = new Set<OpenSessionListener>();
+
+export function publishOpenSession(sessionId: string): void {
+  for (const listener of openSessionListeners) {
+    try {
+      listener(sessionId);
+    } catch {
+      // Same isolation as above.
+    }
+  }
+}
+
+export function subscribeOpenSession(listener: OpenSessionListener): () => void {
+  openSessionListeners.add(listener);
+  return () => openSessionListeners.delete(listener);
+}

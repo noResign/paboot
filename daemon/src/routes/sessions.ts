@@ -88,6 +88,7 @@ function sessionDto(
     directAgentId,
     directAgentName,
     planId: s.plan_id ?? null,
+    parentSessionId: s.parent_session_id ?? null,
     memoryMode: s.memory_mode as SessionDto['memoryMode'],
   };
 }

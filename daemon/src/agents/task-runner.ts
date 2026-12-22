@@ -81,20 +81,33 @@ export async function runTurn(
     tasks: AgentTaskRow[];
     /** Workspace plan referenced by this turn; every task run gets it. */
     planId?: string | null;
+    /** Force read-only execution for every task in this turn. */
+    readOnly?: boolean;
   },
 ): Promise<TaskOutcome[]> {
   // Started together on purpose: two agents answering one question should take
   // about as long as the slower one, not the sum of both.
-  return Promise.all(
+  const followUps: Promise<TaskOutcome>[] = [];
+  const outcomes = await Promise.all(
     input.tasks.map((task) =>
       runTask(ctx, deps, {
         session: input.session,
         workspace: input.workspace,
         task,
         planId: input.planId,
+        readOnly: input.readOnly,
+        followUps,
       }),
     ),
   );
+  // Drain any depth-1/depth-2 follow-up summons or replies spawned during this
+  // turn so callers (e.g. space-admin batch auto-summary) observe true turn completion.
+  while (followUps.length > 0) {
+    const batch = followUps.splice(0, followUps.length);
+    const settled = await Promise.all(batch);
+    outcomes.push(...settled);
+  }
+  return outcomes;
 }
 
 /**
@@ -143,6 +156,8 @@ export function runTask(
     workspace: WorkspaceRow;
     task: AgentTaskRow;
     planId?: string | null;
+    readOnly?: boolean;
+    followUps?: Promise<TaskOutcome>[];
   },
 ): Promise<TaskOutcome> {
   return serializeOnQueue(
@@ -160,6 +175,8 @@ async function runTaskOnce(
     workspace: WorkspaceRow;
     task: AgentTaskRow;
     planId?: string | null;
+    readOnly?: boolean;
+    followUps?: Promise<TaskOutcome>[];
   },
 ): Promise<TaskOutcome> {
   const { session, workspace, task } = input;
@@ -267,6 +284,7 @@ async function runTaskOnce(
         prompt: task.prompt,
         driver: driver!,
         permissionMode: session.permission_mode as never,
+        ...(input.readOnly ? { readOnly: true } : {}),
         model: null,
         trigger: 'user',
         // The turn already committed the user's message before any task started.
@@ -300,6 +318,8 @@ async function runTaskOnce(
         task,
         agent,
         replyText: outcome.replyText ?? '',
+        readOnly: input.readOnly,
+        followUps: input.followUps,
       });
       return { taskId: task.id, agentId: agent.id, status: 'done', messageId, error: null };
     }
@@ -408,6 +428,8 @@ function summonSupplements(
     task: AgentTaskRow;
     agent: Agent;
     replyText: string;
+    readOnly?: boolean;
+    followUps?: Promise<TaskOutcome>[];
   },
 ): void {
   const text = input.replyText.trim();
@@ -441,7 +463,10 @@ function summonSupplements(
     .map((row) => row.agent)
     .filter(
       (member) =>
-        member.id !== input.agent.id && !already.has(member.id) && canRunAgent(ctx, member),
+        member.id !== input.agent.id &&
+        member.systemRole !== 'space_manager' &&
+        !already.has(member.id) &&
+        canRunAgent(ctx, member),
     );
   const chosen = findSummonMentions(text, members).slice(0, Math.min(MAX_SUMMONS, budget));
   if (chosen.length === 0) return;
@@ -477,14 +502,30 @@ function summonSupplements(
     `turn ${input.task.turn_id}: ${input.agent.name} summoned ${summons.map((task) => task.agent_id).join(', ')}`,
   );
   for (const summon of summons) {
-    void runTask(ctx, deps, { session: input.session, workspace: input.workspace, task: summon })
-      .then(() => {
+    const promise = runTask(ctx, deps, {
+      session: input.session,
+      workspace: input.workspace,
+      task: summon,
+      readOnly: input.readOnly,
+      followUps: input.followUps,
+    })
+      .then((outcome) => {
         ctx.db.turns.finishTurnIfSettled(summon.turn_id, Date.now());
+        return outcome;
       })
-      .catch((error) => {
+      .catch((error): TaskOutcome => {
         log.warn(`summon task ${summon.id} crashed`, error);
         ctx.db.turns.finishTurnIfSettled(summon.turn_id, Date.now());
+        return {
+          taskId: summon.id,
+          agentId: summon.agent_id,
+          status: 'failed',
+          messageId: null,
+          error: error instanceof Error ? error.message : String(error),
+        };
       });
+    input.followUps?.push(promise);
+    void promise;
   }
 }
 
@@ -501,6 +542,8 @@ function summonSecondLevel(
     workspace: WorkspaceRow;
     task: AgentTaskRow;
     agent: Agent;
+    readOnly?: boolean;
+    followUps?: Promise<TaskOutcome>[];
   },
   text: string,
 ): void {
@@ -519,7 +562,10 @@ function summonSecondLevel(
     .map((row) => row.agent)
     .filter(
       (member) =>
-        member.id !== input.agent.id && !already.has(member.id) && canRunAgent(ctx, member),
+        member.id !== input.agent.id &&
+        member.systemRole !== 'space_manager' &&
+        !already.has(member.id) &&
+        canRunAgent(ctx, member),
     );
   const target = findSummonMentions(text, members)[0];
   if (!target) return;
@@ -544,14 +590,30 @@ function summonSecondLevel(
   log.info(
     `turn ${input.task.turn_id}: ${input.agent.name} handed off to ${target.name} (depth 2)`,
   );
-  void runTask(ctx, deps, { session: input.session, workspace: input.workspace, task: created })
-    .then(() => {
+  const promise = runTask(ctx, deps, {
+    session: input.session,
+    workspace: input.workspace,
+    task: created,
+    readOnly: input.readOnly,
+    followUps: input.followUps,
+  })
+    .then((outcome) => {
       ctx.db.turns.finishTurnIfSettled(created.turn_id, Date.now());
+      return outcome;
     })
-    .catch((error) => {
+    .catch((error): TaskOutcome => {
       log.warn(`second-level summon task ${created.id} crashed`, error);
       ctx.db.turns.finishTurnIfSettled(created.turn_id, Date.now());
+      return {
+        taskId: created.id,
+        agentId: created.agent_id,
+        status: 'failed',
+        messageId: null,
+        error: error instanceof Error ? error.message : String(error),
+      };
     });
+  input.followUps?.push(promise);
+  void promise;
 }
 
 /**
@@ -570,6 +632,8 @@ function replyToLeader(
     task: AgentTaskRow;
     agent: Agent;
     replyText: string;
+    readOnly?: boolean;
+    followUps?: Promise<TaskOutcome>[];
   },
   text: string,
 ): void {
@@ -610,14 +674,30 @@ function replyToLeader(
   if (!created) return;
   log.info(`turn ${input.task.turn_id}: ${input.agent.name} replied back to ${leader.name}`);
 
-  void runTask(ctx, deps, { session: input.session, workspace: input.workspace, task: created })
-    .then(() => {
+  const promise = runTask(ctx, deps, {
+    session: input.session,
+    workspace: input.workspace,
+    task: created,
+    readOnly: input.readOnly,
+    followUps: input.followUps,
+  })
+    .then((outcome) => {
       ctx.db.turns.finishTurnIfSettled(created.turn_id, Date.now());
+      return outcome;
     })
-    .catch((error) => {
+    .catch((error): TaskOutcome => {
       log.warn(`leader reply task ${created.id} crashed`, error);
       ctx.db.turns.finishTurnIfSettled(created.turn_id, Date.now());
+      return {
+        taskId: created.id,
+        agentId: created.agent_id,
+        status: 'failed',
+        messageId: null,
+        error: error instanceof Error ? error.message : String(error),
+      };
     });
+  input.followUps?.push(promise);
+  void promise;
 }
 
 /** Whether a member can actually take a run right now (same rule routing uses). */

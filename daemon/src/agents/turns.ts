@@ -28,6 +28,8 @@ export interface CreateTurnInput {
   session: SessionRow;
   workspace: WorkspaceRow;
   prompt: string;
+  /** Optional concise user-facing text stored/published in chat history while `prompt` goes to agents. */
+  displayPrompt?: string;
   /** Agent ids the client resolved from its own mention chips. */
   mentionIds: readonly string[];
   /** When false, skip free-text `@name` / `@all` parsing (forwarded content). */
@@ -220,7 +222,7 @@ export function createTurn(db: Db, input: CreateTurnInput): CreatedTurn {
   const userMessageId = db.messages.addCommittedMessage({
     sessionId: input.session.id,
     role: 'user',
-    content: input.prompt,
+    content: input.displayPrompt ?? input.prompt,
     agentId: null,
     turnId,
     taskId: null,

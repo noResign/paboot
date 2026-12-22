@@ -10,6 +10,8 @@ import type { ProductPermissionMode } from './common.js';
 // 干活的那个助手」——有名字、简介、自己的目录与权限上限。一个 runtime 可以承载多个。
 // ─────────────────────────────────────────────────────────────────────────────
 
+export type AgentSystemRole = 'space_manager';
+
 /** `GET /api/workspaces/:id/agents` 的一项。**不含机制字段**（那是创建者视角）。 */
 export interface AgentProfileDto {
   id: string;
@@ -40,6 +42,8 @@ export interface AgentProfileDto {
   isImplicit?: boolean;
   /** Set when seeded from a space template's preset bot definition. */
   templateBotKey?: string | null;
+  /** Built-in system role (`space_manager` = per-workspace built-in steward). */
+  systemRole?: AgentSystemRole | null;
 }
 
 export interface AgentProfilesResponse {

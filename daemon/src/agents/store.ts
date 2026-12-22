@@ -7,6 +7,7 @@ import type {
   Agent,
   AgentBudgetOverride,
   AgentKind,
+  AgentSystemRole,
   AgentThread,
 } from './types.js';
 
@@ -54,6 +55,7 @@ export function toAgent(row: AgentRow): Agent {
         ? row.history_retention_days
         : null,
     templateBotKey: row.template_bot_key ?? null,
+    systemRole: row.system_role === 'space_manager' ? ('space_manager' satisfies AgentSystemRole) : null,
     heavy: row.heavy === 1,
     enabled: row.enabled === 1,
     version: row.version,
@@ -108,6 +110,7 @@ export function toAgentRow(agent: Agent): AgentRow {
     budget_json: agent.budget ? JSON.stringify(agent.budget) : null,
     history_retention_days: agent.historyRetentionDays,
     template_bot_key: agent.templateBotKey,
+    system_role: agent.systemRole,
     heavy: agent.heavy ? 1 : 0,
     is_implicit: agent.isImplicit ? 1 : 0,
     enabled: agent.enabled ? 1 : 0,

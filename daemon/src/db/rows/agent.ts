@@ -27,6 +27,8 @@ export interface AgentRow {
   history_retention_days?: number | null;
   /** Key of the template bot definition that originally seeded this agent. */
   template_bot_key?: string | null;
+  /** Built-in system role (e.g. `space_manager`); null for ordinary/template bots. */
+  system_role?: string | null;
   heavy: number;
   is_implicit: number;
   enabled: number;

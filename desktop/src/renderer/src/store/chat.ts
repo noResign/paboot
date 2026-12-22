@@ -1024,6 +1024,8 @@ export const useChat = create<ChatStore>((set, get) => ({
           const pending = findPending(updated, permissionId);
           if (pending) notifyPermission(pending, session);
         }
+        let shouldRefreshSessions = false;
+        let shouldNotifyMembers = false;
         for (const frame of event.frames) {
           const e = frame.event;
           // A decided / timed-out / fanned-out request retracts its notice.
@@ -1037,6 +1039,21 @@ export const useChat = create<ChatStore>((set, get) => ({
           if (e.type === 'question' && e.permissionId && !e.answerStatus) {
             notifyQuestion(e.permissionId, e.questions, session);
           }
+          if (e.type === 'tool_result' && !e.isError && e.toolUseId) {
+            const toolName = findToolNameById(updated, e.toolUseId);
+            if (toolName && SPACE_SESSION_REFRESH_TOOLS.has(toolName)) {
+              shouldRefreshSessions = true;
+            }
+            if (toolName && SPACE_BOT_REFRESH_TOOLS.has(toolName)) {
+              shouldNotifyMembers = true;
+            }
+          }
+        }
+        if (shouldRefreshSessions) {
+          void useSessions.getState().refreshCurrent(updated.connectionId, { silent: true });
+        }
+        if (shouldNotifyMembers && updated.sessionId) {
+          publishMembersChanged(updated.sessionId);
         }
       }
       return;
@@ -1105,6 +1122,37 @@ export const useChat = create<ChatStore>((set, get) => ({
     return key ? (get().byKey[key]?.sessionId ?? null) : null;
   },
 }));
+
+const SPACE_SESSION_REFRESH_TOOLS = new Set([
+  'space_create_session',
+  'space_send_session',
+  'space_cancel_session',
+  'space_delete_session',
+]);
+
+const SPACE_BOT_REFRESH_TOOLS = new Set([
+  'space_create_bot',
+  'space_update_bot',
+  'space_delete_bot',
+  'space_apply_template',
+]);
+
+function findToolNameById(chat: ChatSessionState, toolUseId: string): string | null {
+  const lists = [
+    ...chat.pendingAnswers.map((a) => a.message.blocks),
+    ...chat.displayQueue.map((a) => a.message.blocks),
+    ...chat.messages
+      .filter((m): m is Extract<ChatMessage, { kind: 'assistant' }> => m.kind === 'assistant')
+      .map((m) => m.blocks),
+  ];
+  for (const blocks of lists) {
+    for (let i = blocks.length - 1; i >= 0; i -= 1) {
+      const block = blocks[i]!;
+      if (block.kind === 'tool' && block.id === toolUseId) return block.name;
+    }
+  }
+  return null;
+}
 
 function findPending(chat: ChatSessionState, permissionId: string): PendingPermission | null {
   if (chat.permissions.active?.permissionId === permissionId) return chat.permissions.active;

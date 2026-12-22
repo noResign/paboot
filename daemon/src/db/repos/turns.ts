@@ -516,6 +516,19 @@ export class TurnRepo extends DbRepo {
       .all(sessionId) as unknown as AgentTaskRow[];
   }
 
+  /** Batch check: which of the given sessions currently have queued/running tasks. */
+  listOpenTaskSessionIds(sessionIds: readonly string[]): Set<string> {
+    if (sessionIds.length === 0) return new Set();
+    const placeholders = sessionIds.map(() => '?').join(', ');
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT session_id FROM agent_tasks
+         WHERE status IN ('queued','running') AND session_id IN (${placeholders})`,
+      )
+      .all(...sessionIds) as unknown as Array<{ session_id: string }>;
+    return new Set(rows.map((r) => r.session_id));
+  }
+
   /** Map `run_id → agent_tasks.id` for historical runs whose `runs.task_id` was NULL. */
   taskIdByRunForSession(sessionId: string): Map<string, string> {
     const rows = this.db

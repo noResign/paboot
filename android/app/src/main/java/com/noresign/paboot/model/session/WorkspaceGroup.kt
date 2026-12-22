@@ -39,13 +39,20 @@ data class SessionListModel(
     val taskSessions: List<SessionDto> = emptyList(),
     /** 内阁会议会话（`purpose == "cabinet"`），可选单独成组。 */
     val cabinetSessions: List<SessionDto> = emptyList(),
+    /** 空间管家派发的子会话（`parentSessionId != null`），折叠成独立分组。 */
+    val delegatedSessions: List<SessionDto> = emptyList(),
 ) {
     /**
      * 平铺后的全部会话（删除 / 重命名做乐观更新时要把列表拼回来）。放在这里而不是让
      * 调用方自己拼 `rootSessions + subGroups`：折叠段每加一处，那种写法就会漏一处。
      */
     val allSessions: List<SessionDto>
-        get() = rootSessions + olderRootSessions + cabinetSessions + subGroups.flatMap { it.sessions } + taskSessions
+        get() = rootSessions +
+            delegatedSessions +
+            olderRootSessions +
+            cabinetSessions +
+            subGroups.flatMap { it.sessions } +
+            taskSessions
 }
 
 private fun isTaskRelated(session: SessionDto): Boolean =
@@ -71,10 +78,14 @@ fun groupByCwd(
     } else {
         emptyList<SessionDto>() to sorted
     }
-    val (cabinetSessions, normalSessions) = if (sections.cabinet) {
+    val (cabinetSessions, afterCabinet) = if (sections.cabinet) {
         afterTasks.partition { it.purpose == "cabinet" }
     } else {
         emptyList<SessionDto>() to afterTasks
+    }
+    val (delegatedSessions, normalSessions) = afterCabinet.partition { session ->
+        val parentId = session.parentSessionId
+        !parentId.isNullOrBlank()
     }
     if (workspacePath.isNullOrBlank()) {
         // 未选中 workspace 时兜底：全部按 cwd 分组（保持旧行为）。
@@ -82,7 +93,7 @@ fun groupByCwd(
             .groupBy { it.cwd.ifBlank { "默认工作目录" } }
             .map { (cwd, list) -> WorkspaceGroup(cwd, cwd, list) }
             .sortedByDescending { group -> group.sessions.maxOf { it.lastActiveAt } }
-        return SessionListModel(emptyList(), emptyList(), groups, taskSessions, cabinetSessions)
+        return SessionListModel(emptyList(), emptyList(), groups, taskSessions, cabinetSessions, delegatedSessions)
     }
     val rootAll = normalSessions.filter { normalize(it.cwd) == normalize(workspacePath) }
     val (recent, older) = if (sections.older) {
@@ -95,7 +106,7 @@ fun groupByCwd(
         .groupBy { it.cwd.ifBlank { "默认工作目录" } }
         .map { (cwd, list) -> WorkspaceGroup(cwd, relativeTo(cwd, workspacePath), list) }
         .sortedByDescending { group -> group.sessions.maxOf { it.lastActiveAt } }
-    return SessionListModel(recent, older, subGroups, taskSessions, cabinetSessions)
+    return SessionListModel(recent, older, subGroups, taskSessions, cabinetSessions, delegatedSessions)
 }
 
 private fun normalize(path: String): String = path.trimEnd('/')

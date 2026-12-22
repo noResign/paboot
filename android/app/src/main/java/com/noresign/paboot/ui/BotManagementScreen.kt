@@ -217,6 +217,7 @@ fun BotManagementScreen(
                                     bot = bot,
                                     enabled = !detailLoading && !saving,
                                     onEdit = { viewModel.openEditor(bot.id) },
+                                    onToggleEnabled = { viewModel.toggleBotEnabled(bot) },
                                     onDelete = { pendingDelete = bot.id to bot.name },
                                 )
                             }
@@ -255,6 +256,7 @@ fun BotManagementScreen(
     }
 
     editingDetail?.let { detail ->
+        val isSpaceManager = detail.systemRole == "space_manager"
         BotEditorSheet(
             existing = detail,
             runtimes = runtimes,
@@ -274,7 +276,7 @@ fun BotManagementScreen(
                     onSuccess = {},
                 )
             },
-            onDelete = { pendingDelete = detail.id to detail.name },
+            onDelete = if (isSpaceManager) null else ({ pendingDelete = detail.id to detail.name }),
         )
     }
 
@@ -308,11 +310,13 @@ private fun BotCard(
     bot: AgentProfileDto,
     enabled: Boolean,
     onEdit: () -> Unit,
+    onToggleEnabled: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val tint = agentColor(bot.id)
     val initial = bot.name.trim().firstOrNull()?.toString() ?: "B"
     val retentionDays = bot.historyRetentionDays
+    val isSpaceManager = bot.systemRole == "space_manager"
     val backendLabel = if (bot.kind == "peer") "远端" else RuntimeIdentities.of(bot.backend).displayName
 
     Card(
@@ -371,13 +375,19 @@ private fun BotCard(
                 IconButton(onClick = onEdit, enabled = enabled) {
                     Icon(Icons.Rounded.Edit, contentDescription = "编辑", modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = onDelete, enabled = enabled) {
-                    Icon(
-                        Icons.Rounded.Delete,
-                        contentDescription = "删除",
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(18.dp),
-                    )
+                if (isSpaceManager) {
+                    TextButton(onClick = onToggleEnabled, enabled = enabled) {
+                        Text(if (bot.enabled) "停用" else "启用")
+                    }
+                } else {
+                    IconButton(onClick = onDelete, enabled = enabled) {
+                        Icon(
+                            Icons.Rounded.Delete,
+                            contentDescription = "删除",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
             Row(
@@ -386,6 +396,9 @@ private fun BotCard(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                if (isSpaceManager) {
+                    MetaPill("内置管家")
+                }
                 MetaPill(backendLabel)
                 MetaPill(if (bot.readOnly) "只读" else "可写")
                 MetaPill(
@@ -435,6 +448,7 @@ private fun BotEditorSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isPeer = existing?.kind == "peer"
+    val isSpaceManager = existing?.systemRole == "space_manager"
     val runtimeOptions = remember(runtimes, existing) {
         val list = runtimes.map { it.id to (it.name.ifBlank { RuntimeIdentities.of(it.id).displayName }) }
             .toMutableList()
@@ -520,36 +534,44 @@ private fun BotEditorSheet(
             )
 
             if (!isPeer) {
-                Text("Runtime", style = MaterialTheme.typography.labelLarge)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    runtimeOptions.forEach { (id, label) ->
-                        FilterChip(
-                            selected = runtimeId == id,
-                            onClick = { runtimeId = id },
-                            enabled = !saving,
-                            label = { Text(label) },
-                        )
+                if (isSpaceManager) {
+                    Text(
+                        text = "空间管家固定基于 Builtin 内置运行时运行（可在对话中自由切换 Builtin 模型），不支持删除或跨机共享。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text("Runtime", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        runtimeOptions.forEach { (id, label) ->
+                            FilterChip(
+                                selected = runtimeId == id,
+                                onClick = { runtimeId = id },
+                                enabled = !saving,
+                                label = { Text(label) },
+                            )
+                        }
                     }
                 }
 
-                Text("代码权限", style = MaterialTheme.typography.labelLarge)
+                Text(if (isSpaceManager) "管理权限" else "代码权限", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = readOnly,
                         onClick = { readOnly = true },
                         enabled = !saving,
-                        label = { Text("只读（不改代码）") },
+                        label = { Text(if (isSpaceManager) "只读（仅查阅）" else "只读（不改代码）") },
                     )
                     FilterChip(
                         selected = !readOnly,
                         onClick = { readOnly = false },
                         enabled = !saving,
-                        label = { Text("可写（允许修改）") },
+                        label = { Text(if (isSpaceManager) "可写（管理与调度）" else "可写（允许修改）") },
                     )
                 }
 

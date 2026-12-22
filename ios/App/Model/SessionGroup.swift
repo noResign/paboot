@@ -43,6 +43,7 @@ struct SessionSectionPrefs: Equatable {
 /// - subdirectory cwds grouped below, collapsed by default.
 struct SessionListModel: Equatable {
     var rootSessions: [SessionDto] = []
+    var delegatedSessions: [SessionDto] = []
     var olderRootSessions: [SessionDto] = []
     var cabinetSessions: [SessionDto] = []
     var subGroups: [SessionGroup] = []
@@ -50,14 +51,14 @@ struct SessionListModel: Equatable {
     var taskSessions: [SessionDto] = []
 
     var isEmpty: Bool {
-        rootSessions.isEmpty && olderRootSessions.isEmpty && cabinetSessions.isEmpty &&
-            subGroups.isEmpty && taskSessions.isEmpty
+        rootSessions.isEmpty && delegatedSessions.isEmpty && olderRootSessions.isEmpty &&
+            cabinetSessions.isEmpty && subGroups.isEmpty && taskSessions.isEmpty
     }
 
     /// Every session the screen is showing, flattened — used by the workspace
     /// overview to count sessions per directory.
     var allSessions: [SessionDto] {
-        rootSessions + olderRootSessions + cabinetSessions +
+        rootSessions + delegatedSessions + olderRootSessions + cabinetSessions +
             subGroups.flatMap { $0.sessions } + taskSessions
     }
 }
@@ -91,13 +92,16 @@ enum SessionGrouping {
         let taskSessions = sections.tasks ? sorted.filter(isTaskRelated) : []
         let afterTasks = sections.tasks ? sorted.filter { !isTaskRelated($0) } : sorted
         let cabinetSessions = sections.cabinet ? afterTasks.filter { $0.purpose == "cabinet" } : []
-        let normalSessions = sections.cabinet ? afterTasks.filter { $0.purpose != "cabinet" } : afterTasks
+        let afterCabinet = sections.cabinet ? afterTasks.filter { $0.purpose != "cabinet" } : afterTasks
+        let delegatedSessions = afterCabinet.filter { !($0.parentSessionId?.isEmpty ?? true) }
+        let normalSessions = afterCabinet.filter { $0.parentSessionId?.isEmpty ?? true }
 
         guard let workspace else {
             // No workspace: fall back to grouping everything by cwd.
             let groups = cwdGroups(for: normalSessions, workspacePath: nil)
             return SessionListModel(
                 rootSessions: [],
+                delegatedSessions: delegatedSessions,
                 olderRootSessions: [],
                 cabinetSessions: cabinetSessions,
                 subGroups: groups,
@@ -123,6 +127,7 @@ enum SessionGrouping {
 
         return SessionListModel(
             rootSessions: recent,
+            delegatedSessions: delegatedSessions,
             olderRootSessions: older,
             cabinetSessions: cabinetSessions,
             subGroups: subGroups,

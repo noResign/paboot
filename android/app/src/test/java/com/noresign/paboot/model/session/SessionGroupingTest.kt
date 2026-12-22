@@ -80,4 +80,18 @@ class SessionGroupingTest {
         assertTrue(model.olderRootSessions.isEmpty())
         assertEquals(listOf("a"), model.subGroups.single().sessions.map { it.id })
     }
+
+    @Test
+    fun `delegated child sessions move into their own collapsible section`() {
+        val child = SessionDto(id = "child-1", cwd = root, lastActiveAt = now - day, parentSessionId = "parent-1")
+        val model = groupByCwd(
+            listOf(session("root-1", agoMs = day), child),
+            workspacePath = root,
+            now = now,
+        )
+
+        assertEquals(listOf("root-1"), model.rootSessions.map { it.id })
+        assertEquals(listOf("child-1"), model.delegatedSessions.map { it.id })
+        assertEquals(setOf("root-1", "child-1"), model.allSessions.map { it.id }.toSet())
+    }
 }

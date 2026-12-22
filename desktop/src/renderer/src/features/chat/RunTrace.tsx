@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '../../ui/Icon';
 import { ToolIcon } from '../../ui/ToolIcon';
 import { Markdown } from './Markdown';
+import { publishOpenSession } from '../../store/sessionBus';
 import { useToolGroups } from './toolGroups';
 import {
   buildTraceNodes,
@@ -320,6 +321,20 @@ function TraceToolGroup({ label, tools }: { label: string; tools: ToolBlock[] })
   );
 }
 
+const DELEGATED_SESSION_TOOLS = new Set(['space_create_session', 'space_send_session']);
+
+function extractDelegatedSessionId(tool: ToolBlock): string | null {
+  if (!DELEGATED_SESSION_TOOLS.has(tool.name) || tool.running || tool.isError || !tool.result) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(tool.result) as { sessionId?: unknown };
+    return typeof parsed.sessionId === 'string' && parsed.sessionId.trim() ? parsed.sessionId : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Level-3 individual tool step row; clicking reveals formatted input and result. */
 function TraceToolItem({ tool }: { tool: ToolBlock }) {
   const [open, setOpen] = useState(false);
@@ -332,6 +347,7 @@ function TraceToolItem({ tool }: { tool: ToolBlock }) {
         ? 'interrupted'
         : 'done';
   const item = describeToolItem(tool);
+  const delegatedSessionId = extractDelegatedSessionId(tool);
 
   useEffect(() => {
     if (!copied) return undefined;
@@ -354,6 +370,27 @@ function TraceToolItem({ tool }: { tool: ToolBlock }) {
         <span className="trace-item-verb">{item.verb}</span>
         {item.detail && <span className="trace-item-detail-text">{item.detail}</span>}
         {state === 'running' && <span className="trace-item-state running">· 运行中…</span>}
+        {delegatedSessionId && (
+          <span
+            role="link"
+            tabIndex={0}
+            className="trace-item-state"
+            title="跳转到该会话"
+            onClick={(event) => {
+              event.stopPropagation();
+              publishOpenSession(delegatedSessionId);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                event.stopPropagation();
+                publishOpenSession(delegatedSessionId);
+              }
+            }}
+          >
+            打开会话 →
+          </span>
+        )}
         <span className="trace-chevron" aria-hidden="true">
           <Icon name={open ? 'chevron-down' : 'chevron-right'} size={11} />
         </span>

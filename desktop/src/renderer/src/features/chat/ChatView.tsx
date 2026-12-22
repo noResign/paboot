@@ -589,6 +589,12 @@ export function ChatView({
   const isDirectReadOnlyBot = Boolean(
     isDirectBot && (directAgentRow?.readOnly ?? directWorkspaceAgent?.readOnly),
   );
+  const isDirectSpaceManagerOffline = Boolean(
+    isDirectBot &&
+      directWorkspaceAgent?.systemRole === 'space_manager' &&
+      directWorkspaceAgent.enabled &&
+      !directWorkspaceAgent.online,
+  );
   const directAgentName = directAgentId
     ? (directAgentRow?.name ??
       directWorkspaceAgent?.name ??
@@ -1042,7 +1048,9 @@ export function ChatView({
                   ? 'Enter 补充 · 不打断当前轮，下一轮生效'
                   : inContinueMode
                     ? 'Enter 开始再议 · 讨论结束后重新收敛方案'
-                    : null
+                    : isDirectSpaceManagerOffline
+                      ? '空间管家基于 Builtin 运行，请先在「设置 → 模型」配置一个模型 Provider'
+                      : null
             }
             showModel={!inNoteMode && !inContinueMode && Boolean(chat.sessionId || chat.pendingNew)}
             permissionMode={

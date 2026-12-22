@@ -83,6 +83,7 @@ Builtin 将系统侧信息分为 **System Prompt（策略通道）** 与 **Runti
 3. **`SemanticContextSource`**：复用 `src/context/semantic.ts` 的共享语义层（workspace 知识索引、绑定/引用方案、session-frozen L1 记忆画像、空间能力上下文）。
 4. **`ProjectDocsContextSource`**（`priority: 30`）：加载仓库根目录（向上查找 `.git`）的 `CLAUDE.md` 与 `AGENTS.md`（去重并跳过自动生成的 stub），受 `projectDocs.shareOfRuntimeContext` / `maxTokens` / `maxFileBytes` 约束。
 5. **`SkillsCatalogContextSource`**（`priority: 20`）：渐进披露可用技能的名称与简介（不注入正文，按需由 `load_skill` 加载）。
+6. **`SpaceAdminContextSource`**（仅 `systemRole='space_manager'`，priority `10`，`trust: 'workspace'`）：置于静态上下文末尾以保全 Prompt Caching 前缀，注入单行清洗后的当前工作区概览（目录、模版、Bots、文档、技能、活跃/待审批子会话与 `COUNT(*)` 统计的最近会话摘要），写工具标 `mutatesContext: true` 使变更后下一步自动刷新；同时在 `system` 槽注入 `system.space-admin` 轻管控与调度指引。
 
 ### 2.3 最终发送顺序与 Prompt Caching
 
@@ -165,6 +166,7 @@ Builtin 对话落在主 SQLite 库的三张 `native_*` 表（见 [protocol.md](p
 | `WebFetch` | 是 | `network` | 可插拔双后端：`provider`（`<origin>/v1/tools/fetch`，不可达内网）与本地 `http`（`auto` 无可用 key 时回退并记 warn；支持 HTML→Markdown 转换，带 20 万字符/512 层嵌套/2 MiB/同源 ≤3 跳护栏，不带 cookie 与 `Authorization`） |
 | `WebSearch` | 是 | `network` | 仅 provider 后端（`<origin>/v1/tools/search`），返回标题/URL/摘要；不可用时不注册工具 |
 | `load_skill` / `save_skill` | 是 / 否 | `read` / `write` | 渐进加载技能正文；安装/保存技能到 workspace 或 user 作用域（只读与 peer 运行隐藏 `save_skill`） |
+| `space_*`（`SpaceAdminToolProvider`，仅空间管家挂载） | 读：是 / 写：否 | `read` / `write` | 21 个进程内工作区管理与调度原生工具（零子进程/零 Token，服务端硬锁当前 `workspaceId`；空间管家**不挂载 `Write`/`Edit`/`Bash`**，仅做管理与调度，写代码/改项目文件通过调度会话完成，读文档/技能直接复用 `Read`/`load_skill`/`save_skill`）：会话列表（SQL `EXISTS` 分页）/搜索（标题有界 SQL + `messages.id DESC` 主键逆序流式扫描，无临时排序，单次上限 5000 条并带 `beforeId` / `nextBeforeId` / `hasMore` / `titleHasMore` 续查游标，标题+消息总条数受 `limit` 约束，结果包裹转义后的 `<untrusted-history>` 提示边界）/阅读、全域调度与进度控制（`space_create_session` 可按 Bot/多成员或任意本机可用引擎新建子会话，省略 `bot`/`runtime` 时默认走工作区 `defaultRuntime` 或本机首选可用引擎；`space_send_session` 可操纵任意已有会话或传 `bot` 复用/打开其 1:1 会话；`space_cancel_session` 可随时停止运行中会话而保留历史；两者均禁用正文 `@` 自解析、禁止指挥空间管家自身、权限上限 `<= 父 Run 有效权限 & 目标 Bot 上限`、同轮开启 `autoSummarize` 的会话（按单次派发追踪，并等待群聊内部 follow-up 召唤收尾）全部结束后以硬只读轮次（`readOnly: true`，向用户展示简洁摘要气泡、向模型提供 `<untrusted-history>` 明细）自动唤醒父会话汇总；父 Run 取消则不唤醒，daemon 重启按既有逻辑标为 `interrupted`；删父会话自动清空子会话 `parent_session_id`）、空间总览与 Bot/文档/快捷提示读写、高危删除与工作区设置（预校验 + 事务原子提交，强制审批） |
 
 ### 5.3 MCP 与内置空间命令集成
 

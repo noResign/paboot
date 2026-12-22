@@ -216,24 +216,38 @@ final class BotManagementViewController: UIViewController {
             self?.openEditSheet(botId: bot.id)
         }, for: .touchUpInside)
 
-        let deleteButton = UIButton(type: .system)
-        deleteButton.setImage(UIImage(systemName: "trash"), for: .normal)
-        deleteButton.tintColor = Theme.Colors.error
-        deleteButton.addAction(UIAction { [weak self] _ in
-            self?.confirmDelete(botId: bot.id, botName: bot.name)
-        }, for: .touchUpInside)
+        var topRowViews: [UIView] = [avatar, titleStack, editButton]
+        editButton.widthAnchor.constraint(equalToConstant: 32).isActive = true
+        if bot.isSpaceManager {
+            let toggleButton = UIButton(type: .system)
+            toggleButton.setTitle(bot.enabled ? "停用" : "启用", for: .normal)
+            toggleButton.titleLabel?.font = Typography.caption
+            toggleButton.addAction(UIAction { [weak self] _ in
+                Task { await self?.viewModel.toggleBotEnabled(bot) }
+            }, for: .touchUpInside)
+            topRowViews.append(toggleButton)
+        } else {
+            let deleteButton = UIButton(type: .system)
+            deleteButton.setImage(UIImage(systemName: "trash"), for: .normal)
+            deleteButton.tintColor = Theme.Colors.error
+            deleteButton.addAction(UIAction { [weak self] _ in
+                self?.confirmDelete(botId: bot.id, botName: bot.name)
+            }, for: .touchUpInside)
+            deleteButton.widthAnchor.constraint(equalToConstant: 32).isActive = true
+            topRowViews.append(deleteButton)
+        }
 
-        let topRow = UIStackView(arrangedSubviews: [avatar, titleStack, editButton, deleteButton])
+        let topRow = UIStackView(arrangedSubviews: topRowViews)
         topRow.axis = .horizontal
         topRow.alignment = .center
         topRow.spacing = 10
-        editButton.widthAnchor.constraint(equalToConstant: 32).isActive = true
-        deleteButton.widthAnchor.constraint(equalToConstant: 32).isActive = true
 
         let backendLabel = bot.kind == "peer" ? "远端" : RuntimeIdentity.resolve(id: bot.backend).displayName
         let permLabel = bot.readOnly ? "只读" : "可写"
         let retentionLabel = bot.historyRetentionDays.map { "1:1 保留 \($0) 天" } ?? "1:1 永久保留"
-        var pills = [backendLabel, permLabel, retentionLabel]
+        var pills: [String] = []
+        if bot.isSpaceManager { pills.append("内置管家") }
+        pills.append(contentsOf: [backendLabel, permLabel, retentionLabel])
         if !bot.enabled { pills.append("已停用") }
 
         let pillStack = UIStackView(arrangedSubviews: pills.map(makePill) + [UIView()])
@@ -398,6 +412,7 @@ private final class BotEditorViewController: UIViewController {
         ])
 
         let isPeer = existing?.kind == "peer"
+        let isSpaceManager = existing?.isSpaceManager == true
 
         addSectionLabel("名称")
         styleField(nameField, placeholder: "例如：审阅")
@@ -410,29 +425,42 @@ private final class BotEditorViewController: UIViewController {
         stack.addArrangedSubview(summaryField)
 
         if !isPeer {
-            addSectionLabel("Runtime")
-            var pairs = viewModel.state.runtimes.map { ($0.id, $0.name.isEmpty ? RuntimeIdentity.resolve(id: $0.id).displayName : $0.name) }
-            if !pairs.contains(where: { $0.0 == "builtin" }) {
-                pairs.insert(("builtin", "Builtin"), at: 0)
-            }
-            if let backend = existing?.backend, !backend.isEmpty, !pairs.contains(where: { $0.0 == backend }) {
-                pairs.append((backend, RuntimeIdentity.resolve(id: backend).displayName))
-            }
-            runtimeIds = pairs.map(\.0)
-            runtimeControl.removeAllSegments()
-            for (index, pair) in pairs.enumerated() {
-                runtimeControl.insertSegment(withTitle: pair.1, at: index, animated: false)
-            }
-            let selectedBackend: String
-            if let existing {
-                selectedBackend = existing.kind == "builtin" ? "builtin" : existing.backend
+            if isSpaceManager {
+                let runtimeHint = UILabel()
+                runtimeHint.text = "空间管家固定基于 Builtin 内置运行时运行（可在对话中自由切换 Builtin 模型），不支持删除或跨机共享。"
+                runtimeHint.font = Typography.caption
+                runtimeHint.textColor = Theme.Colors.textSecondary
+                runtimeHint.numberOfLines = 0
+                stack.addArrangedSubview(runtimeHint)
             } else {
-                selectedBackend = runtimeIds.first ?? "builtin"
+                addSectionLabel("Runtime")
+                var pairs = viewModel.state.runtimes.map { ($0.id, $0.name.isEmpty ? RuntimeIdentity.resolve(id: $0.id).displayName : $0.name) }
+                if !pairs.contains(where: { $0.0 == "builtin" }) {
+                    pairs.insert(("builtin", "Builtin"), at: 0)
+                }
+                if let backend = existing?.backend, !backend.isEmpty, !pairs.contains(where: { $0.0 == backend }) {
+                    pairs.append((backend, RuntimeIdentity.resolve(id: backend).displayName))
+                }
+                runtimeIds = pairs.map(\.0)
+                runtimeControl.removeAllSegments()
+                for (index, pair) in pairs.enumerated() {
+                    runtimeControl.insertSegment(withTitle: pair.1, at: index, animated: false)
+                }
+                let selectedBackend: String
+                if let existing {
+                    selectedBackend = existing.kind == "builtin" ? "builtin" : existing.backend
+                } else {
+                    selectedBackend = runtimeIds.first ?? "builtin"
+                }
+                runtimeControl.selectedSegmentIndex = max(0, runtimeIds.firstIndex(of: selectedBackend) ?? 0)
+                stack.addArrangedSubview(runtimeControl)
             }
-            runtimeControl.selectedSegmentIndex = max(0, runtimeIds.firstIndex(of: selectedBackend) ?? 0)
-            stack.addArrangedSubview(runtimeControl)
 
-            addSectionLabel("代码权限")
+            addSectionLabel(isSpaceManager ? "管理权限" : "代码权限")
+            if isSpaceManager {
+                permissionControl.setTitle("只读（仅查阅）", forSegmentAt: 0)
+                permissionControl.setTitle("可写（管理与调度）", forSegmentAt: 1)
+            }
             permissionControl.selectedSegmentIndex = (existing?.readOnly ?? true) ? 0 : 1
             stack.addArrangedSubview(permissionControl)
 
@@ -483,7 +511,7 @@ private final class BotEditorViewController: UIViewController {
         errorLabel.isHidden = true
         stack.addArrangedSubview(errorLabel)
 
-        if let existing {
+        if let existing, !existing.isSpaceManager {
             let deleteButton = UIButton(type: .system)
             deleteButton.setTitle("删除 Bot", for: .normal)
             deleteButton.setTitleColor(Theme.Colors.error, for: .normal)

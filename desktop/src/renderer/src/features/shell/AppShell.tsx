@@ -12,6 +12,7 @@ import { lastWorkspaceIdentity, readLastWorkspace, writeLastWorkspace } from '..
 import { lastSessionKey, readLastSession, writeLastSession } from '../../store/lastSession';
 import { readPersonalWelcomeDone, writePersonalWelcomeDone } from '../../store/personalWelcome';
 import { useChat, type NewSessionOptions } from '../../store/chat';
+import { subscribeOpenSession } from '../../store/sessionBus';
 import { bypassAllowedOf, useConfig } from '../../store/config';
 import { clampPermissionMode } from '../../../../shared/runtime-identity';
 import { apiErrorOf } from '../../../../shared/errors';
@@ -515,6 +516,10 @@ export function AppShell() {
     if (!railVisible) toggleRail();
   }
   const overlayOpen = paletteOpen || helpOpen || newSessionOpen || pendingClearBot !== null;
+
+  const selectRef = useRef(select);
+  selectRef.current = select;
+  useEffect(() => subscribeOpenSession((id) => selectRef.current(id)), []);
 
   function openSettings(section: SettingsSection = 'connection'): void {
     setSettingsSection(section);

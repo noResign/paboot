@@ -100,6 +100,15 @@ export function createAgent(
   const paths = normalizePaths(db, workspace, input.cwd, input.extraDirs);
   const wiring = normalizeWiring(kind, input.runtime ?? null, input.peerId ?? null, input.remoteAgentId ?? null);
 
+  if (input.systemRole === 'space_manager') {
+    if (kind !== 'builtin') {
+      throw new AgentValidationError('invalid_kind', 'space_manager agent must use builtin runtime');
+    }
+    if (db.agents.getAgentBySystemRole(workspace.id, 'space_manager')) {
+      throw new AgentValidationError('system_role_exists', 'workspace already has a space_manager agent');
+    }
+  }
+
   const now = Date.now();
   const agent: Agent = {
     id: `ag_${randomUUID()}`,
@@ -124,6 +133,7 @@ export function createAgent(
     budget: input.budget ?? null,
     historyRetentionDays: normalizeHistoryRetentionDays(input.historyRetentionDays),
     templateBotKey: input.templateBotKey ?? null,
+    systemRole: input.systemRole ?? null,
     heavy: input.heavy ?? false,
     enabled: input.enabled ?? true,
     version: 1,
@@ -171,6 +181,17 @@ export function updateAgent(db: Db, workspace: WorkspaceRow, id: string, patch: 
     }
     if (current.isImplicit) {
       throw new AgentValidationError('cannot_change_kind', 'implicit agents cannot change runtime');
+    }
+    if (current.systemRole === 'space_manager') {
+      const wantsNonBuiltin =
+        (patch.kind !== undefined && patch.kind !== 'builtin') ||
+        (patch.runtime !== undefined && patch.runtime !== null && patch.runtime !== 'builtin');
+      if (wantsNonBuiltin) {
+        throw new AgentValidationError(
+          'cannot_change_kind',
+          '空间管家固定使用 Builtin 运行时，无法切换引擎',
+        );
+      }
     }
     if (patch.kind !== undefined) {
       nextKind = patch.kind;
@@ -287,6 +308,12 @@ export function updateAgent(db: Db, workspace: WorkspaceRow, id: string, patch: 
 export function removeAgent(db: Db, id: string): void {
   const agent = getAgent(db, id);
   if (!agent) throw new AgentValidationError('not_found', `no agent ${id}`);
+  if (agent.systemRole === 'space_manager') {
+    throw new AgentValidationError(
+      'system_agent_protected',
+      '空间管家为内置 Bot，无法删除；不需要时可将其停用',
+    );
+  }
 
   const sessions = db.agents.listSessionsForAgent(id);
   for (const sessionId of sessions) {

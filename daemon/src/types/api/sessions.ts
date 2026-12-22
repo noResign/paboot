@@ -34,6 +34,8 @@ export interface SessionDto {
   directAgentName?: string | null;
   /** Implementation session bound to a `kind='plan'` document. */
   planId?: string | null;
+  /** Parent session that delegated this child session (e.g. space manager). */
+  parentSessionId?: string | null;
   /** Memory capture/injection mode (M0); older daemons omit it. */
   memoryMode?: 'normal' | 'no_injection' | 'off';
 }

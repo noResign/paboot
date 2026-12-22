@@ -18,9 +18,6 @@ import { getActiveRun } from '../runtimes/active-runs.js';
 import { cleanupNativeSessions } from './native-session-cleanup.js';
 import { existingDirs, workspaceRoots } from '../workspaces/workspace-service.js';
 import { ensureKnowledgeRoot } from '../knowledge/paths.js';
-import { captureRunMessages } from '../memory/ingest.js';
-import { captureRunObservation } from '../memory/observe.js';
-import { resolveRunMemoryScope } from '../memory/scope-resolver.js';
 import {
   appendPrelude,
   mergePreludes,
@@ -43,6 +40,7 @@ import {
   extraDirsForRun,
   replyStylePrelude,
   roomPrelude,
+  scheduleMemoryCapture,
 } from './run-context.js';
 import { generateSessionTitle, titleFromPrompt } from './session-title.js';
 import { workspaceSpaceKey } from '../spaces/identity.js';
@@ -518,6 +516,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
               agentId: agent.id,
               ...(agent.skills ? { agentSkills: agent.skills } : {}),
               ...(agent.instructions.trim() ? { agentInstructions: agent.instructions.trim() } : {}),
+              ...(agent.systemRole ? { agentSystemRole: agent.systemRole } : {}),
             }
           : {}),
         prompt: promptSent,
@@ -737,80 +736,5 @@ function publishRunFinished(ctx: AppContext, sessionId: string, runId: string): 
     type: 'run_finished',
     sessionId,
     run: sessionRunBrief(row),
-  });
-}
-
-/**
- * Copy the run's visible messages into L0 after the terminal state is durable.
- * The snapshot is taken synchronously (cheap) and the insert runs on the next
- * turn so capture failures cannot affect the run outcome.
- */
-function scheduleMemoryCapture(
-  ctx: AppContext,
-  session: SessionRow,
-  workspace: WorkspaceRow,
-  runId: string,
-): void {
-  const memory = ctx.memory;
-  if (!memory) return;
-  const messages = ctx.db.messages.listMessages(session.id);
-  setImmediate(() => {
-    void (async () => {
-      try {
-        // Re-read policy at capture time: if the user turned memory off while the
-        // run was finishing, the stale run-start snapshot must not win.
-        const latestSession = ctx.db.sessions.getSession(session.id);
-        const latestWorkspace = ctx.db.workspaces.getWorkspace(workspace.id);
-        if (!latestSession || !latestWorkspace) return;
-        const settings = ctx.db.workspaces.getMemorySettings(latestWorkspace.id);
-        const scope = resolveRunMemoryScope(latestSession, latestWorkspace, runId, settings);
-        if (!scope) return;
-
-        // A peer run's tool events name files on the *other* machine. Text is
-        // already skipped by `source='peer'`, but the mechanical observation would
-        // still write those absolute paths into this machine's memory.
-        const peerRun = ctx.db.runs.getRun(runId)?.trigger === 'peer';
-        if (!peerRun) {
-          const observed = captureRunObservation({
-            store: memory,
-            scope,
-            sessionTitle: latestSession.title,
-            messages,
-            toolEvents: ctx.db.runs.listToolEvents(runId),
-          });
-          if (observed.episode) {
-            log.info(
-              `run ${runId}: episode ${observed.episode.id.slice(0, 8)}, ` +
-                `${observed.episode.filesRead.length} read / ` +
-                `${observed.episode.filesModified.length} modified file(s)`,
-            );
-          }
-        }
-
-        // Never pile up pending raw sources when no usable memory model is
-        // configured or available — skip capture until extraction can actually run.
-        const memoryModel = await resolveLlmModel({
-          slot: 'memory',
-          getSetting: (key) => ctx.db.misc.getSetting(key),
-          envMemoryModel: ctx.config.memoryModel,
-        });
-        if (!memoryModel || !memoryModel.provider.available) return;
-
-        const captured = captureRunMessages({
-          store: memory,
-          session: latestSession,
-          workspace: latestWorkspace,
-          messages,
-          runId,
-          settings,
-        });
-        if (captured > 0) {
-          log.info(`run ${runId}: captured ${captured} memory source(s)`);
-          ctx.memoryWorker?.kick();
-        }
-      } catch (err) {
-        log.warn(`memory capture failed for run ${runId}`, err);
-      }
-    })();
   });
 }

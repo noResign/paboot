@@ -68,6 +68,12 @@ export class AgentRepo extends DbRepo {
     return result;
   }
 
+  getAgentBySystemRole(workspaceId: string, systemRole: string): AgentRow | undefined {
+    return this.db
+      .prepare(`SELECT * FROM agents WHERE workspace_id = ? AND system_role = ? LIMIT 1`)
+      .get(workspaceId, systemRole) as unknown as AgentRow | undefined;
+  }
+
   listAgents(workspaceId: string): AgentRow[] {
     return this.db
       .prepare(`SELECT * FROM agents WHERE workspace_id = ? ORDER BY is_implicit ASC, created_at ASC`)
@@ -81,9 +87,9 @@ export class AgentRepo extends DbRepo {
         `INSERT INTO agents
            (id, workspace_id, name, summary, avatar, kind, runtime, peer_id, remote_agent_id, peer_access,
             panel_id, model, model_parameters, instructions, cwd, extra_dirs, read_only,
-            permission_ceiling, skills, budget_json, history_retention_days, template_bot_key, heavy,
+            permission_ceiling, skills, budget_json, history_retention_days, template_bot_key, system_role, heavy,
             is_implicit, enabled, version, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -108,6 +114,7 @@ export class AgentRepo extends DbRepo {
         row.budget_json,
         row.history_retention_days ?? null,
         row.template_bot_key ?? null,
+        row.system_role ?? null,
         row.heavy,
         row.is_implicit,
         row.enabled,
@@ -214,6 +221,36 @@ export class AgentRepo extends DbRepo {
          ORDER BY CASE role WHEN 'leader' THEN 0 ELSE 1 END, joined_at ASC`,
       )
       .all(sessionId) as unknown as SessionAgentRow[];
+  }
+
+  /** Batch-load session members (with agent display names) to avoid N+1 queries. */
+  listSessionAgentMembersBySessionIds(
+    sessionIds: readonly string[],
+  ): Map<string, Array<{ id: string; name: string; role: SessionAgentRow['role'] }>> {
+    const unique = [...new Set(sessionIds.filter((id) => id.length > 0))];
+    const result = new Map<string, Array<{ id: string; name: string; role: SessionAgentRow['role'] }>>();
+    if (unique.length === 0) return result;
+    const placeholders = unique.map(() => '?').join(', ');
+    const rows = this.db
+      .prepare(
+        `SELECT sa.session_id, sa.agent_id, sa.role, a.name
+         FROM session_agents sa
+         JOIN agents a ON a.id = sa.agent_id
+         WHERE sa.session_id IN (${placeholders})
+         ORDER BY CASE sa.role WHEN 'leader' THEN 0 ELSE 1 END, sa.joined_at ASC`,
+      )
+      .all(...unique) as unknown as Array<{
+      session_id: string;
+      agent_id: string;
+      role: SessionAgentRow['role'];
+      name: string;
+    }>;
+    for (const row of rows) {
+      const list = result.get(row.session_id) ?? [];
+      list.push({ id: row.agent_id, name: row.name, role: row.role });
+      result.set(row.session_id, list);
+    }
+    return result;
   }
 
   upsertSessionAgent(row: SessionAgentRow): void {

@@ -136,14 +136,16 @@ final class DirectBotsStripView: UIView {
         }, for: .touchUpInside)
 
         let tint = RuntimeIdentity.resolve(id: bot.backend).tint
+        let isOffline = !bot.available && bot.kind != "peer"
         let avatar = UIView()
         avatar.translatesAutoresizingMaskIntoConstraints = false
-        avatar.backgroundColor = tint.withAlphaComponent(0.14)
+        avatar.backgroundColor = tint.withAlphaComponent(isOffline ? 0.08 : 0.14)
         avatar.layer.cornerRadius = 14
         avatar.layer.cornerCurve = .continuous
         avatar.layer.borderWidth = 1
-        avatar.layer.borderColor = (running ? tint : tint.withAlphaComponent(0.30)).cgColor
+        avatar.layer.borderColor = (running ? tint : tint.withAlphaComponent(isOffline ? 0.18 : 0.30)).cgColor
         avatar.isUserInteractionEnabled = false
+        avatar.alpha = isOffline ? 0.65 : 1.0
 
         let initial = String(bot.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1))
         if opening {
@@ -208,6 +210,26 @@ final class DirectBotsStripView: UIView {
                 dot.heightAnchor.constraint(equalToConstant: 10),
                 dot.trailingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 1),
                 dot.bottomAnchor.constraint(equalTo: avatar.bottomAnchor, constant: 1),
+            ])
+        } else if bot.isSpaceManager && !opening {
+            let badge = UILabel()
+            badge.translatesAutoresizingMaskIntoConstraints = false
+            badge.text = "管"
+            badge.font = UIFont.systemFont(ofSize: 9, weight: .semibold)
+            badge.textColor = .white
+            badge.backgroundColor = Theme.Colors.primary
+            badge.textAlignment = .center
+            badge.layer.cornerRadius = 7
+            badge.layer.masksToBounds = true
+            badge.layer.borderWidth = 1.5
+            badge.layer.borderColor = Theme.Colors.background.cgColor
+            badge.isUserInteractionEnabled = false
+            button.addSubview(badge)
+            NSLayoutConstraint.activate([
+                badge.widthAnchor.constraint(equalToConstant: 15),
+                badge.heightAnchor.constraint(equalToConstant: 15),
+                badge.trailingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 2),
+                badge.bottomAnchor.constraint(equalTo: avatar.bottomAnchor, constant: 2),
             ])
         }
 

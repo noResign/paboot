@@ -28,6 +28,10 @@ export interface SessionRow {
   committed_seq_floor?: number;
   /** Implementation session bound to a `kind='plan'` knowledge document. */
   plan_id?: string | null;
+  /** Parent session that delegated this child session (e.g. space manager). */
+  parent_session_id?: string | null;
+  /** Batch identifier grouping sibling child sessions for automatic parent summary. */
+  delegation_batch_id?: string | null;
   /** `normal` | `no_injection` | `off`; capture/injection policy. */
   memory_mode: string;
   /**

@@ -99,6 +99,7 @@ export type {
   AgentBudgetOverride,
   AgentKind,
   AgentRunTarget,
+  AgentSystemRole,
   AgentThread,
   CreateAgentInput,
   UpdateAgentInput,

@@ -30,8 +30,8 @@ final class SessionsViewController: UIViewController {
     private var currentModel = SessionListModel()
     private var currentSectionPrefs = SessionSectionPrefs()
     private var sessionsByID: [String: SessionDto] = [:]
-    /// The task section starts expanded; directory/older sections start collapsed.
-    private var expandedSections: Set<String> = ["tasks"]
+    /// Delegated child sessions and task sections start expanded; directory/older sections start collapsed.
+    private var expandedSections: Set<String> = ["delegated", "tasks"]
     private var lastWorkspaceID: String?
     private lazy var workspaceButtonItem: UIBarButtonItem = {
         let item = UIBarButtonItem(
@@ -332,7 +332,7 @@ final class SessionsViewController: UIViewController {
     private func render(_ state: SessionListViewModel.State) {
         if lastWorkspaceID != state.selectedWorkspaceID {
             lastWorkspaceID = state.selectedWorkspaceID
-            expandedSections = ["tasks"]
+            expandedSections = ["delegated", "tasks"]
             tableView.setContentOffset(
                 CGPoint(x: 0, y: -tableView.adjustedContentInset.top),
                 animated: false
@@ -418,7 +418,9 @@ final class SessionsViewController: UIViewController {
         let signature = "\(botsCollapsed ? "1" : "0")|" + state.bots.map { bot in
             let running = state.directSessionsByAgent[bot.id]?.running == true ? "1" : "0"
             let opening = state.openingBotId == bot.id ? "1" : "0"
-            return "\(bot.id):\(bot.name):\(running):\(opening)"
+            let available = bot.available ? "1" : "0"
+            let role = bot.systemRole ?? ""
+            return "\(bot.id):\(bot.name):\(running):\(opening):\(available):\(role)"
         }.joined(separator: "|")
 
         guard signature != lastBotsSignature else { return }
@@ -457,6 +459,22 @@ final class SessionsViewController: UIViewController {
                     collapsible: false,
                     iconName: nil,
                     isExpanded: true,
+                    showsSectionFilter: false
+                )
+            )
+        }
+
+        if !model.delegatedSessions.isEmpty {
+            let id = "delegated"
+            result.append(
+                SessionSectionModel(
+                    id: id,
+                    title: "子会话",
+                    count: model.delegatedSessions.count,
+                    sessions: model.delegatedSessions,
+                    collapsible: true,
+                    iconName: "arrow.turn.down.right",
+                    isExpanded: expandedSections.contains(id),
                     showsSectionFilter: false
                 )
             )

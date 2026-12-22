@@ -129,6 +129,8 @@ data class AgentProfileDto(
     val historyRetentionDays: Int? = null,
     /** 模版预设 Bot 标识；用户自建 Bot 为 null。 */
     val templateBotKey: String? = null,
+    /** 内置系统角色（如 space_manager = 空间管家）；普通 Bot 为 null。 */
+    val systemRole: String? = null,
     /** 会话隐式主答（名字为「默认」）：进名册，但不作为 @ 候选。 */
     val isImplicit: Boolean = false,
 )
@@ -167,6 +169,8 @@ data class AgentProfileDetailDto(
     val historyRetentionDays: Int? = null,
     /** 模版预设 Bot 标识；用户自建 Bot 为 null。 */
     val templateBotKey: String? = null,
+    /** 内置系统角色（如 space_manager = 空间管家）；普通 Bot 为 null。 */
+    val systemRole: String? = null,
     val version: Int = 1,
     val isImplicit: Boolean = false,
     val createdAt: Long = 0,

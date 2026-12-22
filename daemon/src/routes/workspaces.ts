@@ -22,6 +22,7 @@ import {
   resolveEffectiveStoredPermissionMode,
 } from '../permissions/security-profile.js';
 import { applyWorkspaceTemplate, unbindWorkspaceTemplate } from '../spaces/apply.js';
+import { ensureWorkspaceSpaceManager } from '../space-admin/ensure.js';
 import { isBuiltinSpace, workspaceSpaceKey } from '../spaces/identity.js';
 import { hasRealRepoInstructions, isGeneratedSpaceInstructionStub } from '../spaces/seed.js';
 import { syncTemplateSkills } from '../skills/apply.js';
@@ -231,6 +232,8 @@ export function registerWorkspaceRoutes(app: Express, ctx: AppContext): void {
         // placeholders; skip when the repo already has a real CLAUDE.md/AGENTS.md.
         scaffoldWorkspaceKnowledge(ctx.knowledge, created.id);
       }
+
+      ensureWorkspaceSpaceManager(ctx.db, created);
 
       const dirs = ctx.db.workspaces.listWorkspaceDirs(created.id);
       res.status(201).json({

@@ -226,11 +226,17 @@ fun ChatScreen(
         models.find { it.isDefault } ?: models.firstOrNull()
     }
     val activeModelId = sessionModel ?: activeModelOption?.id
+    val directWorkspaceAgent = directAgentId?.let { id -> workspaceAgents.find { it.id == id } }
     val isDirectReadOnlyBot = isDirectBot && (
         sessionAgents.find { it.id == directAgentId }?.readOnly
-            ?: workspaceAgents.find { it.id == directAgentId }?.readOnly
+            ?: directWorkspaceAgent?.readOnly
             ?: false
     )
+    val isDirectSpaceManagerOffline = isDirectBot &&
+        directWorkspaceAgent != null &&
+        directWorkspaceAgent.systemRole == "space_manager" &&
+        directWorkspaceAgent.enabled &&
+        !directWorkspaceAgent.online
     val primaryParam = activeModelOption?.parameters?.firstOrNull()
     val activeParamId = primaryParam?.let { param ->
         sessionModelParameters[param.id] ?: param.defaultId
@@ -617,6 +623,25 @@ fun ChatScreen(
             Column {
                 if (reconnecting) {
                     ReconnectBanner()
+                }
+                if (isDirectSpaceManagerOffline) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                selectedTab = MainTab.Settings
+                            },
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                    ) {
+                        Text(
+                            text = "空间管家基于 Builtin 运行，点此前往「设置 → 模型」配置模型 Provider",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
                 }
                 val mentionCandidates = remember(isDirectBot, sessionAgents, workspaceAgents) {
                     if (isDirectBot) {

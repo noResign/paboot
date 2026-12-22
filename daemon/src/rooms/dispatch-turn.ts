@@ -89,6 +89,20 @@ export function parseTurnBody(body: unknown): ParsedTurnBody | TurnHttpError {
 export interface DispatchTurnInput extends ParsedTurnBody {
   session: SessionRow;
   workspace: WorkspaceRow;
+  /** Optional concise user-facing bubble text when `prompt` carries internal system payload. */
+  displayPrompt?: string;
+  /** Force read-only execution for every task in this turn (e.g. auto-summary turns). */
+  readOnly?: boolean;
+  /** Optional lifecycle hook invoked once every task in this turn settles. */
+  onSettled?: (
+    outcomes: readonly {
+      taskId: string;
+      agentId: string;
+      status: string;
+      messageId: number | null;
+      error: string | null;
+    }[],
+  ) => void;
 }
 
 export interface DispatchedTurn {
@@ -193,6 +207,7 @@ export async function dispatchTurn(
       session,
       workspace,
       prompt: input.prompt,
+      ...(input.displayPrompt !== undefined ? { displayPrompt: input.displayPrompt } : {}),
       mentionIds: input.mentionIds,
       parseMentions: input.parseMentions,
       commandId: input.commandId,
@@ -265,7 +280,7 @@ export async function dispatchTurn(
       messageId: created.userMessageId,
       turnId: created.turn.id,
       commandId: created.turn.command_id ?? null,
-      text: input.prompt,
+      text: input.displayPrompt ?? input.prompt,
       attachmentIds,
       createdAt: created.turn.created_at,
     });
@@ -278,6 +293,7 @@ export async function dispatchTurn(
     workspace,
     tasks: created.tasks,
     planId: input.planId,
+    ...(input.readOnly ? { readOnly: true } : {}),
   })
     .then((outcomes) => {
       ctx.db.turns.finishTurnIfSettled(created.turn.id, Date.now());
@@ -285,10 +301,29 @@ export async function dispatchTurn(
       if (failed.length > 0) {
         log.warn(`turn ${created.turn.id}: ${failed.length}/${outcomes.length} task(s) failed`);
       }
+      try {
+        input.onSettled?.(outcomes);
+      } catch (err) {
+        log.warn(`turn ${created.turn.id}: onSettled callback failed`, err);
+      }
     })
     .catch((err) => {
       log.error(`turn ${created.turn.id} crashed`, err);
       ctx.db.turns.finishTurnIfSettled(created.turn.id, Date.now());
+      const message = err instanceof Error ? err.message : String(err);
+      try {
+        input.onSettled?.(
+          created.tasks.map((task) => ({
+            taskId: task.id,
+            agentId: task.agent_id,
+            status: 'failed',
+            messageId: null,
+            error: message,
+          })),
+        );
+      } catch (cbErr) {
+        log.warn(`turn ${created.turn.id}: onSettled callback failed`, cbErr);
+      }
     });
 
   return dispatched;

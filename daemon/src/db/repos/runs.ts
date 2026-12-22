@@ -248,6 +248,41 @@ export class RunRepo extends DbRepo {
     return row !== undefined;
   }
 
+  /** Batch check: which of the given sessions currently have a running run. */
+  listRunningSessionIds(sessionIds: readonly string[]): Set<string> {
+    if (sessionIds.length === 0) return new Set();
+    const placeholders = sessionIds.map(() => '?').join(', ');
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT session_id FROM runs
+         WHERE status = 'running' AND session_id IN (${placeholders})`,
+      )
+      .all(...sessionIds) as unknown as Array<{ session_id: string }>;
+    return new Set(rows.map((r) => r.session_id));
+  }
+
+  /** Batch fetch the latest run row per session without loading full run histories. */
+  getLatestRunsBySessionIds(sessionIds: readonly string[]): Map<string, RunRow> {
+    const result = new Map<string, RunRow>();
+    if (sessionIds.length === 0) return result;
+    const placeholders = sessionIds.map(() => '?').join(', ');
+    const rows = this.db
+      .prepare(
+        `SELECT r.* FROM runs r
+         JOIN (
+           SELECT session_id, MAX(rowid) AS max_rowid
+           FROM runs
+           WHERE session_id IN (${placeholders})
+           GROUP BY session_id
+         ) latest ON r.rowid = latest.max_rowid`,
+      )
+      .all(...sessionIds) as unknown as RunRow[];
+    for (const row of rows) {
+      result.set(row.session_id, row);
+    }
+    return result;
+  }
+
   /** Running runs for one agent in one session (the reset-context busy check). */
   listRunningRunsForAgent(sessionId: string, agentId: string): RunRow[] {
     return this.db

@@ -4,6 +4,20 @@ import type { Db } from '../db/db.js';
 export const PRODUCT_PERMISSION_MODES = ['readOnly', 'auto', 'bypass'] as const;
 export type ProductPermissionMode = (typeof PRODUCT_PERMISSION_MODES)[number];
 
+const PERMISSION_RANK: Record<ProductPermissionMode, number> = {
+  readOnly: 0,
+  auto: 1,
+  bypass: 2,
+};
+
+/** Return whichever mode is stricter (lower privilege). */
+export function stricterPermissionMode(
+  a: ProductPermissionMode,
+  b: ProductPermissionMode,
+): ProductPermissionMode {
+  return PERMISSION_RANK[a] <= PERMISSION_RANK[b] ? a : b;
+}
+
 export const SETTING_DEFAULT_PERMISSION_MODE = 'default_permission_mode';
 
 export function isProductPermissionMode(value: unknown): value is ProductPermissionMode {

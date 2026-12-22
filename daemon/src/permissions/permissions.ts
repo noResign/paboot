@@ -77,6 +77,15 @@ export class PermissionManager {
     return this.pending.get(id);
   }
 
+  /** Count currently-pending approvals waiting for operator input in one session. */
+  countPendingForSession(sessionId: string): number {
+    let count = 0;
+    for (const req of this.pending.values()) {
+      if (req.sessionId === sessionId && req.status === 'pending') count += 1;
+    }
+    return count;
+  }
+
   decide(id: string, decision: PermissionDecision, reason?: string, response?: unknown): PermissionRequest | undefined {
     const req = this.pending.get(id);
     if (!req) return undefined;

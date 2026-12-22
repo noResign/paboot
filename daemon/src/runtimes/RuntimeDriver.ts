@@ -50,6 +50,8 @@ export interface RuntimeDriverRequest {
    * receiving it through the caller's prompt prelude / systemContext.
    */
   agentInstructions?: string;
+  /** Built-in system role (`space_manager` = workspace steward in builtin). */
+  agentSystemRole?: 'space_manager';
   prompt: string;
   /**
    * The user's message without any per-turn context injected by the service.

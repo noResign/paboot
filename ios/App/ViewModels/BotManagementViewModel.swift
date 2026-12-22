@@ -149,11 +149,12 @@ final class BotManagementViewModel {
 
         let trimmedSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
         let isPeer = existing.kind == "peer"
+        let isSpaceManager = existing.isSpaceManager
         let isBuiltin = runtimeId == "builtin"
         let currentBackend = existing.kind == "builtin" ? "builtin" : existing.backend
         // Only send `kind`/`runtime` when backend actually changed so daemon skips
         // scanning all native sessions on rename/summary/retention-only edits.
-        let backendChanged = !isPeer && runtimeId != currentBackend
+        let backendChanged = !isPeer && !isSpaceManager && runtimeId != currentBackend
         let request = AgentProfileRequest(
             name: trimmedName,
             summary: trimmedSummary.isEmpty ? trimmedName : trimmedSummary,
@@ -171,6 +172,19 @@ final class BotManagementViewModel {
         } catch {
             state.formError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             return false
+        }
+    }
+
+    func toggleBotEnabled(_ bot: AgentProfileDto) async {
+        guard let wsId = state.selectedWorkspaceId, !state.saving else { return }
+        state.saving = true
+        defer { state.saving = false }
+        let request = AgentProfileRequest(enabled: !bot.enabled)
+        do {
+            _ = try await agentRepository.update(agentId: bot.id, body: request)
+            try await fetchBots(workspaceId: wsId)
+        } catch {
+            state.actionError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }
 

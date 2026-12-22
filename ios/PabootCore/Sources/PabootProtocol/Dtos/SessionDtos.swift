@@ -29,6 +29,8 @@ public struct SessionDto: Decodable, Equatable, Sendable {
     public let directAgentName: String?
     /// Implementation session bound to a plan document.
     public let planId: String?
+    /// Parent session that delegated this child session (e.g. space manager).
+    public let parentSessionId: String?
     /// `normal` | `no_injection` | `off`; nil on older daemons.
     public let memoryMode: String?
 
@@ -52,13 +54,14 @@ public struct SessionDto: Decodable, Equatable, Sendable {
         directAgentId = try container.decodeIfPresent(String.self, forKey: .directAgentId)
         directAgentName = try container.decodeIfPresent(String.self, forKey: .directAgentName)
         planId = try container.decodeIfPresent(String.self, forKey: .planId)
+        parentSessionId = try container.decodeIfPresent(String.self, forKey: .parentSessionId)
         memoryMode = try container.decodeIfPresent(String.self, forKey: .memoryMode)
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, runtime, workspaceId, permissionMode, model, modelParameters
         case cwd, title, createdAt, lastActiveAt, running, runningRunId, runningRunIds
-        case scheduledTaskCount, purpose, directAgentId, directAgentName, planId, memoryMode
+        case scheduledTaskCount, purpose, directAgentId, directAgentName, planId, parentSessionId, memoryMode
     }
 }
 

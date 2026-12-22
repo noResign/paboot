@@ -6,6 +6,7 @@ import type { KnowledgeStore } from '../knowledge/store.js';
 import { log } from '../platform/log.js';
 import type { Registry } from '../runtimes/registry.js';
 import { LIFE_SPACE_KEY } from '../types/spaces.js';
+import { ensureWorkspaceSpaceManager } from '../space-admin/ensure.js';
 import { applyWorkspaceTemplate } from './apply.js';
 import { readSpaceMarker, seedBuiltinSpace } from './seed.js';
 import type { SpaceDefinition } from './types.js';
@@ -99,6 +100,7 @@ export function ensureBuiltinSpaces(
         }
       }
 
+      ensureWorkspaceSpaceManager(db, workspace);
       ensured.push({ workspace });
     } catch (err) {
       log.warn(`space "${definition.key}": ensure failed`, err);

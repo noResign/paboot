@@ -75,6 +75,19 @@ function isUserScopeSkillSave(toolName: string, toolInput: unknown): boolean {
   return (toolInput as { scope?: unknown }).scope === 'user';
 }
 
+const HIGH_RISK_SPACE_ADMIN_TOOLS = new Set([
+  'space_delete_bot',
+  'space_delete_doc',
+  'space_delete_skill',
+  'space_delete_session',
+  'space_update_workspace_settings',
+  'space_apply_template',
+]);
+
+function isHighRiskSpaceAdminCall(toolName: string): boolean {
+  return HIGH_RISK_SPACE_ADMIN_TOOLS.has(toolName);
+}
+
 /**
  * High-impact / irreversible calls that MUST NOT be bypassed by a saved
  * session-wide `allow_all` grant under `auto` mode. Each individual invocation
@@ -83,6 +96,7 @@ function isUserScopeSkillSave(toolName: string, toolInput: unknown): boolean {
 export function isHighRiskApprovalRequired(toolName: string, toolInput?: unknown): boolean {
   if (toolName === 'mcp__paboot_memory__memory_forget') return true;
   if (isUserScopeSkillSave(toolName, toolInput)) return true;
+  if (isHighRiskSpaceAdminCall(toolName)) return true;
   if (toolName === 'Bash' || toolName === 'bash' || toolName === 'shell' || toolName === 'run_command') {
     const command = readBashCommand(toolInput);
     return command === undefined || isDangerousBash(command);

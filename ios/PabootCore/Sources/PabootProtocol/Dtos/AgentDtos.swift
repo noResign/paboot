@@ -210,8 +210,12 @@ public struct AgentProfileDto: Decodable, Equatable, Identifiable, Sendable {
     public let historyRetentionDays: Int?
     /// 模版预设 Bot 标识；用户自建 Bot 为 nil。
     public let templateBotKey: String?
+    /// 内置系统角色（如 `space_manager` = 空间管家）；普通 Bot 为 nil。
+    public let systemRole: String?
     /// Synthesized leader ("默认"): roster-only, never an @ candidate.
     public let isImplicit: Bool
+
+    public var isSpaceManager: Bool { systemRole == "space_manager" }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -229,12 +233,13 @@ public struct AgentProfileDto: Decodable, Equatable, Identifiable, Sendable {
         readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
         historyRetentionDays = try c.decodeIfPresent(Int.self, forKey: .historyRetentionDays)
         templateBotKey = try c.decodeIfPresent(String.self, forKey: .templateBotKey)
+        systemRole = try c.decodeIfPresent(String.self, forKey: .systemRole)
         isImplicit = try c.decodeIfPresent(Bool.self, forKey: .isImplicit) ?? false
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, summary, avatar, kind, backend, heavy, enabled, online, available
-        case readOnly, historyRetentionDays, templateBotKey, isImplicit
+        case readOnly, historyRetentionDays, templateBotKey, systemRole, isImplicit
     }
 }
 
@@ -275,10 +280,13 @@ public struct AgentProfileDetailDto: Decodable, Equatable, Sendable {
     public let skills: [String]?
     public let historyRetentionDays: Int?
     public let templateBotKey: String?
+    public let systemRole: String?
     public let version: Int
     public let isImplicit: Bool
     public let createdAt: Int64
     public let updatedAt: Int64
+
+    public var isSpaceManager: Bool { systemRole == "space_manager" }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -303,6 +311,7 @@ public struct AgentProfileDetailDto: Decodable, Equatable, Sendable {
         skills = try c.decodeIfPresent([String].self, forKey: .skills)
         historyRetentionDays = try c.decodeIfPresent(Int.self, forKey: .historyRetentionDays)
         templateBotKey = try c.decodeIfPresent(String.self, forKey: .templateBotKey)
+        systemRole = try c.decodeIfPresent(String.self, forKey: .systemRole)
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
         isImplicit = try c.decodeIfPresent(Bool.self, forKey: .isImplicit) ?? false
         createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt) ?? 0
@@ -312,7 +321,7 @@ public struct AgentProfileDetailDto: Decodable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, name, summary, avatar, kind, backend, heavy, enabled, online, available
         case workspaceId, instructions, model, modelParameters, cwd, extraDirs
-        case readOnly, permissionCeiling, skills, historyRetentionDays, templateBotKey
+        case readOnly, permissionCeiling, skills, historyRetentionDays, templateBotKey, systemRole
         case version, isImplicit, createdAt, updatedAt
     }
 }

@@ -67,6 +67,11 @@ import { hardDenyRoots } from './security/deny-roots.js';
 import { extraSpaceDirs } from '../../spaces/bundled.js';
 import { parseStructuredAnswers, readAnswerText } from '../../permissions/question-answers.js';
 import { blocksAfterUntrustedInput } from '../../permissions/taint.js';
+import {
+  SPACE_ADMIN_SYSTEM_SECTION,
+  SpaceAdminContextSource,
+  SpaceAdminToolProvider,
+} from './space-admin/index.js';
 
 export function createBuiltinDriver(ctx: AppContext): RuntimeDriver {
   return {
@@ -214,6 +219,11 @@ async function runBuiltin(
           template: `## 你的角色\n${req.agentInstructions}`,
         }
       : null;
+    const isSpaceManager = req.agentSystemRole === 'space_manager' && !req.peerToolPolicy;
+    const systemSections: PromptSectionSpec[] = [
+      ...(isSpaceManager ? [SPACE_ADMIN_SYSTEM_SECTION] : []),
+      ...(agentRole ? [agentRole] : []),
+    ];
     // Stable semantic context (ends / knowledge / plan / memory index) is
     // collected by the shared layer, the same one external runtimes use, and
     // only projected onto builtin's runtime-context channel here. It stays
@@ -222,9 +232,10 @@ async function runBuiltin(
     const contextProfile: AgentContextProfile = {
       agentId,
       promptPreset: preset,
-      ...(agentRole ? { systemSections: [agentRole] } : {}),
+      ...(systemSections.length > 0 ? { systemSections } : {}),
       contextSources: [
         new EnvironmentContextSource(),
+        ...(isSpaceManager ? [new SpaceAdminContextSource(ctx)] : []),
         ...(req.roomSystem?.trim() ? [new RoomContextSource(req.roomSystem)] : []),
         new SemanticContextSource((context) =>
           collectSharedRunContextBlocks(ctx, {
@@ -318,23 +329,24 @@ async function runBuiltin(
       },
     };
     // A read-only member gets no write capability at all — not a tool that only
-    // fails at call time (03-room §5.2). Bash stays: inspection (tests, git log,
-    // greps) is the point of a reviewer, and the approval policy admits only its
-    // read-only subset for such an agent.
-    const writeTools = agent.readOnly
-      ? []
-      : [
-          createWriteTool({
-            maxFileBytes: builtinConfig.tools.write.maxFileBytes,
-            wasRead: (path) => readFiles.has(path),
-            recordWrite: (path) => readFiles.add(path),
-          }),
-          createEditTool({
-            maxFileBytes: builtinConfig.tools.edit.maxFileBytes,
-            wasRead: (path) => readFiles.has(path),
-            recordWrite: (path) => readFiles.add(path),
-          }),
-        ];
+    // fails at call time (03-room §5.2). The built-in space manager is also a
+    // pure coordinator/manager: it delegates coding & shell work to child
+    // sessions via `space_create_session` rather than editing source files directly.
+    const writeTools =
+      agent.readOnly || isSpaceManager
+        ? []
+        : [
+            createWriteTool({
+              maxFileBytes: builtinConfig.tools.write.maxFileBytes,
+              wasRead: (path) => readFiles.has(path),
+              recordWrite: (path) => readFiles.add(path),
+            }),
+            createEditTool({
+              maxFileBytes: builtinConfig.tools.edit.maxFileBytes,
+              wasRead: (path) => readFiles.has(path),
+              recordWrite: (path) => readFiles.add(path),
+            }),
+          ];
     const nativeTools = [
       createReadTool({
         maxFileBytes: builtinConfig.tools.read.maxFileBytes,
@@ -345,7 +357,7 @@ async function runBuiltin(
         measure,
         recordRead: (path) => readFiles.add(path),
       }),
-      ...(req.disableShell
+      ...(req.disableShell || isSpaceManager
         ? []
         : [
             createBashTool({
@@ -413,6 +425,14 @@ async function runBuiltin(
     }
     const nativeProvider = new NativeToolProvider(nativeTools);
     const toolProviders: ToolProvider[] = [nativeProvider];
+    if (isSpaceManager) {
+      toolProviders.push(
+        new SpaceAdminToolProvider(ctx, workspace.id, session.id, req.runId, {
+          readOnly: agent.readOnly || req.permissionMode === 'readOnly',
+          parentPermissionMode: req.permissionMode,
+        }),
+      );
+    }
     // The daemon assembled this run's MCP servers (already filtered by
     // `perRunToolServers` for read-only / cabinet / peer runs). Under readOnly,
     // keep only read-safe internal servers (`paboot_memory`, `paboot_plans`);

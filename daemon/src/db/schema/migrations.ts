@@ -521,4 +521,37 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
       `);
     },
   },
+  {
+    version: 19,
+    name: 'agent-system-role',
+    up(sql: DatabaseSync): void {
+      // System-managed agent roles (currently `space_manager`: one built-in
+      // workspace steward per workspace, locked to the in-process builtin
+      // runtime and protected against permanent deletion).
+      ensureColumn(sql, 'agents', 'system_role', 'TEXT');
+      sql.exec(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_workspace_system_role
+          ON agents (workspace_id, system_role)
+          WHERE system_role IS NOT NULL;
+      `);
+    },
+  },
+  {
+    version: 20,
+    name: 'session-parent-and-delegation',
+    up(sql: DatabaseSync): void {
+      // Parent-child session hierarchy for delegated worker sessions spawned
+      // by the built-in space manager, plus a batch key for auto-summary.
+      ensureColumn(sql, 'sessions', 'parent_session_id', 'TEXT');
+      ensureColumn(sql, 'sessions', 'delegation_batch_id', 'TEXT');
+      sql.exec(`
+        CREATE INDEX IF NOT EXISTS idx_sessions_parent
+          ON sessions (parent_session_id)
+          WHERE parent_session_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_sessions_delegation_batch
+          ON sessions (delegation_batch_id)
+          WHERE delegation_batch_id IS NOT NULL;
+      `);
+    },
+  },
 ];

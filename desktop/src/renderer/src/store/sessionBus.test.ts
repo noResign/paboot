@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   publishMembersChanged,
+  publishOpenSession,
   publishPanelUpdate,
   subscribeMembersChanged,
+  subscribeOpenSession,
   subscribePanelUpdates,
 } from './sessionBus';
 import type { PanelSummaryDto } from '../../../shared/contract';
@@ -43,4 +45,13 @@ describe('sessionBus', () => {
     off();
   });
 
+  it('forwards open-session navigation requests and unsubscribes', () => {
+    const listener = vi.fn();
+    const off = subscribeOpenSession(listener);
+    publishOpenSession('child-1');
+    expect(listener).toHaveBeenCalledWith('child-1');
+    off();
+    publishOpenSession('child-2');
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
 });

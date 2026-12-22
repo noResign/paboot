@@ -217,9 +217,10 @@ class BotManagementViewModel(
         viewModelScope.launch {
             try {
                 val isPeer = bot.kind == "peer"
+                val isSpaceManager = bot.systemRole == "space_manager"
                 val currentBackend = if (bot.kind == "builtin") "builtin" else bot.backend
                 // 仅在 backend 实际变化时传 kind / runtime，避免 daemon 扫描该 Bot 的全部原生会话。
-                val backendChanged = !isPeer && runtimeId != currentBackend
+                val backendChanged = !isPeer && !isSpaceManager && runtimeId != currentBackend
                 val patch = buildJsonObject {
                     put("name", JsonPrimitive(trimmedName))
                     put("summary", JsonPrimitive(summary.trim().ifEmpty { trimmedName }))
@@ -244,6 +245,29 @@ class BotManagementViewModel(
                         fetchBots(wsId)
                     }
                     is NetworkResult.Error -> _formError.value = friendlyError(r)
+                }
+            } finally {
+                _saving.value = false
+            }
+        }
+    }
+
+    fun toggleBotEnabled(bot: AgentProfileDto) {
+        val wsId = _selectedWorkspaceId.value ?: return
+        if (_saving.value) return
+        _saving.value = true
+        viewModelScope.launch {
+            try {
+                val nextEnabled = !bot.enabled
+                val patch = buildJsonObject {
+                    put("enabled", JsonPrimitive(nextEnabled))
+                }
+                when (val r = agentRepository.updatePatch(bot.id, patch)) {
+                    is NetworkResult.Success -> {
+                        _message.value = if (nextEnabled) "已启用「${bot.name}」" else "已停用「${bot.name}」"
+                        fetchBots(wsId)
+                    }
+                    is NetworkResult.Error -> _message.value = friendlyError(r)
                 }
             } finally {
                 _saving.value = false

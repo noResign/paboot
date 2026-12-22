@@ -229,8 +229,10 @@ describe('Space Templates engine', () => {
     expect(resB.status).toBe(201);
     const bodyB = (await resB.json()) as { workspace: { id: string } };
 
-    expect(listAgents(db, bodyA.workspace.id)).toHaveLength(2);
-    expect(listAgents(db, bodyB.workspace.id)).toHaveLength(2);
+    expect(listAgents(db, bodyA.workspace.id).filter((a) => a.systemRole !== 'space_manager')).toHaveLength(2);
+    expect(listAgents(db, bodyB.workspace.id).filter((a) => a.systemRole !== 'space_manager')).toHaveLength(2);
+    expect(listAgents(db, bodyA.workspace.id).some((a) => a.systemRole === 'space_manager')).toBe(true);
+    expect(listAgents(db, bodyB.workspace.id).some((a) => a.systemRole === 'space_manager')).toBe(true);
 
     // Template skills appear read-only in workspace skills endpoint and skillRootsFor.
     const skillsRes = await fetch(`${base}/api/workspaces/${bodyA.workspace.id}/skills`);
@@ -405,13 +407,14 @@ describe('Space Templates engine', () => {
       body: JSON.stringify({ templateKey: 'fullstack' }),
     });
     expect(applyRes.status).toBe(200);
-    expect(listAgents(db, wsId)).toHaveLength(2);
+    const templateBots = () => listAgents(db, wsId).filter((a) => a.systemRole !== 'space_manager');
+    expect(templateBots()).toHaveLength(2);
 
     // User modifies one bot and deletes the other.
-    const [arch, rev] = listAgents(db, wsId);
+    const [arch, rev] = templateBots();
     updateAgent(db, db.workspaces.getWorkspace(wsId)!, arch!.id, { name: '首席架构师' });
     removeAgent(db, rev!.id);
-    expect(listAgents(db, wsId)).toHaveLength(1);
+    expect(templateBots()).toHaveLength(1);
 
     // Upgrade template to v2.0.0: untouched api.md upgrades, user-edited WORKSPACE.md stays,
     // deleted reviewer bot does NOT resurrect on re-apply.
@@ -432,8 +435,8 @@ describe('Space Templates engine', () => {
     expect(reapplyRes.status).toBe(200);
     expect(fs.readFileSync(path.join(knowledge.root(wsId), 'WORKSPACE.md'), 'utf8')).toBe('# Custom User Rules\n');
     expect(fs.readFileSync(path.join(knowledge.root(wsId), 'conventions', 'api.md'), 'utf8')).toContain('API Contract v2');
-    expect(listAgents(db, wsId)).toHaveLength(1);
-    expect(listAgents(db, wsId)[0]?.name).toBe('首席架构师');
+    expect(templateBots()).toHaveLength(1);
+    expect(templateBots()[0]?.name).toBe('首席架构师');
 
     // Explicit reset restores missing bots and template docs.
     const resetRes = await fetch(`${base}/api/workspaces/${wsId}/template/reset`, {
@@ -445,7 +448,7 @@ describe('Space Templates engine', () => {
     const resetBody = (await resetRes.json()) as { restoredBots: string[]; restoredDocs: string[] };
     expect(resetBody.restoredBots).toEqual(['reviewer']);
     expect(resetBody.restoredDocs).toContain('WORKSPACE.md');
-    expect(listAgents(db, wsId)).toHaveLength(2);
+    expect(templateBots()).toHaveLength(2);
     expect(fs.readFileSync(path.join(knowledge.root(wsId), 'WORKSPACE.md'), 'utf8')).toContain('v2 rules');
 
     // Unbinding keeps seeded Bots/docs but clears templateKey and live skills.
@@ -457,7 +460,7 @@ describe('Space Templates engine', () => {
     expect(unbindRes.status).toBe(200);
     const unbindBody = (await unbindRes.json()) as { workspace: { templateKey: string | null } };
     expect(unbindBody.workspace.templateKey).toBeNull();
-    expect(listAgents(db, wsId)).toHaveLength(2);
+    expect(templateBots()).toHaveLength(2);
   });
 
   it('demotes retired singleton built-in spaces and exempts built-in roots from peer dataDir deny', () => {

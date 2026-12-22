@@ -35,6 +35,8 @@ data class SessionDto(
     val directAgentName: String? = null,
     /** 绑定到方案的实现会话；普通会话为 null。 */
     val planId: String? = null,
+    /** 派发该子会话的父会话 ID（如空间管家会话）；普通会话为 null。 */
+    val parentSessionId: String? = null,
     /** normal | no_injection | off（旧 daemon 可能缺省） */
     val memoryMode: String? = null,
 )

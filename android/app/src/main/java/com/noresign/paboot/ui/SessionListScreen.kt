@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SubdirectoryArrowRight
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -217,6 +218,7 @@ fun SessionListScreen(
                 }
                 is SessionListUiState.Content -> {
                     val isSessionsEmpty = state.model.rootSessions.isEmpty() &&
+                        state.model.delegatedSessions.isEmpty() &&
                         state.model.olderRootSessions.isEmpty() &&
                         state.model.cabinetSessions.isEmpty() &&
                         state.model.subGroups.isEmpty() &&
@@ -359,7 +361,8 @@ private fun SessionGroupedList(
     onDelete: (SessionDto) -> Unit,
 ) {
     val collapsed = remember { mutableStateMapOf<String, Boolean>() }
-    // 「更早」与「内阁会议」默认折叠，展开状态和子目录分组一样只活在本次 composition 里。
+    // 「更早」与「内阁会议」默认折叠，「子会话」默认展开，展开状态只活在本次 composition 里。
+    var delegatedCollapsed by remember { mutableStateOf(false) }
     var olderCollapsed by remember { mutableStateOf(true) }
     var cabinetCollapsed by remember { mutableStateOf(true) }
     var taskCollapsed by remember { mutableStateOf(false) }
@@ -375,6 +378,7 @@ private fun SessionGroupedList(
     // 当根目录近期会话为空时，把分组筛选按钮挂到第一个实际渲染的分组头上，避免出现空的「会话 0」。
     val filterHostKey: String? = when {
         model.rootSessions.isNotEmpty() -> "root"
+        model.delegatedSessions.isNotEmpty() -> "delegated"
         model.olderRootSessions.isNotEmpty() -> "older"
         model.cabinetSessions.isNotEmpty() -> "cabinet"
         model.subGroups.isNotEmpty() -> "cwd-${model.subGroups.first().cwd}"
@@ -453,6 +457,33 @@ private fun SessionGroupedList(
             }
         }
         sessionCards(model.rootSessions, revealedId, reveal, onOpenSession, onRename, onDelete)
+        if (model.delegatedSessions.isNotEmpty()) {
+            stickyHeader(key = "delegated") {
+                CollapsibleHeader(
+                    label = "子会话",
+                    count = model.delegatedSessions.size,
+                    collapsed = delegatedCollapsed,
+                    onToggle = { delegatedCollapsed = !delegatedCollapsed },
+                    icon = Icons.Rounded.SubdirectoryArrowRight,
+                    labelStyle = MaterialTheme.typography.labelLarge,
+                    trailing = if (filterHostKey == "delegated") {
+                        {
+                            SessionSectionFilterButton(
+                                expanded = sectionMenuOpen,
+                                onExpandedChange = { sectionMenuOpen = it },
+                                sectionPrefs = sectionPrefs,
+                                onToggleSection = onToggleSection,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
+            if (!delegatedCollapsed) {
+                sessionCards(model.delegatedSessions, revealedId, reveal, onOpenSession, onRename, onDelete)
+            }
+        }
         if (model.olderRootSessions.isNotEmpty()) {
             stickyHeader(key = "older") {
                 CollapsibleHeader(
@@ -909,6 +940,7 @@ private fun DirectBotsStrip(
                     val directSession = directSessionsByAgent[bot.id]
                     val isRunning = directSession?.running == true
                     val isOpening = openingBotId == bot.id
+                    val isOffline = !bot.available && bot.kind != "peer"
                     val tint = agentColor(bot.id)
                     val initial = bot.name.trim().firstOrNull()?.toString() ?: "B"
                     Column(
@@ -924,10 +956,10 @@ private fun DirectBotsStrip(
                             Surface(
                                 modifier = Modifier.size(44.dp),
                                 shape = RoundedCornerShape(14.dp),
-                                color = tint.copy(alpha = 0.14f),
+                                color = tint.copy(alpha = if (isOffline) 0.08f else 0.14f),
                                 border = BorderStroke(
                                     width = 1.dp,
-                                    color = if (isRunning) tint else tint.copy(alpha = 0.30f),
+                                    color = if (isRunning) tint else tint.copy(alpha = if (isOffline) 0.18f else 0.30f),
                                 ),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -958,6 +990,20 @@ private fun DirectBotsStrip(
                                         .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.primary),
                                 )
+                            } else if (bot.systemRole == "space_manager" && !isOpening) {
+                                Surface(
+                                    modifier = Modifier.align(Alignment.BottomEnd),
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.surface),
+                                ) {
+                                    Text(
+                                        text = "管",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.dp),
+                                    )
+                                }
                             }
                         }
                         Text(

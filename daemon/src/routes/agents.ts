@@ -37,6 +37,7 @@ import {
   type OwnedNativeSession,
 } from '../runs/native-session-cleanup.js';
 import { destroySession } from '../runs/session-destroy.js';
+import { deleteAgentProfile } from '../runs/agent-delete.js';
 import { pruneDirectBotHistory } from '../runs/direct-bot-retention.js';
 import { log } from '../platform/log.js';
 
@@ -112,6 +113,7 @@ function agentSummaryDto(agent: Agent, availability: AgentAvailability): AgentPr
     historyRetentionDays: agent.historyRetentionDays,
     isImplicit: agent.isImplicit,
     templateBotKey: agent.templateBotKey,
+    systemRole: agent.systemRole,
   };
 }
 
@@ -145,7 +147,8 @@ function sendAgentError(res: Response, err: unknown): void {
         : err.code === 'leader_required' ||
             err.code === 'room_full' ||
             err.code === 'run_in_progress' ||
-            err.code === 'direct_session'
+            err.code === 'direct_session' ||
+            err.code === 'system_agent_protected'
           ? 409
           : 400;
     res.status(status).json({ error: err.message, code: err.code });
@@ -219,7 +222,14 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
       .filter((agent) => !agent.isImplicit || req.query.includeImplicit === '1')
       // Cabinet members are panel-local, not part of the user's assistant bench.
       .filter((agent) => !agent.panelId || req.query.includePanel === '1')
-      .filter((agent) => agent.enabled || req.query.includeDisabled === '1');
+      .filter((agent) => agent.enabled || req.query.includeDisabled === '1')
+      // Surface the built-in workspace steward first in UI listings without
+      // perturbing repository-level ordering for domain callers.
+      .sort((a, b) => {
+        const aManager = a.systemRole === 'space_manager' ? 0 : 1;
+        const bManager = b.systemRole === 'space_manager' ? 0 : 1;
+        return aManager - bManager;
+      });
     const availability = await Promise.all(visible.map((agent) => availabilityOf(ctx, agent)));
     res.json({
       agents: visible.map((agent, index) => agentSummaryDto(agent, availability[index]!)),
@@ -462,86 +472,7 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
   app.delete('/api/agent-profiles/:id', asyncRoute(async (req, res) => {
     const id = req.params.id!;
     try {
-      const existing = getAgent(ctx.db, id);
-      if (!existing) {
-        throw new AgentValidationError('not_found', `no agent ${id}`);
-      }
-      if (existing.isImplicit) {
-        throw new AgentValidationError('invalid_agent', 'implicit runtime agent cannot be deleted');
-      }
-      // If this Bot still leads any non-direct (group/cabinet) room, refuse
-      // before touching its own 1:1 direct-bot sessions. Also refuse if it is
-      // actively running as a member of any non-direct room.
-      const boundSessions = ctx.db.agents.listSessionsForAgent(id);
-      const directSessionIdSet = new Set<string>(
-        ctx.db.sessions
-          .listDirectBotSessions()
-          .filter((session) => session.direct_agent_id === id)
-          .map((session) => session.id),
-      );
-      const memberSessions: string[] = [];
-      for (const sessionId of boundSessions) {
-        const session = ctx.db.sessions.getSession(sessionId);
-        const isLeader = ctx.db.agents.getSessionLeader(sessionId)?.agent_id === id;
-        if (session?.direct_agent_id === id) {
-          directSessionIdSet.add(sessionId);
-          continue;
-        }
-        if (isLeader) {
-          throw new AgentValidationError(
-            'leader_required',
-            'this agent is a room leader; hand the room to another agent before removing it',
-          );
-        }
-        const busy =
-          ctx.db.turns.listOpenTasks(sessionId).some((task) => task.agent_id === id) ||
-          ctx.db.runs.listRunningRunsForAgent(sessionId, id).length > 0;
-        if (busy) {
-          res.status(409).json({
-            error: 'this agent is still working in a room; wait for it to finish before deleting',
-            code: 'run_in_progress',
-          });
-          return;
-        }
-        memberSessions.push(sessionId);
-      }
-      const discardedMemberSessions: OwnedNativeSession[] = [];
-      for (const sessionId of memberSessions) {
-        discardedMemberSessions.push(...collectAgentNativeSessions(ctx, sessionId, id));
-      }
-      // 1:1 direct-bot sessions cannot hand leadership away; deleting the Bot
-      // cleanly tears down its own direct session(s) with it.
-      for (const sessionId of directSessionIdSet) {
-        await destroySession(ctx, sessionId, 'bot deleted');
-      }
-      // Re-check leader and busy constraints after awaiting async session
-      // teardown so a concurrent room join/handoff or turn dispatch cannot be
-      // clobbered mid-delete.
-      for (const sessionId of ctx.db.agents.listSessionsForAgent(id)) {
-        const session = ctx.db.sessions.getSession(sessionId);
-        if (session?.direct_agent_id === id) continue;
-        if (ctx.db.agents.getSessionLeader(sessionId)?.agent_id === id) {
-          throw new AgentValidationError(
-            'leader_required',
-            'this agent is a room leader; hand the room to another agent before removing it',
-          );
-        }
-        const busy =
-          ctx.db.turns.listOpenTasks(sessionId).some((task) => task.agent_id === id) ||
-          ctx.db.runs.listRunningRunsForAgent(sessionId, id).length > 0;
-        if (busy) {
-          res.status(409).json({
-            error: 'this agent is still working in a room; wait for it to finish before deleting',
-            code: 'run_in_progress',
-          });
-          return;
-        }
-      }
-      removeAgent(ctx.db, id);
-      // `agents/` cannot import `peer/`; the composition point does the
-      // cross-domain cleanup. A deleted agent must not linger in /peer/info.
-      removeExposure(ctx.db, id);
-      void cleanupNativeSessions(ctx, discardedMemberSessions);
+      await deleteAgentProfile(ctx, id);
       res.status(204).end();
     } catch (err) {
       sendAgentError(res, err);

@@ -49,6 +49,8 @@ export interface Agent {
   historyRetentionDays: number | null;
   /** Template bot key when seeded from a space template; `null` for user-created bots. */
   templateBotKey: string | null;
+  /** Built-in system role (`space_manager` = per-workspace steward); `null` for normal bots. */
+  systemRole: AgentSystemRole | null;
   /** External-CLI agents: in a room they are only addressed explicitly. */
   heavy: boolean;
 
@@ -62,6 +64,8 @@ export interface Agent {
 }
 
 export type AgentKind = 'builtin' | 'runtime' | 'peer';
+
+export type AgentSystemRole = 'space_manager';
 
 export interface AgentBudgetOverride {
   maxSteps?: number;
@@ -92,6 +96,7 @@ export interface CreateAgentInput {
   budget?: AgentBudgetOverride | null;
   historyRetentionDays?: number | null;
   templateBotKey?: string | null;
+  systemRole?: AgentSystemRole | null;
   heavy?: boolean;
   enabled?: boolean;
 }

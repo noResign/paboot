@@ -306,6 +306,13 @@ export function registerPeerRoutes(app: Express, ctx: AppContext): void {
         });
         return;
       }
+      if (agent.systemRole === 'space_manager') {
+        res.status(400).json({
+          error: '空间管家为本机内置管理 Bot，不能跨机共享',
+          code: 'system_agent_not_shareable',
+        });
+        return;
+      }
       const workspace = ctx.db.workspaces.getWorkspace(agent.workspaceId);
       if (!workspace) {
         res.status(404).json({ error: 'workspace not found', code: 'not_found' });

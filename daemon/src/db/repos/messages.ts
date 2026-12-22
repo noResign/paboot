@@ -404,6 +404,184 @@ export class MessageRepo extends DbRepo {
       .all(sessionId) as unknown as MessageRow[];
   }
 
+  /** Count non-system messages per session in one query. */
+  countMessagesBySessionIds(sessionIds: readonly string[]): Map<string, number> {
+    const unique = [...new Set(sessionIds.filter((id) => id.length > 0))];
+    const counts = new Map<string, number>();
+    if (unique.length === 0) return counts;
+    const placeholders = unique.map(() => '?').join(', ');
+    const rows = this.db
+      .prepare(
+        `SELECT session_id, COUNT(*) AS cnt FROM messages
+         WHERE session_id IN (${placeholders}) AND role <> 'system'
+         GROUP BY session_id`,
+      )
+      .all(...unique) as unknown as Array<{ session_id: string; cnt: number }>;
+    for (const row of rows) {
+      counts.set(row.session_id, Number(row.cnt));
+    }
+    return counts;
+  }
+
+  /** Paginated non-system messages for one session, oldest-first or newest-first. */
+  listSessionMessagesPage(
+    sessionId: string,
+    options: { afterId?: number; beforeId?: number; limit?: number; order?: 'asc' | 'desc' } = {},
+  ): { total: number; messages: MessageRow[] } {
+    const totalRow = this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM messages WHERE session_id = ? AND role <> 'system'`)
+      .get(sessionId) as unknown as { cnt: number } | undefined;
+    const total = Number(totalRow?.cnt ?? 0);
+    const limit = Math.max(1, Math.min(100, options.limit ?? 30));
+    const order = options.order === 'desc' ? 'DESC' : 'ASC';
+    const clauses = [`session_id = ?`, `role <> 'system'`];
+    const params: (string | number)[] = [sessionId];
+    if (options.afterId !== undefined) {
+      clauses.push(`id > ?`);
+      params.push(options.afterId);
+    }
+    if (options.beforeId !== undefined) {
+      clauses.push(`id < ?`);
+      params.push(options.beforeId);
+    }
+    params.push(limit);
+    const messages = this.db
+      .prepare(
+        `SELECT * FROM messages WHERE ${clauses.join(' AND ')}
+         ORDER BY id ${order} LIMIT ?`,
+      )
+      .all(...params) as unknown as MessageRow[];
+    return { total, messages };
+  }
+
+  /**
+   * Search visible chat messages inside one workspace by case-insensitive
+   * substring (`LIKE` with escaped wildcards), ordered strictly by `m.id DESC`
+   * using the `messages` INTEGER PRIMARY KEY B-Tree (no `USE TEMP B-TREE`).
+   *
+   * Scans at most `maxScanRows` workspace messages per call and returns a
+   * lossless `nextBeforeId` cursor + `hasMore` flag so callers can page back
+   * through arbitrarily large history without blocking the event loop.
+   */
+  searchWorkspaceMessages(
+    workspaceId: string,
+    query: string,
+    options: {
+      excludeSessionId?: string;
+      beforeId?: number;
+      limit?: number;
+      maxScanRows?: number;
+    } = {},
+  ): {
+    matches: Array<{
+      sessionId: string;
+      sessionTitle: string | null;
+      messageId: number;
+      role: string;
+      agentId: string | null;
+      content: string;
+      createdAt: number;
+    }>;
+    hasMore: boolean;
+    nextBeforeId: number | null;
+    scannedWindow: number;
+  } {
+    const escaped = query.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+    const pattern = `%${escaped}%`;
+    const limit = Math.max(1, Math.min(50, options.limit ?? 20));
+    const maxScanRows = Math.max(50, Math.min(20_000, options.maxScanRows ?? 5_000));
+    const baseClauses = [
+      `s.workspace_id = ?`,
+      `s.kind = 'chat'`,
+      `(s.purpose IS NULL OR s.purpose <> 'peer')`,
+      `m.role <> 'system'`,
+    ];
+    const baseParams: (string | number)[] = [workspaceId];
+    if (options.excludeSessionId) {
+      baseClauses.push(`s.id <> ?`);
+      baseParams.push(options.excludeSessionId);
+    }
+    if (options.beforeId !== undefined) {
+      baseClauses.push(`m.id < ?`);
+      baseParams.push(options.beforeId);
+    }
+    const baseWhere = baseClauses.join(' AND ');
+
+    // Step 1: Locate the exact lower message-id bound of the scan window
+    // without touching `m.content` or building a temp B-Tree.
+    const boundaryRows = this.db
+      .prepare(
+        `SELECT m.id AS id
+         FROM messages m
+         CROSS JOIN sessions s ON s.id = m.session_id
+         WHERE ${baseWhere}
+         ORDER BY m.id DESC
+         LIMIT 2 OFFSET ?`,
+      )
+      .all(...baseParams, maxScanRows - 1) as unknown as Array<{ id: number }>;
+
+    const floorId = boundaryRows.length > 0 ? Number(boundaryRows[0]!.id) : null;
+    const windowExhausted = boundaryRows.length < 2;
+
+    // Step 2: Scan within `[floorId, beforeId)` in PK reverse order and stop
+    // as soon as `limit + 1` matches are found.
+    const matchClauses = [...baseClauses];
+    const matchParams: (string | number)[] = [...baseParams];
+    if (floorId !== null) {
+      matchClauses.push(`m.id >= ?`);
+      matchParams.push(floorId);
+    }
+    matchClauses.push(`LOWER(m.content) LIKE LOWER(?) ESCAPE '\\'`);
+    matchParams.push(pattern);
+
+    const rows = this.db
+      .prepare(
+        `SELECT s.id AS sessionId, s.title AS sessionTitle, m.id AS messageId,
+                m.role AS role, m.agent_id AS agentId, m.content AS content,
+                m.created_at AS createdAt
+         FROM messages m
+         CROSS JOIN sessions s ON s.id = m.session_id
+         WHERE ${matchClauses.join(' AND ')}
+         ORDER BY m.id DESC
+         LIMIT ?`,
+      )
+      .all(...matchParams, limit + 1) as unknown as Array<{
+      sessionId: string;
+      sessionTitle: string | null;
+      messageId: number;
+      role: string;
+      agentId: string | null;
+      content: string;
+      createdAt: number;
+    }>;
+
+    const hitMatchLimit = rows.length > limit;
+    const matches = hitMatchLimit ? rows.slice(0, limit) : rows;
+    if (hitMatchLimit) {
+      const oldestReturned = matches[matches.length - 1]!.messageId;
+      return {
+        matches,
+        hasMore: true,
+        nextBeforeId: oldestReturned,
+        scannedWindow: maxScanRows,
+      };
+    }
+    if (!windowExhausted && floorId !== null) {
+      return {
+        matches,
+        hasMore: true,
+        nextBeforeId: floorId,
+        scannedWindow: maxScanRows,
+      };
+    }
+    return {
+      matches,
+      hasMore: false,
+      nextBeforeId: null,
+      scannedWindow: maxScanRows,
+    };
+  }
+
   /** The newest committed answer by one agent — the assistant detail's "last spoke". */
   lastCommittedMessageForAgent(
     sessionId: string,

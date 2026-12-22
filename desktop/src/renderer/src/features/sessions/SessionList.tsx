@@ -68,6 +68,7 @@ export function SessionList({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [botsCollapsed, setBotsCollapsed] = useState(false);
+  const [delegatedCollapsed, setDelegatedCollapsed] = useState(false);
   const [taskCollapsed, setTaskCollapsed] = useState(false);
   const [peerCollapsed, setPeerCollapsed] = useState(false);
   const [cabinetCollapsed, setCabinetCollapsed] = useState(false);
@@ -102,6 +103,9 @@ export function SessionList({
 
   const sortedBots = useMemo(() => {
     return [...bots].sort((a, b) => {
+      const aManager = a.systemRole === 'space_manager';
+      const bManager = b.systemRole === 'space_manager';
+      if (aManager !== bManager) return aManager ? -1 : 1;
       const sa = directSessionByBot.get(a.id);
       const sb = directSessionByBot.get(b.id);
       if (sa && sb) return sb.lastActiveAt - sa.lastActiveAt;
@@ -125,6 +129,22 @@ export function SessionList({
       ),
     [sessions, visibleBotIds],
   );
+  const isDelegated = (session: SessionDto): boolean => Boolean(session.parentSessionId);
+  // Delegated child sessions live in a collapsible 「子会话」 bucket unless they
+  // need user approval or failed, in which case bucketSessions surfaces them up top.
+  const delegatedSessions = useMemo(
+    () =>
+      sessions.filter(
+        (session) =>
+          !isDirectBotSession(session) &&
+          !isTaskRelated(session) &&
+          !(sections.cabinet && session.purpose === 'cabinet') &&
+          isDelegated(session) &&
+          (needsInput.get(session.id) ?? 0) === 0 &&
+          !failed.has(session.id),
+      ),
+    [sessions, sections.cabinet, visibleBotIds, needsInput, failed],
+  );
   // 会话 holds ordinary task sessions (active 1:1 direct-bot chats live in the
   // `Bots` strip above so they never drift into chronological history).
   const normalSessions = useMemo(
@@ -133,9 +153,10 @@ export function SessionList({
         (session) =>
           !isDirectBotSession(session) &&
           !isTaskRelated(session) &&
-          !(sections.cabinet && session.purpose === 'cabinet'),
+          !(sections.cabinet && session.purpose === 'cabinet') &&
+          (!isDelegated(session) || (needsInput.get(session.id) ?? 0) > 0 || failed.has(session.id)),
       ),
-    [sessions, sections.cabinet, visibleBotIds],
+    [sessions, sections.cabinet, visibleBotIds, needsInput, failed],
   );
   const baseBuckets = useMemo(
     () => bucketSessions({ sessions: normalSessions, needsInput: new Set(needsInput.keys()), failed }),
@@ -258,6 +279,12 @@ export function SessionList({
               <>
                 <span className="sep">·</span>
                 <span className="cabinet-badge">内阁</span>
+              </>
+            )}
+            {session.parentSessionId && (
+              <>
+                <span className="sep">·</span>
+                <span className="cabinet-badge">子会话</span>
               </>
             )}
             <span className="session-time">{relativeTime(session.lastActiveAt)}</span>
@@ -394,11 +421,16 @@ export function SessionList({
     const selected =
       (directSession !== undefined && directSession.id === selectedId) ||
       activeDirectAgentId === bot.id;
+    const isManager = bot.systemRole === 'space_manager';
     const offline = !bot.available && bot.kind !== 'peer';
     const tooltip = [
       bot.name,
-      bot.kind === 'peer' ? '远端' : identity.displayName,
-      offline ? '当前离线' : null,
+      isManager ? '内置空间管家' : bot.kind === 'peer' ? '远端' : identity.displayName,
+      offline
+        ? isManager
+          ? '未配置 Builtin 模型 Provider，请先在设置中配置'
+          : '当前离线'
+        : null,
       directSession ? `最近 ${relativeTime(directSession.lastActiveAt)}` : '点击开始 1:1 对话',
       bot.summary && bot.summary !== bot.name ? bot.summary : null,
     ]
@@ -438,6 +470,11 @@ export function SessionList({
           {waiting === 0 && !running && bot.kind === 'peer' && (
             <span className="bot-avatar-peer" title="远端 Bot">
               远
+            </span>
+          )}
+          {waiting === 0 && !running && isManager && (
+            <span className="bot-avatar-peer" title="内置空间管家">
+              管
             </span>
           )}
         </span>
@@ -587,6 +624,23 @@ export function SessionList({
           </>
         )}
       </section>
+
+      {delegatedSessions.length > 0 && (
+        <section className="bucket">
+          <button
+            className={`bucket-head${delegatedCollapsed ? ' collapsed' : ''}`}
+            onClick={() => setDelegatedCollapsed((value) => !value)}
+            title={delegatedCollapsed ? '展开' : '折叠'}
+          >
+            <span className="chevron">
+              <Icon name={delegatedCollapsed ? 'chevron-right' : 'chevron-down'} size={12} />
+            </span>
+            <span className="bucket-label">子会话</span>
+            <span className="bucket-count">{delegatedSessions.length}</span>
+          </button>
+          {!delegatedCollapsed && delegatedSessions.map(renderRow)}
+        </section>
+      )}
 
       {sections.older && olderBucket !== undefined && olderBucket.sessions.length > 0 && (
         <section className="bucket">

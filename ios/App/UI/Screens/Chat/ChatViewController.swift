@@ -18,6 +18,7 @@ final class ChatViewController: UIViewController {
     private var inputBar: ChatInputBar { bottomBar.inputBar }
     private let quickPromptBar = QuickPromptBarView()
     private let reconnectBanner = UILabel()
+    private let providerHintBanner = UIButton(type: .system)
     private let loadingOverlay = UIView()
     private let loadingSpinner = UIActivityIndicatorView(style: .medium)
     private let jumpButton = UIButton(type: .system)
@@ -358,6 +359,20 @@ final class ChatViewController: UIViewController {
         reconnectBanner.isHidden = true
         reconnectBanner.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
 
+        providerHintBanner.setTitle("空间管家基于 Builtin 运行，点此前往「设置 → 模型」配置模型 Provider", for: .normal)
+        providerHintBanner.titleLabel?.font = Typography.caption
+        providerHintBanner.titleLabel?.numberOfLines = 0
+        providerHintBanner.titleLabel?.textAlignment = .center
+        providerHintBanner.setTitleColor(Theme.Colors.warning, for: .normal)
+        providerHintBanner.backgroundColor = Theme.Colors.warning.withAlphaComponent(0.12)
+        providerHintBanner.contentEdgeInsets = UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
+        providerHintBanner.isHidden = true
+        providerHintBanner.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.view.endEditing(true)
+            (self.navigationController?.parent as? MainTabBarController)?.navigateFromChat(to: .settings)
+        }, for: .touchUpInside)
+
         quickPromptBar.isHidden = true
         quickPromptBar.onPick = { [weak self] prompt in
             self?.inputBar.setText(prompt.content)
@@ -403,7 +418,7 @@ final class ChatViewController: UIViewController {
             (self.navigationController?.parent as? MainTabBarController)?.navigateFromChat(to: destination)
         }
 
-        bottomStack = UIStackView(arrangedSubviews: [reconnectBanner, quickPromptBar, bottomBar])
+        bottomStack = UIStackView(arrangedSubviews: [reconnectBanner, providerHintBanner, quickPromptBar, bottomBar])
         bottomStack.axis = .vertical
         bottomStack.spacing = 0
         bottomStack.translatesAutoresizingMaskIntoConstraints = false
@@ -635,6 +650,14 @@ final class ChatViewController: UIViewController {
         inputBar.isUserInteractionEnabled = !state.loadingHistory
         inputBar.alpha = state.loadingHistory ? 0.6 : 1
         reconnectBanner.isHidden = !state.reconnecting
+        let directWorkspaceAgent = state.directAgentId.flatMap { id in
+            state.workspaceAgents.first(where: { $0.id == id })
+        }
+        let isSpaceManagerOffline =
+            directWorkspaceAgent?.isSpaceManager == true
+            && directWorkspaceAgent?.enabled == true
+            && directWorkspaceAgent?.online == false
+        providerHintBanner.isHidden = !isSpaceManagerOffline
         updateQuickPromptBar(state)
         updateMenu(state)
         updateLoading(state)

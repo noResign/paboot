@@ -3,6 +3,11 @@ import type { Db } from '../db.js';
 import { serializeModelParameters } from '../model-selection.js';
 import type { PermissionGrantRow, SessionRow } from '../rows/index.js';
 import { DbRepo } from './base.js';
+import {
+  queryChildSessionsPage,
+  queryWorkspaceSessionsPage,
+  queryWorkspaceSessionTitles,
+} from './session-queries.js';
 
 export class SessionRepo extends DbRepo {
   constructor(
@@ -32,12 +37,16 @@ export class SessionRepo extends DbRepo {
     directAgentId?: string | null;
     /** Implementation session bound to a plan document. */
     planId?: string | null;
+    /** Parent session that delegated this child session. */
+    parentSessionId?: string | null;
+    /** Delegation batch identifier grouping sibling child sessions. */
+    delegationBatchId?: string | null;
   }): SessionRow {
     const now = Date.now();
     this.db
       .prepare(
-        `INSERT INTO sessions (id, runtime, native_session_id, workspace_id, permission_mode, model, model_parameters, cwd, title, kind, purpose, direct_agent_id, plan_id, created_at, last_active_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO sessions (id, runtime, native_session_id, workspace_id, permission_mode, model, model_parameters, cwd, title, kind, purpose, direct_agent_id, plan_id, parent_session_id, delegation_batch_id, created_at, last_active_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.id,
@@ -53,6 +62,8 @@ export class SessionRepo extends DbRepo {
         input.purpose ?? null,
         input.directAgentId ?? null,
         input.planId ?? null,
+        input.parentSessionId ?? null,
+        input.delegationBatchId ?? null,
         now,
         now,
       );
@@ -136,6 +147,65 @@ export class SessionRepo extends DbRepo {
          ORDER BY last_active_at DESC`,
       )
       .all() as unknown as SessionRow[];
+  }
+
+  /** Child sessions delegated from a parent session, newest first. */
+  listChildSessions(parentSessionId: string): SessionRow[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM sessions
+         WHERE parent_session_id = ? AND kind = 'chat'
+         ORDER BY last_active_at DESC, created_at DESC`,
+      )
+      .all(parentSessionId) as unknown as SessionRow[];
+  }
+
+  /** Bounded slice of child sessions delegated from a parent session, newest first. */
+  listChildSessionsPage(
+    parentSessionId: string,
+    limit: number,
+  ): { sessions: SessionRow[]; total: number; hasMore: boolean } {
+    return queryChildSessionsPage(this.db, parentSessionId, limit);
+  }
+
+  /** Bounded SQL title search inside one workspace (excludes hidden command & peer sessions). */
+  searchWorkspaceSessionTitles(
+    workspaceId: string,
+    query: string,
+    options: { excludeSessionId?: string; limit: number },
+  ): { sessions: SessionRow[]; hasMore: boolean } {
+    return queryWorkspaceSessionTitles(this.db, workspaceId, query, options);
+  }
+
+  setSessionDelegationBatch(sessionId: string, batchId: string | null): void {
+    this.db
+      .prepare(`UPDATE sessions SET delegation_batch_id = ? WHERE id = ?`)
+      .run(batchId, sessionId);
+  }
+
+  /** Count visible chat sessions inside one workspace (excludes hidden command & peer sessions). */
+  countVisibleSessions(workspaceId: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM sessions
+         WHERE workspace_id = ? AND kind = 'chat'
+           AND (purpose IS NULL OR purpose <> 'peer')`,
+      )
+      .get(workspaceId) as unknown as { cnt: number } | undefined;
+    return Number(row?.cnt ?? 0);
+  }
+
+  /** Paginated visible chat sessions inside one workspace with SQL-level Bot filter. */
+  listWorkspaceSessionsPage(
+    workspaceId: string,
+    options: {
+      excludeSessionId?: string;
+      agentId?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ): { total: number; sessions: SessionRow[] } {
+    return queryWorkspaceSessionsPage(this.db, workspaceId, options);
   }
 
   /** Hidden sessions a remote peer is driving (`purpose='peer'`), newest first. */
@@ -615,6 +685,15 @@ export class SessionRepo extends DbRepo {
       )
       .run(id);
     this.db.prepare(`DELETE FROM native_threads WHERE session_id = ?`).run(id);
+    // Detach delegated children so they keep their work as normal standalone
+    // sessions rather than carrying a dangling `parent_session_id` reference.
+    this.db
+      .prepare(
+        `UPDATE sessions
+         SET parent_session_id = NULL, delegation_batch_id = NULL
+         WHERE parent_session_id = ?`,
+      )
+      .run(id);
     // A peer thread mapped to this hidden session is recreated on the next
     // remote call (peer/runs.ts), so a dangling mapping has no value.
     this.db.prepare(`DELETE FROM peer_threads WHERE session_id = ?`).run(id);

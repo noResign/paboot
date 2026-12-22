@@ -183,10 +183,15 @@ function BotOptionsRow({
 type ShareAccess = 'read' | 'write';
 type AgentFilter = 'all' | 'local' | 'remote' | 'shared';
 
+function isSpaceManager(agent: { systemRole?: string | null } | null | undefined): boolean {
+  return agent?.systemRole === 'space_manager';
+}
+
 /** v1 shares only the two backends whose read path the daemon can hard-restrict. */
 function canShare(agent: AgentProfileDto): boolean {
   return (
     agent.kind !== 'peer' &&
+    !isSpaceManager(agent) &&
     (agent.backend === 'builtin' || (agent.backend === 'claude' && !agent.readOnly))
   );
 }
@@ -592,7 +597,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
       ...(agent.kind !== 'peer' && !agent.isImplicit
         ? {
             readOnly: editDraft.readOnly,
-            ...(editDraft.runtime
+            ...(!isSpaceManager(agent) && editDraft.runtime
               ? {
                   kind: editDraft.runtime === 'builtin' ? 'builtin' : 'runtime',
                   runtime: editDraft.runtime === 'builtin' ? null : editDraft.runtime,
@@ -635,6 +640,17 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [editing, createOpen, remoteOpen, busy, remoteBusy]);
+
+  async function toggleEnabled(agent: AgentProfileDto): Promise<void> {
+    setBusy(true);
+    setError(null);
+    const nextEnabled = !agent.enabled;
+    const res = await api.updateAgentProfile(agent.id, { enabled: nextEnabled });
+    if (!res.ok) setError(errorText(res));
+    else setNotice(nextEnabled ? `已启用「${agent.name}」` : `已停用「${agent.name}」`);
+    await load();
+    setBusy(false);
+  }
 
   async function remove(agent: AgentProfileDto): Promise<void> {
     const confirmed = window.confirm(
@@ -948,6 +964,7 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                     <div className="agent-card-title">
                       <b>{agent.name}</b>
                       <span className="agent-badges">
+                        {isSpaceManager(agent) && <span className="badge share">内置管家</span>}
                         {detail?.isImplicit && <span className="badge">默认</span>}
                         {agent.kind === 'peer' && <span className="badge">远端</span>}
                         {exposure && (
@@ -1028,7 +1045,16 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                         <Icon name="pencil" size={12} />
                         编辑
                       </button>
-                      {!detail?.isImplicit && (
+                      {isSpaceManager(agent) && (
+                        <button
+                          className="btn ghost"
+                          disabled={busy}
+                          onClick={() => void toggleEnabled(agent)}
+                        >
+                          {agent.enabled ? '停用' : '启用'}
+                        </button>
+                      )}
+                      {!detail?.isImplicit && !isSpaceManager(agent) && (
                         <button
                           className="icon-btn agent-card-delete"
                           title={`删除「${agent.name}」`}
@@ -1518,7 +1544,9 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                     setEditDraft((current) => ({ ...current, name: event.target.value }))
                   }
                 />
-                {editingAgent.kind !== 'peer' && !editingAgent.isImplicit && (
+                {editingAgent.kind !== 'peer' &&
+                  !editingAgent.isImplicit &&
+                  !isSpaceManager(editingAgent) && (
                   <select
                     className="model-select"
                     aria-label="运行时"
@@ -1540,8 +1568,14 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
                   </select>
                 )}
               </div>
+              {isSpaceManager(editingAgent) && (
+                <span className="hint">
+                  空间管家固定基于 Builtin 内置运行时运行（可在对话中自由切换 Builtin 模型），不支持删除或跨机共享。
+                </span>
+              )}
               {editingAgent.kind !== 'peer' &&
                 !editingAgent.isImplicit &&
+                !isSpaceManager(editingAgent) &&
                 editDraft.runtime !== editingAgent.backend && (
                   <span className="hint">
                     切换运行时会重置该 Bot 的模型选择，并删除它在各房间里的外部会话记录（无法恢复；内置记录会保留，直到手动清空上下文）。
@@ -1608,7 +1642,9 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
               {error && <div className="error-text">{error}</div>}
             </div>
             <div className="modal-actions agent-edit-modal-foot">
-              {editingAgent.kind !== 'peer' && !editingDetail?.isImplicit && (
+              {editingAgent.kind !== 'peer' &&
+                !editingDetail?.isImplicit &&
+                !isSpaceManager(editingAgent) && (
                 <button
                   className="btn ghost danger agent-edit-delete"
                   disabled={busy}

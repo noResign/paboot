@@ -26,7 +26,8 @@ end / session），不参与排序；记忆隔离是 Memory 的 read-policy，�
   daemon 不注入、也不得重复注入。** assembler 对外部 runtime 会丢弃所有 `runtime` kind 的
   section（防御性，防止 provider 误加），并记为 `runtime-self-managed`。
 - **builtin** 没有外部 agent，项目文档 / 身份 / 工具规范由 builtin 自己的 `runtime` section
-  提供（P3 实现）；assembler 只负责排序与裁剪。
+  提供（P3 实现）；assembler 只负责排序与裁剪。内置空间管家（`systemRole='space_manager'`）另挂
+  `SpaceAdminContextSource`（`trust: 'workspace'`，优先级 10，置于静态上下文尾部以保全 Prompt Cache）提供清洗后的当前工作区实时快照。
 - 其它段（workspace / end / requirements / memory / task）来自各自 provider；
   **provider 只提供 section，不自行合并、去重或裁剪**。
 - **语义收集与通道渲染分离**：knowledge / end / plan / memory index 的业务规则与筛选统一在

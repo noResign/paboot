@@ -29,6 +29,7 @@ idx_agent_tasks_status
 idx_agent_threads_agent
 idx_agents_panel
 idx_agents_workspace
+idx_agents_workspace_system_role
 idx_attachments_session
 idx_deploy_jobs_created
 idx_events_room
@@ -59,7 +60,9 @@ idx_runs_task
 idx_session_agents_agent
 idx_session_turns_command
 idx_session_turns_session
+idx_sessions_delegation_batch
 idx_sessions_direct_agent
+idx_sessions_parent
 idx_sessions_plan
 idx_sessions_workspace
 idx_tasks_due

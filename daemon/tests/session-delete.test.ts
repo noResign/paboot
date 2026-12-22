@@ -34,6 +34,9 @@ const HANDLED_ELSEWHERE: Record<string, string> = {
   'attachments.session_id': 'AttachmentStore.deleteForSession in destroySession',
   // Provenance only: a todo outlives the chat it was captured from.
   'todos.source_session_id': 'provenance, todo outlives its source session',
+  // Delegated children outlive their parent as standalone sessions; deleteSessionRows
+  // detaches them via UPDATE sessions SET parent_session_id = NULL, delegation_batch_id = NULL.
+  'sessions.parent_session_id': 'detached via UPDATE in deleteSessionRows so child work survives',
 };
 
 function sessionColumns(): string[] {
@@ -108,6 +111,26 @@ describe('session delete cascade', () => {
     db.sessions.deleteSession(sessionId);
     expect(db.sessions.getSession(sessionId)).toBeUndefined();
     expect(db.peers.getPeerThreadBySession(sessionId)).toBeUndefined();
+  });
+
+  it('detaches delegated child sessions when deleting their parent', () => {
+    const { db, sessionId } = seed();
+    const parent = db.sessions.getSession(sessionId)!;
+    const child = db.sessions.createSession({
+      id: 'child-1',
+      runtime: 'claude',
+      workspaceId: parent.workspace_id!,
+      permissionMode: 'auto',
+      cwd: parent.cwd,
+      parentSessionId: sessionId,
+      delegationBatchId: 'batch-1',
+    });
+    db.sessions.deleteSession(sessionId);
+    expect(db.sessions.getSession(sessionId)).toBeUndefined();
+    const detached = db.sessions.getSession(child.id);
+    expect(detached).toBeDefined();
+    expect(detached?.parent_session_id).toBeNull();
+    expect(detached?.delegation_batch_id).toBeNull();
   });
 
   it('joins an outer transaction so a rollback keeps the whole session', () => {
