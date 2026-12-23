@@ -228,13 +228,11 @@ class SessionListViewModel(
         val workspaceId = WorkspaceSelection.current()
         val current = _sectionPrefs.value
         val next = when (section) {
-            "older" -> current.copy(older = !current.older)
             "cabinet" -> current.copy(cabinet = !current.cabinet)
             "tasks" -> current.copy(tasks = !current.tasks)
             else -> return
         }
         val enabled = when (section) {
-            "older" -> next.older
             "cabinet" -> next.cabinet
             else -> next.tasks
         }
@@ -246,7 +244,6 @@ class SessionListViewModel(
     }
 
     private fun loadSectionPrefs(workspaceId: String?): SessionSectionPrefs = SessionSectionPrefs(
-        older = SettingsStore.sessionSectionEnabled(workspaceId, "older", defaultEnabled = true),
         cabinet = SettingsStore.sessionSectionEnabled(workspaceId, "cabinet", defaultEnabled = true),
         tasks = SettingsStore.sessionSectionEnabled(workspaceId, "tasks", defaultEnabled = true),
     )

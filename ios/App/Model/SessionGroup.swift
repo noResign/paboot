@@ -11,7 +11,6 @@ struct SessionGroup: Equatable {
 
 /// 会话页可选的独立分组开关（按工作区持久化）；未勾选的并回「会话」列表。
 struct SessionSectionPrefs: Equatable {
-    var older: Bool = true
     var cabinet: Bool = true
     var tasks: Bool = true
 
@@ -23,7 +22,6 @@ struct SessionSectionPrefs: Equatable {
             return SessionSectionPrefs()
         }
         return SessionSectionPrefs(
-            older: dict["older"] ?? true,
             cabinet: dict["cabinet"] ?? true,
             tasks: dict["tasks"] ?? true
         )
@@ -32,33 +30,32 @@ struct SessionSectionPrefs: Equatable {
     func save(workspaceId: String?) {
         let key = Self.keyPrefix + (workspaceId ?? "default")
         UserDefaults.standard.set(
-            ["older": older, "cabinet": cabinet, "tasks": tasks],
+            ["cabinet": cabinet, "tasks": tasks],
             forKey: key
         )
     }
 }
 
 /// The session screen shows one selected workspace:
-/// - root-cwd sessions flat, with optional collapsible "更早" / "内阁会议" / "定时任务" segments;
+/// - root-cwd sessions flat (paginated 7 at a time via inline "更多"), plus optional collapsible "内阁会议" / "定时任务" segments;
 /// - subdirectory cwds grouped below, collapsed by default.
 struct SessionListModel: Equatable {
     var rootSessions: [SessionDto] = []
     var delegatedSessions: [SessionDto] = []
-    var olderRootSessions: [SessionDto] = []
     var cabinetSessions: [SessionDto] = []
     var subGroups: [SessionGroup] = []
     /// Sessions with attached tasks, plus the per-workspace authoring chat.
     var taskSessions: [SessionDto] = []
 
     var isEmpty: Bool {
-        rootSessions.isEmpty && delegatedSessions.isEmpty && olderRootSessions.isEmpty &&
+        rootSessions.isEmpty && delegatedSessions.isEmpty &&
             cabinetSessions.isEmpty && subGroups.isEmpty && taskSessions.isEmpty
     }
 
     /// Every session the screen is showing, flattened — used by the workspace
     /// overview to count sessions per directory.
     var allSessions: [SessionDto] {
-        rootSessions + delegatedSessions + olderRootSessions + cabinetSessions +
+        rootSessions + delegatedSessions + cabinetSessions +
             subGroups.flatMap { $0.sessions } + taskSessions
     }
 }
@@ -79,14 +76,32 @@ extension WorkspaceDto {
 }
 
 enum SessionGrouping {
-    /// Root sessions older than this move into the "更早" segment.
-    static let recentWindowMs: Int64 = 3 * 24 * 60 * 60 * 1000
+    /// Default number of visible sessions per section.
+    static let pageSize: Int = 7
+    /// Number of additional sessions revealed on each "更多" tap.
+    static let loadMoreStep: Int = 3
+    /// Inactive sessions older than 30 days are omitted beyond the guaranteed first page.
+    static let historyWindowMs: Int64 = 30 * 24 * 60 * 60 * 1000
+
+    /// Always keep the first `pageSize` items (so older workspaces never look empty),
+    /// and omit inactive sessions older than 30 days from "更多".
+    static func filterVisibleGroup(
+        _ sessions: [SessionDto],
+        now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) -> [SessionDto] {
+        let cutoff = now - historyWindowMs
+        return sessions.enumerated().compactMap { index, session in
+            if index < pageSize || session.lastActiveAt >= cutoff || session.running || session.waitingPermissionCount > 0 {
+                return session
+            }
+            return nil
+        }
+    }
 
     static func model(
         sessions: [SessionDto],
         workspace: WorkspaceDto?,
-        sections: SessionSectionPrefs = SessionSectionPrefs(),
-        now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+        sections: SessionSectionPrefs = SessionSectionPrefs()
     ) -> SessionListModel {
         let sorted = sessions.sorted { $0.lastActiveAt > $1.lastActiveAt }
         let taskSessions = sections.tasks ? sorted.filter(isTaskRelated) : []
@@ -106,7 +121,6 @@ enum SessionGrouping {
             return SessionListModel(
                 rootSessions: [],
                 delegatedSessions: delegatedSessions,
-                olderRootSessions: [],
                 cabinetSessions: cabinetSessions,
                 subGroups: groups,
                 taskSessions: taskSessions
@@ -115,28 +129,14 @@ enum SessionGrouping {
 
         let rootPath = normalize(workspace.path)
         let root = normalSessions.filter { normalize($0.cwd) == rootPath }
-        let recent: [SessionDto]
-        let older: [SessionDto]
-        if sections.older {
-            recent = root.filter {
-                $0.running || $0.waitingPermissionCount > 0 || $0.lastActiveAt >= now - recentWindowMs
-            }
-            older = root.filter {
-                !$0.running && $0.waitingPermissionCount <= 0 && $0.lastActiveAt < now - recentWindowMs
-            }
-        } else {
-            recent = root
-            older = []
-        }
         let subGroups = cwdGroups(
             for: normalSessions.filter { normalize($0.cwd) != rootPath },
             workspacePath: workspace.path
         )
 
         return SessionListModel(
-            rootSessions: recent,
+            rootSessions: root,
             delegatedSessions: delegatedSessions,
-            olderRootSessions: older,
             cabinetSessions: cabinetSessions,
             subGroups: subGroups,
             taskSessions: taskSessions

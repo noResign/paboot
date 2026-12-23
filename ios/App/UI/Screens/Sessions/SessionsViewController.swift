@@ -25,12 +25,14 @@ final class SessionsViewController: UIViewController {
     private var titleWidthConstraint: NSLayoutConstraint!
     private let newSessionButton = UIButton(type: .system)
 
+    private static let moreItemPrefix = "__more__:"
     private var dataSource: UITableViewDiffableDataSource<String, String>!
     private var sections: [SessionSectionModel] = []
     private var currentModel = SessionListModel()
     private var currentSectionPrefs = SessionSectionPrefs()
     private var sessionsByID: [String: SessionDto] = [:]
-    /// Delegated child sessions and task sections start expanded; directory/older sections start collapsed.
+    private var visibleCountBySection: [String: Int] = [:]
+    /// Delegated child sessions and task sections start expanded; directory/cabinet sections start collapsed.
     private var expandedSections: Set<String> = ["delegated", "tasks"]
     private var lastWorkspaceID: String?
     private lazy var workspaceButtonItem: UIBarButtonItem = {
@@ -152,6 +154,10 @@ final class SessionsViewController: UIViewController {
         tableView.translatesAutoresizingMaskIntoConstraints = false
         tableView.backgroundColor = Theme.Colors.background
         tableView.register(SessionCell.self, forCellReuseIdentifier: SessionCell.reuseIdentifier)
+        tableView.register(
+            SessionLoadMoreCell.self,
+            forCellReuseIdentifier: SessionLoadMoreCell.reuseIdentifier
+        )
         tableView.register(
             SessionSectionHeader.self,
             forHeaderFooterViewReuseIdentifier: SessionSectionHeader.reuseIdentifier
@@ -309,6 +315,13 @@ final class SessionsViewController: UIViewController {
         dataSource = UITableViewDiffableDataSource<String, String>(
             tableView: tableView
         ) { [weak self] tableView, indexPath, id in
+            if id.hasPrefix(Self.moreItemPrefix) {
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: SessionLoadMoreCell.reuseIdentifier,
+                    for: indexPath
+                ) as! SessionLoadMoreCell
+                return cell
+            }
             let cell = tableView.dequeueReusableCell(
                 withIdentifier: SessionCell.reuseIdentifier,
                 for: indexPath
@@ -333,6 +346,7 @@ final class SessionsViewController: UIViewController {
         if lastWorkspaceID != state.selectedWorkspaceID {
             lastWorkspaceID = state.selectedWorkspaceID
             expandedSections = ["delegated", "tasks"]
+            visibleCountBySection = [:]
             tableView.setContentOffset(
                 CGPoint(x: 0, y: -tableView.adjustedContentInset.top),
                 animated: false
@@ -449,13 +463,13 @@ final class SessionsViewController: UIViewController {
     private func buildSections(_ model: SessionListModel) -> [SessionSectionModel] {
         var result: [SessionSectionModel] = []
 
-        if !model.rootSessions.isEmpty {
+        let visibleRoot = SessionGrouping.filterVisibleGroup(model.rootSessions)
+        if !visibleRoot.isEmpty {
             result.append(
                 SessionSectionModel(
                     id: "root",
                     title: "会话",
-                    count: model.rootSessions.count,
-                    sessions: model.rootSessions,
+                    sessions: visibleRoot,
                     collapsible: false,
                     iconName: nil,
                     isExpanded: true,
@@ -464,14 +478,14 @@ final class SessionsViewController: UIViewController {
             )
         }
 
-        if !model.delegatedSessions.isEmpty {
+        let visibleDelegated = SessionGrouping.filterVisibleGroup(model.delegatedSessions)
+        if !visibleDelegated.isEmpty {
             let id = "delegated"
             result.append(
                 SessionSectionModel(
                     id: id,
                     title: "子会话",
-                    count: model.delegatedSessions.count,
-                    sessions: model.delegatedSessions,
+                    sessions: visibleDelegated,
                     collapsible: true,
                     iconName: "arrow.turn.down.right",
                     isExpanded: expandedSections.contains(id),
@@ -480,30 +494,14 @@ final class SessionsViewController: UIViewController {
             )
         }
 
-        if !model.olderRootSessions.isEmpty {
-            let id = "older"
-            result.append(
-                SessionSectionModel(
-                    id: id,
-                    title: "更早",
-                    count: model.olderRootSessions.count,
-                    sessions: model.olderRootSessions,
-                    collapsible: true,
-                    iconName: "clock.arrow.circlepath",
-                    isExpanded: expandedSections.contains(id),
-                    showsSectionFilter: false
-                )
-            )
-        }
-
-        if !model.cabinetSessions.isEmpty {
+        let visibleCabinet = SessionGrouping.filterVisibleGroup(model.cabinetSessions)
+        if !visibleCabinet.isEmpty {
             let id = "cabinet"
             result.append(
                 SessionSectionModel(
                     id: id,
                     title: "内阁会议",
-                    count: model.cabinetSessions.count,
-                    sessions: model.cabinetSessions,
+                    sessions: visibleCabinet,
                     collapsible: true,
                     iconName: "person.3",
                     isExpanded: expandedSections.contains(id),
@@ -513,13 +511,14 @@ final class SessionsViewController: UIViewController {
         }
 
         for group in model.subGroups {
+            let visibleGroup = SessionGrouping.filterVisibleGroup(group.sessions)
+            guard !visibleGroup.isEmpty else { continue }
             let id = "cwd:\(group.cwd)"
             result.append(
                 SessionSectionModel(
                     id: id,
                     title: group.title,
-                    count: group.sessions.count,
-                    sessions: group.sessions,
+                    sessions: visibleGroup,
                     collapsible: true,
                     iconName: "folder",
                     isExpanded: expandedSections.contains(id),
@@ -534,7 +533,6 @@ final class SessionsViewController: UIViewController {
                 SessionSectionModel(
                     id: id,
                     title: "定时任务",
-                    count: model.taskSessions.count,
                     sessions: model.taskSessions,
                     collapsible: true,
                     iconName: "calendar.badge.clock",
@@ -560,12 +558,6 @@ final class SessionsViewController: UIViewController {
             attributes: [.disabled],
             state: .on
         ) { _ in }
-        let olderItem = UIAction(
-            title: "更早",
-            state: prefs.older ? .on : .off
-        ) { [weak self] _ in
-            self?.viewModel.toggleSection(\.older)
-        }
         let cabinetItem = UIAction(
             title: "内阁会议",
             state: prefs.cabinet ? .on : .off
@@ -578,7 +570,7 @@ final class SessionsViewController: UIViewController {
         ) { [weak self] _ in
             self?.viewModel.toggleSection(\.tasks)
         }
-        return UIMenu(children: [sessionsItem, olderItem, cabinetItem, tasksItem])
+        return UIMenu(children: [sessionsItem, cabinetItem, tasksItem])
     }
 
     private func apply(model: SessionListModel, animated: Bool = true) {
@@ -593,7 +585,13 @@ final class SessionsViewController: UIViewController {
         for section in sections {
             snapshot.appendSections([section.id])
             if section.isExpanded {
-                snapshot.appendItems(section.sessions.map(\.id), toSection: section.id)
+                let limit = visibleCountBySection[section.id] ?? SessionGrouping.pageSize
+                let shown = Array(section.sessions.prefix(limit))
+                var itemIDs = shown.map(\.id)
+                if section.sessions.count > shown.count {
+                    itemIDs.append(Self.moreItemPrefix + section.id)
+                }
+                snapshot.appendItems(itemIDs, toSection: section.id)
             }
         }
         // Stable IDs describe identity, not content. A refresh can change running,
@@ -799,8 +797,17 @@ extension SessionsViewController: UITableViewDelegate {
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
 
-        guard let id = dataSource.itemIdentifier(for: indexPath),
-              let session = sessionsByID[id] else {
+        guard let id = dataSource.itemIdentifier(for: indexPath) else {
+            return
+        }
+        if id.hasPrefix(Self.moreItemPrefix) {
+            let sectionID = String(id.dropFirst(Self.moreItemPrefix.count))
+            let current = visibleCountBySection[sectionID] ?? SessionGrouping.pageSize
+            visibleCountBySection[sectionID] = current + SessionGrouping.loadMoreStep
+            apply(model: currentModel, animated: true)
+            return
+        }
+        guard let session = sessionsByID[id] else {
             return
         }
 
@@ -857,7 +864,6 @@ extension SessionsViewController: UITableViewDelegate {
         ) as! SessionSectionHeader
         header.configure(
             title: title,
-            count: model.count,
             expanded: model.isExpanded,
             collapsible: model.collapsible,
             iconName: model.iconName,
@@ -878,7 +884,9 @@ extension SessionsViewController: UITableViewDelegate {
         _ tableView: UITableView,
         trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
     ) -> UISwipeActionsConfiguration? {
-        guard let id = dataSource.itemIdentifier(for: indexPath), let session = sessionsByID[id] else {
+        guard let id = dataSource.itemIdentifier(for: indexPath),
+              !id.hasPrefix(Self.moreItemPrefix),
+              let session = sessionsByID[id] else {
             return nil
         }
 
@@ -901,7 +909,6 @@ extension SessionsViewController: UITableViewDelegate {
 private struct SessionSectionModel {
     let id: String
     let title: String?
-    let count: Int
     let sessions: [SessionDto]
     let collapsible: Bool
     let iconName: String?
@@ -914,7 +921,6 @@ private final class SessionSectionHeader: UITableViewHeaderFooterView {
 
     private let iconView = UIImageView()
     private let titleLabel = UILabel()
-    private let countLabel = UILabel()
     private let chevron = UIImageView()
     private let toggleButton = UIButton(type: .custom)
     private let filterButton = UIButton(type: .system)
@@ -935,10 +941,6 @@ private final class SessionSectionHeader: UITableViewHeaderFooterView {
         titleLabel.textColor = Theme.Colors.textSecondary
         titleLabel.lineBreakMode = .byTruncatingMiddle
 
-        countLabel.font = Typography.caption
-        countLabel.textColor = Theme.Colors.textMuted
-        countLabel.setContentHuggingPriority(.required, for: .horizontal)
-
         chevron.tintColor = Theme.Colors.textMuted
         chevron.contentMode = .scaleAspectFit
         chevron.translatesAutoresizingMaskIntoConstraints = false
@@ -946,7 +948,7 @@ private final class SessionSectionHeader: UITableViewHeaderFooterView {
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        let stack = UIStackView(arrangedSubviews: [iconView, titleLabel, countLabel, spacer, chevron])
+        let stack = UIStackView(arrangedSubviews: [iconView, titleLabel, spacer, chevron])
         stack.axis = .horizontal
         stack.alignment = .center
         stack.spacing = 6
@@ -1007,7 +1009,6 @@ private final class SessionSectionHeader: UITableViewHeaderFooterView {
 
     func configure(
         title: String,
-        count: Int,
         expanded: Bool,
         collapsible: Bool,
         iconName: String?,
@@ -1016,8 +1017,11 @@ private final class SessionSectionHeader: UITableViewHeaderFooterView {
         iconView.image = iconName.flatMap { UIImage(systemName: $0) }
         iconView.isHidden = iconName == nil
         titleLabel.text = title
-        countLabel.text = "\(count)"
-        chevron.image = UIImage(systemName: expanded ? "chevron.down" : "chevron.right")
+        chevron.image = UIImage(
+            systemName: "arrowtriangle.right.fill",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 8, weight: .medium)
+        )
+        chevron.transform = expanded ? CGAffineTransform(rotationAngle: .pi / 2) : .identity
         chevron.isHidden = !collapsible
         filterButton.menu = trailingMenu
         filterButton.isHidden = trailingMenu == nil
@@ -1026,12 +1030,56 @@ private final class SessionSectionHeader: UITableViewHeaderFooterView {
         isUserInteractionEnabled = collapsible || trailingMenu != nil
         toggleButton.isEnabled = collapsible
         toggleButton.isHidden = !collapsible
-        toggleButton.accessibilityLabel = "\(title)，\(count) 个会话"
+        toggleButton.accessibilityLabel = title
         toggleButton.accessibilityValue = expanded ? "已展开" : "已收起"
     }
 
     @objc private func handleTap() {
         onTap?()
+    }
+}
+
+private final class SessionLoadMoreCell: UITableViewCell {
+    static let reuseIdentifier = "SessionLoadMoreCell"
+
+    private let iconView = UIImageView()
+    private let titleLabel = UILabel()
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        backgroundColor = Theme.Colors.background
+        contentView.backgroundColor = Theme.Colors.background
+        selectionStyle = .none
+
+        iconView.image = UIImage(
+            systemName: "ellipsis",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .regular)
+        )
+        iconView.tintColor = Theme.Colors.textMuted.withAlphaComponent(0.6)
+        iconView.contentMode = .scaleAspectFit
+
+        titleLabel.text = "更多"
+        titleLabel.font = UIFont.systemFont(ofSize: 11, weight: .regular)
+        titleLabel.textColor = Theme.Colors.textMuted.withAlphaComponent(0.6)
+
+        let stack = UIStackView(arrangedSubviews: [iconView, titleLabel])
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
+            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
+            stack.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+        ])
+        accessibilityLabel = "展开更多会话"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
 }
 

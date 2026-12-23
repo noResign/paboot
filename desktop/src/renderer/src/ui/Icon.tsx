@@ -15,6 +15,7 @@ export type IconName =
   | 'chevron-down'
   | 'chevron-right'
   | 'chevron-left'
+  | 'caret-right'
   | 'arrow-left'
   | 'arrow-up'
   | 'x'
@@ -64,6 +65,15 @@ const GLYPHS: Record<IconName, ReactNode> = {
   ),
   'chevron-right': <path d="m9 6 6 6-6 6" />,
   'chevron-left': <path d="m15 6-6 6 6 6" />,
+  // Compact filled rounded disclosure triangle for sidebar section headers:
+  // solid geometry stays razor-sharp at 10px without fractional-stroke blur.
+  'caret-right': (
+    <path
+      d="M9 6.6c0-.85.98-1.33 1.65-.8l6.6 5.4c.52.42.52 1.18 0 1.6l-6.6 5.4c-.67.53-1.65.05-1.65-.8V6.6Z"
+      fill="currentColor"
+      stroke="none"
+    />
+  ),
   'arrow-left': (
     <>
       <path d="M19 12H5" />

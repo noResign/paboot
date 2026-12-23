@@ -19,7 +19,6 @@ final class DirectBotsStripView: UIView {
 
     private let headerControl = UIControl()
     private let headerLabel = UILabel()
-    private let countLabel = UILabel()
     private let chevronView = UIImageView()
     private let scrollView = UIScrollView()
     private let rowStack = UIStackView()
@@ -33,10 +32,6 @@ final class DirectBotsStripView: UIView {
         headerLabel.textColor = Theme.Colors.textSecondary
         headerLabel.isUserInteractionEnabled = false
 
-        countLabel.font = Typography.caption
-        countLabel.textColor = Theme.Colors.textMuted
-        countLabel.isUserInteractionEnabled = false
-
         chevronView.tintColor = Theme.Colors.textMuted
         chevronView.contentMode = .scaleAspectFit
         chevronView.translatesAutoresizingMaskIntoConstraints = false
@@ -46,7 +41,7 @@ final class DirectBotsStripView: UIView {
         spacer.isUserInteractionEnabled = false
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        let headerRow = UIStackView(arrangedSubviews: [headerLabel, countLabel, spacer, chevronView])
+        let headerRow = UIStackView(arrangedSubviews: [headerLabel, spacer, chevronView])
         headerRow.axis = .horizontal
         headerRow.spacing = 6
         headerRow.alignment = .center
@@ -113,8 +108,11 @@ final class DirectBotsStripView: UIView {
         self.bots = bots
         self.directSessionsByAgent = directSessionsByAgent
         self.openingBotId = openingBotId
-        countLabel.text = "\(bots.count)"
-        chevronView.image = UIImage(systemName: collapsed ? "chevron.right" : "chevron.down")
+        chevronView.image = UIImage(
+            systemName: "arrowtriangle.right.fill",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 8, weight: .medium)
+        )
+        chevronView.transform = collapsed ? .identity : CGAffineTransform(rotationAngle: .pi / 2)
         scrollView.isHidden = collapsed
 
         rowStack.arrangedSubviews.forEach { $0.removeFromSuperview() }

@@ -5700,9 +5700,45 @@ a.btn {
 }
 .bucket-head .chevron {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 12px;
   height: 12px;
   flex: none;
+  opacity: 0.55;
+  transform: rotate(90deg);
+  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.14s ease;
+}
+.bucket-head.collapsed .chevron {
+  transform: rotate(0deg);
+}
+.bucket-head:hover .chevron {
+  opacity: 0.92;
+}
+.bucket-more-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: fit-content;
+  min-width: 72px;
+  height: 24px;
+  margin: 2px auto 4px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 400;
+  opacity: 0.58;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+}
+.bucket-more-btn:hover {
+  background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+  color: var(--text-secondary);
+  opacity: 0.9;
 }
 /* These selectors are the bucket ids (SessionList applies `bucket-label ${id}`);
    they used to be named warning/error/running and so never matched. */

@@ -1,6 +1,13 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { DEFAULT_SESSION_SECTIONS, useAppearance } from '../../store/appearance';
-import { bucketSessions, BUCKET_LABELS, type BucketId } from '../../store/sessionBuckets';
+import {
+  bucketSessions,
+  BUCKET_LABELS,
+  filterVisibleGroupItems,
+  SESSION_LOAD_MORE_STEP,
+  SESSION_PAGE_SIZE,
+  type BucketId,
+} from '../../store/sessionBuckets';
 import { ContextMenu, useContextMenu, type MenuItem } from '../../ui/ContextMenu';
 import { RuntimeIcon } from '../../ui/RuntimeIcon';
 import { Icon } from '../../ui/Icon';
@@ -62,9 +69,8 @@ export function SessionList({
   onRefresh,
   onOpenWindow,
 }: Props) {
-  // 「更早」(>3 days) starts collapsed, like the mobile clients; every other
-  // bucket follows the "first two non-empty open" rule below.
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ older: true });
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [visibleCounts, setVisibleCounts] = useState<Record<string, number>>({});
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [botsCollapsed, setBotsCollapsed] = useState(false);
@@ -78,6 +84,18 @@ export function SessionList({
     (state) => state.sessionSectionsByWorkspace[workspaceId] ?? DEFAULT_SESSION_SECTIONS,
   );
   const setSessionSection = useAppearance((state) => state.setSessionSection);
+
+  useEffect(() => {
+    setVisibleCounts({});
+  }, [workspaceId]);
+
+  const visibleLimit = (groupKey: string): number => visibleCounts[groupKey] ?? SESSION_PAGE_SIZE;
+  const expandMore = (groupKey: string): void => {
+    setVisibleCounts((state) => ({
+      ...state,
+      [groupKey]: (state[groupKey] ?? SESSION_PAGE_SIZE) + SESSION_LOAD_MORE_STEP,
+    }));
+  };
 
   const visibleBotIds = useMemo(() => new Set(bots.map((bot) => bot.id)), [bots]);
   const directSessionByBot = useMemo(() => {
@@ -158,32 +176,51 @@ export function SessionList({
       ),
     [sessions, sections.cabinet, visibleBotIds, needsInput, failed],
   );
-  const baseBuckets = useMemo(
+  const visibleDelegatedSessions = useMemo(
+    () => filterVisibleGroupItems(delegatedSessions, { selectedId }),
+    [delegatedSessions, selectedId],
+  );
+  const visibleCabinetSessions = useMemo(
+    () => filterVisibleGroupItems(cabinetSessions, { selectedId }),
+    [cabinetSessions, selectedId],
+  );
+  const visiblePeerSessions = useMemo(
+    () => filterVisibleGroupItems(peerSessions, { selectedId }),
+    [peerSessions, selectedId],
+  );
+  const buckets = useMemo(
     () => bucketSessions({ sessions: normalSessions, needsInput: new Set(needsInput.keys()), failed }),
     [normalSessions, needsInput, failed],
   );
-  // 更早 off → those rows stay inside 会话 instead of getting their own bucket.
-  const buckets = useMemo(() => {
-    if (sections.older) return baseBuckets;
-    const older = baseBuckets.find((bucket) => bucket.id === 'older')?.sessions ?? [];
-    return baseBuckets
-      .filter((bucket) => bucket.id !== 'older')
-      .map((bucket) =>
-        bucket.id === 'rest' && older.length > 0
-          ? {
-              ...bucket,
-              sessions: [...bucket.sessions, ...older].sort(
-                (a, b) => b.lastActiveAt - a.lastActiveAt,
-              ),
-            }
-          : bucket,
-      );
-  }, [baseBuckets, sections.older]);
   const nonEmpty = buckets.filter((bucket) => bucket.sessions.length > 0);
   const restBucket = buckets.find((bucket) => bucket.id === 'rest')!;
-  const olderBucket = buckets.find((bucket) => bucket.id === 'older');
+  const restFeed = useMemo(() => {
+    const items: Array<
+      | { kind: 'session'; id: string; lastActiveAt: number; running: boolean; session: SessionDto }
+      | { kind: 'peer'; id: string; lastActiveAt: number; running: boolean; peer: PeerSessionDto }
+    > = restBucket.sessions.map((session) => ({
+      kind: 'session',
+      id: session.id,
+      lastActiveAt: session.lastActiveAt,
+      running: session.running,
+      session,
+    }));
+    if (!sections.peer) {
+      for (const peer of peerSessions) {
+        items.push({
+          kind: 'peer',
+          id: peer.id,
+          lastActiveAt: peer.lastActiveAt,
+          running: peer.running,
+          peer,
+        });
+      }
+      items.sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+    }
+    return filterVisibleGroupItems(items, { selectedId });
+  }, [restBucket.sessions, sections.peer, peerSessions, selectedId]);
   const defaultOpen = useMemo(() => {
-    const open = new Set(nonEmpty.filter((bucket) => bucket.id !== 'older').map((bucket) => bucket.id as string));
+    const open = new Set(nonEmpty.map((bucket) => bucket.id as string));
     // 会话 stays open even when it is only carrying merged peer rows.
     open.add('rest');
     return open;
@@ -483,6 +520,20 @@ export function SessionList({
     );
   }
 
+  function renderMoreButton(groupKey: string, totalCount: number): ReactNode {
+    if (totalCount <= visibleLimit(groupKey)) return null;
+    return (
+      <button
+        type="button"
+        className="bucket-more-btn"
+        onClick={() => expandMore(groupKey)}
+      >
+        <Icon name="more" size={11} />
+        <span>更多</span>
+      </button>
+    );
+  }
+
   return (
     <>
       {sortedBots.length > 0 && (
@@ -493,11 +544,10 @@ export function SessionList({
               onClick={() => setBotsCollapsed((value) => !value)}
               title={botsCollapsed ? '展开' : '折叠'}
             >
-              <span className="chevron">
-                <Icon name={botsCollapsed ? 'chevron-right' : 'chevron-down'} size={12} />
+              <span className="chevron" aria-hidden="true">
+                <Icon name="caret-right" size={10} />
               </span>
               <span className="bucket-label">Bots</span>
-              <span className="bucket-count">{sortedBots.length}</span>
             </button>
             <button
               className="icon-btn bucket-settings"
@@ -528,12 +578,10 @@ export function SessionList({
       )}
 
       {buckets
-        .filter(
-          (bucket) =>
-            bucket.id !== 'rest' && bucket.id !== 'older' && bucket.sessions.length > 0,
-        )
+        .filter((bucket) => bucket.id !== 'rest' && bucket.sessions.length > 0)
         .map((bucket) => {
           const open_ = isOpen(bucket.id);
+          const shown = bucket.sessions.slice(0, visibleLimit(bucket.id));
           return (
             <section key={bucket.id} className="bucket">
               <button
@@ -541,14 +589,18 @@ export function SessionList({
                 onClick={() => setCollapsed((state) => ({ ...state, [bucket.id]: open_ }))}
                 title={open_ ? '折叠' : '展开'}
               >
-                <span className="chevron">
-                  <Icon name={open_ ? 'chevron-down' : 'chevron-right'} size={12} />
+                <span className="chevron" aria-hidden="true">
+                  <Icon name="caret-right" size={10} />
                 </span>
                 <span className={`bucket-label ${bucket.id}`}>{BUCKET_LABELS[bucket.id]}</span>
-                <span className="bucket-count">{bucket.sessions.length}</span>
               </button>
 
-              {open_ && bucket.sessions.map(renderRow)}
+              {open_ && (
+                <>
+                  {shown.map(renderRow)}
+                  {renderMoreButton(bucket.id, bucket.sessions.length)}
+                </>
+              )}
             </section>
           );
         })}
@@ -560,8 +612,8 @@ export function SessionList({
             onClick={() => setCollapsed((state) => ({ ...state, rest: isOpen('rest') }))}
             title={isOpen('rest') ? '折叠' : '展开'}
           >
-            <span className="chevron">
-              <Icon name={isOpen('rest') ? 'chevron-down' : 'chevron-right'} size={12} />
+            <span className="chevron" aria-hidden="true">
+              <Icon name="caret-right" size={10} />
             </span>
             <span className="bucket-label rest">会话</span>
           </button>
@@ -594,7 +646,6 @@ export function SessionList({
                 </div>
                 {(
                   [
-                    { id: 'older', label: '更早' },
                     { id: 'cabinet', label: '内阁会议' },
                     { id: 'peer', label: '远端会话' },
                   ] as const
@@ -619,77 +670,74 @@ export function SessionList({
         </div>
         {isOpen('rest') && (
           <>
-            {restBucket.sessions.map(renderRow)}
-            {!sections.peer && peerSessions.map(renderPeerRow)}
+            {restFeed.slice(0, visibleLimit('rest')).map((entry) =>
+              entry.kind === 'session' ? renderRow(entry.session) : renderPeerRow(entry.peer),
+            )}
+            {renderMoreButton('rest', restFeed.length)}
           </>
         )}
       </section>
 
-      {delegatedSessions.length > 0 && (
+      {visibleDelegatedSessions.length > 0 && (
         <section className="bucket">
           <button
             className={`bucket-head${delegatedCollapsed ? ' collapsed' : ''}`}
             onClick={() => setDelegatedCollapsed((value) => !value)}
             title={delegatedCollapsed ? '展开' : '折叠'}
           >
-            <span className="chevron">
-              <Icon name={delegatedCollapsed ? 'chevron-right' : 'chevron-down'} size={12} />
+            <span className="chevron" aria-hidden="true">
+              <Icon name="caret-right" size={10} />
             </span>
             <span className="bucket-label">子会话</span>
-            <span className="bucket-count">{delegatedSessions.length}</span>
           </button>
-          {!delegatedCollapsed && delegatedSessions.map(renderRow)}
+          {!delegatedCollapsed && (
+            <>
+              {visibleDelegatedSessions.slice(0, visibleLimit('delegated')).map(renderRow)}
+              {renderMoreButton('delegated', visibleDelegatedSessions.length)}
+            </>
+          )}
         </section>
       )}
 
-      {sections.older && olderBucket !== undefined && olderBucket.sessions.length > 0 && (
-        <section className="bucket">
-          <button
-            className={`bucket-head${isOpen('older') ? '' : ' collapsed'}`}
-            onClick={() => setCollapsed((state) => ({ ...state, older: isOpen('older') }))}
-            title={isOpen('older') ? '折叠' : '展开'}
-          >
-            <span className="chevron">
-              <Icon name={isOpen('older') ? 'chevron-down' : 'chevron-right'} size={12} />
-            </span>
-            <span className="bucket-label older">更早</span>
-            <span className="bucket-count">{olderBucket.sessions.length}</span>
-          </button>
-          {isOpen('older') && olderBucket.sessions.map(renderRow)}
-        </section>
-      )}
-
-      {sections.cabinet && cabinetSessions.length > 0 && (
+      {sections.cabinet && visibleCabinetSessions.length > 0 && (
         <section className="bucket">
           <button
             className={`bucket-head${cabinetCollapsed ? ' collapsed' : ''}`}
             onClick={() => setCabinetCollapsed((value) => !value)}
             title={cabinetCollapsed ? '展开' : '折叠'}
           >
-            <span className="chevron">
-              <Icon name={cabinetCollapsed ? 'chevron-right' : 'chevron-down'} size={12} />
+            <span className="chevron" aria-hidden="true">
+              <Icon name="caret-right" size={10} />
             </span>
             <span className="bucket-label">内阁会议</span>
-            <span className="bucket-count">{cabinetSessions.length}</span>
           </button>
-          {!cabinetCollapsed && cabinetSessions.map(renderRow)}
+          {!cabinetCollapsed && (
+            <>
+              {visibleCabinetSessions.slice(0, visibleLimit('cabinet')).map(renderRow)}
+              {renderMoreButton('cabinet', visibleCabinetSessions.length)}
+            </>
+          )}
         </section>
       )}
 
-      {sections.peer && peerSessions.length > 0 && (
+      {sections.peer && visiblePeerSessions.length > 0 && (
         <section className="bucket">
           <button
             className={`bucket-head${peerCollapsed ? ' collapsed' : ''}`}
             onClick={() => setPeerCollapsed((value) => !value)}
             title={peerCollapsed ? '展开' : '折叠'}
           >
-            <span className="chevron">
-              <Icon name={peerCollapsed ? 'chevron-right' : 'chevron-down'} size={12} />
+            <span className="chevron" aria-hidden="true">
+              <Icon name="caret-right" size={10} />
             </span>
             <span className="bucket-label">远端会话</span>
-            <span className="bucket-count">{peerSessions.length}</span>
           </button>
-          {!peerCollapsed && peerSessions.map(renderPeerRow)}
+          {!peerCollapsed && (
+            <>
+              {visiblePeerSessions.slice(0, visibleLimit('peer')).map(renderPeerRow)}
+              {renderMoreButton('peer', visiblePeerSessions.length)}
+            </>
+          )}
         </section>
       )}
 
@@ -700,13 +748,17 @@ export function SessionList({
             onClick={() => setTaskCollapsed((value) => !value)}
             title={taskCollapsed ? '展开' : '折叠'}
           >
-            <span className="chevron">
-              <Icon name={taskCollapsed ? 'chevron-right' : 'chevron-down'} size={12} />
+            <span className="chevron" aria-hidden="true">
+              <Icon name="caret-right" size={10} />
             </span>
             <span className="bucket-label">定时任务</span>
-            <span className="bucket-count">{taskSessions.length}</span>
           </button>
-          {!taskCollapsed && taskSessions.map(renderRow)}
+          {!taskCollapsed && (
+            <>
+              {taskSessions.slice(0, visibleLimit('tasks')).map(renderRow)}
+              {renderMoreButton('tasks', taskSessions.length)}
+            </>
+          )}
         </section>
       )}
 

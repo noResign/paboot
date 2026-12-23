@@ -54,16 +54,14 @@ interface AppearanceState {
 }
 
 /** Optional sections that can be pulled out of 会话; unchecked stays in 会话. */
-export type SessionSectionId = 'older' | 'cabinet' | 'peer';
+export type SessionSectionId = 'cabinet' | 'peer';
 
 export interface SessionSections {
-  older: boolean;
   cabinet: boolean;
   peer: boolean;
 }
 
 export const DEFAULT_SESSION_SECTIONS: SessionSections = {
-  older: true,
   cabinet: true,
   peer: true,
 };
@@ -101,7 +99,6 @@ function loadSessionSections(raw: unknown): Record<string, SessionSections> {
     if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
     const entry = value as Partial<SessionSections>;
     out[workspaceId] = {
-      older: entry.older === true,
       cabinet: entry.cabinet === true,
       peer: entry.peer === true,
     };

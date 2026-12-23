@@ -1,6 +1,7 @@
 package com.noresign.paboot.ui
 
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -12,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
@@ -44,12 +46,11 @@ import com.noresign.paboot.network.daemon.dto.AgentProfileDto
 import com.noresign.paboot.ui.identity.agentColor
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SubdirectoryArrowRight
 import androidx.compose.material.icons.rounded.Tune
@@ -219,7 +220,6 @@ fun SessionListScreen(
                 is SessionListUiState.Content -> {
                     val isSessionsEmpty = state.model.rootSessions.isEmpty() &&
                         state.model.delegatedSessions.isEmpty() &&
-                        state.model.olderRootSessions.isEmpty() &&
                         state.model.cabinetSessions.isEmpty() &&
                         state.model.subGroups.isEmpty() &&
                         state.model.taskSessions.isEmpty()
@@ -234,6 +234,7 @@ fun SessionListScreen(
                         }
                     } else {
                         SessionGroupedList(
+                            workspaceId = selectedWorkspaceId,
                             model = state.model,
                             bots = workspaceBots,
                             directSessionsByAgent = directSessionsByAgent,
@@ -346,6 +347,7 @@ fun SessionListScreen(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SessionGroupedList(
+    workspaceId: String?,
     model: SessionListModel,
     bots: List<AgentProfileDto>,
     directSessionsByAgent: Map<String, SessionDto>,
@@ -360,13 +362,13 @@ private fun SessionGroupedList(
     onRename: (SessionDto) -> Unit,
     onDelete: (SessionDto) -> Unit,
 ) {
-    val collapsed = remember { mutableStateMapOf<String, Boolean>() }
-    // 「更早」与「内阁会议」默认折叠，「子会话」默认展开，展开状态只活在本次 composition 里。
-    var delegatedCollapsed by remember { mutableStateOf(false) }
-    var olderCollapsed by remember { mutableStateOf(true) }
-    var cabinetCollapsed by remember { mutableStateOf(true) }
-    var taskCollapsed by remember { mutableStateOf(false) }
-    var botsCollapsed by remember { mutableStateOf(false) }
+    val collapsed = remember(workspaceId) { mutableStateMapOf<String, Boolean>() }
+    val visibleCounts = remember(workspaceId) { mutableStateMapOf<String, Int>() }
+    // 「内阁会议」默认折叠，「子会话」「定时任务」默认展开，展开状态只活在本次 composition 里。
+    var delegatedCollapsed by remember(workspaceId) { mutableStateOf(false) }
+    var cabinetCollapsed by remember(workspaceId) { mutableStateOf(true) }
+    var taskCollapsed by remember(workspaceId) { mutableStateOf(false) }
+    var botsCollapsed by remember(workspaceId) { mutableStateOf(false) }
     var sectionMenuOpen by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     var revealedId by remember { mutableStateOf<String?>(null) }
@@ -375,11 +377,10 @@ private fun SessionGroupedList(
     }
     val reveal: (String?) -> Unit = { revealedId = it }
 
-    // 当根目录近期会话为空时，把分组筛选按钮挂到第一个实际渲染的分组头上，避免出现空的「会话 0」。
+    // 当根目录会话为空时，把分组筛选按钮挂到第一个实际渲染的分组头上，避免出现空的「会话 0」。
     val filterHostKey: String? = when {
         model.rootSessions.isNotEmpty() -> "root"
         model.delegatedSessions.isNotEmpty() -> "delegated"
-        model.olderRootSessions.isNotEmpty() -> "older"
         model.cabinetSessions.isNotEmpty() -> "cabinet"
         model.subGroups.isNotEmpty() -> "cwd-${model.subGroups.first().cwd}"
         model.taskSessions.isNotEmpty() -> "tasks"
@@ -422,12 +423,6 @@ private fun SessionGroupedList(
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "${model.rootSessions.size}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                     Spacer(Modifier.weight(1f))
                     SessionSectionFilterButton(
                         expanded = sectionMenuOpen,
@@ -456,12 +451,21 @@ private fun SessionGroupedList(
                 }
             }
         }
-        sessionCards(model.rootSessions, revealedId, reveal, onOpenSession, onRename, onDelete)
+        paginatedSessionCards(
+            "root",
+            com.noresign.paboot.model.session.filterVisibleGroupSessions(model.rootSessions),
+            visibleCounts,
+            revealedId,
+            reveal,
+            onOpenSession,
+            onRename,
+            onDelete,
+        )
         if (model.delegatedSessions.isNotEmpty()) {
+            val visibleDelegated = com.noresign.paboot.model.session.filterVisibleGroupSessions(model.delegatedSessions)
             stickyHeader(key = "delegated") {
                 CollapsibleHeader(
                     label = "子会话",
-                    count = model.delegatedSessions.size,
                     collapsed = delegatedCollapsed,
                     onToggle = { delegatedCollapsed = !delegatedCollapsed },
                     icon = Icons.Rounded.SubdirectoryArrowRight,
@@ -481,41 +485,14 @@ private fun SessionGroupedList(
                 )
             }
             if (!delegatedCollapsed) {
-                sessionCards(model.delegatedSessions, revealedId, reveal, onOpenSession, onRename, onDelete)
-            }
-        }
-        if (model.olderRootSessions.isNotEmpty()) {
-            stickyHeader(key = "older") {
-                CollapsibleHeader(
-                    label = "更早",
-                    count = model.olderRootSessions.size,
-                    collapsed = olderCollapsed,
-                    onToggle = { olderCollapsed = !olderCollapsed },
-                    icon = Icons.Rounded.History,
-                    labelStyle = MaterialTheme.typography.labelLarge,
-                    trailing = if (filterHostKey == "older") {
-                        {
-                            SessionSectionFilterButton(
-                                expanded = sectionMenuOpen,
-                                onExpandedChange = { sectionMenuOpen = it },
-                                sectionPrefs = sectionPrefs,
-                                onToggleSection = onToggleSection,
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                )
-            }
-            if (!olderCollapsed) {
-                sessionCards(model.olderRootSessions, revealedId, reveal, onOpenSession, onRename, onDelete)
+                paginatedSessionCards("delegated", visibleDelegated, visibleCounts, revealedId, reveal, onOpenSession, onRename, onDelete)
             }
         }
         if (model.cabinetSessions.isNotEmpty()) {
+            val visibleCabinet = com.noresign.paboot.model.session.filterVisibleGroupSessions(model.cabinetSessions)
             stickyHeader(key = "cabinet") {
                 CollapsibleHeader(
                     label = "内阁会议",
-                    count = model.cabinetSessions.size,
                     collapsed = cabinetCollapsed,
                     onToggle = { cabinetCollapsed = !cabinetCollapsed },
                     icon = Icons.Rounded.Groups,
@@ -535,20 +512,19 @@ private fun SessionGroupedList(
                 )
             }
             if (!cabinetCollapsed) {
-                sessionCards(model.cabinetSessions, revealedId, reveal, onOpenSession, onRename, onDelete)
+                paginatedSessionCards("cabinet", visibleCabinet, visibleCounts, revealedId, reveal, onOpenSession, onRename, onDelete)
             }
         }
         model.subGroups.forEach { group ->
             val groupKey = "cwd-${group.cwd}"
             val isCollapsed = collapsed[group.cwd] ?: true
+            val visibleGroup = com.noresign.paboot.model.session.filterVisibleGroupSessions(group.sessions)
             stickyHeader(key = groupKey) {
                 CollapsibleHeader(
                     label = group.displayName,
-                    count = group.sessions.size,
                     collapsed = isCollapsed,
                     onToggle = { collapsed[group.cwd] = !isCollapsed },
                     icon = Icons.Rounded.Folder,
-                    // 目录名是路径，用等宽；「更早」不是路径，所以样式由调用方给。
                     labelStyle = CodeBody.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
                     trailing = if (filterHostKey == groupKey) {
                         {
@@ -565,14 +541,13 @@ private fun SessionGroupedList(
                 )
             }
             if (!isCollapsed) {
-                sessionCards(group.sessions, revealedId, reveal, onOpenSession, onRename, onDelete)
+                paginatedSessionCards(groupKey, visibleGroup, visibleCounts, revealedId, reveal, onOpenSession, onRename, onDelete)
             }
         }
         if (model.taskSessions.isNotEmpty()) {
             stickyHeader(key = "tasks") {
                 CollapsibleHeader(
                     label = "定时任务",
-                    count = model.taskSessions.size,
                     collapsed = taskCollapsed,
                     onToggle = { taskCollapsed = !taskCollapsed },
                     icon = Icons.Rounded.Schedule,
@@ -592,22 +567,26 @@ private fun SessionGroupedList(
                 )
             }
             if (!taskCollapsed) {
-                sessionCards(model.taskSessions, revealedId, reveal, onOpenSession, onRename, onDelete)
+                paginatedSessionCards("tasks", model.taskSessions, visibleCounts, revealedId, reveal, onOpenSession, onRename, onDelete)
             }
         }
     }
 }
 
-/** 一段会话卡片。三个地方（根目录近期 / 更早 / 各子目录组）共用，避免同一坨复制三遍。 */
-private fun LazyListScope.sessionCards(
+/** 分组内分页展示：默认显示最近 7 个会话，超出时在组尾居中显示轻量「更多」按钮，每次点击再展开 7 个。 */
+private fun LazyListScope.paginatedSessionCards(
+    groupKey: String,
     sessions: List<SessionDto>,
+    visibleCounts: MutableMap<String, Int>,
     revealedId: String?,
     onReveal: (String?) -> Unit,
     onOpenSession: (String) -> Unit,
     onRename: (SessionDto) -> Unit,
     onDelete: (SessionDto) -> Unit,
 ) {
-    items(sessions, key = { it.id }) { session ->
+    val limit = visibleCounts[groupKey] ?: com.noresign.paboot.model.session.SESSION_PAGE_SIZE
+    val shown = sessions.take(limit)
+    items(shown, key = { it.id }) { session ->
         SessionCard(
             session = session,
             revealed = revealedId == session.id,
@@ -623,11 +602,44 @@ private fun LazyListScope.sessionCards(
             },
         )
     }
+    if (sessions.size > shown.size) {
+        item(key = "more-$groupKey") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            visibleCounts[groupKey] = limit + com.noresign.paboot.model.session.SESSION_LOAD_MORE_STEP
+                        }
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreHoriz,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.58f),
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = "更多",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.58f),
+                    )
+                }
+            }
+        }
+    }
 }
 
 /**
- * 可折叠的段头。子目录分组与「更早」共用一套外观（图标 + 文案 + 条数徽章 + 箭头），
- * 只有图标与文案样式不同。吸顶时要盖住下面的内容，所以自带不透明背景。
+ * 可折叠的段头（图标 + 文案 + 条数徽章 + 旋转三角指示器）。
+ * 吸顶时要盖住下面的内容，所以自带不透明背景。
  */
 @Composable
 private fun SessionSectionFilterButton(
@@ -666,7 +678,6 @@ private fun SessionSectionFilterButton(
                 onClick = {},
             )
             listOf(
-                Triple("older", "更早", sectionPrefs.older),
                 Triple("cabinet", "内阁会议", sectionPrefs.cabinet),
                 Triple("tasks", "定时任务", sectionPrefs.tasks),
             ).forEach { (id, label, checked) ->
@@ -694,13 +705,17 @@ private fun SessionSectionFilterButton(
 @Composable
 private fun CollapsibleHeader(
     label: String,
-    count: Int,
     collapsed: Boolean,
     onToggle: () -> Unit,
     icon: ImageVector,
     labelStyle: TextStyle,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    val caretRotation by animateFloatAsState(
+        targetValue = if (collapsed) -90f else 0f,
+        animationSpec = tween(durationMillis = 160),
+        label = "section-caret",
+    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -728,20 +743,11 @@ private fun CollapsibleHeader(
             trailing()
             Spacer(modifier = Modifier.width(4.dp))
         }
-        Text(
-            text = "$count",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
-                .padding(horizontal = 8.dp, vertical = 2.dp),
-        )
-        Spacer(modifier = Modifier.width(6.dp))
         Icon(
-            imageVector = if (collapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+            imageVector = Icons.Rounded.ArrowDropDown,
             contentDescription = if (collapsed) "展开" else "收起",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+            modifier = Modifier.size(18.dp).rotate(caretRotation),
         )
     }
 }
@@ -937,17 +943,17 @@ private fun DirectBotsStrip(
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(
-                text = "${bots.size}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             Spacer(Modifier.weight(1f))
+            val botsCaretRotation by animateFloatAsState(
+                targetValue = if (collapsed) -90f else 0f,
+                animationSpec = tween(durationMillis = 160),
+                label = "bots-caret",
+            )
             Icon(
-                imageVector = if (collapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+                imageVector = Icons.Rounded.ArrowDropDown,
                 contentDescription = if (collapsed) "展开 Bots" else "收起 Bots",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                modifier = Modifier.size(18.dp).rotate(botsCaretRotation),
             )
         }
         if (!collapsed) {
