@@ -145,7 +145,7 @@ export interface RecentUserSessionRuntimeRow {
 export function queryRecentUserSessionsForRuntimeRanking(
   db: DatabaseSync,
   workspaceId: string,
-  limit = 10,
+  limit = 7,
 ): RecentUserSessionRuntimeRow[] {
   const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
   const baseFilter = `

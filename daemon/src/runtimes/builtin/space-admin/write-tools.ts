@@ -64,7 +64,7 @@ export function createSpaceOrchestrationTools(
         name: 'space_create_session',
         title: '创建并派发子会话',
         description:
-          '在当前工作区创建一个独立子会话并立即在后台启动执行（非阻塞返回 sessionId）。注意：若新任务与某个近期空闲子会话相关且上下文占用较低（< 40% 或 < 400k tokens），请优先调用 `space_send_session` 复用原会话而非新建。省略 `bot` 与 `runtime` 时，系统自动按用户最近 10 个常规会话的引擎偏好排序，并在订阅引擎剩余额度 ≤ 15% 时自动顺延到下一个可用引擎；任意开启 `autoSummarize` 的子会话完成后会立即增量唤醒空间管家验收。',
+          '在当前工作区创建一个独立子会话并立即在后台启动执行（非阻塞返回 sessionId）。注意：若新任务与某个近期空闲子会话相关且上下文占用较低（< 40% 或 < 400k tokens），请优先调用 `space_send_session` 复用原会话而非新建。省略 `bot` 与 `runtime` 时，系统自动按用户最近 7 个常规会话的引擎偏好排序（同次数按最近使用优先），并在订阅引擎剩余额度 ≤ 15% 时自动顺延到下一个可用引擎；任意开启 `autoSummarize` 的子会话完成后会立即增量唤醒空间管家验收。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -82,7 +82,7 @@ export function createSpaceOrchestrationTools(
             runtime: {
               type: 'string',
               description:
-                '可选：仅当用户明确要求某引擎时才指定（如 claude / codex / deepseek / antigravity / builtin）；通常请省略，由系统按最近 10 个会话习惯与订阅剩余额度自动选择。',
+                '可选：仅当用户明确要求某引擎时才指定（如 claude / codex / deepseek / antigravity / builtin）；通常请省略，由系统按最近 7 个会话习惯与订阅剩余额度自动选择。',
             },
             cwd: {
               type: 'string',

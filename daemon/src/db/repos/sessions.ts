@@ -224,7 +224,7 @@ export class SessionRepo extends DbRepo {
   /** Recent user-initiated chat sessions for automatic delegated runtime ranking. */
   listRecentUserSessionsForRuntimeRanking(
     workspaceId: string,
-    limit = 10,
+    limit = 7,
   ): RecentUserSessionRuntimeRow[] {
     return queryRecentUserSessionsForRuntimeRanking(this.db, workspaceId, limit);
   }

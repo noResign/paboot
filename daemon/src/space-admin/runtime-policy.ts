@@ -4,7 +4,7 @@ import type { RuntimeQuotaDto } from '../types/api.js';
 import { SpaceAdminError } from './shared.js';
 
 /** Number of recent user-initiated sessions sampled when ranking preferred runtimes. */
-export const RECENT_USER_SESSION_WINDOW = 10;
+export const RECENT_USER_SESSION_WINDOW = 7;
 
 /**
  * Subscription runtimes whose tightest quota window has consumed at least this
@@ -64,7 +64,7 @@ export interface RankedRuntimeCandidate {
 /**
  * Build the ordered preference list of available runtimes for auto-selection:
  * 1. Explicit `workspace.default_runtime` (if configured and available)
- * 2. Runtimes ranked by frequency in the user's recent 10 sessions
+ * 2. Runtimes ranked by frequency in the user's recent 7 sessions
  *    (workspace-first, padded globally; tie-break by newest `last_active_at`)
  * 3. Remaining available runtimes in registry order
  */
@@ -302,7 +302,7 @@ export function summarizeRuntimePreferencesForSnapshot(
     .map((c) => {
       const tags: string[] = [];
       if (c.source === 'workspace_default') tags.push('空间默认');
-      if (c.recentCount > 0) tags.push(`近10会话${c.recentCount}次`);
+      if (c.recentCount > 0) tags.push(`近${RECENT_USER_SESSION_WINDOW}会话${c.recentCount}次`);
       const maxUtil = maxSubscriptionUtilization(ctx.registry.cachedQuota?.(c.runtime));
       if (maxUtil !== null) {
         const rem = Math.max(0, Math.round(100 - maxUtil));

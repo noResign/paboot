@@ -1978,7 +1978,7 @@ describe('space-admin child session delegation', () => {
     expect(dispatchedRuns.some((r) => r.sessionId === parentSession.id)).toBe(false);
   });
 
-  it('ranks delegated runtime by recent 10 user sessions (excluding manager/child) and skips low-quota subscriptions', async () => {
+  it('ranks delegated runtime by recent 7 user sessions (excluding manager/child) and skips low-quota subscriptions', async () => {
     const { ctx, db, workspaceId, workspacePath } = makeContext();
     const ws = db.workspaces.getWorkspace(workspaceId)!;
     const manager = ensureWorkspaceSpaceManager(db, ws)!;
@@ -2096,8 +2096,8 @@ describe('space-admin child session delegation', () => {
     // Snapshot displays preference order & cached quota % cleanly.
     const snap = buildSpaceAdminSnapshot(ctx, workspaceId, mgrSession.id);
     expect(snap).toContain('自动引擎首选顺序');
-    expect(snap).toContain('claude(近10会话4次,剩8%·低额度)');
-    expect(snap).toContain('codex(近10会话2次,剩70%)');
+    expect(snap).toContain('claude(近7会话4次,剩8%·低额度)');
+    expect(snap).toContain('codex(近7会话2次,剩70%)');
 
     // 3. If both claude & codex are low quota, falls through to next non-subscription available runtime (`builtin`/`deepseek`).
     quotas.codex.windows[0]!.utilization = 95;
