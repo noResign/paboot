@@ -31,6 +31,7 @@ import {
 import { canonicalizeExistingDirectory, existingDirs } from '../workspaces/workspace-service.js';
 import { SPACE_MANAGER_ROLE } from './ensure.js';
 import { getWorkspaceSessionStatus } from './delegation.js';
+import { summarizeRuntimePreferencesForSnapshot } from './runtime-policy.js';
 import { listWorkspaceSessions } from './sessions.js';
 import { SpaceAdminError, requireWorkspace, resolveWorkspaceBot } from './shared.js';
 
@@ -488,6 +489,27 @@ export function applyWorkspaceSpaceTemplate(
   };
 }
 
+function formatCompactTokens(tokens: number): string {
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
+  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}k`;
+  return String(tokens);
+}
+
+function formatChildContextTag(c: {
+  contextTokens: number | null;
+  contextWindow: number | null;
+  contextUtilization: number | null;
+  messageCount: number;
+}): string {
+  if (c.contextTokens !== null && c.contextWindow !== null && c.contextUtilization !== null) {
+    return `上下文${formatCompactTokens(c.contextTokens)}/${formatCompactTokens(c.contextWindow)}(${c.contextUtilization}%)`;
+  }
+  if (c.contextTokens !== null) {
+    return `上下文~${formatCompactTokens(c.contextTokens)}`;
+  }
+  return `${c.messageCount}条`;
+}
+
 export function buildSpaceAdminSnapshot(
   ctx: AppContext,
   workspaceId: string,
@@ -499,9 +521,64 @@ export function buildSpaceAdminSnapshot(
     includeCurrent: false,
     limit: 5,
   });
-  const activeChildren = getWorkspaceSessionStatus(ctx, workspaceId, currentSessionId, {
-    limit: 10,
-  }).sessions.filter((s) => s.state === 'running' || s.state === 'waiting_permission');
+  const recentChildren = getWorkspaceSessionStatus(ctx, workspaceId, currentSessionId, {
+    limit: 6,
+  }).sessions;
+  const activeChildren = recentChildren.filter(
+    (s) => s.state === 'running' || s.state === 'waiting_permission',
+  );
+  const runtimePrefs = summarizeRuntimePreferencesForSnapshot(
+    ctx,
+    workspaceId,
+    overview.workspace.defaultRuntime,
+  );
+  // Look up 1:1 direct session active context (since last `context_reset`) for
+  // non-manager Bots so the manager can judge topic relevance and context load
+  // before deciding whether to pass `resetContext: true`.
+  const directSessionByBot = new Map<string, string>();
+  for (const bot of overview.bots) {
+    if (bot.systemRole === SPACE_MANAGER_ROLE) continue;
+    const ds = ctx.db.sessions.findDirectBotSession(workspaceId, bot.id);
+    if (ds) directSessionByBot.set(bot.id, ds.id);
+  }
+  const directIds = [...directSessionByBot.values()];
+  const directSummaries = ctx.db.messages.activeSessionContextSummaries(directIds);
+  const directLatestRuns = ctx.db.runs.getLatestRunsBySessionIds(directIds);
+  const directCtxUsage = ctx.db.runs.contextUsageForRuns(
+    [...directLatestRuns.values()].map((r) => r.id),
+  );
+  const formatBotDirectContext = (botId: string): string => {
+    const sid = directSessionByBot.get(botId);
+    if (!sid) return '';
+    const summary = directSummaries.get(sid);
+    // If never chatted or nothing has been sent since the last `context_reset`,
+    // treat the 1:1 context as empty so stale pre-reset usage is not shown.
+    const activeMsgCount = summary?.activeMessageCount ?? 0;
+    if (activeMsgCount === 0) return '';
+    const latestRun = directLatestRuns.get(sid);
+    const runAfterReset =
+      latestRun !== undefined &&
+      (summary?.lastResetAt === null ||
+        summary?.lastResetAt === undefined ||
+        latestRun.started_at >= summary.lastResetAt);
+    const usage = runAfterReset ? directCtxUsage.get(latestRun.id) : undefined;
+    const ctxTokens = usage?.contextTokens ?? null;
+    const ctxWindow = usage?.contextWindow ?? null;
+    const ctxUtil =
+      ctxTokens !== null && ctxWindow !== null && ctxWindow > 0
+        ? Math.min(100, Math.round((ctxTokens / ctxWindow) * 100))
+        : null;
+    const ctxTag = formatChildContextTag({
+      contextTokens: ctxTokens,
+      contextWindow: ctxWindow,
+      contextUtilization: ctxUtil,
+      messageCount: activeMsgCount,
+    });
+    const topic = summary?.latestUserMessage?.trim()
+      ? `,最近:"${sanitizeInline(summary.latestUserMessage, 40)}"`
+      : '';
+    return `,1:1:${sid},${ctxTag}${topic}`;
+  };
   const lines: string[] = [
     '## 当前空间管理快照',
     `- 工作区：${sanitizeInline(overview.workspace.name)}（id: ${overview.workspace.id}，主目录: ${sanitizeInline(overview.workspace.path, 200)}）`,
@@ -510,12 +587,13 @@ export function buildSpaceAdminSnapshot(
       : []),
     `- 空间模版：${overview.workspace.templateKey ?? '无'}；默认引擎：${overview.workspace.defaultRuntime ?? '未指定'}；默认权限：${overview.workspace.defaultPermissionMode ?? '默认'}`,
     `- 可用运行引擎：${overview.availableRuntimes.map((r) => r.id).join(', ') || 'builtin'}`,
+    `- 自动引擎首选顺序：${runtimePrefs}`,
     `- 当前 Bots（${overview.bots.length}）：${
       overview.bots.length > 0
         ? overview.bots
             .map(
               (b) =>
-                `${sanitizeInline(b.name, 40)}[${b.backend}${b.systemRole === SPACE_MANAGER_ROLE ? ',管家' : ''}${b.enabled ? '' : ',已停用'}]`,
+                `${sanitizeInline(b.name, 40)}[${b.backend}${b.systemRole === SPACE_MANAGER_ROLE ? ',管家' : ''}${b.enabled ? '' : ',已停用'}${formatBotDirectContext(b.id)}]`,
             )
             .join('、')
         : '暂无'
@@ -547,6 +625,27 @@ export function buildSpaceAdminSnapshot(
                     : '运行中'
                 }]`,
             )
+            .join('；')}`,
+        ]
+      : []),
+    ...(recentChildren.length > 0
+      ? [
+          `- 近期子会话（相关且低占用空闲会话优先用 space_send_session 复用）：${recentChildren
+            .map((c) => {
+              const stateLabel =
+                c.state === 'waiting_permission'
+                  ? `待审批(${c.waitingPermissionCount})`
+                  : c.state === 'running'
+                    ? '运行中'
+                    : c.state === 'failed'
+                      ? '上次失败'
+                      : '空闲';
+              const cwdTag =
+                c.cwd !== overview.workspace.path
+                  ? `, ${sanitizeInline(path.relative(overview.workspace.path, c.cwd) || c.cwd, 40)}`
+                  : '';
+              return `${sanitizeInline(c.title, 50)}[${c.sessionId}, ${c.runtime}, ${stateLabel}, ${formatChildContextTag(c)}${cwdTag}]`;
+            })
             .join('；')}`,
         ]
       : []),

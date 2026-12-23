@@ -458,6 +458,58 @@ export class RunRepo extends DbRepo {
     return result;
   }
 
+  /**
+   * Latest reported context occupancy per run from persisted `usage` events.
+   * Prefers explicit `contextTokens`/`contextWindow` emitted by every runtime,
+   * falling back to `usage.input_tokens` when a runtime omits `contextTokens`.
+   */
+  contextUsageForRuns(
+    runIds: readonly string[],
+  ): Map<string, { contextTokens: number | null; contextWindow: number | null }> {
+    const result = new Map<string, { contextTokens: number | null; contextWindow: number | null }>();
+    const unique = [...new Set(runIds)].filter(Boolean);
+    if (unique.length === 0) return result;
+    const placeholders = unique.map(() => '?').join(',');
+    const rows = this.db
+      .prepare(
+        `SELECT run_id AS runId, payload FROM events
+         WHERE run_id IN (${placeholders}) AND type = 'usage'
+         ORDER BY run_id ASC, seq ASC`,
+      )
+      .all(...unique) as unknown as Array<{ runId: string; payload: string }>;
+    for (const row of rows) {
+      let frame: unknown;
+      try {
+        frame = JSON.parse(row.payload);
+      } catch {
+        continue;
+      }
+      if (!frame || typeof frame !== 'object') continue;
+      const record = frame as Record<string, unknown>;
+      const current = result.get(row.runId) ?? { contextTokens: null, contextWindow: null };
+      const ctxTokens = firstNumber(record, ['contextTokens']);
+      const ctxWindow = firstNumber(record, ['contextWindow']);
+      if (ctxTokens !== null && ctxTokens > 0) {
+        current.contextTokens = ctxTokens;
+      } else if (current.contextTokens === null && record['usage'] && typeof record['usage'] === 'object') {
+        const input = firstNumber(record['usage'] as Record<string, unknown>, [
+          'input_tokens',
+          'inputTokens',
+          'prompt_tokens',
+          'promptTokens',
+        ]);
+        if (input !== null && input > 0) current.contextTokens = input;
+      }
+      if (ctxWindow !== null && ctxWindow > 0) {
+        current.contextWindow = ctxWindow;
+      }
+      if (current.contextTokens !== null || current.contextWindow !== null) {
+        result.set(row.runId, current);
+      }
+    }
+    return result;
+  }
+
   listEvents(runId: string, afterSeq = 0): EventRow[] {
     return this.db
       .prepare(`SELECT * FROM events WHERE run_id = ? AND seq > ? ORDER BY seq ASC`)

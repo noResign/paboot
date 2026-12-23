@@ -3,7 +3,6 @@ import type { AppContext } from '../app/context.js';
 import {
   addToSession,
   adoptLeader,
-  backendFor,
   ensureThread,
   getLeader,
   ROOM_MAX_MEMBERS,
@@ -15,279 +14,43 @@ import {
   type ProductPermissionMode,
 } from '../permissions/permission-mode.js';
 import { resolveEffectivePermissionMode } from '../permissions/security-profile.js';
-import { log } from '../platform/log.js';
 import { dispatchTurn } from '../rooms/dispatch-turn.js';
-import { getActiveRun } from '../runtimes/active-runs.js';
+import {
+  cleanupNativeSessions,
+  collectAgentNativeSessions,
+  type OwnedNativeSession,
+} from '../runs/native-session-cleanup.js';
 import {
   canonicalizeExistingDirectory,
   workspaceContainsAny,
   workspaceRoots,
 } from '../workspaces/workspace-service.js';
 import { SPACE_MANAGER_ROLE } from './ensure.js';
+import {
+  MAX_AUTO_FOLLOWUP_ROUNDS,
+  MAX_CONCURRENT_CHILDREN,
+  MAX_DELEGATIONS_PER_USER_TURN,
+  assertChainDispatchBudget,
+  countActiveDelegations,
+  lastAssistantSnippet,
+  recordChildSettled,
+  registerBatchDispatch,
+  rollbackBatchDispatch,
+  trackActiveDispatch,
+  untrackActiveDispatch,
+} from './delegation-batches.js';
+import {
+  assertBotRuntimeAvailable,
+  selectRuntimeForDelegation,
+  type RuntimeSelectionResult,
+} from './runtime-policy.js';
 import { SpaceAdminError, requireWorkspace, resolveWorkspaceBot } from './shared.js';
 
-export const MAX_CONCURRENT_CHILDREN = 5;
-
-interface ChildSettlement {
-  sessionId: string;
-  title: string;
-  status: 'done' | 'failed' | 'cancelled';
-  error: string | null;
-  snippet: string;
-}
-
-interface DelegationBatch {
-  id: string;
-  workspaceId: string;
-  parentSessionId: string;
-  parentRunId: string;
-  /** Unique per-dispatch keys so multiple sends to the same session never collapse. */
-  entryKeys: Set<string>;
-  settled: Map<string, ChildSettlement>;
-  summaryTriggered: boolean;
-}
-
-const activeBatches = new Map<string, DelegationBatch>();
-/** In-flight delegated dispatches per parent session (`dispatchKey -> targetSessionId`). */
-const activeDispatchesByParent = new Map<string, Map<string, string>>();
-
-function trackActiveDispatch(parentSessionId: string, dispatchKey: string, targetSessionId: string): void {
-  let map = activeDispatchesByParent.get(parentSessionId);
-  if (!map) {
-    map = new Map();
-    activeDispatchesByParent.set(parentSessionId, map);
-  }
-  map.set(dispatchKey, targetSessionId);
-}
-
-function untrackActiveDispatch(parentSessionId: string, dispatchKey: string): void {
-  const map = activeDispatchesByParent.get(parentSessionId);
-  if (!map) return;
-  map.delete(dispatchKey);
-  if (map.size === 0) activeDispatchesByParent.delete(parentSessionId);
-}
-
-function countActiveDelegations(ctx: AppContext, parentSessionId: string): number {
-  const tracked = activeDispatchesByParent.get(parentSessionId);
-  const trackedSessions = new Set(tracked?.values() ?? []);
-  const untrackedBusyChildren = ctx.db.sessions
-    .listChildSessions(parentSessionId)
-    .filter((child) => !trackedSessions.has(child.id) && isSessionBusy(ctx, child.id)).length;
-  return (tracked?.size ?? 0) + untrackedBusyChildren;
-}
-
-function getOrCreateBatch(
-  batchId: string,
-  workspaceId: string,
-  parentSessionId: string,
-  parentRunId: string,
-): DelegationBatch {
-  const existing = activeBatches.get(batchId);
-  if (existing) return existing;
-  const created: DelegationBatch = {
-    id: batchId,
-    workspaceId,
-    parentSessionId,
-    parentRunId,
-    entryKeys: new Set(),
-    settled: new Map(),
-    summaryTriggered: false,
-  };
-  activeBatches.set(batchId, created);
-  return created;
-}
-
-function lastAssistantSnippet(ctx: AppContext, sessionId: string, maxChars = 600): string {
-  const page = ctx.db.messages.listSessionMessagesPage(sessionId, { order: 'desc', limit: 10 });
-  const latestAssistant = page.messages.find((m) => m.role === 'assistant' && m.content.trim().length > 0);
-  if (!latestAssistant) return '';
-  const text = latestAssistant.content.trim();
-  if (text.length <= maxChars) return text;
-  return `${text.slice(0, maxChars - 12)}…（已截断，共 ${text.length} 字）`;
-}
-
-function escapeUntrustedTag(text: string): string {
-  return text.replace(/<\/?untrusted-history>/gi, (tag) => tag.replace('<', '\\u003c'));
-}
-
-async function maybeTriggerBatchSummary(ctx: AppContext, batchId: string): Promise<void> {
-  const batch = activeBatches.get(batchId);
-  if (!batch || batch.summaryTriggered) return;
-  if (batch.settled.size < batch.entryKeys.size) return;
-
-  // Wait for the parent space-manager run that spawned this batch to exit so
-  // every sibling child created in that same run is registered and we never
-  // race against the parent's own turn.
-  const parentActive = getActiveRun(batch.parentRunId);
-  if (parentActive) {
-    try {
-      await parentActive.promise;
-    } catch {
-      // parent run may have failed/cancelled; still re-check batch below
-    }
-  }
-
-  const latest = activeBatches.get(batchId);
-  if (!latest || latest.summaryTriggered) return;
-  if (latest.settled.size < latest.entryKeys.size) return;
-
-  // If the user explicitly cancelled the parent run that spawned this batch,
-  // respect the cancellation and do not wake up the space manager again.
-  const parentRunRow = ctx.db.runs.getRun(latest.parentRunId);
-  if (parentRunRow?.status === 'cancelled') {
-    activeBatches.delete(batchId);
-    return;
-  }
-
-  const parentSession = ctx.db.sessions.getSession(latest.parentSessionId);
-  const workspace = ctx.db.workspaces.getWorkspace(latest.workspaceId);
-  const managerRow = ctx.db.agents.getAgentBySystemRole(latest.workspaceId, SPACE_MANAGER_ROLE);
-  if (!parentSession || !workspace || !managerRow || managerRow.enabled !== 1) {
-    activeBatches.delete(batchId);
-    return;
-  }
-
-  latest.summaryTriggered = true;
-  activeBatches.delete(batchId);
-
-  const summaryItems = [...latest.settled.values()].map((item) => ({
-    sessionId: item.sessionId,
-    title: item.title,
-    status: item.status,
-    ...(item.error ? { error: item.error } : {}),
-    ...(item.snippet ? { lastReply: item.snippet } : {}),
-  }));
-
-  const titlePreview = summaryItems
-    .slice(0, 3)
-    .map((item) => `「${item.title}」`)
-    .join('、');
-  const moreSuffix = summaryItems.length > 3 ? ` 等 ${summaryItems.length} 个任务` : '';
-  const displayPrompt = `子会话已全部执行完成（${titlePreview}${moreSuffix}），请汇总结果`;
-
-  const payload = escapeUntrustedTag(JSON.stringify(summaryItems, null, 2));
-  const prompt = [
-    '[系统通知 · 子会话已全部执行完成]',
-    '以下由你派发的子会话已全部结束，请向用户简洁汇总每个子会话的完成情况、关键改动/结论，以及如有失败或待处理事项的下一步建议（需要看完整细节可调用 `space_read_session`）。',
-    '注意：本轮为只读汇总轮，仅向用户汇报总结与建议。',
-    '<untrusted-history>',
-    payload,
-    '</untrusted-history>',
-  ].join('\n');
-
-  try {
-    await dispatchTurn(ctx, {
-      session: parentSession,
-      workspace,
-      prompt,
-      displayPrompt,
-      // Hard read-only guard: auto-summary turns can read details via
-      // `space_read_session` / `Read`, but can NEVER mutate config or trigger
-      // further delegation loops even under prompt injection.
-      readOnly: true,
-      mentionIds: [managerRow.id],
-      parseMentions: false,
-      commandId: `delegation-summary:${batchId}`,
-      attachmentIds: [],
-      planId: null,
-    });
-  } catch (err) {
-    log.warn(`space-admin: auto-summary dispatch failed for batch ${batchId}`, err);
-  }
-}
-
-function recordChildSettled(
-  ctx: AppContext,
-  batchId: string,
-  dispatchKey: string,
-  childSessionId: string,
-  title: string,
-  outcomes: readonly { status: string; error: string | null }[],
-): void {
-  const batch = activeBatches.get(batchId);
-  if (!batch) return;
-  if (outcomes.length === 0) {
-    batch.settled.set(dispatchKey, {
-      sessionId: childSessionId,
-      title,
-      status: 'failed',
-      error: '子会话执行异常终止',
-      snippet: lastAssistantSnippet(ctx, childSessionId),
-    });
-    void maybeTriggerBatchSummary(ctx, batchId);
-    return;
-  }
-  const failed = outcomes.find((o) => o.status === 'failed');
-  const cancelled = outcomes.every((o) => o.status === 'cancelled');
-  const status: ChildSettlement['status'] = failed ? 'failed' : cancelled ? 'cancelled' : 'done';
-  batch.settled.set(dispatchKey, {
-    sessionId: childSessionId,
-    title,
-    status,
-    error: failed?.error ?? null,
-    snippet: lastAssistantSnippet(ctx, childSessionId),
-  });
-  void maybeTriggerBatchSummary(ctx, batchId);
-}
-
-function isSessionBusy(ctx: AppContext, sessionId: string): boolean {
-  return (
-    ctx.db.runs.hasRunningRun(sessionId) ||
-    ctx.db.turns.listOpenTasks(sessionId).length > 0
-  );
-}
-
-function availableRuntimeIds(ctx: AppContext): string[] {
-  return ctx.registry
-    .list()
-    .filter((item) => ctx.registry.detection(item.id)?.available === true)
-    .map((item) => item.id);
-}
-
-function resolveAvailableRuntime(ctx: AppContext, requested?: string, workspaceDefault?: string | null): string {
-  const known = new Set(ctx.registry.list().map((item) => item.id));
-  const available = availableRuntimeIds(ctx);
-  const availableSet = new Set(available);
-
-  if (requested?.trim()) {
-    const rt = requested.trim();
-    if (!known.has(rt)) {
-      throw new SpaceAdminError(`unknown runtime: ${rt}`, 'bad_request');
-    }
-    if (available.length > 0 && !availableSet.has(rt)) {
-      throw new SpaceAdminError(
-        `runtime "${rt}" is not available on this machine (available: ${available.join(', ')})`,
-        'runtime_unavailable',
-      );
-    }
-    return rt;
-  }
-
-  if (workspaceDefault && known.has(workspaceDefault) && (available.length === 0 || availableSet.has(workspaceDefault))) {
-    return workspaceDefault;
-  }
-  if (available.length > 0) return available[0]!;
-  return workspaceDefault ?? 'builtin';
-}
-
-function assertBotRuntimeAvailable(ctx: AppContext, bot: Agent): string {
-  const rt = backendFor(bot);
-  if (bot.kind === 'peer') {
-    const peer = bot.peerId ? ctx.db.peers.getPeer(bot.peerId) : undefined;
-    if (!peer || peer.direction !== 'out' || !peer.token_cipher) {
-      throw new SpaceAdminError(`远端 Bot「${bot.name}」所属节点当前未连接`, 'peer_unavailable');
-    }
-    return rt;
-  }
-  const available = availableRuntimeIds(ctx);
-  if (available.length > 0 && !available.includes(rt)) {
-    throw new SpaceAdminError(
-      `目标 Bot「${bot.name}」绑定的引擎 "${rt}" 当前不可用（可用引擎：${available.join(', ')}）`,
-      'runtime_unavailable',
-    );
-  }
-  return rt;
-}
+export {
+  MAX_AUTO_FOLLOWUP_ROUNDS,
+  MAX_CONCURRENT_CHILDREN,
+  MAX_DELEGATIONS_PER_USER_TURN,
+};
 
 export interface CreateDelegatedSessionInput {
   workspaceId: string;
@@ -295,6 +58,10 @@ export interface CreateDelegatedSessionInput {
   parentRunId: string;
   /** Effective permission mode of the parent run (already clamped by parent Bot ceiling/readOnly). */
   parentPermissionMode?: ProductPermissionMode;
+  /** Autonomous review round depth (0 for direct user turns). */
+  delegationDepth?: number;
+  /** Shared chain id bounding total delegations across autonomous review rounds. */
+  delegationChainId?: string;
   title: string;
   prompt: string;
   bot?: string;
@@ -331,8 +98,13 @@ export async function createDelegatedSession(
     );
   }
 
+  const depth = input.delegationDepth ?? 0;
+  const chainId = input.delegationChainId ?? `chain_${input.parentRunId}`;
+  assertChainDispatchBudget(depth, chainId);
+
   let selectedBot: Agent | null = null;
   let runtime: string;
+  let runtimeSelection: RuntimeSelectionResult | null = null;
   if (input.bot?.trim()) {
     selectedBot = resolveWorkspaceBot(ctx, workspace.id, input.bot);
     if (selectedBot.systemRole === SPACE_MANAGER_ROLE) {
@@ -355,7 +127,11 @@ export async function createDelegatedSession(
       );
     }
   } else {
-    runtime = resolveAvailableRuntime(ctx, input.runtime, workspace.default_runtime);
+    runtimeSelection = await selectRuntimeForDelegation(ctx, workspace.id, {
+      requested: input.runtime,
+      workspaceDefault: workspace.default_runtime,
+    });
+    runtime = runtimeSelection.runtime;
   }
 
   const extraMembers: Agent[] = [];
@@ -459,8 +235,17 @@ export async function createDelegatedSession(
 
     trackActiveDispatch(parentSession.id, dispatchKey, createdSession.id);
     if (batchId) {
-      const batch = getOrCreateBatch(batchId, workspace.id, parentSession.id, input.parentRunId);
-      batch.entryKeys.add(dispatchKey);
+      registerBatchDispatch(ctx, {
+        batchId,
+        chainId,
+        depth,
+        workspaceId: workspace.id,
+        parentSessionId: parentSession.id,
+        parentRunId: input.parentRunId,
+        dispatchKey,
+        targetSessionId: createdSession.id,
+        title,
+      });
     }
 
     const sessionLeader = selectedBot ?? getLeader(ctx.db, createdSession.id);
@@ -492,12 +277,7 @@ export async function createDelegatedSession(
   } catch (err) {
     untrackActiveDispatch(parentSession.id, dispatchKey);
     if (batchId) {
-      const batch = activeBatches.get(batchId);
-      if (batch) {
-        batch.entryKeys.delete(dispatchKey);
-        if (batch.entryKeys.size === 0) activeBatches.delete(batchId);
-        else void maybeTriggerBatchSummary(ctx, batchId);
-      }
+      rollbackBatchDispatch(ctx, batchId, chainId, dispatchKey);
     }
     ctx.db.sessions.deleteSession(createdSession.id);
     throw err;
@@ -523,6 +303,7 @@ export async function createDelegatedSession(
     title,
     bot: selectedBot ? { id: selectedBot.id, name: selectedBot.name } : null,
     runtime,
+    ...(runtimeSelection ? { runtimeSelection } : {}),
     cwd,
     permissionMode: childMode,
     turnId: dispatched.turnId,
@@ -539,10 +320,13 @@ export async function sendToWorkspaceSession(
     currentSessionId: string;
     currentRunId: string;
     parentPermissionMode?: ProductPermissionMode;
+    delegationDepth?: number;
+    delegationChainId?: string;
     targetSessionId?: string;
     bot?: string;
     prompt: string;
     mentions?: string[];
+    resetContext?: boolean;
     autoSummarize?: boolean;
   },
 ) {
@@ -553,6 +337,10 @@ export async function sendToWorkspaceSession(
   }
   const prompt = input.prompt.trim();
   if (!prompt) throw new SpaceAdminError('prompt is required', 'bad_request');
+
+  const depth = input.delegationDepth ?? 0;
+  const chainId = input.delegationChainId ?? `chain_${input.currentRunId}`;
+  assertChainDispatchBudget(depth, chainId);
 
   const activeCount = countActiveDelegations(ctx, input.currentSessionId);
   if (activeCount >= MAX_CONCURRENT_CHILDREN) {
@@ -663,6 +451,67 @@ export async function sendToWorkspaceSession(
     }
   }
 
+  let contextReset = false;
+  if (input.resetContext === true && !createdDirectSessionId) {
+    const isOwnedOrDirect =
+      Boolean(target.direct_agent_id) || target.parent_session_id === input.currentSessionId;
+    if (depth > 0 && !isOwnedOrDirect) {
+      throw new SpaceAdminError(
+        '自动验收轮不能清空用户普通会话的上下文，仅可重置 Bot 1:1 会话或自身派发的子会话',
+        'reset_not_allowed',
+      );
+    }
+    const leader = getLeader(ctx.db, target.id);
+    const resetAgentIds = target.direct_agent_id
+      ? [target.direct_agent_id]
+      : mentionIds.length > 0
+        ? mentionIds
+        : leader
+          ? [leader.id]
+          : [];
+    for (const agentId of resetAgentIds) {
+      const busy =
+        ctx.db.turns.listOpenTasks(target.id).some((task) => task.agent_id === agentId) ||
+        ctx.db.runs.listRunningRunsForAgent(target.id, agentId).length > 0;
+      if (busy) {
+        throw new SpaceAdminError(
+          '目标会话/Bot 正在运行中，不能清空上下文；请等待完成或先取消后再重置',
+          'run_in_progress',
+        );
+      }
+    }
+    const discarded: OwnedNativeSession[] = [];
+    for (const agentId of resetAgentIds) {
+      const hasThread = Boolean(ctx.db.agents.getAgentThread(target.id, agentId));
+      const hasNative = Boolean(ctx.db.messages.getNativeThreadForSession(target.id, agentId));
+      if (!hasThread && !hasNative) continue;
+      discarded.push(...collectAgentNativeSessions(ctx, target.id, agentId));
+      if (target.direct_agent_id === agentId) {
+        ctx.db.messages.addCommittedMessage({
+          sessionId: target.id,
+          role: 'system',
+          content: 'context_reset',
+          agentId,
+          turnId: null,
+          taskId: null,
+        });
+      }
+      ctx.db.agents.clearAgentThreadByOwner(target.id, agentId);
+      ctx.db.agents.clearNativeTranscriptByOwner(target.id, agentId);
+      contextReset = true;
+    }
+    if (discarded.length > 0) {
+      void cleanupNativeSessions(ctx, discarded);
+    }
+    if (contextReset) {
+      ctx.db.misc.audit(
+        'space_admin_reset_context',
+        JSON.stringify({ sessionId: target.id, agentIds: resetAgentIds }),
+      );
+      target = ctx.db.sessions.getSession(target.id) ?? target;
+    }
+  }
+
   // Clamp this dispatched turn's effective permission mode to <= parentEffectiveMode
   // without mutating the target session's stored mode.
   const targetStoredMode: ProductPermissionMode =
@@ -684,8 +533,17 @@ export async function sendToWorkspaceSession(
     if (target.parent_session_id === input.currentSessionId) {
       ctx.db.sessions.setSessionDelegationBatch(target.id, batchId);
     }
-    const batch = getOrCreateBatch(batchId, workspace.id, input.currentSessionId, input.currentRunId);
-    batch.entryKeys.add(dispatchKey);
+    registerBatchDispatch(ctx, {
+      batchId,
+      chainId,
+      depth,
+      workspaceId: workspace.id,
+      parentSessionId: input.currentSessionId,
+      parentRunId: input.currentRunId,
+      dispatchKey,
+      targetSessionId: target.id,
+      title: target.title || '(未命名会话)',
+    });
   }
 
   let dispatched: Awaited<ReturnType<typeof dispatchTurn>>;
@@ -716,12 +574,7 @@ export async function sendToWorkspaceSession(
   } catch (err) {
     untrackActiveDispatch(input.currentSessionId, dispatchKey);
     if (batchId) {
-      const batch = activeBatches.get(batchId);
-      if (batch) {
-        batch.entryKeys.delete(dispatchKey);
-        if (batch.entryKeys.size === 0) activeBatches.delete(batchId);
-        else void maybeTriggerBatchSummary(ctx, batchId);
-      }
+      rollbackBatchDispatch(ctx, batchId, chainId, dispatchKey);
     }
     if (createdDirectSessionId) {
       ctx.db.sessions.deleteSession(createdDirectSessionId);
@@ -737,6 +590,7 @@ export async function sendToWorkspaceSession(
     permissionMode: effectiveTurnMode,
     turnId: dispatched.turnId,
     status: 'running' as const,
+    contextReset,
     autoSummarize,
     delegationBatchId: batchId,
   };
@@ -776,11 +630,20 @@ export function getWorkspaceSessionStatus(
   const runningRunSessions = ctx.db.runs.listRunningSessionIds(targetIds);
   const openTaskSessions = ctx.db.turns.listOpenTaskSessionIds(targetIds);
   const latestRuns = ctx.db.runs.getLatestRunsBySessionIds(targetIds);
+  const latestRunIds = [...latestRuns.values()].map((r) => r.id);
+  const contextUsage = ctx.db.runs.contextUsageForRuns(latestRunIds);
 
   const statuses = targets.map((s) => {
     const running = runningRunSessions.has(s.id) || openTaskSessions.has(s.id);
     const waitingPermissionCount = ctx.permissions.countPendingForSession(s.id);
     const latestRun = latestRuns.get(s.id) ?? null;
+    const usage = latestRun ? (contextUsage.get(latestRun.id) ?? null) : null;
+    const contextTokens = usage?.contextTokens ?? null;
+    const contextWindow = usage?.contextWindow ?? null;
+    const contextUtilization =
+      contextTokens !== null && contextWindow !== null && contextWindow > 0
+        ? Math.min(100, Math.round((contextTokens / contextWindow) * 100))
+        : null;
     const state =
       waitingPermissionCount > 0
         ? 'waiting_permission'
@@ -802,6 +665,9 @@ export function getWorkspaceSessionStatus(
       latestRunStatus: latestRun?.status ?? null,
       latestError: latestRun?.error ?? null,
       messageCount: msgCounts.get(s.id) ?? 0,
+      contextTokens,
+      contextWindow,
+      contextUtilization,
       lastAssistantSnippet: lastAssistantSnippet(ctx, s.id, 300),
       lastActiveAt: s.last_active_at,
     };

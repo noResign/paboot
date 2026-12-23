@@ -423,6 +423,81 @@ export class MessageRepo extends DbRepo {
     return counts;
   }
 
+  /**
+   * Summarize each session's active (post-last-`context_reset`) conversation in
+   * one query so the space manager can see both whether a Bot's 1:1 context is
+   * currently non-empty and what topic it was last working on.
+   */
+  activeSessionContextSummaries(
+    sessionIds: readonly string[],
+  ): Map<
+    string,
+    { activeMessageCount: number; latestUserMessage: string | null; lastResetAt: number | null }
+  > {
+    const unique = [...new Set(sessionIds.filter((id) => id.length > 0))];
+    const result = new Map<
+      string,
+      { activeMessageCount: number; latestUserMessage: string | null; lastResetAt: number | null }
+    >();
+    if (unique.length === 0) return result;
+    const placeholders = unique.map(() => '?').join(', ');
+    const rows = this.db
+      .prepare(
+        `WITH resets AS (
+           SELECT session_id, MAX(id) AS reset_id, MAX(created_at) AS reset_at
+           FROM messages
+           WHERE session_id IN (${placeholders}) AND role = 'system' AND content = 'context_reset'
+           GROUP BY session_id
+         ),
+         active_msgs AS (
+           SELECT m.session_id, m.id, m.role, m.content
+           FROM messages m
+           LEFT JOIN resets r ON r.session_id = m.session_id
+           WHERE m.session_id IN (${placeholders})
+             AND m.role <> 'system'
+             AND m.id > COALESCE(r.reset_id, 0)
+         ),
+         counts AS (
+           SELECT session_id, COUNT(*) AS active_count
+           FROM active_msgs
+           GROUP BY session_id
+         ),
+         latest_user AS (
+           SELECT session_id, content,
+                  ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY id DESC) AS rn
+           FROM active_msgs
+           WHERE role = 'user'
+         ),
+         seen AS (
+           SELECT session_id FROM counts
+           UNION
+           SELECT session_id FROM resets
+         )
+         SELECT s.session_id AS session_id,
+                COALESCE(c.active_count, 0) AS active_count,
+                lu.content AS latest_user_content,
+                r.reset_at AS last_reset_at
+         FROM seen s
+         LEFT JOIN counts c ON c.session_id = s.session_id
+         LEFT JOIN latest_user lu ON lu.session_id = s.session_id AND lu.rn = 1
+         LEFT JOIN resets r ON r.session_id = s.session_id`,
+      )
+      .all(...unique, ...unique) as unknown as Array<{
+      session_id: string;
+      active_count: number;
+      latest_user_content: string | null;
+      last_reset_at: number | null;
+    }>;
+    for (const row of rows) {
+      result.set(row.session_id, {
+        activeMessageCount: Number(row.active_count),
+        latestUserMessage: row.latest_user_content ?? null,
+        lastResetAt: row.last_reset_at ?? null,
+      });
+    }
+    return result;
+  }
+
   /** Paginated non-system messages for one session, oldest-first or newest-first. */
   listSessionMessagesPage(
     sessionId: string,

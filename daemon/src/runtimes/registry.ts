@@ -55,6 +55,8 @@ export interface Registry {
    * `supported: false`, which is not an error.
    */
   quota(id: string, env: NodeJS.ProcessEnv): Promise<RuntimeQuotaDto | undefined>;
+  /** Return a fresh cached quota snapshot without starting a probe. */
+  cachedQuota?(id: string): RuntimeQuotaDto | undefined;
   /** Register the execution driver for a runtime id (argv or RPC). */
   registerDriver(driver: RuntimeDriver): void;
   /** Drop detection/model/quota caches after provider configuration changes. */
@@ -246,6 +248,11 @@ export function createRegistry(options: RegistryOptions = {}): Registry {
     },
     listModels,
     quota,
+    cachedQuota(id: string): RuntimeQuotaDto | undefined {
+      const cached = quotaCache.get(id);
+      if (!cached || Date.now() - cached.at >= cached.ttl) return undefined;
+      return cached.quota;
+    },
     registerDriver(driver) {
       drivers.set(driver.id, driver);
     },

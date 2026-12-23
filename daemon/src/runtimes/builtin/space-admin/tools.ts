@@ -10,7 +10,9 @@ import {
   type ToolResult,
 } from '../tools/types.js';
 import { createSpaceReadTools } from './read-tools.js';
-import { createSpaceWriteTools } from './write-tools.js';
+import { createSpaceOrchestrationTools, createSpaceWriteTools } from './write-tools.js';
+
+export type SpaceAdminToolMode = 'full' | 'orchestrate_only' | 'read_only';
 
 export class SpaceAdminToolProvider implements ToolProvider {
   readonly id = 'space-admin';
@@ -21,20 +23,40 @@ export class SpaceAdminToolProvider implements ToolProvider {
     workspaceId: string,
     currentSessionId: string,
     currentRunId: string,
-    options: { readOnly?: boolean; parentPermissionMode?: ProductPermissionMode } = {},
+    options: {
+      readOnly?: boolean;
+      mode?: SpaceAdminToolMode;
+      parentPermissionMode?: ProductPermissionMode;
+      delegationDepth?: number;
+      delegationChainId?: string;
+    } = {},
   ) {
     this.byName = new Map();
+    const mode: SpaceAdminToolMode = options.mode ?? (options.readOnly ? 'read_only' : 'full');
+    const delegationOptions = {
+      parentPermissionMode: options.parentPermissionMode,
+      delegationDepth: options.delegationDepth,
+      delegationChainId: options.delegationChainId,
+    };
     const tools = [
       ...createSpaceReadTools(ctx, workspaceId, currentSessionId),
-      ...(options.readOnly
+      ...(mode === 'read_only'
         ? []
-        : createSpaceWriteTools(
-            ctx,
-            workspaceId,
-            currentSessionId,
-            currentRunId,
-            options.parentPermissionMode,
-          )),
+        : mode === 'orchestrate_only'
+          ? createSpaceOrchestrationTools(
+              ctx,
+              workspaceId,
+              currentSessionId,
+              currentRunId,
+              delegationOptions,
+            )
+          : createSpaceWriteTools(
+              ctx,
+              workspaceId,
+              currentSessionId,
+              currentRunId,
+              delegationOptions,
+            )),
     ];
     for (const tool of tools) {
       this.byName.set(tool.descriptor.name, tool);

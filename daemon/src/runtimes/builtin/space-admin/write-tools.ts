@@ -43,13 +43,20 @@ const WRITABLE_DOC_KINDS = [
   'note',
 ] as const;
 
-export function createSpaceWriteTools(
+export interface SpaceDelegationToolOptions {
+  parentPermissionMode?: ProductPermissionMode;
+  delegationDepth?: number;
+  delegationChainId?: string;
+}
+
+export function createSpaceOrchestrationTools(
   ctx: AppContext,
   workspaceId: string,
   currentSessionId: string,
   currentRunId: string,
-  parentPermissionMode?: ProductPermissionMode,
+  options: SpaceDelegationToolOptions = {},
 ): ToolImplementation[] {
+  const { parentPermissionMode, delegationDepth, delegationChainId } = options;
   return [
     // ── Orchestration: Delegate work to independent child sessions ──────────
     makeSpaceTool(
@@ -57,7 +64,7 @@ export function createSpaceWriteTools(
         name: 'space_create_session',
         title: '创建并派发子会话',
         description:
-          '在当前工作区创建一个独立子会话并立即在后台启动执行（非阻塞返回 sessionId）。可指定单个或多个非管家 Bot 协作，或直接指定任一本机可用引擎（不传 bot 与 runtime 时默认使用工作区 defaultRuntime / 本机首选可用引擎）；同轮派发的多个会话全部结束后会自动唤醒空间管家向用户汇总结果。',
+          '在当前工作区创建一个独立子会话并立即在后台启动执行（非阻塞返回 sessionId）。注意：若新任务与某个近期空闲子会话相关且上下文占用较低（< 40% 或 < 400k tokens），请优先调用 `space_send_session` 复用原会话而非新建。省略 `bot` 与 `runtime` 时，系统自动按用户最近 10 个常规会话的引擎偏好排序，并在订阅引擎剩余额度 ≤ 15% 时自动顺延到下一个可用引擎；任意开启 `autoSummarize` 的子会话完成后会立即增量唤醒空间管家验收。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -75,7 +82,7 @@ export function createSpaceWriteTools(
             runtime: {
               type: 'string',
               description:
-                '可选：未指定 bot 时显式选择本机可用运行引擎（如 claude / codex / deepseek / antigravity / builtin）；均省略时自动走工作区默认引擎或本机首选可用引擎。',
+                '可选：仅当用户明确要求某引擎时才指定（如 claude / codex / deepseek / antigravity / builtin）；通常请省略，由系统按最近 10 个会话习惯与订阅剩余额度自动选择。',
             },
             cwd: {
               type: 'string',
@@ -88,7 +95,7 @@ export function createSpaceWriteTools(
             },
             autoSummarize: {
               type: 'boolean',
-              description: '可选：同轮派发的会话全部完成后是否自动唤醒空间管家做汇总，默认 true。',
+              description: '可选：同轮派发的会话全部完成后是否自动唤醒空间管家验收处理，默认 true。',
             },
           },
           required: ['title', 'prompt'],
@@ -109,6 +116,8 @@ export function createSpaceWriteTools(
             parentSessionId: currentSessionId,
             parentRunId: currentRunId,
             parentPermissionMode,
+            delegationDepth,
+            delegationChainId,
             title: asString(input.title) ?? '',
             prompt: asString(input.prompt) ?? '',
             bot: asString(input.bot),
@@ -126,13 +135,13 @@ export function createSpaceWriteTools(
         name: 'space_send_session',
         title: '向已有会话或 Bot 派发指令',
         description:
-          '向本空间任意已有会话（普通会话、子会话、其他 Bot 的 1:1 会话、群聊）发送下一条指令，或直接传 `bot` 复用/打开该 Bot 的常驻 1:1 会话并让其执行（不能指挥当前会话或空间管家自身）。单轮权限自动收敛至不高于当前父 Run，完成后默认自动唤醒管家汇总。',
+          '优先推荐用于复用近期相关且上下文占用较低（< 40% 或 < 400k tokens）的空闲子会话、继续已有对话，或向目标 Bot 的 1:1 会话发送指令（不能指挥当前会话或空间管家自身）。单轮权限自动收敛至不高于当前父 Run，完成后默认自动增量唤醒管家验收。',
         inputSchema: {
           type: 'object',
           properties: {
             sessionId: {
               type: 'string',
-              description: '目标已有会话 ID（与 bot 二选一；传 sessionId 时直接操作该会话）。',
+              description: '目标已有会话 ID（与 bot 二选一；传 sessionId 时直接复用该会话）。',
             },
             bot: {
               type: 'string',
@@ -144,9 +153,14 @@ export function createSpaceWriteTools(
               items: { type: 'string' },
               description: '可选：在目标会话中额外点名执行的本空间非管家 Bot ID 或名称。',
             },
+            resetContext: {
+              type: 'boolean',
+              description:
+                '可选：是否在派发新指令前先清空目标 Bot/会话的已有上下文（默认 false，切忌无脑设为 true）。请先根据快照的「最近」话题判断相关性（拿不准先用 `space_read_session` 查看最近消息）；仅在确认新任务与已有上下文明显无关、或上下文已较满（≥ 40% / ≥ 400k）且不依赖旧历史时才设为 true，相关追改必须保持 false。聊天记录会保留并插入分隔线，旧 runtime 上下文将被不可恢复地清除。运行中不可重置。',
+            },
             autoSummarize: {
               type: 'boolean',
-              description: '可选：同轮派发的会话全部完成后是否自动唤醒管家汇总，默认 true。',
+              description: '可选：同轮派发的会话全部完成后是否自动唤醒管家验收处理，默认 true。',
             },
           },
           required: ['prompt'],
@@ -162,10 +176,13 @@ export function createSpaceWriteTools(
             currentSessionId,
             currentRunId,
             parentPermissionMode,
+            delegationDepth,
+            delegationChainId,
             targetSessionId: asString(input.sessionId),
             bot: asString(input.bot),
             prompt: asString(input.prompt) ?? '',
             mentions: asStringArray(input.mentions),
+            resetContext: asBoolean(input.resetContext),
             autoSummarize: asBoolean(input.autoSummarize),
           }),
         );
@@ -194,6 +211,18 @@ export function createSpaceWriteTools(
         );
       },
     ),
+  ];
+}
+
+export function createSpaceWriteTools(
+  ctx: AppContext,
+  workspaceId: string,
+  currentSessionId: string,
+  currentRunId: string,
+  options: SpaceDelegationToolOptions = {},
+): ToolImplementation[] {
+  return [
+    ...createSpaceOrchestrationTools(ctx, workspaceId, currentSessionId, currentRunId, options),
 
     // ── C. Space Content & Resource Writes (auto-allowed in auto mode) ──────
     makeSpaceTool(

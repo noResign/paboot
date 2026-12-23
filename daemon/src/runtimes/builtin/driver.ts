@@ -220,6 +220,11 @@ async function runBuiltin(
         }
       : null;
     const isSpaceManager = req.agentSystemRole === 'space_manager' && !req.peerToolPolicy;
+    const spaceAdminMode: 'full' | 'orchestrate_only' | 'read_only' =
+      req.readOnly || req.permissionMode === 'readOnly'
+        ? 'read_only'
+        : (req.spaceAdminMode ?? 'full');
+    const isAutoOrchestrateOnly = isSpaceManager && spaceAdminMode === 'orchestrate_only';
     const systemSections: PromptSectionSpec[] = [
       ...(isSpaceManager ? [SPACE_ADMIN_SYSTEM_SECTION] : []),
       ...(agentRole ? [agentRole] : []),
@@ -382,9 +387,9 @@ async function runBuiltin(
         allowedSkills: profile.allowedSkills,
       }),
       // Skill installation is a paboot mutation, not a path-policy write: the
-      // user scope lives under the daemon data dir. Hidden from read-only and
-      // peer runs; normal write approval still applies.
-      ...(agent.readOnly || req.peerToolPolicy
+      // user scope lives under the daemon data dir. Hidden from read-only,
+      // peer, and auto-woken orchestrate-only review runs.
+      ...(agent.readOnly || req.peerToolPolicy || isAutoOrchestrateOnly
         ? []
         : [
             createSaveSkillTool({
@@ -428,19 +433,20 @@ async function runBuiltin(
     if (isSpaceManager) {
       toolProviders.push(
         new SpaceAdminToolProvider(ctx, workspace.id, session.id, req.runId, {
-          readOnly: agent.readOnly || req.permissionMode === 'readOnly',
+          mode: spaceAdminMode,
           parentPermissionMode: req.permissionMode,
+          delegationDepth: req.delegationDepth,
+          delegationChainId: req.delegationChainId,
         }),
       );
     }
     // The daemon assembled this run's MCP servers (already filtered by
-    // `perRunToolServers` for read-only / cabinet / peer runs). Under readOnly,
-    // keep only read-safe internal servers (`paboot_memory`, `paboot_plans`);
-    // mutations inside `paboot_memory` are still hard-denied by the evaluator
-    // and internal memory route. Only skip missing entry scripts for internal
-    // `paboot_*` servers (the dev tsx runner may not have compiled dist/).
+    // `perRunToolServers` for read-only / cabinet / peer runs). Under readOnly
+    // or auto-woken `orchestrate_only` review turns, keep only read-safe
+    // internal servers (`paboot_memory`, `paboot_plans`); mutations inside
+    // `paboot_memory` are denied below so child output cannot mutate space state.
     const mcpServers = (req.toolServers ?? []).filter((spec) => {
-      if (req.readOnly && spec.name !== 'paboot_memory' && spec.name !== 'paboot_plans') {
+      if ((req.readOnly || isAutoOrchestrateOnly) && spec.name !== 'paboot_memory' && spec.name !== 'paboot_plans') {
         return false;
       }
       if (spec.transport !== 'stdio') return true;
@@ -460,6 +466,14 @@ async function runBuiltin(
         if (
           ctx.db.runs.isRunUntrusted(req.runId) &&
           blocksAfterUntrustedInput(toolName)
+        ) {
+          return 'deny';
+        }
+        if (
+          isAutoOrchestrateOnly &&
+          (toolName === 'mcp__paboot_memory__memory_save' ||
+            toolName === 'mcp__paboot_memory__memory_forget' ||
+            toolName === 'save_skill')
         ) {
           return 'deny';
         }

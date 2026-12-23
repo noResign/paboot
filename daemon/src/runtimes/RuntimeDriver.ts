@@ -52,6 +52,12 @@ export interface RuntimeDriverRequest {
   agentInstructions?: string;
   /** Built-in system role (`space_manager` = workspace steward in builtin). */
   agentSystemRole?: 'space_manager';
+  /** Space-manager tool scope for auto-woken review turns (`orchestrate_only` disables config/destructive mutations). */
+  spaceAdminMode?: 'full' | 'orchestrate_only' | 'read_only';
+  /** Autonomous follow-up round depth for space-manager delegation chains (0 for direct user turns). */
+  delegationDepth?: number;
+  /** Shared chain identifier bounding total delegations across autonomous review rounds for one user turn. */
+  delegationChainId?: string;
   prompt: string;
   /**
    * The user's message without any per-turn context injected by the service.

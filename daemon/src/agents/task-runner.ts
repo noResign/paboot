@@ -83,6 +83,10 @@ export async function runTurn(
     planId?: string | null;
     /** Force read-only execution for every task in this turn. */
     readOnly?: boolean;
+    /** Space-manager tool scope override for auto-woken review turns. */
+    spaceAdminMode?: 'full' | 'orchestrate_only' | 'read_only';
+    delegationDepth?: number;
+    delegationChainId?: string;
   },
 ): Promise<TaskOutcome[]> {
   // Started together on purpose: two agents answering one question should take
@@ -96,6 +100,9 @@ export async function runTurn(
         task,
         planId: input.planId,
         readOnly: input.readOnly,
+        spaceAdminMode: input.spaceAdminMode,
+        delegationDepth: input.delegationDepth,
+        delegationChainId: input.delegationChainId,
         followUps,
       }),
     ),
@@ -157,6 +164,9 @@ export function runTask(
     task: AgentTaskRow;
     planId?: string | null;
     readOnly?: boolean;
+    spaceAdminMode?: 'full' | 'orchestrate_only' | 'read_only';
+    delegationDepth?: number;
+    delegationChainId?: string;
     followUps?: Promise<TaskOutcome>[];
   },
 ): Promise<TaskOutcome> {
@@ -176,6 +186,9 @@ async function runTaskOnce(
     task: AgentTaskRow;
     planId?: string | null;
     readOnly?: boolean;
+    spaceAdminMode?: 'full' | 'orchestrate_only' | 'read_only';
+    delegationDepth?: number;
+    delegationChainId?: string;
     followUps?: Promise<TaskOutcome>[];
   },
 ): Promise<TaskOutcome> {
@@ -286,6 +299,9 @@ async function runTaskOnce(
         driver: driver!,
         permissionMode: session.permission_mode as never,
         ...(input.readOnly ? { readOnly: true } : {}),
+        ...(input.spaceAdminMode ? { spaceAdminMode: input.spaceAdminMode } : {}),
+        ...(input.delegationDepth !== undefined ? { delegationDepth: input.delegationDepth } : {}),
+        ...(input.delegationChainId ? { delegationChainId: input.delegationChainId } : {}),
         model: null,
         trigger: 'user',
         // The turn already committed the user's message before any task started.

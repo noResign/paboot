@@ -75,6 +75,10 @@ export interface StartSessionRunInput {
   permissionMode: ProductPermissionMode;
   /** Effective run ceiling; peer contracts may tighten the local agent. */
   readOnly?: boolean;
+  /** Space-manager tool scope override for auto-woken review turns. */
+  spaceAdminMode?: 'full' | 'orchestrate_only' | 'read_only';
+  delegationDepth?: number;
+  delegationChainId?: string;
   /** This run's prompt carries remote-peer text; latch the taint boundary. */
   untrustedInput?: boolean;
   /** Do not mount shell tools for this run. */
@@ -533,6 +537,9 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
               ...(agent.systemRole ? { agentSystemRole: agent.systemRole } : {}),
             }
           : {}),
+        ...(input.spaceAdminMode ? { spaceAdminMode: input.spaceAdminMode } : {}),
+        ...(input.delegationDepth !== undefined ? { delegationDepth: input.delegationDepth } : {}),
+        ...(input.delegationChainId ? { delegationChainId: input.delegationChainId } : {}),
         prompt: promptSent,
         rawPrompt: prompt,
         cwd: runCwd,

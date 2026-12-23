@@ -161,7 +161,7 @@ export function createSpaceReadTools(
         name: 'space_get_session_status',
         title: '查看子会话状态',
         description:
-          '查看指定会话或当前会话派发的全部子会话的实时状态（running / waiting_permission / failed / idle）、待审批数与最新回复摘要。省略 sessionId 时按 limit/offset 分页返回子会话，返回 total/hasMore/offset/limit，配合 offset 可翻完超过 limit 的子会话。',
+          '查看指定会话或当前会话派发的全部子会话的实时状态（running / waiting_permission / failed / idle）、待审批数、上下文占用（contextTokens / contextWindow / contextUtilization）与最新回复摘要，便于决定优先复用还是新建子会话。省略 sessionId 时按 limit/offset 分页返回子会话，返回 total/hasMore/offset/limit。',
         inputSchema: {
           type: 'object',
           properties: {

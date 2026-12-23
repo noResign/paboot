@@ -91,8 +91,14 @@ export interface DispatchTurnInput extends ParsedTurnBody {
   workspace: WorkspaceRow;
   /** Optional concise user-facing bubble text when `prompt` carries internal system payload. */
   displayPrompt?: string;
-  /** Force read-only execution for every task in this turn (e.g. auto-summary turns). */
+  /** Force read-only execution for every task in this turn (e.g. final read-only summary turns). */
   readOnly?: boolean;
+  /** Space-manager tool scope override (e.g. `orchestrate_only` during bounded autonomous review turns). */
+  spaceAdminMode?: 'full' | 'orchestrate_only' | 'read_only';
+  /** Autonomous follow-up round depth (0 for user turns). */
+  delegationDepth?: number;
+  /** Shared delegation chain id across autonomous follow-up rounds of one user turn. */
+  delegationChainId?: string;
   /** Optional lifecycle hook invoked once every task in this turn settles. */
   onSettled?: (
     outcomes: readonly {
@@ -294,6 +300,9 @@ export async function dispatchTurn(
     tasks: created.tasks,
     planId: input.planId,
     ...(input.readOnly ? { readOnly: true } : {}),
+    ...(input.spaceAdminMode ? { spaceAdminMode: input.spaceAdminMode } : {}),
+    ...(input.delegationDepth !== undefined ? { delegationDepth: input.delegationDepth } : {}),
+    ...(input.delegationChainId ? { delegationChainId: input.delegationChainId } : {}),
   })
     .then((outcomes) => {
       ctx.db.turns.finishTurnIfSettled(created.turn.id, Date.now());

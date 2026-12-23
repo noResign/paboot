@@ -22,6 +22,8 @@ import { upsertSkill } from '../src/skills/service.js';
 import { SPACE_INSTRUCTION_STUB_PREFIX } from '../src/spaces/seed.js';
 import { SpaceAdminContextSource, SpaceAdminToolProvider } from '../src/runtimes/builtin/space-admin/index.js';
 import {
+  LOW_QUOTA_UTILIZATION_PERCENT,
+  MAX_AUTO_FOLLOWUP_ROUNDS,
   MAX_CONCURRENT_CHILDREN,
   SPACE_MANAGER_DEFAULT_NAME,
   SPACE_MANAGER_ROLE,
@@ -40,8 +42,10 @@ import {
   listWorkspaceQuickPrompts,
   listWorkspaceSessions,
   manageWorkspaceQuickPrompts,
+  rankPreferredRuntimes,
   readWorkspaceSession,
   searchWorkspaceSessions,
+  selectRuntimeForDelegation,
   sendToWorkspaceSession,
   updateWorkspaceBot,
   updateWorkspaceSettings,
@@ -820,6 +824,9 @@ describe('space-admin child session delegation', () => {
       agentId: string | null;
       permissionMode: string;
       readOnly: boolean;
+      spaceAdminMode?: string;
+      delegationDepth?: number;
+      delegationChainId?: string;
     }> = [];
     const fakeDriver = {
       id: 'builtin',
@@ -830,6 +837,9 @@ describe('space-admin child session delegation', () => {
         agentId?: string;
         permissionMode: string;
         readOnly?: boolean;
+        spaceAdminMode?: string;
+        delegationDepth?: number;
+        delegationChainId?: string;
         onEvent: (e: unknown) => void;
       }) {
         dispatchedRuns.push({
@@ -838,6 +848,9 @@ describe('space-admin child session delegation', () => {
           agentId: req.agentId ?? null,
           permissionMode: req.permissionMode,
           readOnly: req.readOnly === true,
+          spaceAdminMode: req.spaceAdminMode,
+          delegationDepth: req.delegationDepth,
+          delegationChainId: req.delegationChainId,
         });
         req.onEvent({ type: 'text_delta', text: `已完成：${req.prompt.slice(0, 24)}` });
         return {
@@ -896,15 +909,18 @@ describe('space-admin child session delegation', () => {
     // Wait briefly for child run + automatic parent summary wake-up to settle.
     await new Promise((resolve) => setTimeout(resolve, 60));
 
-    // Parent summary turn must have been automatically dispatched to the space_manager
-    // in hard read-only mode, while showing a concise user-facing bubble (no raw XML/JSON).
+    // Parent acceptance turn must have been automatically dispatched to the space_manager
+    // in bounded `orchestrate_only` mode (depth 1 <= MAX_AUTO_FOLLOWUP_ROUNDS) so it can
+    // inspect and push back if needed without gaining config-mutation tools, while showing
+    // a concise user-facing bubble (no raw XML/JSON).
     const summaryDispatch = dispatchedRuns.find(
       (r) => r.sessionId === parentSession.id && r.prompt.includes('子会话已全部执行完成'),
     );
     expect(summaryDispatch).toBeDefined();
     expect(summaryDispatch?.prompt).toContain('实现登录接口');
-    expect(summaryDispatch?.permissionMode).toBe('readOnly');
-    expect(summaryDispatch?.readOnly).toBe(true);
+    expect(summaryDispatch?.spaceAdminMode).toBe('orchestrate_only');
+    expect(summaryDispatch?.delegationDepth).toBe(1);
+    expect(summaryDispatch?.readOnly).toBe(false);
     const parentUserMsgs = db.messages
       .listSessionMessagesPage(parentSession.id, { order: 'desc', limit: 10 })
       .messages.filter((m) => m.role === 'user');
@@ -1820,5 +1836,571 @@ describe('space-admin child session delegation', () => {
     // Benign updates like display name / summary remain permitted.
     const renamedManager = updateWorkspaceBot(ctx, workspaceId, manager.id, { summary: '总控管家' });
     expect(renamedManager.summary).toBe('总控管家');
+  });
+
+  it('exposes child context usage for reuse-first decisions, bounds autonomous owner review rounds, and respects user interruptions', async () => {
+    const { ctx, db, workspaceId, workspacePath, dispatchedRuns } = makeRunnableContext();
+    const ws = db.workspaces.getWorkspace(workspaceId)!;
+    const manager = ensureWorkspaceSpaceManager(db, ws)!;
+    const coder = createWorkspaceBot(ctx, workspaceId, { name: '执行Bot', runtime: 'builtin' });
+
+    const parentSession = db.sessions.createSession({
+      id: 'sess-owner-parent',
+      runtime: 'builtin',
+      workspaceId,
+      permissionMode: 'auto',
+      cwd: workspacePath,
+      title: manager.name,
+      directAgentId: manager.id,
+    });
+    adoptLeader(db, { id: parentSession.id, workspaceId }, manager);
+
+    // 1. SpaceAdminToolProvider `orchestrate_only` exposes read + orchestration ONLY (blocks config/deletion tools).
+    const orchProvider = new SpaceAdminToolProvider(ctx, workspaceId, parentSession.id, 'run-orch', {
+      mode: 'orchestrate_only',
+      delegationDepth: 1,
+      delegationChainId: 'chain-orch',
+    });
+    const orchNames = new Set(orchProvider.list({} as never).map((d) => d.name));
+    expect(orchNames.has('space_read_session')).toBe(true);
+    expect(orchNames.has('space_get_session_status')).toBe(true);
+    expect(orchNames.has('space_send_session')).toBe(true);
+    expect(orchNames.has('space_create_session')).toBe(true);
+    expect(orchNames.has('space_cancel_session')).toBe(true);
+    expect(orchNames.has('space_delete_bot')).toBe(false);
+    expect(orchNames.has('space_write_doc')).toBe(false);
+    expect(orchNames.has('space_update_workspace_settings')).toBe(false);
+    expect(orchNames.has('space_create_bot')).toBe(false);
+
+    // 2. Context usage from persisted `usage` events surfaces in `getWorkspaceSessionStatus` & snapshot.
+    const child = await createDelegatedSession(ctx, {
+      workspaceId,
+      parentSessionId: parentSession.id,
+      parentRunId: 'run-ctx-usage',
+      title: '登录重构',
+      prompt: '检查 auth.ts',
+      bot: coder.name,
+      autoSummarize: false,
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    const latestChildRun = db.runs.listRuns(child.sessionId)[0]!;
+    db.runs.appendEvent(latestChildRun.id, 99, 'usage', {
+      type: 'usage',
+      usage: { input_tokens: 24_000, output_tokens: 1_200 },
+      contextTokens: 24_000,
+      contextWindow: 200_000,
+    });
+
+    const statusWithUsage = getWorkspaceSessionStatus(ctx, workspaceId, parentSession.id);
+    const childStat = statusWithUsage.sessions.find((s) => s.sessionId === child.sessionId);
+    expect(childStat?.contextTokens).toBe(24_000);
+    expect(childStat?.contextWindow).toBe(200_000);
+    expect(childStat?.contextUtilization).toBe(12);
+
+    const snapshot = buildSpaceAdminSnapshot(ctx, workspaceId, parentSession.id);
+    expect(snapshot).toContain('近期子会话');
+    expect(snapshot).toContain('登录重构');
+    expect(snapshot).toContain('上下文24k/200k(12%)');
+
+    // 3. Autonomous review degrades to hard readOnly once depth exceeds MAX_AUTO_FOLLOWUP_ROUNDS.
+    dispatchedRuns.length = 0;
+    await sendToWorkspaceSession(ctx, {
+      workspaceId,
+      currentSessionId: parentSession.id,
+      currentRunId: 'run-at-cap',
+      delegationDepth: MAX_AUTO_FOLLOWUP_ROUNDS,
+      delegationChainId: 'chain-at-cap',
+      targetSessionId: child.sessionId,
+      prompt: '最后一次返工',
+      autoSummarize: true,
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    const capWake = dispatchedRuns.find((r) => r.sessionId === parentSession.id);
+    expect(capWake).toBeDefined();
+    expect(capWake?.readOnly).toBe(true);
+    expect(capWake?.spaceAdminMode).toBe('read_only');
+    expect(capWake?.delegationDepth).toBe(MAX_AUTO_FOLLOWUP_ROUNDS + 1);
+
+    // 4. User sending a newer message while a child is running suppresses stale auto-wake.
+    dispatchedRuns.length = 0;
+    let releaseSlowChild!: () => void;
+    const slowDriver = {
+      id: 'builtin',
+      requiresDetection: false,
+      start(req: { sessionId: string; prompt: string; runId: string; readOnly?: boolean; spaceAdminMode?: string }) {
+        dispatchedRuns.push({
+          sessionId: req.sessionId,
+          prompt: req.prompt,
+          agentId: null,
+          permissionMode: 'auto',
+          readOnly: req.readOnly === true,
+          spaceAdminMode: req.spaceAdminMode,
+        });
+        if (req.sessionId === child.sessionId) {
+          return {
+            id: req.runId,
+            promise: new Promise<{ status: 'succeeded'; exitCode: 0; error: null }>((resolve) => {
+              releaseSlowChild = () => resolve({ status: 'succeeded', exitCode: 0, error: null });
+            }),
+            cancel: () => undefined,
+          };
+        }
+        return {
+          id: req.runId,
+          promise: Promise.resolve({ status: 'succeeded' as const, exitCode: 0, error: null }),
+          cancel: () => undefined,
+        };
+      },
+    };
+    (ctx.registry as unknown as { driver: (id: string) => unknown }).driver = (id: string) =>
+      id === 'builtin' ? slowDriver : undefined;
+
+    await sendToWorkspaceSession(ctx, {
+      workspaceId,
+      currentSessionId: parentSession.id,
+      currentRunId: 'run-interrupted-parent',
+      targetSessionId: child.sessionId,
+      prompt: '耗时任务',
+      autoSummarize: true,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    // Simulate user sending a brand-new message in parent session before child finishes.
+    db.messages.addCommittedMessage({
+      sessionId: parentSession.id,
+      role: 'user',
+      content: '先不管那个了，帮我做另一件事',
+      agentId: null,
+      turnId: null,
+      taskId: null,
+    });
+    releaseSlowChild();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(dispatchedRuns.some((r) => r.sessionId === parentSession.id)).toBe(false);
+  });
+
+  it('ranks delegated runtime by recent 10 user sessions (excluding manager/child) and skips low-quota subscriptions', async () => {
+    const { ctx, db, workspaceId, workspacePath } = makeContext();
+    const ws = db.workspaces.getWorkspace(workspaceId)!;
+    const manager = ensureWorkspaceSpaceManager(db, ws)!;
+
+    const quotas: Record<string, { billing: 'subscription' | 'api_key'; supported: boolean; windows: Array<{ id: string; label: string; utilization: number; resetsAt: null; windowMins: number }> }> = {
+      claude: {
+        billing: 'subscription',
+        supported: true,
+        windows: [{ id: 'five_hour', label: '5 小时', utilization: 40, resetsAt: null, windowMins: 300 }],
+      },
+      codex: {
+        billing: 'subscription',
+        supported: true,
+        windows: [{ id: 'primary', label: '5 小时', utilization: 30, resetsAt: null, windowMins: 300 }],
+      },
+      deepseek: {
+        billing: 'api_key',
+        supported: false,
+        windows: [],
+      },
+      builtin: {
+        billing: 'api_key',
+        supported: false,
+        windows: [],
+      },
+    };
+
+    const reg = ctx.registry as unknown as {
+      list: () => unknown[];
+      detection: (id: string) => unknown;
+      quota: (id: string) => Promise<unknown>;
+      cachedQuota: (id: string) => unknown;
+    };
+    reg.list = () => [
+      { id: 'builtin', name: 'Builtin', bin: 'builtin' },
+      { id: 'claude', name: 'Claude', bin: 'claude' },
+      { id: 'codex', name: 'Codex', bin: 'codex' },
+      { id: 'deepseek', name: 'DeepSeek', bin: 'deepseek' },
+    ];
+    reg.detection = (id: string) => ({ id, available: true });
+    reg.quota = async (id: string) => {
+      const q = quotas[id];
+      return q
+        ? { runtime: id, ...q, reason: null, planType: null, fetchedAt: Date.now(), error: null }
+        : undefined;
+    };
+    reg.cachedQuota = (id: string) => {
+      const q = quotas[id];
+      return q
+        ? { runtime: id, ...q, reason: null, planType: null, fetchedAt: Date.now(), error: null }
+        : undefined;
+    };
+
+    // Seed space-manager 1:1 session (builtin) and delegated child sessions (builtin) — MUST be excluded!
+    const mgrSession = db.sessions.createSession({
+      id: 'sess-mgr-excluded',
+      runtime: 'builtin',
+      workspaceId,
+      permissionMode: 'auto',
+      cwd: workspacePath,
+      title: manager.name,
+      directAgentId: manager.id,
+    });
+    for (let i = 0; i < 6; i += 1) {
+      db.sessions.createSession({
+        id: `sess-child-excluded-${i}`,
+        runtime: 'builtin',
+        workspaceId,
+        permissionMode: 'auto',
+        cwd: workspacePath,
+        title: `child-${i}`,
+        parentSessionId: mgrSession.id,
+      });
+    }
+
+    // Seed 6 user sessions in workspace: 4 claude, 2 codex -> claude (#1), codex (#2).
+    const insertUserSession = (id: string, runtime: string, targetWsId = workspaceId) => {
+      db.sessions.createSession({
+        id,
+        runtime,
+        workspaceId: targetWsId,
+        permissionMode: 'auto',
+        cwd: workspacePath,
+        title: id,
+      });
+    };
+    insertUserSession('u-c1', 'claude');
+    insertUserSession('u-c2', 'claude');
+    insertUserSession('u-c3', 'claude');
+    insertUserSession('u-c4', 'claude');
+    insertUserSession('u-x1', 'codex');
+    insertUserSession('u-x2', 'codex');
+
+    // A brand-new workspace with 0 sessions pads from global recent sessions -> also prefers claude.
+    const emptyWsDir = tempDir('paboot-empty-ws-');
+    const emptyWs = db.workspaces.createWorkspace({ name: 'EmptyWs', path: emptyWsDir });
+    expect(rankPreferredRuntimes(ctx, emptyWs.id, null)[0]?.runtime).toBe('claude');
+
+    // 1. Healthy quotas: picks #1 preferred (`claude`).
+    const ranked = rankPreferredRuntimes(ctx, workspaceId, null);
+    expect(ranked.slice(0, 2).map((r) => r.runtime)).toEqual(['claude', 'codex']);
+    const healthy = await selectRuntimeForDelegation(ctx, workspaceId);
+    expect(healthy.runtime).toBe('claude');
+    expect(healthy.source).toBe('recent_usage');
+    expect(healthy.skippedLowQuota).toEqual([]);
+
+    // 2. Claude drops to low quota (utilization >= 85% / remaining <= 15%): automatically falls through to #2 (`codex`).
+    quotas.claude.windows[0]!.utilization = LOW_QUOTA_UTILIZATION_PERCENT + 7; // 92% used -> 8% left
+    const fallbackToCodex = await selectRuntimeForDelegation(ctx, workspaceId);
+    expect(fallbackToCodex.runtime).toBe('codex');
+    expect(fallbackToCodex.skippedLowQuota).toEqual([
+      { runtime: 'claude', maxUtilization: 92, remainingPercent: 8 },
+    ]);
+
+    // Snapshot displays preference order & cached quota % cleanly.
+    const snap = buildSpaceAdminSnapshot(ctx, workspaceId, mgrSession.id);
+    expect(snap).toContain('自动引擎首选顺序');
+    expect(snap).toContain('claude(近10会话4次,剩8%·低额度)');
+    expect(snap).toContain('codex(近10会话2次,剩70%)');
+
+    // 3. If both claude & codex are low quota, falls through to next non-subscription available runtime (`builtin`/`deepseek`).
+    quotas.codex.windows[0]!.utilization = 95;
+    const fallbackToApiKey = await selectRuntimeForDelegation(ctx, workspaceId);
+    expect(['builtin', 'deepseek']).toContain(fallbackToApiKey.runtime);
+    expect(fallbackToApiKey.skippedLowQuota).toHaveLength(2);
+
+    // 4. If ONLY low-quota subscription runtimes exist, picks the one with highest remaining quota instead of failing.
+    reg.list = () => [
+      { id: 'claude', name: 'Claude', bin: 'claude' },
+      { id: 'codex', name: 'Codex', bin: 'codex' },
+    ];
+    const allLow = await selectRuntimeForDelegation(ctx, workspaceId);
+    expect(allLow.runtime).toBe('claude'); // 92% < 95% -> claude has more left (8% vs 5%)
+    expect(allLow.source).toBe('lowest_quota_fallback');
+  });
+
+  it('wakes the space manager incrementally as soon as one parallel child finishes (reporting stillRunning siblings) without burning sibling lineage depth', async () => {
+    const { ctx, db, workspaceId, workspacePath } = makeContext();
+    const ws = db.workspaces.getWorkspace(workspaceId)!;
+    const manager = ensureWorkspaceSpaceManager(db, ws)!;
+    const coder = createWorkspaceBot(ctx, workspaceId, { name: '并行开发', runtime: 'builtin' });
+
+    const parentSession = db.sessions.createSession({
+      id: 'sess-inc-parent',
+      runtime: 'builtin',
+      workspaceId,
+      permissionMode: 'auto',
+      cwd: workspacePath,
+      title: manager.name,
+      directAgentId: manager.id,
+    });
+    adoptLeader(db, { id: parentSession.id, workspaceId }, manager);
+
+    const parentWakes: Array<{
+      prompt: string;
+      spaceAdminMode?: string;
+      delegationDepth?: number;
+      readOnly?: boolean;
+    }> = [];
+    const childResolvers = new Map<string, () => void>();
+    const driver = {
+      id: 'builtin',
+      requiresDetection: false,
+      start(req: {
+        sessionId: string;
+        runId: string;
+        prompt: string;
+        spaceAdminMode?: string;
+        delegationDepth?: number;
+        readOnly?: boolean;
+      }) {
+        if (req.sessionId === parentSession.id) {
+          parentWakes.push({
+            prompt: req.prompt,
+            spaceAdminMode: req.spaceAdminMode,
+            delegationDepth: req.delegationDepth,
+            readOnly: req.readOnly,
+          });
+          return {
+            id: req.runId,
+            promise: Promise.resolve({ status: 'succeeded' as const, exitCode: 0, error: null }),
+            cancel: () => undefined,
+          };
+        }
+        return {
+          id: req.runId,
+          promise: new Promise<{ status: 'succeeded'; exitCode: 0; error: null }>((resolve) => {
+            childResolvers.set(req.sessionId, () =>
+              resolve({ status: 'succeeded', exitCode: 0, error: null }),
+            );
+          }),
+          cancel: () => undefined,
+        };
+      },
+    };
+    (ctx.registry as unknown as { driver: (id: string) => unknown }).driver = (id: string) =>
+      id === 'builtin' ? driver : undefined;
+
+    const fastChild = await createDelegatedSession(ctx, {
+      workspaceId,
+      parentSessionId: parentSession.id,
+      parentRunId: 'run-inc-root',
+      title: '快速子任务A',
+      prompt: '先跑 A',
+      bot: coder.name,
+      autoSummarize: true,
+    });
+    const slowChild = await createDelegatedSession(ctx, {
+      workspaceId,
+      parentSessionId: parentSession.id,
+      parentRunId: 'run-inc-root',
+      title: '慢速子任务B',
+      prompt: '再跑 B',
+      bot: coder.name,
+      autoSummarize: true,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(childResolvers.has(fastChild.sessionId)).toBe(true);
+    expect(childResolvers.has(slowChild.sessionId)).toBe(true);
+    expect(parentWakes).toHaveLength(0);
+
+    // Resolve ONLY child A -> manager must wake immediately without waiting for child B.
+    childResolvers.get(fastChild.sessionId)!();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(parentWakes).toHaveLength(1);
+    expect(parentWakes[0]?.spaceAdminMode).toBe('orchestrate_only');
+    expect(parentWakes[0]?.delegationDepth).toBe(1);
+    expect(parentWakes[0]?.prompt).toContain('部分子会话已完成');
+    expect(parentWakes[0]?.prompt).toContain('快速子任务A');
+    expect(parentWakes[0]?.prompt).toContain('stillRunning');
+    expect(parentWakes[0]?.prompt).toContain('慢速子任务B');
+
+    // Now resolve child B -> wakes cleanly as final wave with its own lineage depth still 1.
+    childResolvers.get(slowChild.sessionId)!();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(parentWakes).toHaveLength(2);
+    expect(parentWakes[1]?.spaceAdminMode).toBe('orchestrate_only');
+    expect(parentWakes[1]?.delegationDepth).toBe(1);
+    expect(parentWakes[1]?.prompt).toContain('子会话已全部执行完成');
+    expect(parentWakes[1]?.prompt).toContain('慢速子任务B');
+    expect(parentWakes[1]?.prompt).not.toContain('stillRunning');
+  });
+
+  it('supports optional resetContext on space_send_session for Bots/children, guards busy/ordinary sessions, and shows Bot 1:1 context in snapshot', async () => {
+    const { ctx, db, workspaceId, workspacePath } = makeContext();
+    const ws = db.workspaces.getWorkspace(workspaceId)!;
+    const manager = ensureWorkspaceSpaceManager(db, ws)!;
+    const architect = createWorkspaceBot(ctx, workspaceId, { name: '架构Bot', runtime: 'builtin' });
+
+    const parentSession = db.sessions.createSession({
+      id: 'sess-reset-parent',
+      runtime: 'builtin',
+      workspaceId,
+      permissionMode: 'auto',
+      cwd: workspacePath,
+      title: manager.name,
+      directAgentId: manager.id,
+    });
+    adoptLeader(db, { id: parentSession.id, workspaceId }, manager);
+
+    const seenResumes: Array<{ sessionId: string; resumeNativeSessionId?: string }> = [];
+    const deletedNativeIds: string[] = [];
+    let holdArchitectRun = false;
+    let releaseArchitectRun: (() => void) | null = null;
+    const driver = {
+      id: 'builtin',
+      requiresDetection: false,
+      start(req: { sessionId: string; runId: string; resumeNativeSessionId?: string; onNativeSessionId: (id: string) => void }) {
+        seenResumes.push({ sessionId: req.sessionId, resumeNativeSessionId: req.resumeNativeSessionId });
+        if (!req.resumeNativeSessionId) {
+          req.onNativeSessionId(`native-${seenResumes.length}`);
+        }
+        if (holdArchitectRun) {
+          return {
+            id: req.runId,
+            promise: new Promise<{ status: 'succeeded'; exitCode: 0; error: null }>((resolve) => {
+              releaseArchitectRun = () => resolve({ status: 'succeeded', exitCode: 0, error: null });
+            }),
+            cancel: () => undefined,
+          };
+        }
+        return {
+          id: req.runId,
+          promise: Promise.resolve({ status: 'succeeded' as const, exitCode: 0, error: null }),
+          cancel: () => undefined,
+        };
+      },
+      async deleteNativeSession(ref: { nativeSessionId: string }) {
+        deletedNativeIds.push(ref.nativeSessionId);
+        return 'deleted' as const;
+      },
+    };
+    (ctx.registry as unknown as { driver: (id: string) => unknown }).driver = (id: string) =>
+      id === 'builtin' ? driver : undefined;
+
+    // 1. First call creates 1:1 session for 架构Bot and records native session + usage.
+    const first = await sendToWorkspaceSession(ctx, {
+      workspaceId,
+      currentSessionId: parentSession.id,
+      currentRunId: 'run-reset-1',
+      bot: architect.name,
+      prompt: '讨论老需求',
+      autoSummarize: false,
+    });
+    expect(first.contextReset).toBe(false);
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Seed native builtin transcript + usage event to simulate an active 1:1 context.
+    const nativeThread = db.messages.createNativeThread({
+      sessionId: first.sessionId,
+      agentId: architect.id,
+    });
+    db.messages.appendNativeMessage({
+      threadId: nativeThread.id,
+      role: 'user',
+      blocks: [{ type: 'text', text: 'old context' }],
+      source: { kind: 'user' },
+    });
+    const firstRun = db.runs.listRuns(first.sessionId)[0]!;
+    db.runs.appendEvent(firstRun.id, 99, 'usage', {
+      type: 'usage',
+      usage: { input_tokens: 120_000, output_tokens: 800 },
+      contextTokens: 120_000,
+      contextWindow: 200_000,
+    });
+
+    // Snapshot surfaces 架构Bot's 1:1 sessionId, context occupancy, and recent topic
+    // so the manager can judge relevance before deciding whether to reset.
+    const snapBefore = buildSpaceAdminSnapshot(ctx, workspaceId, parentSession.id);
+    expect(snapBefore).toContain(
+      `架构Bot[builtin,1:1:${first.sessionId},上下文120k/200k(60%),最近:"讨论老需求"]`,
+    );
+
+    // 1b. If a 1:1 session was just reset with no subsequent messages, snapshot
+    //     treats its context as empty instead of leaking stale pre-reset usage/topic.
+    db.messages.addCommittedMessage({
+      sessionId: first.sessionId,
+      role: 'system',
+      content: 'context_reset',
+      agentId: architect.id,
+      turnId: null,
+      taskId: null,
+    });
+    const snapAfterManualReset = buildSpaceAdminSnapshot(ctx, workspaceId, parentSession.id);
+    expect(snapAfterManualReset).toContain('架构Bot[builtin]');
+    expect(snapAfterManualReset).not.toContain('讨论老需求');
+    expect(snapAfterManualReset).not.toContain('120k/200k');
+
+    // 2. Calling `space_send_session(bot, resetContext: true)` clears native session & builtin transcript,
+    //    inserts a `context_reset` divider, cleans up old native id, and runs fresh.
+    const second = await sendToWorkspaceSession(ctx, {
+      workspaceId,
+      currentSessionId: parentSession.id,
+      currentRunId: 'run-reset-2',
+      bot: architect.name,
+      prompt: '全新无关任务',
+      resetContext: true,
+      autoSummarize: false,
+    });
+    expect(second.sessionId).toBe(first.sessionId);
+    expect(second.contextReset).toBe(true);
+    await new Promise((r) => setTimeout(r, 40));
+
+    expect(seenResumes[1]?.resumeNativeSessionId).toBeUndefined();
+    expect(deletedNativeIds).toContain('native-1');
+    expect(db.messages.getNativeThreadForSession(first.sessionId, architect.id)).toBeUndefined();
+    const sysDividers = db.messages
+      .listMessages(first.sessionId)
+      .filter((m) => m.role === 'system' && m.content === 'context_reset');
+    expect(sysDividers).toHaveLength(2);
+    // Snapshot now reflects ONLY the post-reset topic ("全新无关任务"), not the pre-reset one.
+    const snapAfterFreshTurn = buildSpaceAdminSnapshot(ctx, workspaceId, parentSession.id);
+    expect(snapAfterFreshTurn).toContain(`架构Bot[builtin,1:1:${first.sessionId},`);
+    expect(snapAfterFreshTurn).toContain('最近:"全新无关任务"');
+    expect(snapAfterFreshTurn).not.toContain('讨论老需求');
+
+    // 3. Refuses `resetContext: true` while the target Bot is actively running.
+    holdArchitectRun = true;
+    await sendToWorkspaceSession(ctx, {
+      workspaceId,
+      currentSessionId: parentSession.id,
+      currentRunId: 'run-reset-3',
+      bot: architect.name,
+      prompt: '运行中任务',
+      autoSummarize: false,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    await expect(
+      sendToWorkspaceSession(ctx, {
+        workspaceId,
+        currentSessionId: parentSession.id,
+        currentRunId: 'run-reset-4',
+        bot: architect.name,
+        prompt: '试图打断重置',
+        resetContext: true,
+        autoSummarize: false,
+      }),
+    ).rejects.toThrow(/正在运行中，不能清空上下文/);
+    releaseArchitectRun?.();
+    await new Promise((r) => setTimeout(r, 30));
+
+    // 4. Auto-woken review turn (`delegationDepth > 0`) cannot reset an unrelated ordinary user session.
+    const ordinarySession = db.sessions.createSession({
+      id: 'sess-ordinary-user',
+      runtime: 'builtin',
+      workspaceId,
+      permissionMode: 'auto',
+      cwd: workspacePath,
+      title: '用户的普通会话',
+    });
+    await expect(
+      sendToWorkspaceSession(ctx, {
+        workspaceId,
+        currentSessionId: parentSession.id,
+        currentRunId: 'run-reset-5',
+        delegationDepth: 1,
+        delegationChainId: 'chain-reset-guard',
+        targetSessionId: ordinarySession.id,
+        prompt: '继续',
+        resetContext: true,
+        autoSummarize: false,
+      }),
+    ).rejects.toThrow(/自动验收轮不能清空用户普通会话的上下文/);
   });
 });

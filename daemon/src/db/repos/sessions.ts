@@ -5,8 +5,10 @@ import type { PermissionGrantRow, SessionRow } from '../rows/index.js';
 import { DbRepo } from './base.js';
 import {
   queryChildSessionsPage,
+  queryRecentUserSessionsForRuntimeRanking,
   queryWorkspaceSessionsPage,
   queryWorkspaceSessionTitles,
+  type RecentUserSessionRuntimeRow,
   type WorkspaceSessionTitleCursor,
 } from './session-queries.js';
 
@@ -217,6 +219,14 @@ export class SessionRepo extends DbRepo {
     } = {},
   ): { total: number; sessions: SessionRow[] } {
     return queryWorkspaceSessionsPage(this.db, workspaceId, options);
+  }
+
+  /** Recent user-initiated chat sessions for automatic delegated runtime ranking. */
+  listRecentUserSessionsForRuntimeRanking(
+    workspaceId: string,
+    limit = 10,
+  ): RecentUserSessionRuntimeRow[] {
+    return queryRecentUserSessionsForRuntimeRanking(this.db, workspaceId, limit);
   }
 
   /** Hidden sessions a remote peer is driving (`purpose='peer'`), newest first. */
