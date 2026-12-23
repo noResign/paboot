@@ -27,6 +27,7 @@ export {
   addToSession,
   adoptLeader,
   createAgent,
+  DEFAULT_HISTORY_RETENTION_DAYS,
   ensureThread,
   getAgent,
   isReservedMentionName,

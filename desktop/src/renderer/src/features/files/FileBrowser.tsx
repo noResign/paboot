@@ -55,6 +55,10 @@ interface Props {
    * and always render 改动 as the file tree (the diff lives in the viewer).
    */
   compact?: boolean;
+  /** True when the file panel currently fills the main area (chat collapsed). */
+  filled?: boolean;
+  /** Toggle full-width file panel (collapse/restore the adjacent chat column). */
+  onToggleFill?: () => void;
   /** Rendered at the head of the column when this is the whole panel. */
   onClose?: () => void;
 }
@@ -74,6 +78,8 @@ export function FileBrowser({
   onSelect,
   onDirectoryChange,
   compact = false,
+  filled = false,
+  onToggleFill,
   onClose,
 }: Props) {
   const [dir, setDir] = useState('');
@@ -263,6 +269,16 @@ export function FileBrowser({
         <button className="icon-btn" title="刷新" onClick={() => setReload((value) => value + 1)}>
           <Icon name="refresh" size={14} />
         </button>
+        {onToggleFill && (
+          <button
+            className="icon-btn"
+            title={filled ? '还原分栏（展开会话列）' : '铺满显示（收起会话列）'}
+            aria-label={filled ? '还原分栏' : '铺满显示'}
+            onClick={onToggleFill}
+          >
+            <Icon name={filled ? 'minimize' : 'maximize'} size={14} />
+          </button>
+        )}
         {onClose && (
           <button className="icon-btn" title="收起文件栏" onClick={onClose}>
             <Icon name="x" size={15} />

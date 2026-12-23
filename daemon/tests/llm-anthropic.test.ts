@@ -293,6 +293,51 @@ describe('Anthropic provider', () => {
     expect(chunks.some((chunk) => chunk.type === 'text_delta')).toBe(true);
   });
 
+  it('enables thinking and retries when an Anthropic-compatible gateway requires enable_thinking = True', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const baseUrl = await listen((req, res) => {
+      let raw = '';
+      req.setEncoding('utf8');
+      req.on('data', (chunk) => (raw += chunk));
+      req.on('end', () => {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        bodies.push(parsed);
+        if (!parsed['thinking']) {
+          res.writeHead(400, { 'content-type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              error: {
+                message: 'The value of the enable_thinking parameter is restricted to True.',
+              },
+            }),
+          );
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.end(anthropicFrames.join(''));
+      });
+    });
+
+    const provider = new AnthropicProvider({
+      id: 'dashscope-anthropic',
+      baseUrl,
+      apiKey: 'sk-test',
+      retry: { sleep: async () => undefined },
+    });
+
+    const first = await collect(provider.stream({ ...request(), model: 'qwen3-thinking' }));
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).not.toHaveProperty('thinking');
+    expect(bodies[1]).toMatchObject({ thinking: { type: 'enabled', budget_tokens: 8_192 } });
+    expect(first.some((chunk) => chunk.type === 'text_delta')).toBe(true);
+
+    // Subsequent call remembers the requirement and avoids another 400.
+    const second = await collect(provider.stream({ ...request(), model: 'qwen3-thinking' }));
+    expect(bodies).toHaveLength(3);
+    expect(bodies[2]).toMatchObject({ thinking: { type: 'enabled', budget_tokens: 8_192 } });
+    expect(second.some((chunk) => chunk.type === 'text_delta')).toBe(true);
+  });
+
   it('aggregates a hand-built chunk stream', async () => {
     async function* chunks(): AsyncIterable<LlmChunk> {
       yield { type: 'reasoning_delta', text: 'think' };
@@ -374,5 +419,76 @@ describe('Anthropic provider', () => {
     expect(downgraded).not.toHaveProperty('thinking');
     const downgradedAssistant = (downgraded['messages'] as Array<{ content: unknown[] }>)[1]!;
     expect(downgradedAssistant.content).toEqual([{ type: 'text', text: 'done' }]);
+  });
+
+  it('retries with thinking block first when unsigned tool_use omitted thinking, and evicts stale cache on policy change', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    let rejectThinking = false;
+    const baseUrl = await listen((req, res) => {
+      let raw = '';
+      req.on('data', (chunk) => {
+        raw += String(chunk);
+      });
+      req.on('end', () => {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        bodies.push(parsed);
+        if (rejectThinking && (parsed['thinking'] || parsed['enable_thinking'])) {
+          res.writeHead(400, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'thinking budget_tokens is not supported' } }));
+          return;
+        }
+        if (!rejectThinking && !parsed['thinking']) {
+          res.writeHead(400, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'enable_thinking is restricted to True' } }));
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.end(anthropicFrames.join(''));
+      });
+    });
+
+    const provider = new AnthropicProvider({
+      id: 'dashscope-edge',
+      baseUrl,
+      apiKey: 'sk-test',
+      retry: { sleep: async () => undefined },
+    });
+
+    // Path A: reasoningEffort is set, but unsigned assistant tool_use omitted thinking on first attempt.
+    await collect(
+      provider.stream({
+        ...request(),
+        model: 'qwen3-edge-thinking',
+        reasoningEffort: 'medium',
+        messages: [
+          { role: 'user', content: 'check file' },
+          {
+            role: 'assistant',
+            content: [{ type: 'tool_use', id: 'tu-1', name: 'Read', input: { file_path: 'a.ts' } }],
+          },
+          {
+            role: 'user',
+            content: [{ type: 'tool_result', toolUseId: 'tu-1', content: 'ok' }],
+          },
+        ],
+      }),
+    );
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).not.toHaveProperty('thinking');
+    expect(bodies[1]).toMatchObject({ thinking: { type: 'enabled', budget_tokens: 8_192 } });
+    expect(bodies[1]).not.toHaveProperty('enable_thinking');
+
+    // Path B: server later rejects thinking; request without reasoningEffort still downgrades & clears cache.
+    rejectThinking = true;
+    await collect(provider.stream({ ...request(), model: 'qwen3-edge-thinking' }));
+    expect(bodies).toHaveLength(4);
+    expect(bodies[2]).toHaveProperty('thinking');
+    expect(bodies[3]).not.toHaveProperty('thinking');
+    expect(bodies[3]).not.toHaveProperty('enable_thinking');
+
+    // Next call starts clean without hitting the evicted cache entry.
+    await collect(provider.stream({ ...request(), model: 'qwen3-edge-thinking' }));
+    expect(bodies).toHaveLength(5);
+    expect(bodies[4]).not.toHaveProperty('thinking');
   });
 });

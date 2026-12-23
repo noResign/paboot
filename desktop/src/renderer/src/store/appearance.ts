@@ -137,7 +137,8 @@ function load(): Stored {
       railWidth: clamp(Number(parsed.railWidth) || 300, RAIL_MIN, RAIL_MAX),
       // These default to open: an absent field means "written before this existed".
       railVisible: parsed.railVisible !== false,
-      chatVisible: parsed.chatVisible !== false,
+      // Never boot into both chat and aside collapsed (would leave a blank center).
+      chatVisible: parsed.chatVisible !== false || parsed.asideVisible !== true,
       // ...except the right panel, which the user asked to start collapsed.
       asideVisible: parsed.asideVisible === true,
       asideWidth: clamp(Number(parsed.asideWidth) || 420, ASIDE_MIN, ASIDE_MAX),
@@ -179,11 +180,17 @@ export const useAppearance = create<AppearanceState>((set, get) => ({
     persist(get());
   },
   toggleChat() {
-    set({ chatVisible: !get().chatVisible });
+    const nextChat = !get().chatVisible;
+    // Collapsing the chat column hands its width to the file panel: auto-open
+    // the file panel when it is closed so the main area never becomes blank.
+    set(nextChat ? { chatVisible: true } : { chatVisible: false, asideVisible: true });
     persist(get());
   },
   toggleAside() {
-    set({ asideVisible: !get().asideVisible });
+    const nextAside = !get().asideVisible;
+    // Closing the file panel while chat is collapsed would leave only a thin
+    // strip; restore the chat column automatically.
+    set(nextAside ? { asideVisible: true } : { asideVisible: false, chatVisible: true });
     persist(get());
   },
   setAsideWidth(asideWidth) {

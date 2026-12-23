@@ -58,6 +58,8 @@ const RESET_NATIVE_SESSION_MESSAGE = '会话记录已不存在，已重置；请
  * notifier broadcast still happen inside `startSessionRun`, so replay works).
  */
 export interface RunSink {
+  /** When set, `startSessionRun` persists `session_id` + `room_seq` in one INSERT. */
+  roomSessionId?: string;
   begin?(): void;
   frame(frame: SseFrame): void;
   end?(): void;
@@ -288,6 +290,8 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     // 往不存在的东西上挂孤儿行，所以置位后 send 直接静默。
     let runDeleted = false;
 
+    const roomSessionId = input.sink.roomSessionId;
+
     const send = (ev: NormalizedEvent): void => {
       if (runDeleted) return;
       // Thinking comes as thousands of tiny deltas per run (a long turn can
@@ -296,18 +300,28 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
       if (ev.type === 'thinking_delta') return;
       seq += 1;
       if (ev.type === 'text_delta') assistantText += ev.delta;
+      const roomSeq = roomSessionId ? ctx.db.runs.allocateRoomSeq(roomSessionId) : undefined;
       try {
-        ctx.db.runs.appendEvent(runId, seq, ev.type, ev);
+        ctx.db.runs.appendEvent(
+          runId,
+          seq,
+          ev.type,
+          ev,
+          roomSessionId && roomSeq !== undefined ? { sessionId: roomSessionId, roomSeq } : undefined,
+        );
       } catch (err) {
         log.warn('failed to persist event', err);
       }
-      const frame: SseFrame = { runId, seq, event: ev };
+      const frame: SseFrame =
+        roomSeq !== undefined ? { runId, seq, roomSeq, event: ev } : { runId, seq, event: ev };
       try {
         input.sink.frame(frame);
       } catch (err) {
         log.warn('failed to write run frame', err);
       }
-      ctx.notifier.broadcast(runId, frame);
+      // Single-run stream (`/api/runs/:id/stream`) resumes by per-run `seq`,
+      // so omit `roomSeq` to keep live SSE `id:` consistent with replay frames.
+      ctx.notifier.broadcast(runId, { runId, seq, event: ev });
     };
 
     input.sink.begin?.();

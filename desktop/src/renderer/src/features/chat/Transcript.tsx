@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { questionInteractive } from './conversationSegments';
 import { splitSummonLines } from './summonLines';
 import { splitAssistantContent } from './traceTree';
@@ -161,30 +161,47 @@ export function Transcript({
   }, [scrollRef, hidden]);
 
   // A question card is answerable only while it answers the latest user turn.
-  const lastUserIndex = messages.reduce(
-    (last, message, index) => (message.kind === 'user' ? index : last),
-    -1,
-  );
-  const lastUser = lastUserIndex >= 0 ? messages[lastUserIndex] : undefined;
-  const lastUserTurnId = lastUser?.kind === 'user' ? (lastUser.turnId ?? null) : null;
+  const { lastUserIndex, lastUserTurnId } = useMemo(() => {
+    let idx = -1;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i]?.kind === 'user') {
+        idx = i;
+        break;
+      }
+    }
+    const last = idx >= 0 ? messages[idx] : undefined;
+    return {
+      lastUserIndex: idx,
+      lastUserTurnId: last?.kind === 'user' ? (last.turnId ?? null) : null,
+    };
+  }, [messages]);
   const offset = messages.length - shown.length;
 
-  const runById = new Map<string, RunDto>();
-  for (const run of runs) runById.set(run.id, run);
+  const runById = useMemo(() => {
+    const map = new Map<string, RunDto>();
+    for (const run of runs) map.set(run.id, run);
+    return map;
+  }, [runs]);
 
-  const roundByRun = new Map<string, PanelRoundDto>();
-  const summaryRuns = new Set<string>();
-  for (const round of rounds ?? []) {
-    if (round.firstRunId) roundByRun.set(round.firstRunId, round);
-    if (round.summaryRunId) summaryRuns.add(round.summaryRunId);
-  }
+  const { roundByRun, summaryRuns } = useMemo(() => {
+    const byRun = new Map<string, PanelRoundDto>();
+    const summaries = new Set<string>();
+    for (const round of rounds ?? []) {
+      if (round.firstRunId) byRun.set(round.firstRunId, round);
+      if (round.summaryRunId) summaries.add(round.summaryRunId);
+    }
+    return { roundByRun: byRun, summaryRuns: summaries };
+  }, [rounds]);
 
   // Dedupe live/queued items against committed messages so a run transitioning
   // into `messages` never paints twice for a frame.
-  const committedRunIds = new Set<string>();
-  for (const message of messages) {
-    if (message.kind === 'assistant' && message.runId) committedRunIds.add(message.runId);
-  }
+  const committedRunIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const message of messages) {
+      if (message.kind === 'assistant' && message.runId) ids.add(message.runId);
+    }
+    return ids;
+  }, [messages]);
   const queuedReady = displayQueue.filter((answer) => !committedRunIds.has(answer.runId));
   const queuedReadyIds = new Set(queuedReady.map((answer) => answer.runId));
   const livePending = pendingAnswers.filter(
@@ -356,7 +373,7 @@ export function Transcript({
 }
 
 /** Round separator in a cabinet meeting; the digest lives here, not in a bubble. */
-function RoundDivider({ round }: { round: PanelRoundDto }) {
+const RoundDivider = memo(function RoundDivider({ round }: { round: PanelRoundDto }) {
   const title = roundDividerTitle(round);
   return (
     <div className="cabinet-round-divider" data-round={round.round} data-nav-id={`round:${round.round}`}>
@@ -371,7 +388,7 @@ function RoundDivider({ round }: { round: PanelRoundDto }) {
       {round.summary && <div className="cabinet-round-summary">{round.summary}</div>}
     </div>
   );
-}
+});
 
 /** Hover-revealed copy affordance, in place of the mobile long-press. */
 function CopyButton({ text, className = '' }: { text: string; className?: string }) {
@@ -396,7 +413,7 @@ function CopyButton({ text, className = '' }: { text: string; className?: string
   );
 }
 
-function UserRow({
+const UserRow = memo(function UserRow({
   id,
   text,
   attachmentIds,
@@ -461,9 +478,9 @@ function UserRow({
       <ContextMenu menu={menu} onClose={close} />
     </div>
   );
-}
+});
 
-export function AssistantRow({
+export const AssistantRow = memo(function AssistantRow({
   message,
   run,
   agentNames,
@@ -686,7 +703,7 @@ export function AssistantRow({
       ))}
     </>
   );
-}
+});
 
 /**
  * 稳定散布色：同一个助手在任何界面都是同一个颜色。

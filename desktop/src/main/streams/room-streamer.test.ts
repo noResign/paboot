@@ -123,4 +123,49 @@ describe('RoomStreamer startup', () => {
     expect(result).toMatchObject({ ok: false, httpCode: 401 });
     expect(calls).toBe(1);
   });
+
+  it('batches bursts of text_delta frames across read chunks and flushes immediately on non-delta boundaries', async () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(value) {
+        controller = value;
+      },
+    });
+    const client = {
+      open: async () => new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+    } as unknown as RoomStreamerDeps['client'];
+    const frameBatches: number[] = [];
+    const streamer = new RoomStreamer('room-batch', {
+      client,
+      emit: (event) => {
+        if (event.kind === 'frames') frameBatches.push(event.frames.length);
+      },
+      sleep: async () => {},
+      now: () => 0,
+      finished: () => {},
+    });
+
+    const result = await streamer.start({
+      kind: 'room',
+      streamId: 'room-batch',
+      connectionId: 'c1',
+      sessionId: 's1',
+      after: null,
+    });
+    expect(result).toMatchObject({ ok: true });
+
+    const enc = new TextEncoder();
+    // Enqueue three separate read chunks of text_delta within the same flush window,
+    // followed by a terminal status frame that must flush everything together.
+    controller.enqueue(enc.encode(frame('r1', 1, { type: 'text_delta', delta: 'a' })));
+    controller.enqueue(enc.encode(frame('r1', 2, { type: 'text_delta', delta: 'b' })));
+    controller.enqueue(enc.encode(frame('r1', 3, { type: 'text_delta', delta: 'c' })));
+    controller.enqueue(enc.encode(frame('r1', 4, { type: 'status', label: 'succeeded', terminal: true })));
+
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(frameBatches).toEqual([4]);
+    streamer.cancel();
+    controller.close();
+  });
 });

@@ -222,6 +222,7 @@ async function runTaskOnce(
   // One sink per task: the run's frames go out on the room stream tagged with the
   // agent that produced them, so clients can label the card without a lookup.
   const sink: RunSink = {
+    roomSessionId: session.id,
     frame(frame) {
       deps.publish(session.id, task.id, agent.id, frame);
     },

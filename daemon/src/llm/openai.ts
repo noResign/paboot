@@ -32,6 +32,15 @@ export interface OpenAIProviderOptions {
 }
 
 const DEFAULT_MAX_TOKENS = 16_384;
+/**
+ * Compatible gateways (e.g. DashScope Qwen3-thinking / QwQ) reject requests
+ * unless `enable_thinking: true` is explicitly sent, returning HTTP 400/422
+ * such as "The value of the enable_thinking parameter is restricted to True.".
+ */
+const ENABLE_THINKING_REQUIRED_RE =
+  /enable_thinking[\s\S]*(?:restricted\s+to|must\s+be|only\s+supports?|requires?)\s*['"`]?true\b/i;
+/** Remember `(baseUrl::model)` pairs that required `enable_thinking: true`. */
+const enableThinkingCache = new Set<string>();
 
 interface PendingToolCall {
   index: number;
@@ -67,11 +76,14 @@ export class OpenAIProvider implements LlmProvider {
   }
 
   private async *streamOnce(request: LlmRequest): AsyncGenerator<LlmChunk> {
-    const url = `${trimTrailingSlash(this.options.baseUrl)}/v1/chat/completions`;
+    const normalizedBaseUrl = trimTrailingSlash(this.options.baseUrl);
+    const url = `${normalizedBaseUrl}/v1/chat/completions`;
+    const cacheKey = `${normalizedBaseUrl}::${request.model}`;
     const includeStreamUsage = this.options.includeStreamUsage ?? true;
     const send = (
       maxTokensField: 'max_tokens' | 'max_completion_tokens',
       includeReasoningEffort: boolean,
+      enableThinking: boolean,
     ): Promise<Response> =>
       requestSse(
         url,
@@ -83,7 +95,12 @@ export class OpenAIProvider implements LlmProvider {
             authorization: `Bearer ${this.options.apiKey}`,
           },
           body: JSON.stringify(
-            buildOpenAIBody(request, { includeStreamUsage, maxTokensField, includeReasoningEffort }),
+            buildOpenAIBody(request, {
+              includeStreamUsage,
+              maxTokensField,
+              includeReasoningEffort,
+              enableThinking,
+            }),
           ),
         },
         {
@@ -95,13 +112,15 @@ export class OpenAIProvider implements LlmProvider {
       );
 
     // Newer OpenAI models reject `max_tokens`; older compatible gateways reject
-    // `max_completion_tokens` or `reasoning_effort`. Retry once without the
-    // rejected field when a 400/422 explicitly names it — no generation has started yet.
+    // `max_completion_tokens` or `reasoning_effort`, while thinking-only models
+    // (e.g. Qwen3-thinking / QwQ on DashScope) require `enable_thinking: true`.
+    // Adapt and retry before any token is generated when a 400/422 names the field.
     let activeMaxTokensField: 'max_tokens' | 'max_completion_tokens' =
       this.options.maxTokensField ?? 'max_completion_tokens';
     let includeReasoningEffort = Boolean(request.reasoningEffort);
-    let response = await send(activeMaxTokensField, includeReasoningEffort);
-    for (let attempt = 0; attempt < 2 && !response.ok; attempt += 1) {
+    let enableThinking = enableThinkingCache.has(cacheKey);
+    let response = await send(activeMaxTokensField, includeReasoningEffort, enableThinking);
+    for (let attempt = 0; attempt < 3 && !response.ok; attempt += 1) {
       const body = await response.text().catch(() => '');
       const status = response.status;
       if (
@@ -110,7 +129,7 @@ export class OpenAIProvider implements LlmProvider {
         /max_completion_tokens/i.test(body)
       ) {
         activeMaxTokensField = 'max_tokens';
-        response = await send(activeMaxTokensField, includeReasoningEffort);
+        response = await send(activeMaxTokensField, includeReasoningEffort, enableThinking);
         continue;
       }
       if (
@@ -119,7 +138,28 @@ export class OpenAIProvider implements LlmProvider {
         /reasoning_effort/i.test(body)
       ) {
         includeReasoningEffort = false;
-        response = await send(activeMaxTokensField, includeReasoningEffort);
+        response = await send(activeMaxTokensField, includeReasoningEffort, enableThinking);
+        continue;
+      }
+      if (
+        (status === 400 || status === 422) &&
+        !enableThinking &&
+        ENABLE_THINKING_REQUIRED_RE.test(body)
+      ) {
+        enableThinking = true;
+        enableThinkingCache.add(cacheKey);
+        response = await send(activeMaxTokensField, includeReasoningEffort, enableThinking);
+        continue;
+      }
+      if (
+        (status === 400 || status === 422) &&
+        enableThinking &&
+        /enable_thinking/i.test(body) &&
+        !ENABLE_THINKING_REQUIRED_RE.test(body)
+      ) {
+        enableThinking = false;
+        enableThinkingCache.delete(cacheKey);
+        response = await send(activeMaxTokensField, includeReasoningEffort, enableThinking);
         continue;
       }
       throw errorFromResponse(response, body);
@@ -255,6 +295,7 @@ export function buildOpenAIBody(
     includeStreamUsage?: boolean;
     maxTokensField?: 'max_tokens' | 'max_completion_tokens';
     includeReasoningEffort?: boolean;
+    enableThinking?: boolean;
   } = {},
 ): Record<string, unknown> {
   const messages: Record<string, unknown>[] = [];
@@ -279,6 +320,9 @@ export function buildOpenAIBody(
   if (options.includeReasoningEffort !== false && request.reasoningEffort) {
     body['reasoning_effort'] =
       request.reasoningEffort === 'xhigh' ? 'high' : request.reasoningEffort;
+  }
+  if (options.enableThinking === true) {
+    body['enable_thinking'] = true;
   }
   if (request.tools.length > 0) {
     body['tools'] = request.tools.map((tool) => ({

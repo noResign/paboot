@@ -34,6 +34,8 @@ export function useStickToBottom({ resetKey, signature }: Options): StickToBotto
   const [showJump, setShowJump] = useState(false);
   const hideTimer = useRef<number | null>(null);
 
+  const rafRef = useRef<number | null>(null);
+
   const clearHideTimer = useCallback(() => {
     if (hideTimer.current !== null) {
       window.clearTimeout(hideTimer.current);
@@ -41,7 +43,20 @@ export function useStickToBottom({ resetKey, signature }: Options): StickToBotto
     }
   }, []);
 
-  useEffect(() => clearHideTimer, [clearHideTimer]);
+  const cancelScheduledScroll = useCallback(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  useEffect(
+    () => () => {
+      clearHideTimer();
+      cancelScheduledScroll();
+    },
+    [clearHideTimer, cancelScheduledScroll],
+  );
 
   const scrollToBottom = useCallback(() => {
     const element = ref.current;
@@ -49,18 +64,28 @@ export function useStickToBottom({ resetKey, signature }: Options): StickToBotto
     element.scrollTop = element.scrollHeight;
   }, []);
 
+  const scheduleScrollToBottom = useCallback(() => {
+    if (rafRef.current !== null) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      if (!following.current) return;
+      scrollToBottom();
+    });
+  }, [scrollToBottom]);
+
   // Opening a different session starts fresh at the bottom.
   useEffect(() => {
     following.current = true;
     setShowJump(false);
     clearHideTimer();
+    cancelScheduledScroll();
     scrollToBottom();
-  }, [resetKey, scrollToBottom, clearHideTimer]);
+  }, [resetKey, scrollToBottom, clearHideTimer, cancelScheduledScroll]);
 
   useEffect(() => {
     if (!following.current) return;
-    scrollToBottom();
-  }, [signature, scrollToBottom]);
+    scheduleScrollToBottom();
+  }, [signature, scheduleScrollToBottom]);
 
   const onScroll = useCallback(() => {
     const element = ref.current;

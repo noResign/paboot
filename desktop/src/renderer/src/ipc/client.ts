@@ -271,6 +271,12 @@ export const api = {
   spaceTemplates: () =>
     request<SpaceTemplatesResponse>({ method: 'GET', path: ROUTES.spaceTemplates }),
   workspaces: () => request<WorkspacesResponse>({ method: 'GET', path: ROUTES.workspaces }),
+  /** All currently running runs across workspaces (used for topbar workspace badges). */
+  activeRuns: () =>
+    request<{ runs: Array<{ id: string; sessionId: string | null; workspaceId: string | null }> }>({
+      method: 'GET',
+      path: ROUTES.runs,
+    }),
   config: () => request<ConfigResponse>({ method: 'GET', path: ROUTES.config }),
   updateConfig: (patch: {
     defaultPermissionMode?: ProductPermissionMode;

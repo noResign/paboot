@@ -105,7 +105,7 @@ internal fun MessageList(
         }
     }
 
-    // 流式内容增长 → 跟随状态下平滑滚到底
+    // 流式内容增长 → 跟随状态下直接贴底，避免高频 delta 反复取消/重启滚动动画造成卡顿
     val lastAssistant = messages.lastOrNull() as? ChatUiMessage.Assistant
     val lastContentLen = lastAssistant?.blocks?.sumOf { block ->
         when (block) {
@@ -118,7 +118,7 @@ internal fun MessageList(
     } ?: 0
     LaunchedEffect(lastContentLen) {
         if (followBottom && messages.isNotEmpty()) {
-            listState.animateScrollToItem(bottomIndex)
+            listState.scrollToItem(bottomIndex)
         }
     }
 

@@ -30,6 +30,14 @@ export interface AnthropicProviderOptions {
 
 const ANTHROPIC_VERSION = '2023-06-01';
 const DEFAULT_MAX_TOKENS = 16_384;
+/**
+ * Compatible Anthropic gateways backed by thinking-only models (e.g. DashScope
+ * Qwen3-thinking / QwQ) translate an omitted `thinking` block into
+ * `enable_thinking: false` and return 400/422 requiring `enable_thinking = True`.
+ */
+const ENABLE_THINKING_REQUIRED_RE =
+  /enable_thinking[\s\S]*(?:restricted\s+to|must\s+be|only\s+supports?|requires?)\s*['"`]?true\b/i;
+const forcedThinkingModeCache = new Map<string, 'thinking' | 'enable_thinking'>();
 
 export class AnthropicProvider implements LlmProvider {
   readonly kind = 'anthropic' as const;
@@ -57,35 +65,85 @@ export class AnthropicProvider implements LlmProvider {
   }
 
   private async *streamOnce(request: LlmRequest): AsyncGenerator<LlmChunk> {
-    const send = (includeThinking: boolean) =>
-      requestSse(
-        `${trimTrailingSlash(this.options.baseUrl)}/v1/messages`,
-        {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            accept: 'text/event-stream',
-            'x-api-key': this.options.apiKey,
-            'anthropic-version': ANTHROPIC_VERSION,
+    const normalizedBaseUrl = trimTrailingSlash(this.options.baseUrl);
+    const cacheKey = `${normalizedBaseUrl}::${request.model}`;
+    const send = (
+      includeThinking: boolean,
+      forceThinking: boolean,
+      enableThinkingField: boolean,
+    ) => {
+      const payload = buildAnthropicBody(request, {
+        includeThinking,
+        forceThinking,
+        enableThinkingField,
+      });
+      return {
+        sentThinking: payload['thinking'] !== undefined,
+        promise: requestSse(
+          `${normalizedBaseUrl}/v1/messages`,
+          {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              accept: 'text/event-stream',
+              'x-api-key': this.options.apiKey,
+              'anthropic-version': ANTHROPIC_VERSION,
+            },
+            body: JSON.stringify(payload),
           },
-          body: JSON.stringify(buildAnthropicBody(request, { includeThinking })),
-        },
-        {
-          signal: request.signal,
-          connectTimeoutMs: this.options.connectTimeoutMs,
-          idleTimeoutMs: this.options.idleTimeoutMs,
-          fetch: this.options.fetch,
-        },
-      );
+          {
+            signal: request.signal,
+            connectTimeoutMs: this.options.connectTimeoutMs,
+            idleTimeoutMs: this.options.idleTimeoutMs,
+            fetch: this.options.fetch,
+          },
+        ),
+      };
+    };
 
-    let response = await send(true);
-    if (!response.ok && request.reasoningEffort) {
+    const cachedMode = forcedThinkingModeCache.get(cacheKey);
+    let includeThinking = true;
+    let forceThinking = cachedMode === 'thinking' || cachedMode === 'enable_thinking';
+    let enableThinkingField = cachedMode === 'enable_thinking';
+    let current = send(includeThinking, forceThinking, enableThinkingField);
+    let response = await current.promise;
+
+    for (let attempt = 0; attempt < 2 && !response.ok; attempt += 1) {
       const body = await response.text().catch(() => '');
-      if (response.status === 400 && /thinking|budget_tokens|max_tokens/i.test(body)) {
-        response = await send(false);
-      } else {
-        throw errorFromResponse(response, body);
+      const status = response.status;
+      if ((status === 400 || status === 422) && ENABLE_THINKING_REQUIRED_RE.test(body)) {
+        if (!forceThinking && !current.sentThinking) {
+          forceThinking = true;
+          forcedThinkingModeCache.set(cacheKey, 'thinking');
+          current = send(true, forceThinking, enableThinkingField);
+          response = await current.promise;
+          continue;
+        }
+        if (!enableThinkingField) {
+          forceThinking = true;
+          enableThinkingField = true;
+          forcedThinkingModeCache.set(cacheKey, 'enable_thinking');
+          current = send(true, forceThinking, enableThinkingField);
+          response = await current.promise;
+          continue;
+        }
       }
+      if (
+        status === 400 &&
+        includeThinking &&
+        (current.sentThinking || forceThinking || enableThinkingField) &&
+        !ENABLE_THINKING_REQUIRED_RE.test(body) &&
+        /thinking|budget_tokens|max_tokens/i.test(body)
+      ) {
+        includeThinking = false;
+        forceThinking = false;
+        enableThinkingField = false;
+        forcedThinkingModeCache.delete(cacheKey);
+        current = send(false, false, false);
+        response = await current.promise;
+        continue;
+      }
+      throw errorFromResponse(response, body);
     }
     if (!response.ok) {
       throw errorFromResponse(response, await response.text().catch(() => ''));
@@ -240,15 +298,19 @@ function hasUnsignedAssistantToolUseInCurrentTurn(messages: readonly LlmMessage[
 
 export function buildAnthropicBody(
   request: LlmRequest,
-  options: { includeThinking?: boolean } = {},
+  options: {
+    includeThinking?: boolean;
+    forceThinking?: boolean;
+    enableThinkingField?: boolean;
+  } = {},
 ): Record<string, unknown> {
+  const effectiveEffort = request.reasoningEffort ?? (options.forceThinking ? 'medium' : undefined);
   const allowThinking =
     options.includeThinking !== false &&
-    Boolean(request.reasoningEffort) &&
-    !hasUnsignedAssistantToolUseInCurrentTurn(request.messages);
-  const thinkingBudget = allowThinking && request.reasoningEffort
-    ? ANTHROPIC_THINKING_BUDGETS[request.reasoningEffort]
-    : undefined;
+    Boolean(effectiveEffort) &&
+    (options.forceThinking === true || !hasUnsignedAssistantToolUseInCurrentTurn(request.messages));
+  const thinkingBudget =
+    allowThinking && effectiveEffort ? ANTHROPIC_THINKING_BUDGETS[effectiveEffort] : undefined;
   // Strip historical thinking blocks whenever thinking is disabled (including
   // 400 fallback retries and unsigned-turn downgrades) so gateways that reject
   // thinking never see stale thinking blocks on retry.
@@ -271,6 +333,9 @@ export function buildAnthropicBody(
   };
   if (thinkingBudget !== undefined) {
     body['thinking'] = { type: 'enabled', budget_tokens: thinkingBudget };
+  }
+  if (options.enableThinkingField === true) {
+    body['enable_thinking'] = true;
   }
   const system = renderAnthropicSystem(request);
   if (system !== null) body['system'] = system;

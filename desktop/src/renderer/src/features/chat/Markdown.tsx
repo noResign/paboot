@@ -1,5 +1,18 @@
-import ReactMarkdown from 'react-markdown';
+import { memo } from 'react';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+
+const REMARK_PLUGINS = [remarkGfm];
+
+const MARKDOWN_COMPONENTS: Components = {
+  // Links must not navigate this window: target=_blank routes through
+  // the main process's window-open handler, which whitelists http(s).
+  a: ({ children, href }) => (
+    <a href={href} target="_blank" rel="noreferrer">
+      {children}
+    </a>
+  ),
+};
 
 /**
  * Agent output is untrusted input, so this renders to React elements rather
@@ -11,23 +24,12 @@ import remarkGfm from 'remark-gfm';
  * into an injection vector — the CSP would not save us, because the payload can
  * be plain markup and `style-src` already allows inline styles.
  */
-export function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="md">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          // Links must not navigate this window: target=_blank routes through
-          // the main process's window-open handler, which whitelists http(s).
-          a: ({ children, href }) => (
-            <a href={href} target="_blank" rel="noreferrer">
-              {children}
-            </a>
-          ),
-        }}
-      >
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
         {text}
       </ReactMarkdown>
     </div>
   );
-}
+});

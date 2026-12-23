@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import type { QuestionAnswers } from '../../types/api.js';
 import type { Db } from '../db.js';
 import { serializeModelParameters } from '../model-selection.js';
@@ -14,11 +14,39 @@ function firstNumber(record: Record<string, unknown>, keys: readonly string[]): 
 }
 
 export class RunRepo extends DbRepo {
+  private readonly roomSeqHighWater = new Map<string, number>();
+  private insertEventStmt: StatementSync | null = null;
+  private updateRoomEventStmt: StatementSync | null = null;
+
   constructor(
     readonly root: Db,
     db: DatabaseSync,
   ) {
     super(db);
+  }
+
+  private getInsertEventStmt(): StatementSync {
+    if (!this.insertEventStmt) {
+      this.insertEventStmt = this.db.prepare(
+        `INSERT INTO events (run_id, seq, type, payload, session_id, room_seq, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      );
+    }
+    return this.insertEventStmt;
+  }
+
+  private getUpdateRoomEventStmt(): StatementSync {
+    if (!this.updateRoomEventStmt) {
+      this.updateRoomEventStmt = this.db.prepare(
+        `UPDATE events SET session_id = ?, room_seq = ? WHERE run_id = ? AND seq = ?`,
+      );
+    }
+    return this.updateRoomEventStmt;
+  }
+
+  private noteRoomSeq(sessionId: string, roomSeq: number): void {
+    const prev = this.roomSeqHighWater.get(sessionId) ?? 0;
+    if (roomSeq > prev) this.roomSeqHighWater.set(sessionId, roomSeq);
   }
 
   setRunRemoteRunId(id: string, remoteRunId: string): void {
@@ -37,14 +65,34 @@ export class RunRepo extends DbRepo {
   }
 
   /**
-   * Next room-wide frame position for this session.
+   * Next room-wide frame position for this session (read-only peek).
    *
    * One counter per session over every agent's frames. A single number is what
    * lets a reconnecting client say "I have seen up to N" instead of tracking a
    * cursor per run, which is the whole point of multiplexing the room stream.
    */
   nextRoomSeq(sessionId: string): number {
-    return this.root.sessions.maxRoomSeq(sessionId) + 1;
+    const cached = this.roomSeqHighWater.get(sessionId) ?? 0;
+    return Math.max(cached, this.root.sessions.maxRoomSeq(sessionId)) + 1;
+  }
+
+  /**
+   * Allocate the next monotonic `room_seq` for a session in O(1) memory after
+   * the first lookup, avoiding two `SELECT` queries per streaming delta.
+   */
+  allocateRoomSeq(sessionId: string): number {
+    let current = this.roomSeqHighWater.get(sessionId);
+    if (current === undefined) {
+      current = this.root.sessions.maxRoomSeq(sessionId);
+    }
+    const next = current + 1;
+    this.roomSeqHighWater.set(sessionId, next);
+    return next;
+  }
+
+  /** Drop cached sequence state when a session is deleted. */
+  clearRoomSeqCache(sessionId: string): void {
+    this.roomSeqHighWater.delete(sessionId);
   }
 
   /** Replay a room's frames after a cursor, oldest first. */
@@ -324,20 +372,16 @@ export class RunRepo extends DbRepo {
     payload: unknown,
     room?: { sessionId: string; roomSeq: number },
   ): void {
-    this.db
-      .prepare(
-        `INSERT INTO events (run_id, seq, type, payload, session_id, room_seq, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        runId,
-        seq,
-        type,
-        JSON.stringify(payload),
-        room?.sessionId ?? null,
-        room?.roomSeq ?? null,
-        Date.now(),
-      );
+    if (room) this.noteRoomSeq(room.sessionId, room.roomSeq);
+    this.getInsertEventStmt().run(
+      runId,
+      seq,
+      type,
+      JSON.stringify(payload),
+      room?.sessionId ?? null,
+      room?.roomSeq ?? null,
+      Date.now(),
+    );
   }
 
   /**
@@ -357,9 +401,8 @@ export class RunRepo extends DbRepo {
     sessionId: string,
     roomSeq: number,
   ): void {
-    const updated = this.db
-      .prepare(`UPDATE events SET session_id = ?, room_seq = ? WHERE run_id = ? AND seq = ?`)
-      .run(sessionId, roomSeq, runId, seq);
+    this.noteRoomSeq(sessionId, roomSeq);
+    const updated = this.getUpdateRoomEventStmt().run(sessionId, roomSeq, runId, seq);
     if (Number(updated.changes) > 0) return;
     this.appendEvent(runId, seq, type, payload, { sessionId, roomSeq });
   }

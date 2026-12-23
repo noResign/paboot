@@ -348,12 +348,13 @@ private final class BotEditorViewController: UIViewController {
     private let runtimeControl = UISegmentedControl()
     private let permissionControl = UISegmentedControl(items: ["只读（不改代码）", "可写（允许修改）"])
     private let instructionsView = UITextView()
-    private let retentionControl = UISegmentedControl(items: ["永久", "7天", "30天", "90天", "自定义"])
+    private let retentionControl = UISegmentedControl(items: ["永久", "3天", "7天", "30天", "90天", "自定义"])
     private let customDaysField = UITextField()
     private let errorLabel = UILabel()
     private var runtimeIds: [String] = []
 
-    private static let retentionPresets: [Int?] = [nil, 7, 30, 90]
+    private static let defaultRetentionDays = 7
+    private static let retentionPresets: [Int?] = [nil, 3, 7, 30, 90]
 
     init(viewModel: BotManagementViewModel, existing: AgentProfileDetailDto?) {
         self.viewModel = viewModel
@@ -478,7 +479,8 @@ private final class BotEditorViewController: UIViewController {
         }
 
         addSectionLabel("1:1 聊天记录保留")
-        let initialRetention = existing?.historyRetentionDays
+        retentionControl.apportionsSegmentWidthsByContent = true
+        let initialRetention: Int? = existing == nil ? Self.defaultRetentionDays : existing?.historyRetentionDays
         if let presetIdx = Self.retentionPresets.firstIndex(where: { $0 == initialRetention }) {
             retentionControl.selectedSegmentIndex = presetIdx
             customDaysField.isHidden = true

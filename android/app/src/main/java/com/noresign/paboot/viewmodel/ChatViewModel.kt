@@ -265,6 +265,14 @@ class ChatViewModel(
     private var roomCursor: Long? = null
     private var turnSending = false
 
+    /** 高频 text_delta 短期缓冲：按 ~48ms 批量合帧写回 StateFlow，减少列表拷贝与 Compose 重组。 */
+    private data class BufferedTextDelta(
+        val agentId: String?,
+        val text: StringBuilder = StringBuilder(),
+    )
+    private val pendingTextDeltas = LinkedHashMap<String, BufferedTextDelta>()
+    private var deltaFlushJob: Job? = null
+
     /** 会话级提示流（别的端开始的 run / 标题变化）；与 room 流相互独立。 */
     private var sessionWatchJob: Job? = null
     /** 上次从服务端拿到的 recency，用来发现「离线期间跑完的 run」。 */
@@ -1087,13 +1095,15 @@ class ChatViewModel(
                             handleRoomFrame(sid, evt.frame)
                         }
                         is ChatStreamEvent.Failed -> {
+                            flushPendingTextDeltas()
                             if (evt.httpCode == 401 || evt.httpCode == 403 || evt.httpCode == 404) {
                                 fatal = true
                             }
                         }
-                        ChatStreamEvent.Closed -> Unit
+                        ChatStreamEvent.Closed -> flushPendingTextDeltas()
                     }
                 }
+                flushPendingTextDeltas()
                 if (!isActive || fatal || sessionId != sid || gen != roomStreamGen) break
                 attempt = if (reached) 0 else attempt + 1
                 if (_streaming.value) _reconnecting.value = true
@@ -1108,11 +1118,74 @@ class ChatViewModel(
         roomStreamGen++
         roomStreamJob?.cancel()
         roomStreamJob = null
+        deltaFlushJob?.cancel()
+        deltaFlushJob = null
+        pendingTextDeltas.clear()
         _reconnecting.value = false
+    }
+
+    private fun scheduleDeltaFlush() {
+        if (deltaFlushJob?.isActive == true) return
+        deltaFlushJob = viewModelScope.launch {
+            delay(DELTA_FLUSH_MS)
+            deltaFlushJob = null
+            flushPendingTextDeltas()
+        }
+    }
+
+    private fun flushPendingTextDeltas() {
+        deltaFlushJob?.cancel()
+        deltaFlushJob = null
+        if (pendingTextDeltas.isEmpty()) return
+        val batch = pendingTextDeltas.entries.map { (runId, entry) ->
+            Triple(runId, entry.agentId, entry.text.toString())
+        }
+        pendingTextDeltas.clear()
+        _messages.update { list ->
+            val mutable = list.toMutableList()
+            for ((runId, agentId, delta) in batch) {
+                if (delta.isEmpty()) continue
+                val idx = mutable.indexOfLast { it is ChatUiMessage.Assistant && it.runId == runId }
+                val current = if (idx >= 0) {
+                    mutable[idx] as ChatUiMessage.Assistant
+                } else {
+                    ChatUiMessage.Assistant(
+                        done = false,
+                        runId = runId,
+                        agentId = agentId,
+                    )
+                }
+                var updated = updateAssistant(current, NormalizedEvent.TextDelta(delta))
+                if (agentId != null && updated.agentId == null) {
+                    updated = updated.copy(agentId = agentId)
+                }
+                if (idx >= 0) {
+                    mutable[idx] = updated
+                } else {
+                    mutable.add(updated)
+                }
+            }
+            mutable
+        }
     }
 
     private fun handleRoomFrame(sid: String, frame: SseFrame) {
         val e = frame.event
+        if (e is NormalizedEvent.TextDelta && frame.runId.isNotBlank()) {
+            val runId = frame.runId
+            if (runId !in knownRunIds) knownRunIds = knownRunIds + runId
+            _runId.value = runId
+            _streaming.value = true
+            RunWatchCenter.watch(runId, sid, _sessionTitle.value)
+            val entry = pendingTextDeltas.getOrPut(runId) {
+                BufferedTextDelta(agentId = frame.agentId)
+            }
+            entry.text.append(e.delta)
+            scheduleDeltaFlush()
+            return
+        }
+        // 非 delta 边界帧（工具/状态/结束/错误/提问等）先冲刷已攒正文，保持严格时间序。
+        flushPendingTextDeltas()
         if (e is NormalizedEvent.UserMessage) {
             reconcileUserMessage(e)
             return
@@ -1927,6 +2000,7 @@ class ChatViewModel(
     }
 
     fun stop() {
+        flushPendingTextDeltas()
         val sid = sessionId
         val rid = _runId.value
         _messages.update { list ->
@@ -1962,5 +2036,7 @@ class ChatViewModel(
         /** 约 0.25s 的 16 kHz 16-bit 单声道 PCM；更短的录音直接判为「未识别」。 */
         const val MIN_VOICE_BYTES = 8_000
         const val CONTEXT_RESET_MARKER = "context_reset"
+        /** 高频 text_delta 批量合帧窗口（ms），平衡流式跟手度与 Compose 重组开销。 */
+        const val DELTA_FLUSH_MS = 48L
     }
 }

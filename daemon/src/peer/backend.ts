@@ -126,8 +126,19 @@ export function startPeerTaskRun(ctx: AppContext, input: PeerTaskRunInput): Peer
           }
           const event = frame.event as unknown as NormalizedEvent;
           if (frame.seq > lastSeq) lastSeq = frame.seq;
-          ctx.db.runs.appendEvent(runId, frame.seq, event.type, event);
-          const out: SseFrame = { runId, seq: frame.seq, event };
+          const roomSessionId = input.sink.roomSessionId;
+          const roomSeq = roomSessionId ? ctx.db.runs.allocateRoomSeq(roomSessionId) : undefined;
+          ctx.db.runs.appendEvent(
+            runId,
+            frame.seq,
+            event.type,
+            event,
+            roomSessionId && roomSeq !== undefined ? { sessionId: roomSessionId, roomSeq } : undefined,
+          );
+          const out: SseFrame =
+            roomSeq !== undefined
+              ? { runId, seq: frame.seq, roomSeq, event }
+              : { runId, seq: frame.seq, event };
           try {
             input.sink.frame(out);
           } catch {

@@ -621,7 +621,7 @@ final class ChatViewController: UIViewController {
 
     private func bind() {
         viewModel.$state
-            .throttle(for: .milliseconds(80), scheduler: RunLoop.main, latest: true)
+            .throttle(for: .milliseconds(60), scheduler: RunLoop.main, latest: true)
             .sink { [weak self] state in
                 self?.render(state)
             }
@@ -700,9 +700,6 @@ final class ChatViewController: UIViewController {
             }
         }
 
-        if canAutoScroll {
-            scrollToBottom()
-        }
         jumpButton.isHidden = isFollowingBottom || ids.isEmpty
     }
 

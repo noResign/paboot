@@ -650,6 +650,7 @@ export class SessionRepo extends DbRepo {
    */
   deleteSession(id: string): void {
     this.root.transaction(() => this.deleteSessionRows(id));
+    this.root.runs.clearRoomSeqCache(id);
   }
 
   private deleteSessionRows(id: string): void {

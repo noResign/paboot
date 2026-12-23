@@ -657,6 +657,17 @@ describe('room membership API', () => {
 
   it('persists and validates per-Bot historyRetentionDays on create and patch', async () => {
     const h = await startApi();
+    const defaultRes = await h.request('POST', `/api/workspaces/${h.workspaceId}/agents`, {
+      name: '默认保留',
+      kind: 'runtime',
+      runtime: 'claude',
+    });
+    expect(defaultRes.status).toBe(201);
+    expect(
+      ((await defaultRes.json()) as { agent: { historyRetentionDays: number | null } }).agent
+        .historyRetentionDays,
+    ).toBe(7);
+
     const badCreate = await h.request('POST', `/api/workspaces/${h.workspaceId}/agents`, {
       name: '坏参数',
       kind: 'runtime',

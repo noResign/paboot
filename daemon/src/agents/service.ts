@@ -51,6 +51,8 @@ export const MAX_SUMMARY_CHARS = 40;
 export const ROOM_MAX_MEMBERS = 8;
 export const MIN_HISTORY_RETENTION_DAYS = 1;
 export const MAX_HISTORY_RETENTION_DAYS = 365;
+/** Default 1:1 direct-bot history retention when omitted on create. */
+export const DEFAULT_HISTORY_RETENTION_DAYS = 7;
 const MAX_INSTRUCTIONS_CHARS = 20_000;
 /** `@all` / `@全体` are routing keywords, so they cannot also be agent names. */
 const RESERVED_MENTION_NAMES = new Set(['all', '全体']);
@@ -131,7 +133,10 @@ export function createAgent(
     permissionCeiling: normalizeCeiling(input.permissionCeiling, kind, input.readOnly ?? false),
     skills: input.skills ?? null,
     budget: input.budget ?? null,
-    historyRetentionDays: normalizeHistoryRetentionDays(input.historyRetentionDays),
+    historyRetentionDays:
+      input.historyRetentionDays === undefined
+        ? DEFAULT_HISTORY_RETENTION_DAYS
+        : normalizeHistoryRetentionDays(input.historyRetentionDays),
     templateBotKey: input.templateBotKey ?? null,
     systemRole: input.systemRole ?? null,
     heavy: input.heavy ?? false,

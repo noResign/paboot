@@ -21,8 +21,8 @@ interface RuntimeOption {
   available: boolean;
 }
 
-type RetentionMode = 'forever' | '7' | '14' | '30' | '90' | 'custom';
-const RETENTION_PRESETS = ['7', '14', '30', '90'] as const;
+type RetentionMode = 'forever' | '3' | '7' | '14' | '30' | '90' | 'custom';
+const RETENTION_PRESETS = ['3', '7', '14', '30', '90'] as const;
 
 interface Draft {
   name: string;
@@ -41,8 +41,8 @@ const EMPTY_DRAFT: Draft = {
   instructions: '',
   runtime: '',
   readOnly: true,
-  retentionMode: 'forever',
-  retentionCustom: '30',
+  retentionMode: '7',
+  retentionCustom: '7',
 };
 
 function retentionDraftFromDays(
@@ -144,6 +144,7 @@ function BotOptionsRow({
               }}
             >
               <option value="forever">永久保留</option>
+              <option value="3">最近 3 天</option>
               <option value="7">最近 7 天</option>
               <option value="14">最近 14 天</option>
               <option value="30">最近 30 天</option>
@@ -525,8 +526,8 @@ export function AgentSection({ currentWorkspaceId }: { currentWorkspaceId?: stri
       name: '',
       summary: '',
       instructions: '',
-      retentionMode: 'forever',
-      retentionCustom: '30',
+      retentionMode: '7',
+      retentionCustom: '7',
     }));
     setIdea('');
     setNotice(`已创建「${res.data.agent.name}」。在会话里输入 @ 即可把它拉进房间。`);

@@ -22,8 +22,7 @@ export function sseHeaders(): Record<string, string> {
 export function writeSseFrame(res: ServerResponse, frame: SseFrame): void {
   if (res.writableEnded) return;
   try {
-    res.write(`id: ${frame.roomSeq ?? frame.seq}\n`);
-    res.write(`data: ${JSON.stringify(frame)}\n\n`);
+    res.write(`id: ${frame.roomSeq ?? frame.seq}\ndata: ${JSON.stringify(frame)}\n\n`);
   } catch {
     // connection already gone — nothing to do
   }

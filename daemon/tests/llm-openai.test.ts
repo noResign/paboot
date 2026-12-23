@@ -294,4 +294,44 @@ describe('OpenAI-compatible provider', () => {
     expect(calls).toBe(2);
     expect(chunks).toContainEqual({ type: 'text_delta', text: 'ok' });
   });
+
+  it('retries with enable_thinking: true when a thinking-only gateway requires it and caches the requirement', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const baseUrl = await listen((req, res) => {
+      let raw = '';
+      req.setEncoding('utf8');
+      req.on('data', (chunk) => (raw += chunk));
+      req.on('end', () => {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        bodies.push(parsed);
+        if (parsed['enable_thinking'] !== true) {
+          res.writeHead(400, { 'content-type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              error: {
+                message: 'The value of the enable_thinking parameter is restricted to True.',
+              },
+            }),
+          );
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        for (const frame of openAIFrames) res.write(frame);
+        res.end();
+      });
+    });
+
+    const provider = new OpenAIProvider({ id: 'dashscope', baseUrl, apiKey: 'sk-test' });
+    const first = await collect(provider.stream({ ...request(), model: 'qwen3-thinking' }));
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).not.toHaveProperty('enable_thinking');
+    expect(bodies[1]).toMatchObject({ enable_thinking: true });
+    expect(first.some((chunk) => chunk.type === 'text_delta')).toBe(true);
+
+    // Second call to the same baseUrl + model sends enable_thinking immediately without a 400 round trip.
+    const second = await collect(provider.stream({ ...request(), model: 'qwen3-thinking' }));
+    expect(bodies).toHaveLength(3);
+    expect(bodies[2]).toMatchObject({ enable_thinking: true });
+    expect(second.some((chunk) => chunk.type === 'text_delta')).toBe(true);
+  });
 });

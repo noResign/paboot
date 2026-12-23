@@ -289,8 +289,9 @@ export function registerAgentsRoutes(app: Express, ctx: AppContext): void {
         skills: Array.isArray(body.skills) ? body.skills.map(String) : null,
         budget:
           body.budget && typeof body.budget === 'object' ? (body.budget as { maxSteps?: number; maxToolCalls?: number }) : null,
-        historyRetentionDays:
-          body.historyRetentionDays === undefined ? null : (body.historyRetentionDays as number | null),
+        ...(body.historyRetentionDays !== undefined
+          ? { historyRetentionDays: body.historyRetentionDays as number | null }
+          : {}),
         heavy: body.heavy === true,
         enabled: body.enabled !== false,
       });

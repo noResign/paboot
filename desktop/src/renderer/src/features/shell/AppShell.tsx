@@ -9,6 +9,12 @@ import {
   workspaceLabel,
 } from '../../store/workspaceList';
 import { lastWorkspaceIdentity, readLastWorkspace, writeLastWorkspace } from '../../store/lastWorkspace';
+import {
+  readPinnedWorkspaces,
+  resolveBarWorkspaces,
+  togglePinnedWorkspace,
+  writePinnedWorkspaces,
+} from '../../store/pinnedWorkspaces';
 import { lastSessionKey, readLastSession, writeLastSession } from '../../store/lastSession';
 import { readPersonalWelcomeDone, writePersonalWelcomeDone } from '../../store/personalWelcome';
 import { useChat, type NewSessionOptions } from '../../store/chat';
@@ -17,7 +23,7 @@ import { bypassAllowedOf, useConfig } from '../../store/config';
 import { clampPermissionMode } from '../../../../shared/runtime-identity';
 import { apiErrorOf } from '../../../../shared/errors';
 import { ASIDE_MIN, useAppearance, type ThemePreference } from '../../store/appearance';
-import { failedKey, needsInputKey, parseNeedsInput } from '../../store/chat/selectors';
+import { failedKey, needsInputKey, parseNeedsInput, workspaceNeedsInputKey } from '../../store/chat/selectors';
 import { api } from '../../ipc/client';
 import { Icon } from '../../ui/Icon';
 import { SessionList } from '../sessions/SessionList';
@@ -30,11 +36,17 @@ import { CommandPalette } from '../palette/CommandPalette';
 import { ShortcutHelp } from '../palette/ShortcutHelp';
 import { ConnectionSwitcher } from '../connect/ConnectionSwitcher';
 import { useToolGroups } from '../chat/toolGroups';
-import { comboLabel, isEditableTarget, isModifierless, matchShortcut } from '../../shortcuts/shortcuts';
+import { comboLabel, isEditableTarget, isModifierless, matchShortcut, matchWorkspaceDigit } from '../../shortcuts/shortcuts';
 import { IS_MAC, IS_WINDOWS } from '../../ui/platform';
 import { createWindowFocus } from './windowFocus';
 import { PersonalWelcome } from './PersonalWelcome';
 import { ActivityBar, type ActivityNavItem, type ShellPage } from './ActivityBar';
+import { WorkspaceTabs } from './WorkspaceTabs';
+import {
+  resolveWorkspaceSwitchTarget,
+  workspaceViewKey,
+  type WorkspaceViewSnapshot,
+} from './workspaceViewState';
 import { ensureBuiltinShellModules } from './builtinModules';
 import { ensureCustomShellModules } from './customModules';
 import {
@@ -151,6 +163,7 @@ export function AppShell() {
   const activeChat = useChat((state) => (state.activeKey ? state.byKey[state.activeKey] : undefined));
   // Stable primitives, so a streamed token does not re-render the whole shell.
   const waitingKey = useChat((state) => needsInputKey(state.byKey));
+  const workspaceWaitingKey = useChat((state) => workspaceNeedsInputKey(state.byKey));
   const failedIds = useChat((state) => failedKey(state.failedIds));
 
   const railWidth = useAppearance((state) => state.railWidth);
@@ -200,15 +213,18 @@ export function AppShell() {
    */
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
-  const [topbarRenaming, setTopbarRenaming] = useState(false);
-  const [topbarTitleDraft, setTopbarTitleDraft] = useState('');
   const [page, setPage] = useState<Page>('chat');
   /** When set, the Tasks page shows only this session's tasks. */
   const [taskFilter, setTaskFilter] = useState<{ id: string; title: string | null } | null>(null);
   // Which settings section is showing; kept here so the palette can open one directly.
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('connection');
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
+  const [pinnedWorkspaceIds, setPinnedWorkspaceIds] = useState<string[] | null>(() =>
+    readPinnedWorkspaces(workspaceIdentity),
+  );
   const [helpOpen, setHelpOpen] = useState(false);
+  const [polledRunningWsIds, setPolledRunningWsIds] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   // The window width decides whether the rail can stay beside the file panel.
   // Tracked here (not in CSS) because the decision changes *which* column is
@@ -225,12 +241,23 @@ export function AppShell() {
   const [clearingBotHistory, setClearingBotHistory] = useState(false);
 
   const needsInput = useMemo(() => parseNeedsInput(waitingKey), [waitingKey]);
+  const workspaceNeedsInput = useMemo(
+    () => new Set(workspaceWaitingKey ? workspaceWaitingKey.split(',') : []),
+    [workspaceWaitingKey],
+  );
   const failed = useMemo(() => new Set(failedIds ? failedIds.split(',') : []), [failedIds]);
   // The loaded batch only belongs to the workspace it was fetched for. Anything
   // else — the "every workspace" answer that used to land before the default
   // workspace resolved, or a batch left over mid-switch — must not render.
   const sessions = useMemo(() => visibleSessions(scope, workspaceId), [scope, workspaceId]);
   const peerSessions = useMemo(() => visiblePeerSessions(scope, workspaceId), [scope, workspaceId]);
+  const runningWorkspaces = useMemo(() => {
+    const ids = new Set(polledRunningWsIds);
+    if (workspaceId && sessions.some((session) => session.running)) {
+      ids.add(workspaceId);
+    }
+    return ids;
+  }, [polledRunningWsIds, workspaceId, sessions]);
   const selectedWorkspace = scope.workspaces.find((workspace) => workspace.id === workspaceId) ?? null;
   const selectedWorkspaceLabel = workspaceLabel(selectedWorkspace);
   const hasDevWorkspace = useMemo(
@@ -262,6 +289,7 @@ export function AppShell() {
 
   useEffect(() => {
     setPersonalWelcomeDone(readPersonalWelcomeDone(workspaceIdentity));
+    setPinnedWorkspaceIds(readPinnedWorkspaces(workspaceIdentity));
   }, [workspaceIdentity]);
 
   useEffect(() => {
@@ -276,6 +304,8 @@ export function AppShell() {
     setSelectedId(null);
     setOverviewOpen(false);
     setOverviewReturn(null);
+    setWorkspacePickerOpen(false);
+    setPolledRunningWsIds([]);
   }, [connectionId]);
 
   // Workspaces first: they decide which workspace's sessions to ask for.
@@ -328,15 +358,37 @@ export function AppShell() {
    */
   useEffect(() => {
     if (!connectionId || !workspaceId) return;
+    let live = true;
     let inFlight = false;
+    const pollRuns = async (): Promise<void> => {
+      const res = await api.activeRuns();
+      if (!live || !res.ok) return;
+      const next = [
+        ...new Set(
+          (res.data?.runs ?? [])
+            .map((run) => run.workspaceId)
+            .filter((id): id is string => typeof id === 'string' && id.length > 0),
+        ),
+      ].sort();
+      setPolledRunningWsIds((prev) =>
+        prev.length === next.length && prev.every((id, i) => id === next[i]) ? prev : next,
+      );
+    };
+    void pollRuns();
     const timer = setInterval(() => {
       if (inFlight) return;
       inFlight = true;
-      void loadSessions(connectionId, workspaceId, { silent: true }).finally(() => {
+      void Promise.all([
+        loadSessions(connectionId, workspaceId, { silent: true }),
+        pollRuns(),
+      ]).finally(() => {
         inFlight = false;
       });
     }, SESSION_POLL_MS);
-    return () => clearInterval(timer);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
   }, [connectionId, workspaceId, loadSessions]);
 
   // Open where this device left off: the workspace it used last, then the
@@ -356,6 +408,8 @@ export function AppShell() {
   const sessionMemoryKey = lastSessionKey(workspaceIdentity, workspaceId || null);
   /** Restore at most once per workspace visit — a manual "new session" must not be undone. */
   const restoredSessionKey = useRef<string | null>(null);
+  /** Remember the page/overview/session each workspace was showing before switching away. */
+  const workspaceViewsRef = useRef<Map<string, WorkspaceViewSnapshot>>(new Map());
 
   // Remember the open session per workspace, so switching hosts restores it.
   useEffect(() => {
@@ -367,6 +421,7 @@ export function AppShell() {
   // would show an empty chat, and the selection would then be written back.
   useEffect(() => {
     if (!connectionId || !sessionMemoryKey || selectedId) return;
+    if (page !== 'chat' || overviewOpen) return;
     if (scope.loading || sessions.length === 0) return;
     if (restoredSessionKey.current === sessionMemoryKey) return;
     restoredSessionKey.current = sessionMemoryKey;
@@ -379,7 +434,17 @@ export function AppShell() {
     setPage('chat');
     setSelectedId(remembered);
     void openSession(connectionId, remembered);
-  }, [connectionId, sessionMemoryKey, selectedId, scope.loading, sessions, openSession]);
+  }, [connectionId, sessionMemoryKey, selectedId, page, overviewOpen, scope.loading, sessions, openSession]);
+
+  // Returning to `chat` after a workspace switch that restored a non-chat page
+  // leaves `selectedId` highlighted while `activeChat` was cleared by `leave()`.
+  // Re-open the selected session instead of dropping into the workspace overview.
+  useEffect(() => {
+    if (!connectionId || page !== 'chat' || overviewOpen || !selectedId) return;
+    if (activeChat?.sessionId === selectedId) return;
+    if (activeChat && activeChat.sessionId === null) return;
+    void openSession(connectionId, selectedId);
+  }, [connectionId, page, overviewOpen, selectedId, activeChat, openSession]);
 
   // The chosen workspace can disappear or be deactivated under us — fall back to
   // another enabled workspace rather than keeping a dead selection.
@@ -479,8 +544,33 @@ export function AppShell() {
   // from the session page.
   const shownWorkspaces = activeWorkspaces(scope.workspaces);
   const currentIsVisible = shownWorkspaces.some((workspace) => workspace.id === workspaceId);
-  const showWorkspaceSelect =
-    shownWorkspaces.length > 1 || (shownWorkspaces.length === 1 && !currentIsVisible);
+  const { barWorkspaces, ephemeralIds: ephemeralWorkspaceIds } = useMemo(
+    () =>
+      resolveBarWorkspaces(
+        shownWorkspaces,
+        pinnedWorkspaceIds,
+        workspaceId,
+        currentIsVisible ? null : selectedWorkspace,
+      ),
+    [shownWorkspaces, pinnedWorkspaceIds, workspaceId, currentIsVisible, selectedWorkspace],
+  );
+
+  const handleToggleWorkspacePin = useCallback(
+    (targetId: string) => {
+      const visibleIds = shownWorkspaces.map((ws) => ws.id);
+      setPinnedWorkspaceIds((prev) => {
+        const next = togglePinnedWorkspace(visibleIds, prev, targetId);
+        writePinnedWorkspaces(workspaceIdentity, next);
+        return next;
+      });
+    },
+    [shownWorkspaces, workspaceIdentity],
+  );
+
+  const handleResetWorkspacePins = useCallback(() => {
+    setPinnedWorkspaceIds(null);
+    writePinnedWorkspaces(workspaceIdentity, null);
+  }, [workspaceIdentity]);
   /*
    * Four columns are more than a 1280–1440 window can hold. The panel's width
    * is capped so the chat keeps CHAT_FLOOR even at the aside's maximum; the
@@ -515,7 +605,8 @@ export function AppShell() {
     toggleAside();
     if (!railVisible) toggleRail();
   }
-  const overlayOpen = paletteOpen || helpOpen || newSessionOpen || pendingClearBot !== null;
+  const overlayOpen =
+    paletteOpen || workspacePickerOpen || helpOpen || newSessionOpen || pendingClearBot !== null;
 
   const selectRef = useRef(select);
   selectRef.current = select;
@@ -564,11 +655,50 @@ export function AppShell() {
 
   function switchWorkspace(id: string): void {
     if (!shownWorkspaces.some((workspace) => workspace.id === id)) return;
+    if (id === workspaceId) return;
+
+    const currentViewKey = workspaceViewKey(connectionId, workspaceId || null);
+    if (currentViewKey) {
+      workspaceViewsRef.current.set(currentViewKey, {
+        page,
+        overviewOpen: page === 'chat' && mainShowsOverview,
+        selectedId: selectedId ?? activeChat?.sessionId ?? null,
+        settingsSection,
+      });
+    }
+
+    const targetViewKey = workspaceViewKey(connectionId, id);
+    const saved = targetViewKey ? workspaceViewsRef.current.get(targetViewKey) : undefined;
+    const resolved = resolveWorkspaceSwitchTarget(saved);
+    const nextMemoryKey = lastSessionKey(workspaceIdentity, id);
+
+    // Allow `lastSession` auto-restore only on first visit (or when the saved
+    // chat view had no active session), and prevent it from overriding an
+    // explicitly restored overview / non-chat page / session.
+    restoredSessionKey.current = resolved.skipLastSessionRestore ? nextMemoryKey : null;
+
     setWorkspaceId(id);
-    setSelectedId(null);
-    setOverviewOpen(false);
+    setTaskFilter(null);
+    setPage(resolved.page);
+    if (resolved.settingsSection) setSettingsSection(resolved.settingsSection);
+    setOverviewOpen(resolved.overviewOpen);
     setOverviewReturn(null);
-    useChat.getState().leave();
+    setSelectedId(resolved.selectedId);
+
+    if (resolved.openSessionId && connectionId) {
+      void openSession(connectionId, resolved.openSessionId);
+    } else {
+      useChat.getState().leave();
+    }
+  }
+
+  function stepWorkspace(delta: number): void {
+    const list = barWorkspaces.length >= 2 ? barWorkspaces : shownWorkspaces;
+    if (list.length < 2) return;
+    const index = list.findIndex((workspace) => workspace.id === workspaceId);
+    const start = index < 0 ? 0 : index;
+    const next = list[(start + delta + list.length) % list.length];
+    if (next && next.id !== workspaceId) switchWorkspace(next.id);
   }
 
   /**
@@ -760,7 +890,16 @@ export function AppShell() {
   }
 
   const actions: Record<string, () => void> = {
-    'command-palette': () => setPaletteOpen((open) => !open),
+    'command-palette': () => {
+      setWorkspacePickerOpen(false);
+      setPaletteOpen((open) => !open);
+    },
+    'workspace-switcher': () => {
+      setPaletteOpen(false);
+      setWorkspacePickerOpen((open) => !open);
+    },
+    'prev-workspace': () => stepWorkspace(-1),
+    'next-workspace': () => stepWorkspace(1),
     'new-session': () => setNewSessionOpen(true),
     'toggle-rail': toggleRailOrMakeRoom,
     'go-sessions': () => setPage('chat'),
@@ -786,10 +925,26 @@ export function AppShell() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent): void => {
+      const wsDigit = matchWorkspaceDigit(event);
+      if (wsDigit !== null) {
+        if (overlayOpen && !workspacePickerOpen) return;
+        const target = barWorkspaces[wsDigit];
+        if (!target) return;
+        event.preventDefault();
+        setWorkspacePickerOpen(false);
+        if (target.id !== workspaceId) switchWorkspace(target.id);
+        return;
+      }
       const shortcut = matchShortcut(event);
       if (!shortcut) return;
       if (isModifierless(shortcut.combo) && isEditableTarget(event.target)) return;
-      if (overlayOpen && shortcut.id !== 'command-palette') return;
+      if (
+        overlayOpen &&
+        shortcut.id !== 'command-palette' &&
+        shortcut.id !== 'workspace-switcher'
+      ) {
+        return;
+      }
       const action = actions[shortcut.id];
       if (!action) return;
       event.preventDefault();
@@ -940,18 +1095,6 @@ export function AppShell() {
     openSettings('workspaces');
   }
 
-  // Switching sessions cancels any in-flight inline title rename in the topbar.
-  useEffect(() => {
-    setTopbarRenaming(false);
-  }, [activeChat?.sessionId, page, mainShowsOverview]);
-
-  async function commitTopbarRename(): Promise<void> {
-    const next = topbarTitleDraft.trim();
-    setTopbarRenaming(false);
-    if (!activeChat?.sessionId || !next || next === activeChat.title) return;
-    await renameSession(activeChat.sessionId, next);
-  }
-
   function handleTopbarWorkspaceClick(): void {
     if (!selectedWorkspace) return;
     if (page !== 'chat') {
@@ -1005,19 +1148,12 @@ export function AppShell() {
   }
 
   const railShown = page === 'chat' && railVisible && !railStarved;
-  const topbarLeftInset = IS_MAC ? 78 : 10;
-  const topbarLeftWidth = railShown
-    ? Math.max(32, ACTIVITY_BAR_WIDTH + railWidth - topbarLeftInset)
-    : undefined;
 
   const showAside = asideVisible;
   const asideFill = page === 'chat' && !chatVisible && showAside;
 
   const activeDirectAgentId =
     activeChat?.directAgentId ?? activeChat?.pendingNew?.agentId ?? null;
-  const isActiveDirectBot = Boolean(activeDirectAgentId);
-  const canRenameInTopbar =
-    page === 'chat' && !mainShowsOverview && Boolean(activeChat?.sessionId) && !isActiveDirectBot;
   const inOverview = page === 'chat' && mainShowsOverview;
 
   const moduleContext: ShellModuleContext = {
@@ -1060,40 +1196,11 @@ export function AppShell() {
     },
   }));
 
-  const topbarContext = (() => {
-    const prefix = selectedWorkspaceLabel || null;
-    if (page === 'chat') {
-      if (mainShowsOverview) {
-        return { prefix, label: '工作区概览' };
-      }
-      if (activeChat) {
-        if (isActiveDirectBot) {
-          const botName =
-            workspaceBots.find((bot) => bot.id === activeDirectAgentId)?.name ??
-            activeChat.directAgentName ??
-            activeChat.pendingNew?.agentName ??
-            'Bot';
-          return { prefix, label: botName };
-        }
-        return {
-          prefix,
-          label: activeChat.title?.trim() || (activeChat.pendingNew ? '新会话' : '未命名会话'),
-        };
-      }
-      return { prefix, label: '会话' };
-    }
-    if (activeModule) return { prefix, label: activeModule.label };
-    return { prefix, label: '设置' };
-  })();
-
   return (
     <div className={`shell${IS_MAC ? ' darwin' : ''}${IS_WINDOWS ? ' win32' : ''}`}>
       <header className="shell-topbar">
         {page === 'chat' && (
-          <div
-            className="shell-topbar-left"
-            style={topbarLeftWidth !== undefined ? { width: topbarLeftWidth } : undefined}
-          >
+          <div className="shell-topbar-left">
             <button
               className={`shell-topbar-btn${railShown ? ' is-active' : ''}`}
               title={
@@ -1112,50 +1219,24 @@ export function AppShell() {
           </div>
         )}
 
-        <div className={`shell-topbar-center${railShown ? ' is-aligned' : ''}`}>
-          {topbarContext.prefix && (
-            <>
-              <button
-                type="button"
-                className={`shell-topbar-ws${inOverview ? ' is-active' : ''}`}
-                disabled={!selectedWorkspace}
-                title={inOverview ? (canLeaveOverview ? '返回当前会话' : '当前在工作区概览') : '打开工作区概览'}
-                onClick={handleTopbarWorkspaceClick}
-              >
-                <Icon name="folder" size={13} />
-                <span>{topbarContext.prefix}</span>
-              </button>
-              <span className="shell-topbar-sep">/</span>
-            </>
-          )}
-          {canRenameInTopbar && topbarRenaming ? (
-            <input
-              className="shell-topbar-input"
-              autoFocus
-              value={topbarTitleDraft}
-              onChange={(event) => setTopbarTitleDraft(event.target.value)}
-              onBlur={() => void commitTopbarRename()}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') void commitTopbarRename();
-                if (event.key === 'Escape') setTopbarRenaming(false);
-              }}
-            />
-          ) : canRenameInTopbar ? (
-            <button
-              type="button"
-              className="shell-topbar-title-btn"
-              title={`${topbarContext.label}（点击重命名）`}
-              onClick={() => {
-                setTopbarTitleDraft(activeChat?.title ?? '');
-                setTopbarRenaming(true);
-              }}
-            >
-              {topbarContext.label}
-            </button>
-          ) : (
-            <span className="shell-topbar-title">{topbarContext.label}</span>
-          )}
-        </div>
+        <WorkspaceTabs
+          workspaces={shownWorkspaces}
+          barWorkspaces={barWorkspaces}
+          ephemeralIds={ephemeralWorkspaceIds}
+          pinnedIds={pinnedWorkspaceIds}
+          activeId={workspaceId}
+          fallbackWorkspace={currentIsVisible ? null : selectedWorkspace}
+          runningIds={runningWorkspaces}
+          needsInputIds={workspaceNeedsInput}
+          pickerOpen={workspacePickerOpen}
+          onPickerOpenChange={setWorkspacePickerOpen}
+          onSelect={switchWorkspace}
+          onTogglePin={handleToggleWorkspacePin}
+          onResetPins={handleResetWorkspacePins}
+          onManageWorkspaces={() => openSettings('workspaces')}
+        />
+
+        <div className="shell-topbar-drag" aria-hidden="true" />
 
         <div className="shell-topbar-right">
           <ConnectionSwitcher />
@@ -1180,38 +1261,27 @@ export function AppShell() {
       {railShown && (
         <aside className="rail" style={{ width: railWidth }}>
           <div className="rail-head">
-            {(shownWorkspaces.length > 0 || selectedWorkspace) && (
-              <div className="rail-ws-row">
-                {showWorkspaceSelect ? (
-                  <select
-                    className="ws-select"
-                    value={currentIsVisible ? workspaceId : ''}
-                    onChange={(event) => switchWorkspace(event.target.value)}
-                  >
-                    {!currentIsVisible && selectedWorkspace && (
-                      <option value="" disabled>
-                        {workspaceLabel(selectedWorkspace)}（当前）
-                      </option>
-                    )}
-                    {shownWorkspaces.map((workspace) => (
-                      <option key={workspace.id} value={workspace.id}>
-                        {workspaceLabel(workspace)}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="rail-ws-label">{workspaceLabel(selectedWorkspace)}</span>
-                )}
-              </div>
-            )}
-            <button
-              className="btn soft"
-              onClick={() => setNewSessionOpen(true)}
-              title={`新建会话 ${comboLabel('new-session', IS_MAC)}`}
-            >
-              <Icon name="plus" size={15} />
-              新建会话
-            </button>
+            <div className="rail-head-actions">
+              <button
+                className="btn soft rail-new-btn"
+                onClick={() => setNewSessionOpen(true)}
+                title={`新建会话 ${comboLabel('new-session', IS_MAC)}`}
+              >
+                <Icon name="plus" size={15} />
+                新建会话
+              </button>
+              {selectedWorkspace && (
+                <button
+                  type="button"
+                  className={`rail-overview-btn${inOverview ? ' is-active' : ''}`}
+                  title={inOverview ? (canLeaveOverview ? '返回当前会话' : '当前在工作区概览') : '打开工作区概览'}
+                  aria-label="工作区概览"
+                  onClick={handleTopbarWorkspaceClick}
+                >
+                  <Icon name="folder" size={15} />
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="rail-list">
@@ -1285,12 +1355,7 @@ export function AppShell() {
                 <ChatView
                   workspaceId={workspaceId || null}
                   sessions={sessions}
-                  onRequestRename={() => {
-                    if (!activeChat?.sessionId) return;
-                    setTopbarTitleDraft(activeChat.title ?? '');
-                    setTopbarRenaming(true);
-                  }}
-                  onCollapseChat={toggleChat}
+                  onRenameSession={renameSession}
                   onOpenTasks={(sessionId, title) => {
                     setTaskFilter({ id: sessionId, title });
                     setPage('tasks');
@@ -1326,6 +1391,7 @@ export function AppShell() {
           key={connectionId ?? 'none'}
           workspaceId={workspaceId || null}
           fill={asideFill}
+          onToggleFill={page === 'chat' ? toggleChat : undefined}
           onCollapse={toggleAside}
           maxWidth={maxAsideWidth}
         />

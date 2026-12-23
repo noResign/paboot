@@ -1,3 +1,5 @@
+import { LINE_FLUSH_MS } from './constants';
+import { FrameBatcher } from './frame-batcher';
 import { ROUTES } from '../../shared/routes';
 import {
   backoffMs,
@@ -157,9 +159,17 @@ export class RoomStreamer {
     const decoder = new TextDecoder();
     const splitter = new LineSplitter();
     const parser = new SseParser();
-    // Frames are batched per read chunk: one IPC message per chunk instead of
-    // one per token keeps a fast stream from starving the renderer.
-    let pending: SseFrame[] = [];
+    // Coalesce high-frequency delta frames at ~60Hz (matching RunStreamer) so
+    // localhost token bursts do not trigger one IPC + React commit per token,
+    // while non-delta boundary frames flush immediately.
+    const batcher = new FrameBatcher();
+    const emitBatch = (): void => {
+      const batch = batcher.flush();
+      if (batch.length > 0) {
+        this.deps.emit({ streamId: this.streamId, kind: 'frames', frames: batch });
+      }
+    };
+    const flushTimer = setInterval(emitBatch, LINE_FLUSH_MS);
 
     const handleLine = (line: string): void => {
       const event = parser.feed(line);
@@ -175,7 +185,10 @@ export class RoomStreamer {
       // the old position would replay this frame, and a duplicated delta is
       // worse than a lost one for a client that applies them.
       if (typeof frame.roomSeq === 'number') this.cursor = frame.roomSeq;
-      pending.push(frame);
+      const ready = batcher.push(frame);
+      if (ready.length > 0) {
+        this.deps.emit({ streamId: this.streamId, kind: 'frames', frames: ready });
+      }
     };
 
     try {
@@ -185,19 +198,29 @@ export class RoomStreamer {
         for (const line of splitter.push(decoder.decode(value, { stream: true }))) {
           handleLine(line);
         }
-        if (pending.length > 0) {
-          this.deps.emit({ streamId: this.streamId, kind: 'frames', frames: pending });
-          pending = [];
-        }
       }
       const rest = splitter.flush();
       if (rest !== null) handleLine(rest);
-      if (pending.length > 0) {
-        this.deps.emit({ streamId: this.streamId, kind: 'frames', frames: pending });
+      const trailing = parser.flush();
+      if (trailing?.data) {
+        try {
+          const frame = JSON.parse(trailing.data) as SseFrame;
+          if (frame && typeof frame.seq === 'number') {
+            if (typeof frame.roomSeq === 'number') this.cursor = frame.roomSeq;
+            const ready = batcher.push(frame);
+            if (ready.length > 0) {
+              this.deps.emit({ streamId: this.streamId, kind: 'frames', frames: ready });
+            }
+          }
+        } catch {
+          // ignore malformed trailing frame
+        }
       }
     } catch {
       // Aborted or the socket died; the loop decides whether to reconnect.
     } finally {
+      clearInterval(flushTimer);
+      emitBatch();
       void reader.cancel().catch(() => {});
     }
     return { headersOk: true, httpCode: response.status, finished: false };

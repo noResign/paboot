@@ -59,29 +59,35 @@ export function closeSessionRoomStreams(sessionId: string): void {
 export function broadcast(
   ctx: AppContext,
   sessionId: string,
-  frame: Omit<RoomFrame, 'roomSeq'>,
+  frame: Omit<RoomFrame, 'roomSeq'> & { roomSeq?: number },
 ): void {
-  const roomSeq = ctx.db.runs.nextRoomSeq(sessionId);
-  try {
-    // The run already persisted this frame for per-run replay; tag that row
-    // instead of inserting a second copy (session notices have no row yet).
-    ctx.db.runs.appendRoomEvent(
-      frame.runId || `room:${sessionId}`,
-      frame.seq,
-      frame.event.type,
-      frame.event,
-      sessionId,
-      roomSeq,
-    );
-  } catch (err) {
-    // Still fan the frame out live, but it is now unrecoverable for a client
-    // that was not yet subscribed: with create-and-send the agent can finish
-    // before the room stream opens, and replay is the only way that client
-    // would see this frame. Log loudly enough to be actionable.
-    log.error(
-      `failed to persist room frame for ${sessionId} (seq ${frame.seq}); it cannot be replayed`,
-      err,
-    );
+  let roomSeq: number;
+  if (typeof frame.roomSeq === 'number') {
+    // Already persisted with its session/room coordinates in a single INSERT.
+    roomSeq = frame.roomSeq;
+  } else {
+    roomSeq = ctx.db.runs.allocateRoomSeq(sessionId);
+    try {
+      // The run already persisted this frame for per-run replay; tag that row
+      // instead of inserting a second copy (session notices have no row yet).
+      ctx.db.runs.appendRoomEvent(
+        frame.runId || `room:${sessionId}`,
+        frame.seq,
+        frame.event.type,
+        frame.event,
+        sessionId,
+        roomSeq,
+      );
+    } catch (err) {
+      // Still fan the frame out live, but it is now unrecoverable for a client
+      // that was not yet subscribed: with create-and-send the agent can finish
+      // before the room stream opens, and replay is the only way that client
+      // would see this frame. Log loudly enough to be actionable.
+      log.error(
+        `failed to persist room frame for ${sessionId} (seq ${frame.seq}); it cannot be replayed`,
+        err,
+      );
+    }
   }
   const full: RoomFrame = { ...frame, roomSeq };
   for (const subscriber of subscribers.get(sessionId) ?? []) subscriber.write(full);

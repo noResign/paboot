@@ -284,8 +284,8 @@ export function createSpaceWriteTools(
               description: '可选：限定可用 Skill ID 列表；省略表示全部可用。',
             },
             historyRetentionDays: {
-              type: 'integer',
-              description: '可选：1:1 聊天记录自动清理天数（1-365）。',
+              type: ['integer', 'null'],
+              description: '可选：1:1 聊天记录自动清理天数（1-365；传 null 永久保留；省略默认 7 天）。',
             },
           },
           required: ['name'],
@@ -307,7 +307,11 @@ export function createSpaceWriteTools(
             readOnly: asBoolean(input.readOnly),
             skills: input.skills === null ? null : asStringArray(input.skills),
             historyRetentionDays:
-              input.historyRetentionDays === null ? null : asNumber(input.historyRetentionDays),
+              input.historyRetentionDays === undefined
+                ? undefined
+                : input.historyRetentionDays === null
+                  ? null
+                  : asNumber(input.historyRetentionDays),
           }),
         );
       },

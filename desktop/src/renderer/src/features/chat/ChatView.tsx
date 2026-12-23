@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useChat } from '../../store/chat';
 import { api } from '../../ipc/client';
 import { formatContextUsage, contextPercent } from '../../../../shared/format';
@@ -59,10 +59,8 @@ interface Props {
   workspaceId: string | null;
   /** Workspace sessions available as forward targets. */
   sessions?: SessionDto[];
-  /** Focus the topbar's inline session-title rename input. */
-  onRequestRename?(): void;
-  /** Collapse the conversation column so the right panel gets the width. */
-  onCollapseChat(): void;
+  /** Persist an inline session title rename initiated from the chat header. */
+  onRenameSession?: (sessionId: string, title: string) => Promise<void> | void;
   /** Open the Tasks page filtered to this session. */
   onOpenTasks?: (sessionId: string, title: string | null) => void;
   /** Switch to another session (e.g. after forwarding a Bot conclusion). */
@@ -78,8 +76,7 @@ interface Props {
 export function ChatView({
   workspaceId,
   sessions = [],
-  onRequestRename,
-  onCollapseChat,
+  onRenameSession,
   onOpenTasks,
   onOpenSession,
   onClearDirectHistory,
@@ -107,6 +104,8 @@ export function ChatView({
   const setSessionSelection = useChat((state) => state.setSessionSelection);
 
   const [showPerms, setShowPerms] = useState(false);
+  const [renamingTitle, setRenamingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
   const [confirmDirectReset, setConfirmDirectReset] = useState(false);
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [clearingHistory, setClearingHistory] = useState(false);
@@ -248,20 +247,19 @@ export function ChatView({
 
   const liveBusyAgentIds = useMemo(() => {
     const ids = new Set<string>();
-    if (!chat) return ids;
-    for (const answer of chat.pendingAnswers) {
+    for (const answer of chat?.pendingAnswers ?? []) {
       if (answer.agentId) ids.add(answer.agentId);
     }
-    for (const task of chat.dispatchedTasks) {
+    for (const task of chat?.dispatchedTasks ?? []) {
       if (task.agentId) ids.add(task.agentId);
     }
-    for (const message of chat.messages) {
+    for (const message of chat?.messages ?? []) {
       if (message.kind === 'assistant' && !message.done && message.agentId) {
         ids.add(message.agentId);
       }
     }
     return ids;
-  }, [chat]);
+  }, [chat?.pendingAnswers, chat?.dispatchedTasks, chat?.messages]);
 
   const turnRailItems = useMemo(
     () => (chat ? extractTurnRailItems(chat.messages, chat.pendingAnswers, panel?.rounds) : []),
@@ -419,6 +417,7 @@ export function ChatView({
     setResetDirectError(null);
     setPermError(null);
     setForwardDraft(null);
+    setRenamingTitle(false);
   }, [chat?.key]);
 
   useEffect(() => {
@@ -429,6 +428,70 @@ export function ChatView({
 
   const directAgentId = chat?.directAgentId ?? chat?.pendingNew?.agentId ?? null;
   const isDirectBot = Boolean(directAgentId);
+  const directAgentRow = directAgentId
+    ? (sessionAgents.find((agent) => agent.id === directAgentId) ?? null)
+    : null;
+  const directWorkspaceAgent = directAgentId
+    ? (workspaceAgents.find((agent) => agent.id === directAgentId) ?? null)
+    : null;
+  const directAgentName = directAgentId
+    ? (directAgentRow?.name ??
+      directWorkspaceAgent?.name ??
+      chat?.directAgentName ??
+      chat?.pendingNew?.agentName ??
+      null)
+    : null;
+
+  const agentNameMap = useMemo(() => {
+    if (isDirectBot) {
+      return directAgentId && directAgentName
+        ? new Map([[directAgentId, directAgentName] as const])
+        : undefined;
+    }
+    if (sessionAgents.length > 0 || workspaceAgents.length > 0) {
+      return new Map([
+        ...workspaceAgents.map((agent) => [agent.id, agent.name] as const),
+        ...sessionAgents.map((agent) => [agent.id, agentDisplayName(agent)] as const),
+      ]);
+    }
+    return undefined;
+  }, [isDirectBot, directAgentId, directAgentName, sessionAgents, workspaceAgents]);
+
+  // Keep transcript callbacks referentially stable across streaming deltas so
+  // `React.memo` on `UserRow` / `AssistantRow` skips all committed history rows.
+  const latestTranscriptActionsRef = useRef({
+    resend,
+    refreshAgents,
+    directAgentName,
+  });
+  latestTranscriptActionsRef.current = {
+    resend,
+    refreshAgents,
+    directAgentName,
+  };
+
+  const handleQuote = useCallback((author: string | null, text: string) => {
+    setQuote({ author, text });
+  }, []);
+
+  const handleForward = useCallback((author: string | null, text: string) => {
+    setForwardDraft({
+      author: author ?? latestTranscriptActionsRef.current.directAgentName ?? 'Bot',
+      text,
+    });
+  }, []);
+
+  const handleResend = useCallback((text: string, attachmentIds?: string[]) => {
+    latestTranscriptActionsRef.current.resend(text, attachmentIds);
+  }, []);
+
+  const handleCancelTask = useCallback(
+    (taskId: string) => {
+      void cancelTask(taskId).then(() => latestTranscriptActionsRef.current.refreshAgents());
+    },
+    [cancelTask],
+  );
+
   const quick = useQuickPrompts({
     chatKey: chat?.key ?? null,
     isDirectBot,
@@ -486,11 +549,14 @@ export function ChatView({
     const items: MenuItem[] = [];
     // Renaming writes `PATCH /api/sessions/:id`; direct-bot chats are named
     // after their Bot and are not renamed per prompt.
-    if (current.sessionId && onRequestRename && !isDirectBot) {
+    if (current.sessionId && onRenameSession && !isDirectBot && !readOnly) {
       items.push({
         id: 'rename',
         label: '重命名会话',
-        run: onRequestRename,
+        run: () => {
+          setTitleDraft(current.title ?? '');
+          setRenamingTitle(true);
+        },
       });
     }
     if (current.sessionId && isDirectBot && directAgentId && onClearDirectHistory) {
@@ -556,7 +622,6 @@ export function ChatView({
         { id: 'tasks', label: '定时任务（需先发消息）', disabled: true, run: () => {} },
       );
     }
-    items.push({ id: 'collapse-chat', label: '收起会话列', run: onCollapseChat });
     return items;
   }
 
@@ -580,12 +645,6 @@ export function ChatView({
     setPermissionMode(res.data.mode ?? next);
   }
 
-  const directAgentRow = directAgentId
-    ? (sessionAgents.find((agent) => agent.id === directAgentId) ?? null)
-    : null;
-  const directWorkspaceAgent = directAgentId
-    ? (workspaceAgents.find((agent) => agent.id === directAgentId) ?? null)
-    : null;
   const isDirectReadOnlyBot = Boolean(
     isDirectBot && (directAgentRow?.readOnly ?? directWorkspaceAgent?.readOnly),
   );
@@ -595,13 +654,6 @@ export function ChatView({
       directWorkspaceAgent.enabled &&
       !directWorkspaceAgent.online,
   );
-  const directAgentName = directAgentId
-    ? (directAgentRow?.name ??
-      directWorkspaceAgent?.name ??
-      chat.directAgentName ??
-      chat.pendingNew?.agentName ??
-      null)
-    : null;
   const canClearDirectContext = Boolean(directAgentRow?.hasContext);
   const directAgentBusy = Boolean(
     busy ||
@@ -642,17 +694,6 @@ export function ChatView({
   }
 
   const hasTranscriptContent = chat.messages.length > 0 || liveCount > 0;
-  const agentNameMap = isDirectBot
-    ? directAgentId && directAgentName
-      ? new Map([[directAgentId, directAgentName] as const])
-      : undefined
-    : sessionAgents.length > 0 || workspaceAgents.length > 0
-      ? new Map([
-          ...workspaceAgents.map((agent) => [agent.id, agent.name] as const),
-          ...sessionAgents.map((agent) => [agent.id, agentDisplayName(agent)] as const),
-        ])
-      : undefined;
-
   const hasTurnRail = !chat.historyLoading && turnRailItems.length >= 2;
 
   const chatPanel = (
@@ -677,20 +718,10 @@ export function ChatView({
             turnSending={chat.turnSending}
             hasSession={Boolean(chat.sessionId)}
             jumpTarget={jumpTarget}
-            onCancelTask={(taskId) => {
-              void cancelTask(taskId).then(() => refreshAgents());
-            }}
-            onQuote={(author, text) => setQuote({ author, text })}
-            onForward={
-              readOnly
-                ? undefined
-                : (author, text) =>
-                    setForwardDraft({
-                      author: author ?? directAgentName ?? 'Bot',
-                      text,
-                    })
-            }
-            onResend={resend}
+            onCancelTask={handleCancelTask}
+            onQuote={handleQuote}
+            onForward={readOnly ? undefined : handleForward}
+            onResend={handleResend}
             resendDisabled={readOnly || busy || chat.historyLoading || chat.turnSending}
           />
         )}
@@ -754,6 +785,17 @@ export function ChatView({
     },
   ];
 
+  const sessionTitleLabel =
+    chat.title?.trim() || (chat.pendingNew ? '新会话' : '未命名会话');
+  const canRenameTitle = Boolean(chat.sessionId && onRenameSession && !isDirectBot && !readOnly);
+
+  async function commitTitleRename(): Promise<void> {
+    const next = titleDraft.trim();
+    setRenamingTitle(false);
+    if (!chat?.sessionId || !onRenameSession || !next || next === chat.title) return;
+    await onRenameSession(chat.sessionId, next);
+  }
+
   return (
     <div className="chat">
       <div className="chat-head">
@@ -770,9 +812,38 @@ export function ChatView({
           </>
         )}
         <div className="chat-sub">
-          {isDirectBot && directAgentName && (
+          {isDirectBot && directAgentName ? (
             <span className="direct-bot-chip" title={`1:1 直接对话 · ${directAgentName}`}>
               {directAgentName}
+            </span>
+          ) : canRenameTitle && renamingTitle ? (
+            <input
+              className="chat-head-title-input"
+              autoFocus
+              aria-label="会话标题"
+              value={titleDraft}
+              onChange={(event) => setTitleDraft(event.target.value)}
+              onBlur={() => void commitTitleRename()}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') void commitTitleRename();
+                if (event.key === 'Escape') setRenamingTitle(false);
+              }}
+            />
+          ) : canRenameTitle ? (
+            <button
+              type="button"
+              className="chat-head-title-btn"
+              title={`${sessionTitleLabel}（点击重命名）`}
+              onClick={() => {
+                setTitleDraft(chat.title ?? '');
+                setRenamingTitle(true);
+              }}
+            >
+              {sessionTitleLabel}
+            </button>
+          ) : (
+            <span className="chat-head-title" title={sessionTitleLabel}>
+              {sessionTitleLabel}
             </span>
           )}
           {/* The header names the room's leader, not whichever member last spoke. */}

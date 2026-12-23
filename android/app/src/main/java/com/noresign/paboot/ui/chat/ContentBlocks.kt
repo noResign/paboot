@@ -77,7 +77,7 @@ import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 @Composable
 internal fun TextBlock(text: String, streaming: Boolean) {
     // 全程都用 Markdown 渲染：流式期间若先纯文本、结束再排版，会在结束时整体重排"闪一下"。
-    // 流式期间正文每帧都在变，所以按 ~200ms 采样，限制 Markdown 的重解析频率。
+    // 流式期间正文每帧都在变，按 ~64ms 采样，既保持顺滑体感又限制 Markdown 的重解析频率。
     val content = if (streaming) rememberSampledText(text) else text
     // 自定义表格组件；remember 住，避免每次重组都新建 MarkdownComponents 连累整棵树重组
     val components = remember { markdownComponents(table = { model -> ChatMarkdownTable(model) }) }
@@ -162,12 +162,13 @@ private fun chatMarkdownTypography() = markdownTypography(
 
 /** 每 [intervalMs] 采样一次最新文本；流式期间用它限制 Markdown 的解析频率。 */
 @Composable
-private fun rememberSampledText(text: String, intervalMs: Long = 200L): String {
+private fun rememberSampledText(text: String, intervalMs: Long = 64L): String {
     val latest = rememberUpdatedState(text)
     val sampled by produceState(initialValue = text) {
         while (true) {
             delay(intervalMs)
-            value = latest.value
+            val current = latest.value
+            if (value != current) value = current
         }
     }
     return sampled

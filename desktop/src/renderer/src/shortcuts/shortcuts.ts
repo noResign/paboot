@@ -17,6 +17,9 @@ export interface Shortcut {
 
 export const SHORTCUTS = [
   { id: 'command-palette', combo: 'mod+k', label: '命令面板' },
+  { id: 'workspace-switcher', combo: 'mod+j', label: '快速切换工作区' },
+  { id: 'prev-workspace', combo: 'mod+alt+[', label: '上一个工作区' },
+  { id: 'next-workspace', combo: 'mod+alt+]', label: '下一个工作区' },
   { id: 'new-session', combo: 'mod+n', label: '新建会话' },
   { id: 'toggle-rail', combo: 'mod+b', label: '切换左栏显隐' },
   { id: 'go-sessions', combo: 'mod+1', label: '切到会话' },
@@ -66,15 +69,31 @@ const KEY_LABELS: Record<string, string> = { escape: 'Esc' };
 
 export interface ComboMatchInput {
   key: string;
+  /** Physical key code (e.g. `Digit1`, `BracketLeft`) so macOS Option combos still match. */
+  code?: string;
   metaKey: boolean;
   ctrlKey: boolean;
   shiftKey: boolean;
   altKey: boolean;
 }
 
+function keyFromPhysicalCode(code: string | undefined): string | null {
+  if (!code) return null;
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+  if (code === 'BracketLeft') return '[';
+  if (code === 'BracketRight') return ']';
+  if (code === 'Equal') return '=';
+  if (code === 'Minus') return '-';
+  if (code === 'Comma') return ',';
+  if (code === 'Period') return '.';
+  return null;
+}
+
 /**
- * Lenient on modifiers not named in the combo (so `mod+=` also fires for
- * `mod+shift+=`), strict on the ones that are.
+ * Lenient on `shift` when not named in the combo (so `mod+=` also fires for
+ * `mod+shift+=`), strict on `mod` and `alt` so `mod+alt+1` never collides with
+ * `mod+1`.
  */
 export function comboMatches(event: ComboMatchInput, combo: string): boolean {
   const parts = combo.split('+').map((part) => part.trim().toLowerCase());
@@ -85,11 +104,28 @@ export function comboMatches(event: ComboMatchInput, combo: string): boolean {
   const eventMod = event.metaKey || event.ctrlKey;
   if (modifiers.has('mod') !== eventMod) return false;
   if (modifiers.has('shift') && !event.shiftKey) return false;
-  if (modifiers.has('alt') && !event.altKey) return false;
+  if (modifiers.has('alt') !== event.altKey) return false;
 
   const pressed = event.key.toLowerCase();
   const accepted = KEY_ALIASES[key] ?? [key];
-  return accepted.includes(pressed);
+  if (accepted.includes(pressed)) return true;
+  if (event.altKey) {
+    const physical = keyFromPhysicalCode(event.code);
+    if (physical !== null && accepted.includes(physical)) return true;
+  }
+  return false;
+}
+
+/**
+ * Match `mod+alt+1`..`mod+alt+9` for direct workspace jumping (returns 0..8).
+ * Kept outside `SHORTCUTS` so the help modal stays concise with a single hint.
+ */
+export function matchWorkspaceDigit(event: ComboMatchInput): number | null {
+  const eventMod = event.metaKey || event.ctrlKey;
+  if (!eventMod || !event.altKey || event.shiftKey) return null;
+  const raw = /^[1-9]$/.test(event.key) ? event.key : keyFromPhysicalCode(event.code);
+  if (!raw || !/^[1-9]$/.test(raw)) return null;
+  return Number(raw) - 1;
 }
 
 /** Which shortcut, if any, this key event triggers. */

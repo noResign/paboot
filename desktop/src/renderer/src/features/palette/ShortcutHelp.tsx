@@ -22,7 +22,7 @@ export function ShortcutHelp({ onClose }: { onClose(): void }) {
           ))}
         </ul>
         <div className="hint">
-          会话内还有：审批弹窗 <b>{modLabel(IS_MAC)}⏎</b> 允许 / <b>{modLabel(IS_MAC)}⌫</b> 拒绝（Esc 只会聚焦「拒绝」，不会关闭弹窗）。
+          工作区直达：<b>{IS_MAC ? '⌘⌥1–9' : 'Ctrl+Alt+1–9'}</b> 切到第 1–9 个工作区。会话内审批弹窗：<b>{modLabel(IS_MAC)}⏎</b> 允许 / <b>{modLabel(IS_MAC)}⌫</b> 拒绝（Esc 只会聚焦「拒绝」，不会关闭弹窗）。
         </div>
       </div>
     </div>

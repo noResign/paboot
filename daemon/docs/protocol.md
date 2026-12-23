@@ -340,7 +340,7 @@ agent」，可以**移交给已在房间里的成员**（`POST /api/sessions/:id
   - `POST /api/workspaces/:id/agent-draft`：`{idea, includeWorkspace?}` → `{name, summary, instructions}`。
     根据一句描述一次起草**整个 Bot**；模型返回 JSON，解析失败 → 502 `bad_response`，
     名字/简介超 40 字截断。同样不建会话、不落库；未配置 provider → 409 `no_provider`
-  - `GET|PATCH|DELETE /api/agent-profiles/:id`（支持每 Bot 独立的 `historyRetentionDays`：`null` = 永久保留，或 `1..365` 整数自动清理该 Bot 的 1:1 过期展示记录与附件；PATCH 换了 backend 时，该 Bot 在各房间里的旧 runtime 会话会在后台删除）。`AgentProfileDto` / `AgentProfileDetailDto` 另带可选 `systemRole?: 'space_manager' | null`：每个工作区自动生成唯一一个 `systemRole='space_manager'` 的内置「空间管家」（列表置顶、锁定 `kind='builtin'`、默认 `permissionCeiling='bypass'` 以跟随会话权限模式、不可删除 `409 system_agent_protected`、不可跨机共享 `400 system_agent_not_shareable`，允许改名、切 Builtin 模型、改提示词与停用/启用）。
+  - `GET|PATCH|DELETE /api/agent-profiles/:id`（支持每 Bot 独立的 `historyRetentionDays`：新建省略时默认 `7` 天，`null` = 永久保留，或 `1..365` 整数自动清理该 Bot 的 1:1 过期展示记录与附件；PATCH 换了 backend 时，该 Bot 在各房间里的旧 runtime 会话会在后台删除）。`AgentProfileDto` / `AgentProfileDetailDto` 另带可选 `systemRole?: 'space_manager' | null`：每个工作区自动生成唯一一个 `systemRole='space_manager'` 的内置「空间管家」（列表置顶、锁定 `kind='builtin'`、默认 `permissionCeiling='bypass'` 以跟随会话权限模式、不可删除 `409 system_agent_protected`、不可跨机共享 `400 system_agent_not_shareable`，允许改名、切 Builtin 模型、改提示词与停用/启用）。
   - `GET|POST /api/sessions/:id/agents`、`DELETE /api/sessions/:id/agents/:agentId`、
     `POST /api/sessions/:id/agents/:agentId/reset-context`（清空时同时在后台删除被丢弃的 runtime 会话记录，不可恢复）
   - `POST /api/sessions/:id/leader` `{agentId}`：把默认应答角色移交给**已在房间里的**成员，

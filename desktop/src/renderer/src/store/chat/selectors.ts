@@ -31,6 +31,21 @@ export function parseNeedsInput(key: string): Map<string, number> {
 }
 
 /**
+ * Workspaces that currently have at least one session blocked on a permission
+ * approval. Returned as a stable comma-joined string so `AppShell` only
+ * re-renders when the waiting workspace set actually changes.
+ */
+export function workspaceNeedsInputKey(byKey: Record<string, ChatSessionState>): string {
+  const ids = new Set<string>();
+  for (const chat of Object.values(byKey)) {
+    if (!chat.workspaceId) continue;
+    const count = (chat.permissions.active ? 1 : 0) + chat.permissions.queue.length;
+    if (count > 0) ids.add(chat.workspaceId);
+  }
+  return [...ids].sort().join(',');
+}
+
+/**
  * Sessions this client has personally seen fail. Deliberately client-side: the
  * daemon's session list carries no failure flag, so a session that failed on
  * another device will not appear here (same rule as the mobile client).

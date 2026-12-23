@@ -48,12 +48,15 @@ let lastAside: AsideSnapshot | null = null;
 export function ChatAside({
   workspaceId,
   fill = false,
+  onToggleFill,
   onCollapse,
   maxWidth,
 }: {
   workspaceId: string | null;
   /** True when the adjacent chat column is collapsed so the aside takes the remainder. */
   fill?: boolean;
+  /** Toggle full-width file view (collapses/restores the adjacent chat column). */
+  onToggleFill?: () => void;
   onCollapse(): void;
   /** Width cap from the shell, so the main area always keeps its floor. */
   maxWidth: number;
@@ -172,6 +175,8 @@ export function ChatAside({
             selectedPath={selection?.path ?? null}
             onSelect={openFile}
             onDirectoryChange={clearFile}
+            filled={fill}
+            onToggleFill={selection === null ? onToggleFill : undefined}
             onClose={selection === null ? onCollapse : undefined}
           />
         </div>
@@ -184,6 +189,8 @@ export function ChatAside({
               view={view}
               onViewChange={setView}
               onBack={clearFile}
+              filled={fill}
+              onToggleFill={onToggleFill}
               onClose={onCollapse}
             />
           </div>

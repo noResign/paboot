@@ -41,7 +41,10 @@ export type IconName =
   | 'send'
   | 'zap'
   | 'layers'
-  | 'shield';
+  | 'shield'
+  | 'pin'
+  | 'maximize'
+  | 'minimize';
 
 const GLYPHS: Record<IconName, ReactNode> = {
   plus: (
@@ -196,6 +199,28 @@ const GLYPHS: Record<IconName, ReactNode> = {
     </>
   ),
   shield: <path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3Z" />,
+  pin: (
+    <>
+      <path d="M12 17v5" />
+      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1Z" />
+    </>
+  ),
+  maximize: (
+    <>
+      <path d="M15 3h6v6" />
+      <path d="M9 21H3v-6" />
+      <path d="m21 3-7 7" />
+      <path d="m3 21 7-7" />
+    </>
+  ),
+  minimize: (
+    <>
+      <path d="M4 14h6v6" />
+      <path d="M20 10h-6V4" />
+      <path d="m14 10 7-7" />
+      <path d="m3 21 7-7" />
+    </>
+  ),
 };
 
 export function isIconName(name: string): name is IconName {

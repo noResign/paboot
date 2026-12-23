@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { comboLabel, comboMatches, formatCombo, matchShortcut, SHORTCUTS, type ComboMatchInput } from './shortcuts';
+import {
+  comboLabel,
+  comboMatches,
+  formatCombo,
+  matchShortcut,
+  matchWorkspaceDigit,
+  SHORTCUTS,
+  type ComboMatchInput,
+} from './shortcuts';
 
 function key(over: Partial<ComboMatchInput> & { key: string }): ComboMatchInput {
   return { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...over };
@@ -52,6 +60,21 @@ describe('matchShortcut', () => {
     // only correct if matching is case-insensitive.
     expect(matchShortcut(key({ key: 'Escape' }))?.id).toBe('back');
     expect(matchShortcut(key({ key: 'Escape', metaKey: true }))).toBeNull();
+  });
+  it('matches workspace switcher and prev/next workspace combos across platforms including macOS Option glyphs', () => {
+    expect(matchShortcut(key({ key: 'j', metaKey: true }))?.id).toBe('workspace-switcher');
+    expect(matchShortcut(key({ key: '[', ctrlKey: true, altKey: true }))?.id).toBe('prev-workspace');
+    expect(matchShortcut(key({ key: ']', metaKey: true, altKey: true }))?.id).toBe('next-workspace');
+    // macOS Option+[ produces “ while event.code stays BracketLeft.
+    expect(
+      matchShortcut(key({ key: '“', code: 'BracketLeft', metaKey: true, altKey: true }))?.id,
+    ).toBe('prev-workspace');
+    // mod+alt+1 must not collide with mod+1 (go-sessions).
+    expect(matchShortcut(key({ key: '1', metaKey: true, altKey: true }))).toBeNull();
+    expect(matchWorkspaceDigit(key({ key: '1', ctrlKey: true, altKey: true }))).toBe(0);
+    expect(matchWorkspaceDigit(key({ key: '¡', code: 'Digit1', metaKey: true, altKey: true }))).toBe(0);
+    expect(matchWorkspaceDigit(key({ key: '9', metaKey: true, altKey: true }))).toBe(8);
+    expect(matchWorkspaceDigit(key({ key: '1', metaKey: true }))).toBeNull();
   });
 });
 

@@ -74,7 +74,8 @@ import com.noresign.paboot.ui.identity.RuntimeIdentities
 import com.noresign.paboot.viewmodel.BotManagementUiState
 import com.noresign.paboot.viewmodel.BotManagementViewModel
 
-private val RETENTION_PRESETS = listOf(null to "永久保留", 7 to "7 天", 30 to "30 天", 90 to "90 天")
+private const val DEFAULT_RETENTION_DAYS = 7
+private val RETENTION_PRESETS = listOf(null to "永久保留", 3 to "3 天", 7 to "7 天", 30 to "30 天", 90 to "90 天")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -476,7 +477,7 @@ private fun BotEditorSheet(
     var instructions by remember(existing?.id) { mutableStateOf(existing?.instructions.orEmpty()) }
     var readOnly by remember(existing?.id) { mutableStateOf(existing?.readOnly ?: true) }
 
-    val initialRetention = existing?.historyRetentionDays
+    val initialRetention = if (existing == null) DEFAULT_RETENTION_DAYS else existing.historyRetentionDays
     val initialIsCustom = initialRetention != null && RETENTION_PRESETS.none { it.first == initialRetention }
     var customRetentionMode by remember(existing?.id) { mutableStateOf(initialIsCustom) }
     var retentionPreset by remember(existing?.id) {

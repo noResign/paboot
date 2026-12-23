@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '../../ui/Icon';
 import { ToolIcon } from '../../ui/ToolIcon';
 import { Markdown } from './Markdown';
@@ -42,7 +42,7 @@ const TRACE_BOTTOM_SLACK_PX = 12;
  * While a run is live and has steps, the steps card renders live under the
  * header unless explicitly collapsed, and collapses cleanly once finished.
  */
-export function RunTrace({
+export const RunTrace = memo(function RunTrace({
   traceKey,
   traceBlocks,
   allBlocks,
@@ -180,7 +180,7 @@ export function RunTrace({
       )}
     </div>
   );
-}
+});
 
 function TraceStepsPill({ done, total }: { done: number; total: number }) {
   const ratio = total > 0 ? Math.min(1, Math.max(0, done / total)) : 0;
