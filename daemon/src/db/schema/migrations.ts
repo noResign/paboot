@@ -554,4 +554,17 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
       `);
     },
   },
+  {
+    version: 21,
+    name: 'events-usage-index',
+    up(sql: DatabaseSync): void {
+      // Partial index so `usageForRuns` / `contextUsageForRuns` jump straight
+      // to `usage` frames instead of scanning thousands of streaming deltas.
+      sql.exec(`
+        CREATE INDEX IF NOT EXISTS idx_events_run_usage
+          ON events (run_id, seq)
+          WHERE type = 'usage';
+      `);
+    },
+  },
 ];

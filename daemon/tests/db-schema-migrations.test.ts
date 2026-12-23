@@ -34,6 +34,7 @@ idx_attachments_session
 idx_deploy_jobs_created
 idx_events_room
 idx_events_run_seq
+idx_events_run_usage
 idx_mcp_servers_enabled
 idx_messages_committed
 idx_messages_session_turn

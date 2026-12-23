@@ -2113,6 +2113,45 @@ describe('space-admin child session delegation', () => {
     const allLow = await selectRuntimeForDelegation(ctx, workspaceId);
     expect(allLow.runtime).toBe('claude'); // 92% < 95% -> claude has more left (8% vs 5%)
     expect(allLow.source).toBe('lowest_quota_fallback');
+
+    // 5. Cold-cache candidates are probed in parallel under one shared deadline (no serial stacking),
+    //    while a healthy cached top candidate returns immediately without invoking live probes.
+    const liveCalls: string[] = [];
+    reg.cachedQuota = () => undefined;
+    reg.quota = async (id: string) => {
+      liveCalls.push(id);
+      await new Promise((r) => setTimeout(r, 45));
+      if (id === 'claude') {
+        return { runtime: 'claude', billing: 'subscription', supported: true, windows: [{ utilization: 92 }] };
+      }
+      return { runtime: 'codex', billing: 'subscription', supported: true, windows: [{ utilization: 20 }] };
+    };
+    const t0 = Date.now();
+    const parallelPick = await selectRuntimeForDelegation(ctx, workspaceId, { quotaBudgetMs: 250 });
+    const elapsed = Date.now() - t0;
+    expect(parallelPick.runtime).toBe('codex');
+    expect(liveCalls.sort()).toEqual(['claude', 'codex']);
+    // Serial probing would take >= 90ms; parallel finishes around ~45ms.
+    expect(elapsed).toBeLessThan(85);
+
+    liveCalls.length = 0;
+    reg.cachedQuota = (id: string) =>
+      id === 'claude'
+        ? { runtime: 'claude', billing: 'subscription', supported: true, windows: [{ utilization: 10 }] }
+        : undefined;
+    const cachedFastPick = await selectRuntimeForDelegation(ctx, workspaceId);
+    expect(cachedFastPick.runtime).toBe('claude');
+    expect(liveCalls).toEqual([]);
+
+    // 6. Partial index `idx_events_run_usage` is chosen by SQLite for `usage` event lookups.
+    const planRows = (
+      db as unknown as {
+        db: { prepare: (sql: string) => { all: (...args: unknown[]) => Array<{ detail: string }> } };
+      }
+    ).db
+      .prepare(`EXPLAIN QUERY PLAN SELECT run_id, payload FROM events WHERE run_id IN (?) AND type = 'usage' ORDER BY run_id ASC, seq ASC`)
+      .all('run-1');
+    expect(planRows.map((r) => r.detail).join(' ')).toContain('idx_events_run_usage');
   });
 
   it('wakes the space manager incrementally as soon as one parallel child finishes (reporting stillRunning siblings) without burning sibling lineage depth', async () => {

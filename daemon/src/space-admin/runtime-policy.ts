@@ -144,28 +144,43 @@ function maxSubscriptionUtilization(quota: RuntimeQuotaDto | undefined): number 
   return max;
 }
 
-async function probeQuotaBounded(
-  ctx: AppContext,
-  runtimeId: string,
-  budgetMs = QUOTA_PROBE_BUDGET_MS,
-): Promise<RuntimeQuotaDto | undefined> {
-  const cached = ctx.registry.cachedQuota?.(runtimeId);
-  if (cached) return cached;
-  if (typeof ctx.registry.quota !== 'function') return undefined;
-
+function createSharedDeadline(budgetMs: number): {
+  promise: Promise<undefined>;
+  clear: () => void;
+} {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const timeout = new Promise<undefined>((resolve) => {
-      timer = setTimeout(() => resolve(undefined), budgetMs);
-      timer.unref?.();
-    });
-    return await Promise.race([
-      ctx.registry.quota(runtimeId, process.env).catch(() => undefined),
-      timeout,
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+  const promise = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), budgetMs);
+    timer.unref?.();
+  });
+  return {
+    promise,
+    clear: () => {
+      if (timer) clearTimeout(timer);
+    },
+  };
+}
+
+function buildSelectionResult(
+  candidate: RankedRuntimeCandidate,
+  skippedLowQuota: SkippedLowQuotaRuntime[],
+): RuntimeSelectionResult {
+  const skipNote =
+    skippedLowQuota.length > 0
+      ? `（已跳过低额度订阅：${skippedLowQuota.map((s) => `${s.runtime} 剩 ${s.remainingPercent}%`).join('、')}）`
+      : '';
+  const baseReason =
+    candidate.source === 'workspace_default'
+      ? `按空间默认引擎选择 ${candidate.runtime}`
+      : candidate.source === 'recent_usage'
+        ? `按最近 ${RECENT_USER_SESSION_WINDOW} 个会话习惯选择 ${candidate.runtime}（${candidate.recentCount} 次）`
+        : `按可用顺位选择 ${candidate.runtime}`;
+  return {
+    runtime: candidate.runtime,
+    source: candidate.source,
+    reason: `${baseReason}${skipNote}`,
+    skippedLowQuota,
+  };
 }
 
 /**
@@ -174,6 +189,10 @@ async function probeQuotaBounded(
  * - Explicit `requested` runtime is always honored (validated against known & available).
  * - Otherwise walks `rankPreferredRuntimes` in order, skipping any subscription
  *   runtime whose quota utilization is >= 85% (remaining <= 15%).
+ * - Hits the synchronous cache first (0ms when the top candidate is cached and
+ *   healthy); once an uncached candidate is reached, probes remaining uncached
+ *   candidates concurrently under ONE shared timeout budget so consecutive
+ *   low-quota cold runtimes never stack timeouts serially.
  * - Fails open when a quota probe is unsupported / unavailable / timed out.
  * - If every candidate is a low-quota subscription runtime, picks the one with
  *   the highest remaining quota instead of failing.
@@ -218,33 +237,43 @@ export async function selectRuntimeForDelegation(
   }
 
   const skippedLowQuota: SkippedLowQuotaRuntime[] = [];
-  for (const candidate of candidates) {
-    const quota = await probeQuotaBounded(ctx, candidate.runtime, options.quotaBudgetMs);
-    const maxUtil = maxSubscriptionUtilization(quota);
-    if (maxUtil !== null && maxUtil >= LOW_QUOTA_UTILIZATION_PERCENT) {
-      skippedLowQuota.push({
-        runtime: candidate.runtime,
-        maxUtilization: maxUtil,
-        remainingPercent: Math.max(0, Math.round(100 - maxUtil)),
-      });
-      continue;
+  const budgetMs = options.quotaBudgetMs ?? QUOTA_PROBE_BUDGET_MS;
+  let sharedDeadline: ReturnType<typeof createSharedDeadline> | null = null;
+  let liveProbes: Map<string, Promise<RuntimeQuotaDto | undefined>> | null = null;
+
+  try {
+    for (let i = 0; i < candidates.length; i += 1) {
+      const candidate = candidates[i]!;
+      let quota = ctx.registry.cachedQuota?.(candidate.runtime);
+      if (!quota && typeof ctx.registry.quota === 'function') {
+        if (!liveProbes) {
+          // Kick off live probes for this and subsequent uncached candidates in
+          // parallel sharing one deadline, while awaiting strictly in priority
+          // order so a healthy top candidate returns as soon as its own probe finishes.
+          sharedDeadline = createSharedDeadline(budgetMs);
+          liveProbes = new Map();
+          for (let j = i; j < candidates.length; j += 1) {
+            const rt = candidates[j]!.runtime;
+            if (ctx.registry.cachedQuota?.(rt)) continue;
+            const live = ctx.registry.quota(rt, process.env).catch(() => undefined);
+            liveProbes.set(rt, Promise.race([live, sharedDeadline.promise]));
+          }
+        }
+        quota = await liveProbes.get(candidate.runtime);
+      }
+      const maxUtil = maxSubscriptionUtilization(quota);
+      if (maxUtil !== null && maxUtil >= LOW_QUOTA_UTILIZATION_PERCENT) {
+        skippedLowQuota.push({
+          runtime: candidate.runtime,
+          maxUtilization: maxUtil,
+          remainingPercent: Math.max(0, Math.round(100 - maxUtil)),
+        });
+        continue;
+      }
+      return buildSelectionResult(candidate, skippedLowQuota);
     }
-    const skipNote =
-      skippedLowQuota.length > 0
-        ? `（已跳过低额度订阅：${skippedLowQuota.map((s) => `${s.runtime} 剩 ${s.remainingPercent}%`).join('、')}）`
-        : '';
-    const baseReason =
-      candidate.source === 'workspace_default'
-        ? `按空间默认引擎选择 ${candidate.runtime}`
-        : candidate.source === 'recent_usage'
-          ? `按最近 ${RECENT_USER_SESSION_WINDOW} 个会话习惯选择 ${candidate.runtime}（${candidate.recentCount} 次）`
-          : `按可用顺位选择 ${candidate.runtime}`;
-    return {
-      runtime: candidate.runtime,
-      source: candidate.source,
-      reason: `${baseReason}${skipNote}`,
-      skippedLowQuota,
-    };
+  } finally {
+    sharedDeadline?.clear();
   }
 
   // Every candidate was a low-quota subscription runtime: choose the one with

@@ -17,6 +17,7 @@ exports[`daemon schema migrations > matches the golden schema definitions 1`] = 
   "index:idx_deploy_jobs_created:deploy_jobs:CREATE INDEX idx_deploy_jobs_created ON deploy_jobs (created_at DESC)",
   "index:idx_events_room:events:CREATE INDEX idx_events_room ON events (session_id, room_seq)",
   "index:idx_events_run_seq:events:CREATE INDEX idx_events_run_seq ON events (run_id, seq)",
+  "index:idx_events_run_usage:events:CREATE INDEX idx_events_run_usage ON events (run_id, seq) WHERE type = 'usage'",
   "index:idx_mcp_servers_enabled:mcp_servers:CREATE INDEX idx_mcp_servers_enabled ON mcp_servers (enabled)",
   "index:idx_messages_committed:messages:CREATE INDEX idx_messages_committed ON messages (session_id, committed_seq)",
   "index:idx_messages_session_turn:messages:CREATE INDEX idx_messages_session_turn ON messages (session_id, turn_id)",
