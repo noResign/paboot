@@ -6,8 +6,10 @@ export function queryChildSessionsPage(
   db: DatabaseSync,
   parentSessionId: string,
   limit: number,
+  offset = 0,
 ): { sessions: SessionRow[]; total: number; hasMore: boolean } {
   const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+  const safeOffset = Math.max(0, Math.floor(offset));
   const countRow = db
     .prepare(
       `SELECT COUNT(*) AS cnt FROM sessions
@@ -19,20 +21,27 @@ export function queryChildSessionsPage(
     .prepare(
       `SELECT * FROM sessions
        WHERE parent_session_id = ? AND kind = 'chat'
-       ORDER BY last_active_at DESC, created_at DESC
-       LIMIT ?`,
+       ORDER BY last_active_at DESC, created_at DESC, id DESC
+       LIMIT ? OFFSET ?`,
     )
-    .all(parentSessionId, safeLimit) as unknown as SessionRow[];
-  return { sessions, total, hasMore: total > sessions.length };
+    .all(parentSessionId, safeLimit, safeOffset) as unknown as SessionRow[];
+  return { sessions, total, hasMore: total > safeOffset + sessions.length };
 }
+
+export type WorkspaceSessionTitleCursor = { lastActiveAt: number; sessionId: string };
 
 /** Bounded SQL title search inside one workspace (excludes hidden command & peer sessions). */
 export function queryWorkspaceSessionTitles(
   db: DatabaseSync,
   workspaceId: string,
   query: string,
-  options: { excludeSessionId?: string; limit: number },
-): { sessions: SessionRow[]; hasMore: boolean } {
+  options: {
+    excludeSessionId?: string;
+    limit: number;
+    beforeLastActiveAt?: number;
+    beforeId?: string;
+  },
+): { sessions: SessionRow[]; hasMore: boolean; nextTitleCursor: WorkspaceSessionTitleCursor | null } {
   const safeLimit = Math.max(1, Math.min(30, Math.floor(options.limit)));
   const escaped = query.toLowerCase().replace(/[\\%_]/g, (ch) => `\\${ch}`);
   const likePattern = `%${escaped}%`;
@@ -48,16 +57,24 @@ export function queryWorkspaceSessionTitles(
     conditions.push(`id <> ?`);
     params.push(options.excludeSessionId);
   }
+  if (options.beforeLastActiveAt !== undefined && options.beforeId !== undefined) {
+    conditions.push(`(last_active_at < ? OR (last_active_at = ? AND id < ?))`);
+    params.push(options.beforeLastActiveAt, options.beforeLastActiveAt, options.beforeId);
+  }
   const rows = db
     .prepare(
       `SELECT * FROM sessions
        WHERE ${conditions.join(' AND ')}
-       ORDER BY last_active_at DESC
+       ORDER BY last_active_at DESC, id DESC
        LIMIT ?`,
     )
     .all(...params, safeLimit + 1) as unknown as SessionRow[];
   const hasMore = rows.length > safeLimit;
-  return { sessions: hasMore ? rows.slice(0, safeLimit) : rows, hasMore };
+  const sessions = hasMore ? rows.slice(0, safeLimit) : rows;
+  const last = sessions[sessions.length - 1];
+  const nextTitleCursor =
+    hasMore && last ? { lastActiveAt: last.last_active_at, sessionId: last.id } : null;
+  return { sessions, hasMore, nextTitleCursor };
 }
 
 /**

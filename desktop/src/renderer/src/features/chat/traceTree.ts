@@ -167,6 +167,16 @@ const CATEGORY_BY_TOOL: Record<string, ToolCategory> = {
   subagent: 'agent',
   invoke_subagent: 'agent',
   dispatch_agent: 'agent',
+  space_create_session: 'agent',
+  space_send_session: 'agent',
+  space_get_session_status: 'agent',
+  space_cancel_session: 'agent',
+  space_search_sessions: 'search',
+  space_list_sessions: 'read',
+  space_read_session: 'read',
+  space_get_overview: 'read',
+  space_get_bot: 'read',
+  space_list_quick_prompts: 'read',
 };
 
 const CATEGORY_GROUP_LABEL: Record<ToolCategory, string> = {
@@ -272,6 +282,11 @@ export function describeToolItem(tool: ToolBlock, limit = 88): ToolItemSummary {
   const record =
     tool.input && typeof tool.input === 'object' ? (tool.input as Record<string, unknown>) : null;
   const lower = tool.name.toLowerCase();
+
+  if (lower.startsWith('space_')) {
+    const spaceItem = describeSpaceAdminTool(lower, record, limit);
+    if (spaceItem) return spaceItem;
+  }
 
   if (category === 'command') {
     const desc = firstString(record, ['description', 'toolSummary']);
@@ -420,6 +435,101 @@ function liveActivitySummary(blocks: readonly ContentBlock[]): string {
     if (block.kind === 'text' && block.text.trim() !== '') return '正在输出';
   }
   return '正在运行';
+}
+
+function describeSpaceAdminTool(
+  lowerName: string,
+  record: Record<string, unknown> | null,
+  limit: number,
+): ToolItemSummary | null {
+  switch (lowerName) {
+    case 'space_create_session': {
+      const title = firstString(record, ['title']);
+      const target = firstString(record, ['bot', 'runtime']);
+      const combined = title && target ? `${title} · ${target}` : (title ?? target);
+      return { verb: '派发子会话', detail: truncate(combined, limit), fullDetail: combined };
+    }
+    case 'space_send_session': {
+      const target = firstString(record, ['bot', 'sessionId']);
+      const prompt = firstString(record, ['prompt']);
+      const combined = target && prompt ? `${target} · ${prompt}` : (target ?? prompt);
+      return { verb: '发送会话指令', detail: truncate(combined, limit), fullDetail: combined };
+    }
+    case 'space_get_session_status': {
+      const sid = firstString(record, ['sessionId']);
+      return { verb: '查看子会话状态', detail: truncate(sid, limit), fullDetail: sid };
+    }
+    case 'space_cancel_session': {
+      const sid = firstString(record, ['sessionId']);
+      return { verb: '取消会话', detail: truncate(sid, limit), fullDetail: sid };
+    }
+    case 'space_delete_session': {
+      const sid = firstString(record, ['sessionId']);
+      return { verb: '删除会话', detail: truncate(sid, limit), fullDetail: sid };
+    }
+    case 'space_list_sessions': {
+      const agent = firstString(record, ['agentId']);
+      return { verb: '列出空间会话', detail: truncate(agent, limit), fullDetail: agent };
+    }
+    case 'space_search_sessions': {
+      const query = firstString(record, ['query']);
+      return { verb: '搜索空间会话', detail: truncate(query, limit), fullDetail: query };
+    }
+    case 'space_read_session': {
+      const sid = firstString(record, ['sessionId']);
+      return { verb: '读取会话内容', detail: truncate(sid, limit), fullDetail: sid };
+    }
+    case 'space_get_overview':
+      return { verb: '读取空间总览', detail: null, fullDetail: null };
+    case 'space_get_bot': {
+      const bot = firstString(record, ['bot']);
+      return { verb: '查看 Bot 详情', detail: truncate(bot, limit), fullDetail: bot };
+    }
+    case 'space_create_bot': {
+      const name = firstString(record, ['name']);
+      return { verb: '创建 Bot', detail: truncate(name, limit), fullDetail: name };
+    }
+    case 'space_update_bot': {
+      const bot = firstString(record, ['bot', 'name']);
+      return { verb: '更新 Bot', detail: truncate(bot, limit), fullDetail: bot };
+    }
+    case 'space_delete_bot': {
+      const bot = firstString(record, ['bot']);
+      return { verb: '删除 Bot', detail: truncate(bot, limit), fullDetail: bot };
+    }
+    case 'space_write_instructions':
+      return { verb: '更新空间介绍', detail: null, fullDetail: null };
+    case 'space_write_doc': {
+      const title = firstString(record, ['title', 'id']);
+      return { verb: '写入知识文档', detail: truncate(title, limit), fullDetail: title };
+    }
+    case 'space_delete_doc': {
+      const id = firstString(record, ['id']);
+      return { verb: '删除知识文档', detail: truncate(id, limit), fullDetail: id };
+    }
+    case 'space_delete_skill': {
+      const id = firstString(record, ['id']);
+      return { verb: '删除工作区技能', detail: truncate(id, limit), fullDetail: id };
+    }
+    case 'space_list_quick_prompts': {
+      const scope = firstString(record, ['scopeId']);
+      return { verb: '读取快捷提示', detail: truncate(scope, limit), fullDetail: scope };
+    }
+    case 'space_manage_quick_prompts': {
+      const label = firstString(record, ['label', 'action']);
+      return { verb: '管理快捷提示', detail: truncate(label, limit), fullDetail: label };
+    }
+    case 'space_update_workspace_settings': {
+      const name = firstString(record, ['name']);
+      return { verb: '更新空间设置', detail: truncate(name, limit), fullDetail: name };
+    }
+    case 'space_apply_template': {
+      const key = firstString(record, ['templateKey']);
+      return { verb: '套用空间模版', detail: truncate(key, limit), fullDetail: key };
+    }
+    default:
+      return null;
+  }
 }
 
 function firstString(

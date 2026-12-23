@@ -63,8 +63,9 @@ internal fun PermissionDialog(
                         modifier = Modifier.padding(10.dp).verticalScroll(rememberScrollState()),
                     )
                 }
+                val allowAllDisallowed = isAllowAllDisallowed(permission.toolName, permission.toolInput)
                 Text(
-                    text = permissionWarning(permission.toolName),
+                    text = permissionWarning(permission.toolName, allowAllDisallowed),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -74,11 +75,13 @@ internal fun PermissionDialog(
                         modifier = Modifier.weight(1f),
                         enabled = !submitting,
                     ) { Text("拒绝", color = MaterialTheme.colorScheme.error) }
-                    OutlinedButton(
-                        onClick = { onDecide("allow_all", null, null) },
-                        modifier = Modifier.weight(1f),
-                        enabled = !submitting,
-                    ) { Text("允许全部") }
+                    if (!allowAllDisallowed) {
+                        OutlinedButton(
+                            onClick = { onDecide("allow_all", null, null) },
+                            modifier = Modifier.weight(1f),
+                            enabled = !submitting,
+                        ) { Text("允许全部") }
+                    }
                     Button(
                         onClick = { onDecide("allow", null, null) },
                         modifier = Modifier.weight(1f),
@@ -99,9 +102,33 @@ internal fun isMcpTool(toolName: String): Boolean = toolName.startsWith(MCP_PREF
  * 和终端写入）。They arrive as `toolName`, so they need a label here or the card shows
  * the raw English identifier.
  */
+private val NO_ALLOW_ALL_TOOLS = setOf(
+    "space_delete_bot",
+    "space_delete_doc",
+    "space_delete_skill",
+    "space_delete_session",
+    "space_update_workspace_settings",
+    "space_apply_template",
+    "mcp__paboot_memory__memory_forget",
+)
+
+internal fun isAllowAllDisallowed(toolName: String, input: JsonElement?): Boolean {
+    if (toolName in NO_ALLOW_ALL_TOOLS) return true
+    if (toolName == "save_skill") {
+        return jsonString(input, "scope") == "user"
+    }
+    return false
+}
+
 private val SYNTHETIC_TOOL_LABELS = mapOf(
     "Permissions" to "权限扩展",
     "TerminalInput" to "终端输入",
+    "space_delete_bot" to "删除空间 Bot",
+    "space_delete_doc" to "删除知识文档",
+    "space_delete_skill" to "删除工作区技能",
+    "space_delete_session" to "删除空间会话",
+    "space_update_workspace_settings" to "更新空间设置",
+    "space_apply_template" to "套用空间模版",
 )
 
 /** `mcp__github__create_issue` → `github · create_issue`; other tool names unchanged. */
@@ -110,7 +137,10 @@ internal fun toolLabel(toolName: String): String =
         ?: if (isMcpTool(toolName)) toolName.removePrefix(MCP_PREFIX).replace("__", " · ") else toolName
 
 /** Warning under the body: what the tool can do, plus what 「允许全部」 actually grants. */
-internal fun permissionWarning(toolName: String): String {
+internal fun permissionWarning(toolName: String, allowAllDisallowed: Boolean = false): String {
+    if (allowAllDisallowed) {
+        return "该操作属于高危或不可逆变更，每次执行都需要单独确认，不支持「允许全部」。超时未处理将自动拒绝。"
+    }
     if (toolName == "Permissions") return "这会扩大 Codex 的文件或网络访问范围，单次批准有效到当前轮结束。" +
         "「允许全部」还会自动批准本会话后续所有权限扩展，包括不同路径。撤销仅影响后续请求；立即收回请停止运行。"
     if (isMcpTool(toolName)) {

@@ -85,7 +85,7 @@ fun groupByCwd(
     }
     val (delegatedSessions, normalSessions) = afterCabinet.partition { session ->
         val parentId = session.parentSessionId
-        !parentId.isNullOrBlank()
+        !parentId.isNullOrBlank() && session.waitingPermissionCount <= 0
     }
     if (workspacePath.isNullOrBlank()) {
         // 未选中 workspace 时兜底：全部按 cwd 分组（保持旧行为）。
@@ -97,7 +97,9 @@ fun groupByCwd(
     }
     val rootAll = normalSessions.filter { normalize(it.cwd) == normalize(workspacePath) }
     val (recent, older) = if (sections.older) {
-        rootAll.partition { it.running || it.lastActiveAt >= now - SESSION_RECENT_WINDOW_MS }
+        rootAll.partition {
+            it.running || it.waitingPermissionCount > 0 || it.lastActiveAt >= now - SESSION_RECENT_WINDOW_MS
+        }
     } else {
         rootAll to emptyList()
     }

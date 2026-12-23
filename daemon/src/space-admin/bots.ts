@@ -15,6 +15,7 @@ import {
   collectAgentNativeSessions,
   type OwnedNativeSession,
 } from '../runs/native-session-cleanup.js';
+import { SPACE_MANAGER_ROLE } from './ensure.js';
 import { SpaceAdminError, requireWorkspace, resolveWorkspaceBot } from './shared.js';
 
 function assertKnownRuntime(ctx: AppContext, runtimeId: string): void {
@@ -124,6 +125,26 @@ export function updateWorkspaceBot(
 ) {
   const workspace = requireWorkspace(ctx, workspaceId);
   const target = resolveWorkspaceBot(ctx, workspaceId, idOrName);
+  if (target.systemRole === SPACE_MANAGER_ROLE) {
+    if (patch.enabled === false) {
+      throw new SpaceAdminError(
+        '不能通过管理工具停用空间管家自身，如需停用请在设置页手动操作',
+        'system_agent_protected',
+      );
+    }
+    if (patch.readOnly !== undefined) {
+      throw new SpaceAdminError(
+        '空间管家的只读属性由系统管理，不能通过管理工具修改',
+        'system_agent_protected',
+      );
+    }
+    if (patch.instructions !== undefined) {
+      throw new SpaceAdminError(
+        '空间管家自身的人设指令不能通过管理工具改写，请在设置页手动修改',
+        'system_agent_protected',
+      );
+    }
+  }
   if (target.kind === 'peer') {
     const disallowed =
       patch.runtime !== undefined ||

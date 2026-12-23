@@ -69,7 +69,7 @@ describe('P0.2 data model', () => {
     const ws = seedDev(db);
 
     expect(ws.family).toBe('dev');
-    expect(ws.profile_mode).toBe('portable');
+    expect(ws.profile_mode).toBe('off');
     expect(ws.life_readable).toBe(0);
 
     db.sessions.createSession({

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../src/app/context';
 import { Db } from '../src/db/db';
 import { registerSessionRoutes } from '../src/routes/sessions';
+import { PermissionManager } from '../src/permissions/permissions';
 import { RunNotifier } from '../src/runs/run-notifier';
 import { SessionNotifier } from '../src/runs/session-notifier';
 import type { SessionEvent } from '../src/types/api';
@@ -22,6 +23,7 @@ interface Harness {
   base: string;
   sessionId: string;
   notifier: SessionNotifier;
+  permissions: PermissionManager;
 }
 
 async function setup(): Promise<Harness> {
@@ -37,8 +39,10 @@ async function setup(): Promise<Harness> {
     title: 'hello',
   });
   const notifier = new SessionNotifier();
+  const permissions = new PermissionManager(60_000);
   const ctx = {
     db,
+    permissions,
     registry: {
       driver: () => ({ id: 'builtin', start: () => { throw new Error('not used'); } }),
       detection: () => ({ available: true }),
@@ -62,6 +66,7 @@ async function setup(): Promise<Harness> {
     base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     sessionId: session.id,
     notifier,
+    permissions,
   };
 }
 
@@ -225,5 +230,61 @@ describe('session event stream', () => {
     const h = await setup();
     const res = await fetch(`${h.base}/api/sessions/missing/events`);
     expect(res.status).toBe(404);
+  });
+});
+
+describe('session pending permission counts', () => {
+  it('fills waitingPermissionCount for listed sessions and child sessions', async () => {
+    const h = await setup();
+    const workspaceId = h.db.sessions.getSession(h.sessionId)!.workspace_id!;
+    const child = h.db.sessions.createSession({
+      id: 'session-child',
+      runtime: 'builtin',
+      workspaceId,
+      permissionMode: 'auto',
+      cwd: '/tmp/paboot-session-events',
+      title: 'child',
+      parentSessionId: h.sessionId,
+    });
+    const unrelated = h.db.sessions.createSession({
+      id: 'session-other',
+      runtime: 'builtin',
+      workspaceId,
+      permissionMode: 'auto',
+      cwd: '/tmp/paboot-session-events',
+      title: 'other',
+    });
+    const childPerm1 = h.permissions.create('run-child-1', child.id, 'Bash', {});
+    h.permissions.create('run-child-2', child.id, 'Write', {});
+    h.permissions.create('run-parent-1', h.sessionId, 'Bash', {});
+
+    type ListBody = {
+      sessions: Array<{ id: string; parentSessionId?: string | null; waitingPermissionCount?: number }>;
+    };
+    const listRes = await fetch(`${h.base}/api/sessions?workspaceId=${workspaceId}`);
+    expect(listRes.status).toBe(200);
+    const list = (await listRes.json()) as ListBody;
+    const byId = new Map(list.sessions.map((s) => [s.id, s]));
+    expect(byId.get(child.id)).toMatchObject({
+      parentSessionId: h.sessionId,
+      waitingPermissionCount: 2,
+    });
+    expect(byId.get(h.sessionId)?.waitingPermissionCount).toBe(1);
+    expect(byId.get(unrelated.id)?.waitingPermissionCount).toBe(0);
+
+    const detailRes = await fetch(`${h.base}/api/sessions/${child.id}`);
+    expect(detailRes.status).toBe(200);
+    const detail = (await detailRes.json()) as {
+      session: { id: string; waitingPermissionCount?: number };
+    };
+    expect(detail.session.waitingPermissionCount).toBe(2);
+
+    // Resolved approvals drop out of the count.
+    h.permissions.decide(childPerm1.id, 'deny');
+    const afterRes = await fetch(`${h.base}/api/sessions/${child.id}`);
+    const after = (await afterRes.json()) as {
+      session: { waitingPermissionCount?: number };
+    };
+    expect(after.session.waitingPermissionCount).toBe(1);
   });
 });

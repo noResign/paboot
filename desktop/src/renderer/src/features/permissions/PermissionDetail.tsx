@@ -101,7 +101,65 @@ export function PermissionDetail({ toolName, toolInput }: { toolName: string; to
     );
   }
 
+  if (toolName.startsWith('space_')) {
+    const summaryLines = summarizeSpaceAdminPermission(toolName, input);
+    if (summaryLines.length > 0) {
+      return (
+        <div className="perm-stack">
+          {summaryLines.map((line, index) => (
+            <div className="perm-meta" key={index}>
+              {line}
+            </div>
+          ))}
+          <pre className="perm-code mono">{JSON.stringify(toolInput, null, 2)}</pre>
+        </div>
+      );
+    }
+  }
+
   return <pre className="perm-code mono">{JSON.stringify(toolInput, null, 2)}</pre>;
+}
+
+function summarizeSpaceAdminPermission(
+  toolName: string,
+  input: Record<string, unknown> | null,
+): string[] {
+  if (!input) return [];
+  switch (toolName) {
+    case 'space_delete_bot':
+      return [`永久删除空间 Bot：${stringOf(input['bot']) ?? '(未指定)'}`];
+    case 'space_delete_doc':
+      return [`永久删除知识文档：${stringOf(input['id']) ?? '(未指定)'}`];
+    case 'space_delete_skill':
+      return [`永久删除工作区技能：${stringOf(input['id']) ?? '(未指定)'}`];
+    case 'space_delete_session':
+      return [`永久删除会话（含底层 runtime 会话记录）：${stringOf(input['sessionId']) ?? '(未指定)'}`];
+    case 'space_apply_template': {
+      const lines = [`套用空间模版：${stringOf(input['templateKey']) ?? '(未指定)'}`];
+      if (input['overwriteDocs'] === true) lines.push('覆盖已改动的模版文档：是');
+      if (input['restoreMissingBots'] === true) lines.push('恢复已删除的预设 Bot：是');
+      return lines;
+    }
+    case 'space_update_workspace_settings': {
+      const lines: string[] = [];
+      if (stringOf(input['name'])) lines.push(`重命名空间：${stringOf(input['name'])}`);
+      if ('defaultRuntime' in input) {
+        lines.push(`默认引擎：${stringOf(input['defaultRuntime']) ?? '清空'}`);
+      }
+      if ('defaultPermissionMode' in input) {
+        lines.push(`默认权限：${stringOf(input['defaultPermissionMode']) ?? '跟随全局'}`);
+      }
+      if (Array.isArray(input['addDirs']) && input['addDirs'].length > 0) {
+        lines.push(`附加目录：+${input['addDirs'].length} 项`);
+      }
+      if (Array.isArray(input['removeDirs']) && input['removeDirs'].length > 0) {
+        lines.push(`移除目录：-${input['removeDirs'].length} 项`);
+      }
+      return lines;
+    }
+    default:
+      return [];
+  }
 }
 
 function PathLine({ path }: { path: string | null }): ReactNode {

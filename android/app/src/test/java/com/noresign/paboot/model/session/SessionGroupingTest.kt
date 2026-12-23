@@ -94,4 +94,30 @@ class SessionGroupingTest {
         assertEquals(listOf("child-1"), model.delegatedSessions.map { it.id })
         assertEquals(setOf("root-1", "child-1"), model.allSessions.map { it.id }.toSet())
     }
+
+    @Test
+    fun `waiting delegated child sessions surface into root sessions instead of staying collapsed`() {
+        val waitingChild = SessionDto(
+            id = "child-wait",
+            cwd = root,
+            lastActiveAt = now - 10 * day,
+            parentSessionId = "parent-1",
+            waitingPermissionCount = 2,
+        )
+        val idleChild = SessionDto(
+            id = "child-idle",
+            cwd = root,
+            lastActiveAt = now - day,
+            parentSessionId = "parent-1",
+            waitingPermissionCount = 0,
+        )
+        val model = groupByCwd(
+            listOf(session("root-1", agoMs = day), waitingChild, idleChild),
+            workspacePath = root,
+            now = now,
+        )
+
+        assertEquals(listOf("root-1", "child-wait"), model.rootSessions.map { it.id })
+        assertEquals(listOf("child-idle"), model.delegatedSessions.map { it.id })
+    }
 }

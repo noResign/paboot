@@ -26,6 +26,8 @@ export interface SessionDto {
   runningRunIds?: string[];
   /** Scheduled tasks bound to this session (0 for older daemons). */
   scheduledTaskCount?: number;
+  /** Pending tool-permission approvals waiting on the user in this session (absent = 0). */
+  waitingPermissionCount?: number;
   /** `task_config` for the reusable AI authoring chat; null otherwise. */
   purpose?: string | null;
   /** Non-null when this session is a 1:1 direct chat locked to a single Bot. */

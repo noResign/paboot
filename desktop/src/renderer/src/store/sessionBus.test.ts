@@ -3,9 +3,11 @@ import {
   publishMembersChanged,
   publishOpenSession,
   publishPanelUpdate,
+  publishWorkspaceBotsChanged,
   subscribeMembersChanged,
   subscribeOpenSession,
   subscribePanelUpdates,
+  subscribeWorkspaceBotsChanged,
 } from './sessionBus';
 import type { PanelSummaryDto } from '../../../shared/contract';
 
@@ -52,6 +54,16 @@ describe('sessionBus', () => {
     expect(listener).toHaveBeenCalledWith('child-1');
     off();
     publishOpenSession('child-2');
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards workspace-bots refresh signals and unsubscribes', () => {
+    const listener = vi.fn();
+    const off = subscribeWorkspaceBotsChanged(listener);
+    publishWorkspaceBotsChanged('ws-1');
+    expect(listener).toHaveBeenCalledWith('ws-1');
+    off();
+    publishWorkspaceBotsChanged('ws-2');
     expect(listener).toHaveBeenCalledTimes(1);
   });
 });

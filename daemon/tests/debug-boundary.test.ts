@@ -22,8 +22,6 @@ const MARKED_TOUCHPOINTS = [
   'app/server.ts',
   'index.ts',
   'runs/run-service.ts',
-  'runs/memory-context.ts',
-  'runs/memory-recall.ts',
   'runtimes/builtin/driver.ts',
   'runtimes/builtin/kernel/agent.ts',
   'memory/extract.ts',

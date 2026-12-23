@@ -69,7 +69,7 @@ export function createSpaceReadTools(
         name: 'space_search_sessions',
         title: '搜索空间会话',
         description:
-          '按关键词搜索当前工作区的会话标题与消息正文（单次最多扫描工作区最近 5000 条消息，标题与消息总命中不超过 limit）。若返回 hasMore=true，可传入返回的 nextBeforeId 作为 beforeId 继续向前翻查更早历史。',
+          '按关键词搜索当前工作区的会话标题与消息正文（单次最多扫描工作区最近 5000 条消息，标题与消息总命中不超过 limit）。返回独立的 titleMatches（titleHasMore / nextTitleCursor）与 messageMatches（messageHasMore / nextBeforeId）两套游标：继续翻标题传 nextTitleCursor 的 lastActiveAt/sessionId 作为 titleBeforeLastActiveAt/titleBeforeId，继续翻消息传 nextBeforeId 作为 beforeId；可同时传两套游标。顶层 hasMore 为两者取或，为 true 时至少有一套游标非空。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -80,7 +80,17 @@ export function createSpaceReadTools(
             },
             beforeId: {
               type: 'integer',
-              description: '可选：续查游标，传入上次返回的 nextBeforeId 以继续检索更早消息。',
+              description: '可选：消息续查游标，传入上次返回的 nextBeforeId 以继续检索更早消息。',
+            },
+            titleBeforeLastActiveAt: {
+              type: 'integer',
+              description:
+                '可选：标题续查游标之一，传入上次返回的 nextTitleCursor.lastActiveAt（需与 titleBeforeId 成对传入）。',
+            },
+            titleBeforeId: {
+              type: 'string',
+              description:
+                '可选：标题续查游标之一，传入上次返回的 nextTitleCursor.sessionId（需与 titleBeforeLastActiveAt 成对传入）。',
             },
             limit: { type: 'integer', description: '总返回条数上限（1-30，默认 15）。' },
           },
@@ -97,6 +107,8 @@ export function createSpaceReadTools(
             currentSessionId,
             includeCurrent: asBoolean(input.includeCurrent),
             beforeId: asNumber(input.beforeId),
+            titleBeforeLastActiveAt: asNumber(input.titleBeforeLastActiveAt),
+            titleBeforeId: asString(input.titleBeforeId),
             limit: asNumber(input.limit),
           }),
         );
@@ -149,17 +161,21 @@ export function createSpaceReadTools(
         name: 'space_get_session_status',
         title: '查看子会话状态',
         description:
-          '查看指定会话或当前会话派发的全部子会话的实时状态（running / waiting_permission / failed / idle）、待审批数与最新回复摘要。',
+          '查看指定会话或当前会话派发的全部子会话的实时状态（running / waiting_permission / failed / idle）、待审批数与最新回复摘要。省略 sessionId 时按 limit/offset 分页返回子会话，返回 total/hasMore/offset/limit，配合 offset 可翻完超过 limit 的子会话。',
         inputSchema: {
           type: 'object',
           properties: {
             sessionId: {
               type: 'string',
-              description: '可选：指定单个会话 ID；省略时返回当前会话最近派发的子会话状态。',
+              description: '可选：指定单个会话 ID；省略时返回当前会话派发的子会话状态。',
             },
             limit: {
               type: 'integer',
-              description: '可选：省略 sessionId 时的返回条数上限（1-50，默认 20）。',
+              description: '可选：省略 sessionId 时的每页返回条数上限（1-50，默认 20）。',
+            },
+            offset: {
+              type: 'integer',
+              description: '可选：省略 sessionId 时的分页偏移量（默认 0）；配合返回的 total/hasMore 翻页。',
             },
           },
         },
@@ -172,6 +188,7 @@ export function createSpaceReadTools(
           getWorkspaceSessionStatus(ctx, workspaceId, currentSessionId, {
             sessionId: asString(input.sessionId),
             limit: asNumber(input.limit),
+            offset: asNumber(input.offset),
           }),
         );
       },

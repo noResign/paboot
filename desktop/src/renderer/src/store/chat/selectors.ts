@@ -1,3 +1,4 @@
+import type { SessionDto } from '../../../../shared/contract';
 import type { ChatSessionState } from './types';
 
 /**
@@ -52,4 +53,43 @@ export function workspaceNeedsInputKey(byKey: Record<string, ChatSessionState>):
  */
 export function failedKey(failedIds: readonly string[]): string {
   return [...failedIds].sort().join(',');
+}
+
+/**
+ * Merge this client's live chat-store permission state with the daemon's
+ * per-session `waitingPermissionCount` (which covers sessions this client has
+ * never opened, e.g. delegated child sessions). Counts for the same session are
+ * combined with `max`, never summed, so an open session is not double-counted.
+ */
+export function mergeNeedsInputKey(
+  chatNeedsInputKey: string,
+  sessions: readonly Pick<SessionDto, 'id' | 'waitingPermissionCount'>[],
+): string {
+  const counts = parseNeedsInput(chatNeedsInputKey);
+  for (const session of sessions) {
+    const serverCount = session.waitingPermissionCount ?? 0;
+    if (serverCount <= 0) continue;
+    const current = counts.get(session.id) ?? 0;
+    if (serverCount > current) counts.set(session.id, serverCount);
+  }
+  return [...counts.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([id, count]) => `${id}:${count}`)
+    .join(',');
+}
+
+/**
+ * Workspace ids waiting on the user: the chat-store result plus the current
+ * workspace whenever any listed session reports a server-side pending approval.
+ */
+export function mergeWorkspaceNeedsInputKey(
+  chatWorkspaceNeedsInputKey: string,
+  workspaceId: string | null,
+  sessions: readonly Pick<SessionDto, 'id' | 'waitingPermissionCount'>[],
+): string {
+  const ids = new Set(chatWorkspaceNeedsInputKey ? chatWorkspaceNeedsInputKey.split(',') : []);
+  if (workspaceId && sessions.some((session) => (session.waitingPermissionCount ?? 0) > 0)) {
+    ids.add(workspaceId);
+  }
+  return [...ids].filter(Boolean).sort().join(',');
 }

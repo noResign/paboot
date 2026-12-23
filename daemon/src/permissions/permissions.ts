@@ -86,6 +86,16 @@ export class PermissionManager {
     return count;
   }
 
+  /** Pending approval count per session, for list endpoints that batch sessions. */
+  countPendingBySession(): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const req of this.pending.values()) {
+      if (req.status !== 'pending') continue;
+      counts.set(req.sessionId, (counts.get(req.sessionId) ?? 0) + 1);
+    }
+    return counts;
+  }
+
   decide(id: string, decision: PermissionDecision, reason?: string, response?: unknown): PermissionRequest | undefined {
     const req = this.pending.get(id);
     if (!req) return undefined;

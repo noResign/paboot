@@ -1,4 +1,5 @@
 import type { PermissionStatus } from '../../../types/api.js';
+import { isHighRiskApprovalRequired } from '../../../permissions/evaluator.js';
 import { grantKeyCandidates } from '../../../permissions/tool-grants.js';
 import type { PermissionBroker, ToolPermissionDecision, ToolPermissionRequest } from '../types.js';
 
@@ -45,7 +46,10 @@ export function createPermissionBroker(input: {
       if (!request.sessionId) {
         return { status: 'denied', reason: 'no session for approval' };
       }
-      if (grantKeyCandidates(request.toolName).some((key) => input.grants.hasPermissionGrant(request.sessionId!, key))) {
+      if (
+        !isHighRiskApprovalRequired(request.toolName, request.toolInput) &&
+        grantKeyCandidates(request.toolName).some((key) => input.grants.hasPermissionGrant(request.sessionId!, key))
+      ) {
         return { status: 'allowed', reason: 'session grant' };
       }
       const pending = input.permissions.create(

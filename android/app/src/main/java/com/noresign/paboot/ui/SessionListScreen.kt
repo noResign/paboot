@@ -755,10 +755,11 @@ private fun SessionCard(
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val border = if (session.running) {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-    } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    val hasWaiting = session.waitingPermissionCount > 0
+    val border = when {
+        hasWaiting -> BorderStroke(1.dp, MaterialTheme.colorScheme.error)
+        session.running -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+        else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     }
 
     SwipeSessionCard(revealed, onRevealChange, onRename, onDelete) {
@@ -792,7 +793,25 @@ private fun SessionCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                AgentBadge(runtimeId = session.runtime)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AgentBadge(runtimeId = session.runtime)
+                    if (hasWaiting) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                        ) {
+                            Text(
+                                text = "待审批 ${session.waitingPermissionCount}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
                 if (session.scheduledTaskCount > 0 || session.purpose == "task_config") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(

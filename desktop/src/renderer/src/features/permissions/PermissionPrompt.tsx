@@ -22,6 +22,25 @@ export function isUserInput(toolName: string): boolean {
   return toolName === 'UserInput';
 }
 
+const NO_ALLOW_ALL_TOOLS = new Set([
+  'space_delete_bot',
+  'space_delete_doc',
+  'space_delete_skill',
+  'space_delete_session',
+  'space_update_workspace_settings',
+  'space_apply_template',
+  'mcp__paboot_memory__memory_forget',
+]);
+
+/** High-risk calls that the daemon requires per-call confirmation for (rejects `allow_all`). */
+export function isAllowAllDisallowed(toolName: string, toolInput: unknown): boolean {
+  if (NO_ALLOW_ALL_TOOLS.has(toolName)) return true;
+  if (toolName === 'save_skill' && toolInput && typeof toolInput === 'object') {
+    return (toolInput as { scope?: unknown }).scope === 'user';
+  }
+  return false;
+}
+
 /**
  * Shared body for both approval surfaces. The modal and the inline card differ
  * only in their container — the content, the buttons and the safety copy must
@@ -57,6 +76,7 @@ function ToolApprovalPrompt({ permission, queueLabel, submitting, inputError, ru
 
   const allow = (): void => onDecide('allow');
   const deny = (): void => onDecide('deny', reason.trim() || undefined);
+  const allowAllHidden = isAllowAllDisallowed(permission.toolName, permission.toolInput);
 
   useEffect(() => {
     const handler = (event: KeyboardEvent): void => {
@@ -113,14 +133,16 @@ function ToolApprovalPrompt({ permission, queueLabel, submitting, inputError, ru
         <button className="btn primary" disabled={submitting} onClick={allow}>
           允许 <kbd>{modLabel(IS_MAC)}⏎</kbd>
         </button>
-        <button
-          className="btn"
-          disabled={submitting}
-          title="本会话后续所有该工具都免问（其他设备看这个会话时同样免问）"
-          onClick={() => onDecide('allow_all')}
-        >
-          允许全部
-        </button>
+        {!allowAllHidden && (
+          <button
+            className="btn"
+            disabled={submitting}
+            title="本会话后续所有该工具都免问（其他设备看这个会话时同样免问）"
+            onClick={() => onDecide('allow_all')}
+          >
+            允许全部
+          </button>
+        )}
         <button ref={denyRef} className="btn danger" disabled={submitting} onClick={deny}>
           拒绝 <kbd>{modLabel(IS_MAC)}⌫</kbd>
         </button>
@@ -130,8 +152,14 @@ function ToolApprovalPrompt({ permission, queueLabel, submitting, inputError, ru
       </div>
 
       <div className="perm-scope">
-        「允许全部」写的是 <b>Session + 工具名</b>，grant 存在 daemon 上，所以
-        <b>其他设备看这个会话时同样免问</b>；撤销只能在会话权限设置里做，且撤不回已批准的操作。
+        {allowAllHidden ? (
+          <>该操作属于高危或不可逆变更，每次执行都需要单独确认，不支持「允许全部」。</>
+        ) : (
+          <>
+            「允许全部」写的是 <b>Session + 工具名</b>，grant 存在 daemon 上，所以
+            <b>其他设备看这个会话时同样免问</b>；撤销只能在会话权限设置里做，且撤不回已批准的操作。
+          </>
+        )}
       </div>
     </div>
   );

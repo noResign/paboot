@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import type { AppContext } from '../app/context.js';
-import { addToSession, adoptLeader, backendFor, ROOM_MAX_MEMBERS, type Agent } from '../agents/index.js';
+import {
+  addToSession,
+  adoptLeader,
+  backendFor,
+  ensureThread,
+  getLeader,
+  ROOM_MAX_MEMBERS,
+  type Agent,
+} from '../agents/index.js';
 import {
   parseInboundPermissionMode,
   stricterPermissionMode,
@@ -340,6 +348,12 @@ export async function createDelegatedSession(
       throw new SpaceAdminError(`目标 Bot「${selectedBot.name}」已停用`, 'bot_disabled');
     }
     runtime = assertBotRuntimeAvailable(ctx, selectedBot);
+    if (input.runtime?.trim() && input.runtime.trim() !== runtime) {
+      throw new SpaceAdminError(
+        `Bot「${selectedBot.name}」固定使用引擎 "${runtime}"，不能同时指定不同的 runtime "${input.runtime.trim()}"；如需按引擎新建子会话请省略 bot`,
+        'bad_request',
+      );
+    }
   } else {
     runtime = resolveAvailableRuntime(ctx, input.runtime, workspace.default_runtime);
   }
@@ -420,14 +434,27 @@ export async function createDelegatedSession(
     delegationBatchId: batchId,
   });
 
+  const explicitCwd = Boolean(input.cwd?.trim());
   const dispatchKey = randomUUID();
   let dispatched: Awaited<ReturnType<typeof dispatchTurn>>;
   try {
     if (selectedBot) {
       adoptLeader(ctx.db, { id: createdSession.id, workspaceId: workspace.id }, selectedBot);
+      if (explicitCwd) {
+        const leaderThread = ensureThread(ctx.db, createdSession, selectedBot, workspace);
+        if (leaderThread.cwd !== cwd) {
+          ctx.db.agents.updateAgentThread(leaderThread.id, { cwd });
+        }
+      }
     }
     for (const member of extraMembers) {
       addToSession(ctx.db, { id: createdSession.id, workspaceId: workspace.id }, member.id);
+      if (explicitCwd && !member.cwd && member.kind !== 'peer') {
+        const memberThread = ensureThread(ctx.db, createdSession, member, workspace);
+        if (memberThread.cwd !== cwd) {
+          ctx.db.agents.updateAgentThread(memberThread.id, { cwd });
+        }
+      }
     }
 
     trackActiveDispatch(parentSession.id, dispatchKey, createdSession.id);
@@ -436,10 +463,13 @@ export async function createDelegatedSession(
       batch.entryKeys.add(dispatchKey);
     }
 
-    const targetMentionIds = [
-      ...(selectedBot ? [selectedBot.id] : []),
-      ...extraMembers.map((m) => m.id),
-    ];
+    const sessionLeader = selectedBot ?? getLeader(ctx.db, createdSession.id);
+    const targetMentionIds =
+      extraMembers.length > 0
+        ? [...(sessionLeader ? [sessionLeader.id] : []), ...extraMembers.map((m) => m.id)]
+        : selectedBot
+          ? [selectedBot.id]
+          : [];
 
     dispatched = await dispatchTurn(ctx, {
       session: createdSession,
@@ -539,10 +569,26 @@ export async function sendToWorkspaceSession(
     ? stricterPermissionMode(parentStoredMode, input.parentPermissionMode)
     : parentStoredMode;
 
+  // Validate mentions before creating any new 1:1 direct session so a bad
+  // mention list can never leave an empty orphan session behind.
+  const mentionIds: string[] = [];
+  for (const m of input.mentions ?? []) {
+    const resolved = resolveWorkspaceBot(ctx, workspace.id, m);
+    if (resolved.systemRole === SPACE_MANAGER_ROLE) {
+      throw new SpaceAdminError('不能通过调度召唤空间管家自身', 'recursion_blocked');
+    }
+    if (!resolved.enabled) {
+      throw new SpaceAdminError(`目标 Bot「${resolved.name}」已停用`, 'bot_disabled');
+    }
+    assertBotRuntimeAvailable(ctx, resolved);
+    if (!mentionIds.includes(resolved.id)) mentionIds.push(resolved.id);
+  }
+
   let target = input.targetSessionId?.trim()
     ? ctx.db.sessions.getSession(input.targetSessionId.trim())
     : undefined;
   let directBot: Agent | null = null;
+  let createdDirectSessionId: string | null = null;
 
   if (input.targetSessionId?.trim()) {
     if (input.targetSessionId.trim() === input.currentSessionId) {
@@ -559,6 +605,12 @@ export async function sendToWorkspaceSession(
     if (managerRow && target.direct_agent_id === managerRow.id) {
       throw new SpaceAdminError('不能向空间管家自身会话派发消息', 'recursion_blocked');
     }
+    if (target.direct_agent_id && mentionIds.some((id) => id !== target!.direct_agent_id)) {
+      throw new SpaceAdminError(
+        '1:1 Bot 会话不支持额外点名其他 Bot，请使用 space_create_session 创建多 Bot 协作子会话',
+        'direct_session',
+      );
+    }
   } else if (input.bot?.trim()) {
     directBot = resolveWorkspaceBot(ctx, workspace.id, input.bot);
     if (directBot.systemRole === SPACE_MANAGER_ROLE) {
@@ -566,6 +618,12 @@ export async function sendToWorkspaceSession(
     }
     if (!directBot.enabled) {
       throw new SpaceAdminError(`目标 Bot「${directBot.name}」已停用`, 'bot_disabled');
+    }
+    if (mentionIds.some((id) => id !== directBot!.id)) {
+      throw new SpaceAdminError(
+        '1:1 Bot 会话不支持额外点名其他 Bot，请使用 space_create_session 创建多 Bot 协作子会话',
+        'direct_session',
+      );
     }
     const botRuntime = assertBotRuntimeAvailable(ctx, directBot);
     target = ctx.db.sessions.findDirectBotSession(workspace.id, directBot.id);
@@ -588,23 +646,11 @@ export async function sendToWorkspaceSession(
         kind: 'chat',
         directAgentId: directBot.id,
       });
+      createdDirectSessionId = target.id;
       adoptLeader(ctx.db, { id: target.id, workspaceId: workspace.id }, directBot);
     }
   } else {
     throw new SpaceAdminError('sessionId or bot is required', 'bad_request');
-  }
-
-  const mentionIds: string[] = [];
-  for (const m of input.mentions ?? []) {
-    const resolved = resolveWorkspaceBot(ctx, workspace.id, m);
-    if (resolved.systemRole === SPACE_MANAGER_ROLE) {
-      throw new SpaceAdminError('不能通过调度召唤空间管家自身', 'recursion_blocked');
-    }
-    if (!resolved.enabled) {
-      throw new SpaceAdminError(`目标 Bot「${resolved.name}」已停用`, 'bot_disabled');
-    }
-    assertBotRuntimeAvailable(ctx, resolved);
-    if (!mentionIds.includes(resolved.id)) mentionIds.push(resolved.id);
   }
 
   // Block commanding a room whose default speaker (leader) is the space manager itself.
@@ -677,6 +723,9 @@ export async function sendToWorkspaceSession(
         else void maybeTriggerBatchSummary(ctx, batchId);
       }
     }
+    if (createdDirectSessionId) {
+      ctx.db.sessions.deleteSession(createdDirectSessionId);
+    }
     throw err;
   }
 
@@ -697,12 +746,14 @@ export function getWorkspaceSessionStatus(
   ctx: AppContext,
   workspaceId: string,
   currentSessionId: string,
-  options: { sessionId?: string; limit?: number } = {},
+  options: { sessionId?: string; limit?: number; offset?: number } = {},
 ) {
   requireWorkspace(ctx, workspaceId);
   let targets;
   let total: number;
   let hasMore: boolean;
+  let offset = 0;
+  let limit = 1;
   if (options.sessionId) {
     const s = ctx.db.sessions.getSession(options.sessionId);
     if (!s || s.workspace_id !== workspaceId || s.kind !== 'chat' || s.purpose === 'peer') {
@@ -712,8 +763,9 @@ export function getWorkspaceSessionStatus(
     total = 1;
     hasMore = false;
   } else {
-    const limit = Math.max(1, Math.min(50, Math.floor(options.limit ?? 20)));
-    const page = ctx.db.sessions.listChildSessionsPage(currentSessionId, limit);
+    limit = Math.max(1, Math.min(50, Math.floor(options.limit ?? 20)));
+    offset = Math.max(0, Math.floor(options.offset ?? 0));
+    const page = ctx.db.sessions.listChildSessionsPage(currentSessionId, limit, offset);
     targets = page.sessions;
     total = page.total;
     hasMore = page.hasMore;
@@ -758,6 +810,8 @@ export function getWorkspaceSessionStatus(
   return {
     count: statuses.length,
     total,
+    offset,
+    limit,
     hasMore,
     sessions: statuses,
   };

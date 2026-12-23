@@ -1254,6 +1254,10 @@ final class ChatViewController: UIViewController {
             return
         }
 
+        let allowAllDisallowed = Self.isAllowAllDisallowed(
+            toolName: permission.toolName,
+            toolInput: permission.toolInput
+        )
         let alert = UIAlertController(
             title: "\(permission.toolName) 请求权限",
             message: describeToolInput(permission.toolInput),
@@ -1262,15 +1266,37 @@ final class ChatViewController: UIViewController {
         alert.addAction(UIAlertAction(title: "允许", style: .default) { [weak self] _ in
             self?.viewModel.decidePermission("allow", permissionId: permission.permissionId)
         })
-        alert.addAction(UIAlertAction(title: "全部允许", style: .default) { [weak self] _ in
-            self?.viewModel.decidePermission("allow_all", permissionId: permission.permissionId)
-        })
+        if !allowAllDisallowed {
+            alert.addAction(UIAlertAction(title: "全部允许", style: .default) { [weak self] _ in
+                self?.viewModel.decidePermission("allow_all", permissionId: permission.permissionId)
+            })
+        }
         alert.addAction(UIAlertAction(title: "拒绝", style: .destructive) { [weak self] _ in
             self?.viewModel.decidePermission("deny", permissionId: permission.permissionId)
         })
 
         permissionAlert = alert
         present(alert, animated: true)
+    }
+
+    private static let noAllowAllTools: Set<String> = [
+        "space_delete_bot",
+        "space_delete_doc",
+        "space_delete_skill",
+        "space_delete_session",
+        "space_update_workspace_settings",
+        "space_apply_template",
+        "mcp__paboot_memory__memory_forget",
+    ]
+
+    private static func isAllowAllDisallowed(toolName: String, toolInput: JSONValue?) -> Bool {
+        if noAllowAllTools.contains(toolName) { return true }
+        if toolName == "save_skill",
+           case .object(let map) = toolInput,
+           case .string(let scope) = map["scope"] {
+            return scope == "user"
+        }
+        return false
     }
 
     private func describeToolInput(_ input: JSONValue?) -> String {

@@ -141,6 +141,7 @@ describe('per-bot direct chat history retention', () => {
       id: 'run-old',
       sessionId: reviewSession.id,
       runtime: 'claude',
+      model: null,
       status: 'completed',
       prompt: 'old review',
     });
@@ -150,6 +151,7 @@ describe('per-bot direct chat history retention', () => {
       id: 'run-new',
       sessionId: reviewSession.id,
       runtime: 'claude',
+      model: null,
       status: 'completed',
       prompt: 'recent review',
     });

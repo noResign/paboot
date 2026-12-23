@@ -76,6 +76,8 @@ export function searchWorkspaceSessions(
     currentSessionId?: string;
     includeCurrent?: boolean;
     beforeId?: number;
+    titleBeforeLastActiveAt?: number;
+    titleBeforeId?: string;
     limit?: number;
     maxScanRows?: number;
   },
@@ -88,22 +90,38 @@ export function searchWorkspaceSessions(
   }
   const limit = Math.max(1, Math.min(30, options.limit ?? 15));
   const excludeSessionId = options.includeCurrent ? undefined : options.currentSessionId;
+  const hasTitleCursor =
+    options.titleBeforeLastActiveAt !== undefined || options.titleBeforeId !== undefined;
+  if (
+    (options.titleBeforeLastActiveAt === undefined) !== (options.titleBeforeId === undefined)
+  ) {
+    throw new SpaceAdminError(
+      'titleBeforeLastActiveAt and titleBeforeId must be provided together',
+      'bad_request',
+    );
+  }
+  const hasMessageCursor = options.beforeId !== undefined;
+  // Independent cursors: the first page searches both sides; a continuation
+  // cursor only re-queries the side it belongs to (so passing the message
+  // cursor never re-emits the first page's title matches and vice versa).
+  const isInitialPage = !hasTitleCursor && !hasMessageCursor;
 
-  // Title matches are returned on the initial page only (`beforeId === undefined`),
-  // fetched with a bounded SQL query and capped so total returned items <= limit.
-  const titleBudget =
-    options.beforeId !== undefined
-      ? 0
-      : limit <= 1
-        ? 1
-        : Math.max(1, Math.min(5, Math.floor(limit / 3)));
+  // Title matches use a bounded SQL query with a stable title cursor and are
+  // capped so combined title+message items per page stay within `limit`.
+  const titleBudget = isInitialPage || hasTitleCursor
+    ? limit <= 1
+      ? 1
+      : Math.max(1, Math.min(5, Math.floor(limit / 3)))
+    : 0;
   const titleSearch =
     titleBudget > 0
       ? ctx.db.sessions.searchWorkspaceSessionTitles(workspaceId, query, {
           excludeSessionId,
           limit: titleBudget,
+          beforeLastActiveAt: hasTitleCursor ? options.titleBeforeLastActiveAt : undefined,
+          beforeId: hasTitleCursor ? options.titleBeforeId : undefined,
         })
-      : { sessions: [], hasMore: false };
+      : { sessions: [], hasMore: false, nextTitleCursor: null };
   const titleMatches = titleSearch.sessions.map((s) => ({
     sessionId: s.id,
     sessionTitle: s.title || '(未命名会话)',
@@ -113,9 +131,12 @@ export function searchWorkspaceSessions(
     snippet: s.title || '',
   }));
 
+  const runMessageSearch = isInitialPage || hasMessageCursor;
   const messageLimit = Math.max(0, limit - titleMatches.length);
   let searched: ReturnType<typeof ctx.db.messages.searchWorkspaceMessages>;
-  if (messageLimit > 0) {
+  if (!runMessageSearch) {
+    searched = { matches: [], hasMore: false, nextBeforeId: null, scannedWindow: 0 };
+  } else if (messageLimit > 0) {
     searched = ctx.db.messages.searchWorkspaceMessages(workspaceId, query, {
       excludeSessionId,
       beforeId: options.beforeId,
@@ -154,7 +175,7 @@ export function searchWorkspaceSessions(
         ? '用户'
         : row.agentId
           ? (agentNames.get(row.agentId) ?? 'Bot')
-          : '助手',
+          : 'Bot',
     createdAt: row.createdAt,
     snippet: makeSnippet(row.content, query),
   }));
@@ -164,10 +185,12 @@ export function searchWorkspaceSessions(
     limit,
     scannedWindow: searched.scannedWindow,
     titleHasMore: titleSearch.hasMore,
-    hasMore: titleSearch.hasMore || searched.hasMore,
-    nextBeforeId: searched.nextBeforeId,
     titleMatches,
+    nextTitleCursor: titleSearch.nextTitleCursor,
+    messageHasMore: searched.hasMore,
     messageMatches,
+    nextBeforeId: searched.nextBeforeId,
+    hasMore: titleSearch.hasMore || searched.hasMore,
   };
 }
 
@@ -227,7 +250,7 @@ export function readWorkspaceSession(
       id: m.id,
       seq: m.committed_seq,
       role: m.role,
-      sender: m.role === 'user' ? '用户' : (m.agent_id ? (agentNames.get(m.agent_id) ?? 'Bot') : '助手'),
+      sender: m.role === 'user' ? '用户' : (m.agent_id ? (agentNames.get(m.agent_id) ?? 'Bot') : 'Bot'),
       createdAt: m.created_at,
       content: clipText(m.content, maxChars),
     })),

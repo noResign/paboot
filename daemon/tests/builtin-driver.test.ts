@@ -341,7 +341,7 @@ describe('builtin driver E2E with fake provider', () => {
     const titleRequest = provider.requests.find((request) => !Array.isArray(request['tools']));
     expect(titleRequest).toMatchObject({
       model: 'fake-model',
-      max_completion_tokens: 48,
+      max_completion_tokens: 64,
       temperature: 0,
     });
   });

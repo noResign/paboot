@@ -93,8 +93,12 @@ enum SessionGrouping {
         let afterTasks = sections.tasks ? sorted.filter { !isTaskRelated($0) } : sorted
         let cabinetSessions = sections.cabinet ? afterTasks.filter { $0.purpose == "cabinet" } : []
         let afterCabinet = sections.cabinet ? afterTasks.filter { $0.purpose != "cabinet" } : afterTasks
-        let delegatedSessions = afterCabinet.filter { !($0.parentSessionId?.isEmpty ?? true) }
-        let normalSessions = afterCabinet.filter { $0.parentSessionId?.isEmpty ?? true }
+        let delegatedSessions = afterCabinet.filter {
+            !($0.parentSessionId?.isEmpty ?? true) && $0.waitingPermissionCount <= 0
+        }
+        let normalSessions = afterCabinet.filter {
+            ($0.parentSessionId?.isEmpty ?? true) || $0.waitingPermissionCount > 0
+        }
 
         guard let workspace else {
             // No workspace: fall back to grouping everything by cwd.
@@ -114,8 +118,12 @@ enum SessionGrouping {
         let recent: [SessionDto]
         let older: [SessionDto]
         if sections.older {
-            recent = root.filter { $0.running || $0.lastActiveAt >= now - recentWindowMs }
-            older = root.filter { !$0.running && $0.lastActiveAt < now - recentWindowMs }
+            recent = root.filter {
+                $0.running || $0.waitingPermissionCount > 0 || $0.lastActiveAt >= now - recentWindowMs
+            }
+            older = root.filter {
+                !$0.running && $0.waitingPermissionCount <= 0 && $0.lastActiveAt < now - recentWindowMs
+            }
         } else {
             recent = root
             older = []

@@ -21,6 +21,8 @@ public struct SessionDto: Decodable, Equatable, Sendable {
     public let runningRunIds: [String]
     /// Scheduled tasks bound to this session (0 for older daemons).
     public let scheduledTaskCount: Int
+    /// Pending tool-permission approvals waiting on the user (0 on older daemons).
+    public let waitingPermissionCount: Int
     /// `task_config` marks the reusable AI authoring chat.
     public let purpose: String?
     /// Non-nil when this session is locked to a 1:1 direct chat with one Bot.
@@ -50,6 +52,7 @@ public struct SessionDto: Decodable, Equatable, Sendable {
         runningRunId = try container.decodeIfPresent(String.self, forKey: .runningRunId)
         runningRunIds = try container.decodeIfPresent([String].self, forKey: .runningRunIds) ?? []
         scheduledTaskCount = try container.decodeIfPresent(Int.self, forKey: .scheduledTaskCount) ?? 0
+        waitingPermissionCount = try container.decodeIfPresent(Int.self, forKey: .waitingPermissionCount) ?? 0
         purpose = try container.decodeIfPresent(String.self, forKey: .purpose)
         directAgentId = try container.decodeIfPresent(String.self, forKey: .directAgentId)
         directAgentName = try container.decodeIfPresent(String.self, forKey: .directAgentName)
@@ -61,7 +64,7 @@ public struct SessionDto: Decodable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, runtime, workspaceId, permissionMode, model, modelParameters
         case cwd, title, createdAt, lastActiveAt, running, runningRunId, runningRunIds
-        case scheduledTaskCount, purpose, directAgentId, directAgentName, planId, parentSessionId, memoryMode
+        case scheduledTaskCount, waitingPermissionCount, purpose, directAgentId, directAgentName, planId, parentSessionId, memoryMode
     }
 }
 

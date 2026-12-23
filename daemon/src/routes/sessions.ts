@@ -57,6 +57,7 @@ function sessionDto(
   s: SessionRow,
   runningRunIds: readonly string[] = [],
   scheduledTaskCount = 0,
+  waitingPermissionCount = 0,
   directAgentNames?: ReadonlyMap<string, string>,
 ): SessionDto {
   const runningRunId = runningRunIds[0] ?? null;
@@ -84,6 +85,7 @@ function sessionDto(
     runningRunId,
     runningRunIds: [...runningRunIds],
     scheduledTaskCount,
+    waitingPermissionCount,
     purpose: s.purpose ?? null,
     directAgentId,
     directAgentName,
@@ -108,13 +110,21 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
     }
     const running = runningRunIdsBySession(ctx);
     const taskCounts = ctx.db.workspaces.countScheduledTasksBySession();
+    const pendingCounts = ctx.permissions.countPendingBySession();
     const rows = ctx.db.sessions.listSessions(workspaceId);
     const directAgentIds = rows
       .map((row) => row.direct_agent_id)
       .filter((id): id is string => typeof id === 'string' && id.length > 0);
     const directAgentNames = ctx.db.agents.getAgentNamesByIds(directAgentIds);
     const sessions = rows.map((s) =>
-      sessionDto(ctx, s, running.get(s.id) ?? [], taskCounts.get(s.id) ?? 0, directAgentNames),
+      sessionDto(
+        ctx,
+        s,
+        running.get(s.id) ?? [],
+        taskCounts.get(s.id) ?? 0,
+        pendingCounts.get(s.id) ?? 0,
+        directAgentNames,
+      ),
     );
     res.json({ sessions });
   });
@@ -307,6 +317,7 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
             ctx.db.sessions.getSession(session.id) ?? session,
             [],
             ctx.db.workspaces.countScheduledTasksForSession(session.id),
+            ctx.permissions.countPendingForSession(session.id),
           ),
           turn,
         });
@@ -331,6 +342,7 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
         ctx.db.sessions.getSession(session.id) ?? session,
         [],
         ctx.db.workspaces.countScheduledTasksForSession(session.id),
+        ctx.permissions.countPendingForSession(session.id),
       ),
     });
   }));
@@ -426,7 +438,13 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
         .map((row) => [row.task_id!, row.committed_seq!] as const),
     );
     res.json({
-      session: sessionDto(ctx, s, running.get(s.id) ?? [], ctx.db.workspaces.countScheduledTasksForSession(s.id)),
+      session: sessionDto(
+        ctx,
+        s,
+        running.get(s.id) ?? [],
+        ctx.db.workspaces.countScheduledTasksForSession(s.id),
+        ctx.permissions.countPendingForSession(s.id),
+      ),
       roomSeq: ctx.db.sessions.maxRoomSeq(s.id),
       messages,
       runs: ctx.db.runs.listRuns(s.id).map((r) => {
@@ -462,7 +480,13 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
     const running = runningRunIdsBySession(ctx);
     send({
       type: 'state',
-      session: sessionDto(ctx, s, running.get(s.id) ?? [], ctx.db.workspaces.countScheduledTasksForSession(s.id)),
+      session: sessionDto(
+        ctx,
+        s,
+        running.get(s.id) ?? [],
+        ctx.db.workspaces.countScheduledTasksForSession(s.id),
+        ctx.permissions.countPendingForSession(s.id),
+      ),
     });
 
     const unsubscribe = ctx.sessionNotifier.subscribe(s.id, send);
@@ -493,7 +517,16 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
     ctx.db.misc.audit('rename_session', s.id);
     const running = runningRunIdsBySession(ctx);
     const updated = ctx.db.sessions.getSession(s.id) as SessionRow;
-    res.json({ ok: true, session: sessionDto(ctx, updated, running.get(s.id) ?? [], ctx.db.workspaces.countScheduledTasksForSession(updated.id)) });
+    res.json({
+      ok: true,
+      session: sessionDto(
+        ctx,
+        updated,
+        running.get(s.id) ?? [],
+        ctx.db.workspaces.countScheduledTasksForSession(updated.id),
+        ctx.permissions.countPendingForSession(updated.id),
+      ),
+    });
   });
 
   // Switch the model used by this session's subsequent runs. An in-flight run
@@ -529,7 +562,17 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
     ctx.db.misc.audit('set_session_model', JSON.stringify({ sessionId: s.id, model, modelParameters }));
     const running = runningRunIdsBySession(ctx);
     const updated = ctx.db.sessions.getSession(s.id) as SessionRow;
-    res.json({ ok: true, effective: 'next_run', session: sessionDto(ctx, updated, running.get(s.id) ?? [], ctx.db.workspaces.countScheduledTasksForSession(updated.id)) });
+    res.json({
+      ok: true,
+      effective: 'next_run',
+      session: sessionDto(
+        ctx,
+        updated,
+        running.get(s.id) ?? [],
+        ctx.db.workspaces.countScheduledTasksForSession(updated.id),
+        ctx.permissions.countPendingForSession(updated.id),
+      ),
+    });
   });
 
   // Clear display history and runtime context in-place while keeping the

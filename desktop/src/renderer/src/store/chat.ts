@@ -39,7 +39,7 @@ import {
   notifyQuestion,
   notifyRunFinished,
 } from '../notify/notifier';
-import { publishMembersChanged, publishPanelUpdate } from './sessionBus';
+import { publishMembersChanged, publishPanelUpdate, publishWorkspaceBotsChanged } from './sessionBus';
 
 /**
  * Chat state, keyed by `connectionId::sessionId`. M1 shows one conversation at
@@ -1026,6 +1026,7 @@ export const useChat = create<ChatStore>((set, get) => ({
         }
         let shouldRefreshSessions = false;
         let shouldNotifyMembers = false;
+        let shouldRefreshWorkspaces = false;
         for (const frame of event.frames) {
           const e = frame.event;
           // A decided / timed-out / fanned-out request retracts its notice.
@@ -1047,13 +1048,20 @@ export const useChat = create<ChatStore>((set, get) => ({
             if (toolName && SPACE_BOT_REFRESH_TOOLS.has(toolName)) {
               shouldNotifyMembers = true;
             }
+            if (toolName && SPACE_WORKSPACE_REFRESH_TOOLS.has(toolName)) {
+              shouldRefreshWorkspaces = true;
+            }
           }
         }
         if (shouldRefreshSessions) {
           void useSessions.getState().refreshCurrent(updated.connectionId, { silent: true });
         }
-        if (shouldNotifyMembers && updated.sessionId) {
-          publishMembersChanged(updated.sessionId);
+        if (shouldNotifyMembers) {
+          if (updated.sessionId) publishMembersChanged(updated.sessionId);
+          if (updated.workspaceId) publishWorkspaceBotsChanged(updated.workspaceId);
+        }
+        if (shouldRefreshWorkspaces) {
+          void useSessions.getState().loadWorkspaces(updated.connectionId, { silent: true });
         }
       }
       return;
@@ -1134,6 +1142,11 @@ const SPACE_BOT_REFRESH_TOOLS = new Set([
   'space_create_bot',
   'space_update_bot',
   'space_delete_bot',
+  'space_apply_template',
+]);
+
+const SPACE_WORKSPACE_REFRESH_TOOLS = new Set([
+  'space_update_workspace_settings',
   'space_apply_template',
 ]);
 

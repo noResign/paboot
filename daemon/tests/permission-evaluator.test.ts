@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { createPermissionBroker } from '../src/runtimes/builtin/tools/permission-broker.js';
+import { PermissionManager } from '../src/permissions/permissions.js';
 import { isDangerousBash, isReadOnlyBash } from '../src/permissions/command-safety';
 import { evaluateToolPermission, isHighRiskApprovalRequired } from '../src/permissions/evaluator';
 import { claudePermissionHookMatcher } from '../src/permissions/hook-matcher';
@@ -245,5 +247,53 @@ describe('evaluateToolPermission (unified Policy Decision Point)', () => {
         allowServerBypass: false,
       }),
     ).toBe('auto');
+  });
+
+  it('permission broker never bypasses high-risk tools via saved session grants', async () => {
+    const permissions = new PermissionManager(5_000);
+    const emitted: Array<{ toolName: string; permissionId: string }> = [];
+    const broker = createPermissionBroker({
+      permissions,
+      notifier: {
+        emit(_runId, event) {
+          emitted.push({ toolName: event.toolName, permissionId: event.permissionId });
+          // Auto-deny immediately so the broker resolves without waiting for timeout.
+          permissions.decide(event.permissionId, 'deny', 'requires manual check');
+          return true;
+        },
+      },
+      grants: {
+        hasPermissionGrant: () => true,
+      },
+    });
+
+    // Normal granted tool is allowed without prompting.
+    const normal = await broker.request({
+      runId: 'r1',
+      sessionId: 's1',
+      toolName: 'save_skill',
+      toolInput: { scope: 'workspace', id: 'demo' },
+    });
+    expect(normal.status).toBe('allowed');
+    expect(emitted).toHaveLength(0);
+
+    // High-risk calls MUST still prompt even if the session holds a grant for the tool name.
+    const userSkill = await broker.request({
+      runId: 'r1',
+      sessionId: 's1',
+      toolName: 'save_skill',
+      toolInput: { scope: 'user', id: 'global-demo' },
+    });
+    expect(userSkill.status).toBe('denied');
+    expect(emitted.map((e) => e.toolName)).toEqual(['save_skill']);
+
+    const delBot = await broker.request({
+      runId: 'r1',
+      sessionId: 's1',
+      toolName: 'space_delete_bot',
+      toolInput: { bot: 'Coder' },
+    });
+    expect(delBot.status).toBe('denied');
+    expect(emitted.map((e) => e.toolName)).toEqual(['save_skill', 'space_delete_bot']);
   });
 });

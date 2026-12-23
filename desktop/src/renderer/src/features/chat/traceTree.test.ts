@@ -170,6 +170,21 @@ describe('describeToolItem and formatToolInput', () => {
     expect(item.detail).toBe('…/features/chat/Transcript.tsx');
     expect(item.fullDetail).toBe(longPath);
   });
+
+  it('formats space-admin tools with human-readable Chinese labels', () => {
+    const delegated = describeToolItem(
+      tool('s1', 'space_create_session', { title: '修复登录态', bot: '后端Bot' }),
+    );
+    expect(delegated.verb).toBe('派发子会话');
+    expect(delegated.detail).toBe('修复登录态 · 后端Bot');
+
+    const liveHeader = describeTraceHeader({
+      live: true,
+      blocks: [tool('s1', 'space_create_session', { title: '修复登录态' }, { running: true })],
+      elapsedMs: 3_000,
+    });
+    expect(liveHeader.primary).toBe('正在调用子任务');
+  });
 });
 
 describe('formatTraceDuration and describeTraceHeader', () => {

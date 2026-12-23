@@ -185,6 +185,7 @@ export function parseExtractionResult(
   };
 }
 
+/** [debug] Observability seam for live extraction call capture. */
 export interface ExtractionDebugSink {
   onRequest(request: LlmRequest): void;
   onResponse(completion: LlmCompletion, durationMs: number): void;

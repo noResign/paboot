@@ -27,6 +27,8 @@ data class SessionDto(
     val runningRunIds: List<String> = emptyList(),
     /** 绑定在该会话上的定时任务数量（旧 daemon 不发则为 0）。 */
     val scheduledTaskCount: Int = 0,
+    /** 当前等待用户处理的工具审批数量（旧 daemon 不发则为 0）。 */
+    val waitingPermissionCount: Int = 0,
     /** `task_config` 表示每 workspace 复用的 AI 任务配置会话。 */
     val purpose: String? = null,
     /** 非空表示锁定为 1:1 直接 Bot 对话。 */

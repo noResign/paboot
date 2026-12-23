@@ -7,6 +7,7 @@ import {
   queryChildSessionsPage,
   queryWorkspaceSessionsPage,
   queryWorkspaceSessionTitles,
+  type WorkspaceSessionTitleCursor,
 } from './session-queries.js';
 
 export class SessionRepo extends DbRepo {
@@ -164,16 +165,26 @@ export class SessionRepo extends DbRepo {
   listChildSessionsPage(
     parentSessionId: string,
     limit: number,
+    offset = 0,
   ): { sessions: SessionRow[]; total: number; hasMore: boolean } {
-    return queryChildSessionsPage(this.db, parentSessionId, limit);
+    return queryChildSessionsPage(this.db, parentSessionId, limit, offset);
   }
 
   /** Bounded SQL title search inside one workspace (excludes hidden command & peer sessions). */
   searchWorkspaceSessionTitles(
     workspaceId: string,
     query: string,
-    options: { excludeSessionId?: string; limit: number },
-  ): { sessions: SessionRow[]; hasMore: boolean } {
+    options: {
+      excludeSessionId?: string;
+      limit: number;
+      beforeLastActiveAt?: number;
+      beforeId?: string;
+    },
+  ): {
+    sessions: SessionRow[];
+    hasMore: boolean;
+    nextTitleCursor: WorkspaceSessionTitleCursor | null;
+  } {
     return queryWorkspaceSessionTitles(this.db, workspaceId, query, options);
   }
 

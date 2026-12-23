@@ -18,12 +18,19 @@ import {
 import { lastSessionKey, readLastSession, writeLastSession } from '../../store/lastSession';
 import { readPersonalWelcomeDone, writePersonalWelcomeDone } from '../../store/personalWelcome';
 import { useChat, type NewSessionOptions } from '../../store/chat';
-import { subscribeOpenSession } from '../../store/sessionBus';
+import { subscribeOpenSession, subscribeWorkspaceBotsChanged } from '../../store/sessionBus';
 import { bypassAllowedOf, useConfig } from '../../store/config';
 import { clampPermissionMode } from '../../../../shared/runtime-identity';
 import { apiErrorOf } from '../../../../shared/errors';
 import { ASIDE_MIN, useAppearance, type ThemePreference } from '../../store/appearance';
-import { failedKey, needsInputKey, parseNeedsInput, workspaceNeedsInputKey } from '../../store/chat/selectors';
+import {
+  failedKey,
+  mergeNeedsInputKey,
+  mergeWorkspaceNeedsInputKey,
+  needsInputKey,
+  parseNeedsInput,
+  workspaceNeedsInputKey,
+} from '../../store/chat/selectors';
 import { api } from '../../ipc/client';
 import { Icon } from '../../ui/Icon';
 import { SessionList } from '../sessions/SessionList';
@@ -162,8 +169,8 @@ export function AppShell() {
   const stopRun = useChat((state) => state.stop);
   const activeChat = useChat((state) => (state.activeKey ? state.byKey[state.activeKey] : undefined));
   // Stable primitives, so a streamed token does not re-render the whole shell.
-  const waitingKey = useChat((state) => needsInputKey(state.byKey));
-  const workspaceWaitingKey = useChat((state) => workspaceNeedsInputKey(state.byKey));
+  const chatWaitingKey = useChat((state) => needsInputKey(state.byKey));
+  const chatWorkspaceWaitingKey = useChat((state) => workspaceNeedsInputKey(state.byKey));
   const failedIds = useChat((state) => failedKey(state.failedIds));
 
   const railWidth = useAppearance((state) => state.railWidth);
@@ -240,17 +247,27 @@ export function AppShell() {
   } | null>(null);
   const [clearingBotHistory, setClearingBotHistory] = useState(false);
 
-  const needsInput = useMemo(() => parseNeedsInput(waitingKey), [waitingKey]);
-  const workspaceNeedsInput = useMemo(
-    () => new Set(workspaceWaitingKey ? workspaceWaitingKey.split(',') : []),
-    [workspaceWaitingKey],
-  );
   const failed = useMemo(() => new Set(failedIds ? failedIds.split(',') : []), [failedIds]);
   // The loaded batch only belongs to the workspace it was fetched for. Anything
   // else — the "every workspace" answer that used to land before the default
   // workspace resolved, or a batch left over mid-switch — must not render.
   const sessions = useMemo(() => visibleSessions(scope, workspaceId), [scope, workspaceId]);
   const peerSessions = useMemo(() => visiblePeerSessions(scope, workspaceId), [scope, workspaceId]);
+  // Pending approvals for never-opened sessions (e.g. delegated children) come
+  // from the polled session list; merge per session with the chat-store state.
+  const waitingKey = useMemo(
+    () => mergeNeedsInputKey(chatWaitingKey, sessions),
+    [chatWaitingKey, sessions],
+  );
+  const workspaceWaitingKey = useMemo(
+    () => mergeWorkspaceNeedsInputKey(chatWorkspaceWaitingKey, workspaceId, sessions),
+    [chatWorkspaceWaitingKey, workspaceId, sessions],
+  );
+  const needsInput = useMemo(() => parseNeedsInput(waitingKey), [waitingKey]);
+  const workspaceNeedsInput = useMemo(
+    () => new Set(workspaceWaitingKey ? workspaceWaitingKey.split(',') : []),
+    [workspaceWaitingKey],
+  );
   const runningWorkspaces = useMemo(() => {
     const ids = new Set(polledRunningWsIds);
     if (workspaceId && sessions.some((session) => session.running)) {
@@ -611,6 +628,18 @@ export function AppShell() {
   const selectRef = useRef(select);
   selectRef.current = select;
   useEffect(() => subscribeOpenSession((id) => selectRef.current(id)), []);
+
+  const workspaceIdRef = useRef(workspaceId);
+  workspaceIdRef.current = workspaceId;
+  useEffect(
+    () =>
+      subscribeWorkspaceBotsChanged((changedWsId) => {
+        if (changedWsId && changedWsId === workspaceIdRef.current) {
+          void loadWorkspaceBots(changedWsId);
+        }
+      }),
+    [loadWorkspaceBots],
+  );
 
   function openSettings(section: SettingsSection = 'connection'): void {
     setSettingsSection(section);

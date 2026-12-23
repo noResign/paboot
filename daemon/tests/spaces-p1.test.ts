@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../src/app/context';
 import { Db } from '../src/db/db';
 import { createKnowledgeStore, KnowledgeStore } from '../src/knowledge/store';
+import { PermissionManager } from '../src/permissions/permissions';
 import { registerSessionRoutes } from '../src/routes/sessions';
 import { registerWorkspaceRoutes } from '../src/routes/workspaces';
 import { BUNDLED_SPACES_DIR } from '../src/spaces/bundled';
@@ -98,6 +99,7 @@ async function startApi(db: Db, dataDir: string): Promise<string> {
   const ctx = {
     db,
     knowledge: knowledgeFor(db, dataDir),
+    permissions: new PermissionManager(60_000),
     config: { permissionMode: 'ask', host: '0.0.0.0', port: 4780, dataDir, tls: null },
   } as unknown as AppContext;
   const app = express();

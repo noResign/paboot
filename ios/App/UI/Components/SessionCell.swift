@@ -11,8 +11,10 @@ final class SessionCell: UITableViewCell {
     private let runningDot = RunningDotView()
     private let badgeRow = UIStackView()
     private let badgeSpacer = UIView()
+    private let waitingBadge = UILabel()
     private var badge: AgentBadgeView?
     private var isRunning = false
+    private var isWaitingPermission = false
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -54,8 +56,19 @@ final class SessionCell: UITableViewCell {
         topRow.spacing = Spacing.xs
 
         badgeSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        waitingBadge.font = Typography.caption
+        waitingBadge.textColor = Theme.Colors.error
+        waitingBadge.backgroundColor = Theme.Colors.error.withAlphaComponent(0.14)
+        waitingBadge.layer.cornerRadius = 8
+        waitingBadge.layer.masksToBounds = true
+        waitingBadge.isHidden = true
+        waitingBadge.setContentHuggingPriority(.required, for: .horizontal)
+        waitingBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
+
         badgeRow.axis = .horizontal
         badgeRow.alignment = .center
+        badgeRow.spacing = Spacing.xs
+        badgeRow.addArrangedSubview(waitingBadge)
         badgeRow.addArrangedSubview(badgeSpacer)
 
         let stack = UIStackView(arrangedSubviews: [topRow, badgeRow])
@@ -97,6 +110,14 @@ final class SessionCell: UITableViewCell {
         timeLabel.text = Formatters.relativeTime(fromMilliseconds: session.lastActiveAt)
 
         isRunning = session.running
+        isWaitingPermission = session.waitingPermissionCount > 0
+        if isWaitingPermission {
+            waitingBadge.text = " 待审批 \(session.waitingPermissionCount) "
+            waitingBadge.isHidden = false
+        } else {
+            waitingBadge.text = nil
+            waitingBadge.isHidden = true
+        }
         runningDot.setRunning(session.running)
         applyCardAppearance()
     }
@@ -105,6 +126,9 @@ final class SessionCell: UITableViewCell {
         super.prepareForReuse()
         runningDot.setRunning(false)
         isRunning = false
+        isWaitingPermission = false
+        waitingBadge.text = nil
+        waitingBadge.isHidden = true
         applyCardAppearance()
     }
 
@@ -123,7 +147,10 @@ final class SessionCell: UITableViewCell {
 
     private func applyCardAppearance() {
         card.backgroundColor = isHighlighted ? Theme.Colors.surface2 : Theme.Colors.surface
-        card.layer.borderColor = (isRunning ? Theme.Colors.primary : Theme.Colors.border)
+        let borderColor: UIColor = isWaitingPermission
+            ? Theme.Colors.error
+            : (isRunning ? Theme.Colors.primary : Theme.Colors.border)
+        card.layer.borderColor = borderColor
             .resolvedColor(with: traitCollection)
             .cgColor
     }

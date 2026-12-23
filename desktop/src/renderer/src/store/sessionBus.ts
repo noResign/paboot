@@ -60,3 +60,21 @@ export function subscribeOpenSession(listener: OpenSessionListener): () => void 
   openSessionListeners.add(listener);
   return () => openSessionListeners.delete(listener);
 }
+
+type WorkspaceBotsListener = (workspaceId: string) => void;
+const workspaceBotsListeners = new Set<WorkspaceBotsListener>();
+
+export function publishWorkspaceBotsChanged(workspaceId: string): void {
+  for (const listener of workspaceBotsListeners) {
+    try {
+      listener(workspaceId);
+    } catch {
+      // Same isolation as above.
+    }
+  }
+}
+
+export function subscribeWorkspaceBotsChanged(listener: WorkspaceBotsListener): () => void {
+  workspaceBotsListeners.add(listener);
+  return () => workspaceBotsListeners.delete(listener);
+}

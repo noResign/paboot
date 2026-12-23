@@ -691,6 +691,76 @@ describe('space-admin service & tools', () => {
     expect(details).not.toContain('USE TEMP B-TREE');
     rawSql.close();
   });
+
+  it('pages title matches with nextTitleCursor and keeps hasMore/cursor consistent when only titles match', () => {
+    const { ctx, db, workspaceId, workspacePath } = makeContext();
+    const createdIds: string[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      const s = db.sessions.createSession({
+        id: `sess-title-${i}`,
+        runtime: 'builtin',
+        workspaceId,
+        permissionMode: 'auto',
+        cwd: workspacePath,
+        title: `分页标题 会话 ${i}`,
+      });
+      createdIds.push(s.id);
+    }
+
+    // limit=9 -> titleBudget=3. Only titles match, no messages.
+    const seen: string[] = [];
+    let cursor: { lastActiveAt: number; sessionId: string } | undefined;
+    let pages = 0;
+    for (let i = 0; i < 10; i += 1) {
+      const page = searchWorkspaceSessions(ctx, workspaceId, {
+        query: '分页标题',
+        limit: 9,
+        titleBeforeLastActiveAt: cursor?.lastActiveAt,
+        titleBeforeId: cursor?.sessionId,
+      });
+      pages += 1;
+      expect(page.messageMatches).toHaveLength(0);
+      expect(page.messageHasMore).toBe(false);
+      expect(page.nextBeforeId).toBeNull();
+      seen.push(...page.titleMatches.map((m) => m.sessionId));
+      if (page.hasMore) {
+        // Only titles matched, so hasMore=true must expose a usable title cursor.
+        expect(page.titleHasMore).toBe(true);
+        expect(page.nextTitleCursor).not.toBeNull();
+        expect(page.nextBeforeId).toBeNull();
+        cursor = page.nextTitleCursor!;
+        continue;
+      }
+      expect(page.titleHasMore).toBe(false);
+      expect(page.nextTitleCursor).toBeNull();
+      expect(page.hasMore).toBe(false);
+      break;
+    }
+    // 8 titles / budget 3 -> 3 pages (3 + 3 + 2), all unique, complete coverage.
+    expect(pages).toBe(3);
+    expect(seen).toHaveLength(8);
+    expect(new Set(seen)).toEqual(new Set(createdIds));
+
+    // Passing both cursors continues both sides in one call.
+    const initial = searchWorkspaceSessions(ctx, workspaceId, { query: '分页标题', limit: 9 });
+    expect(initial.nextTitleCursor).not.toBeNull();
+    const continued = searchWorkspaceSessions(ctx, workspaceId, {
+      query: '分页标题',
+      limit: 9,
+      titleBeforeLastActiveAt: initial.nextTitleCursor!.lastActiveAt,
+      titleBeforeId: initial.nextTitleCursor!.sessionId,
+    });
+    expect(continued.titleMatches).toHaveLength(3);
+    expect(continued.hasMore).toBe(true);
+
+    // Title cursor params must be paired.
+    expect(() =>
+      searchWorkspaceSessions(ctx, workspaceId, {
+        query: '分页标题',
+        titleBeforeId: 'sess-title-0',
+      }),
+    ).toThrow(/must be provided together/);
+  });
 });
 
 describe('space-admin permission policy', () => {
@@ -934,11 +1004,33 @@ describe('space-admin child session delegation', () => {
       }),
     ).rejects.toThrow(/正在运行的子会话/);
 
-    // 7. getWorkspaceSessionStatus supports `limit`, reports `total`/`hasMore` without N+1.
+    // 7. getWorkspaceSessionStatus supports `limit`/`offset`, reports `total`/`hasMore` without N+1.
+    const expectedTotal = 1 + MAX_CONCURRENT_CHILDREN;
     const pagedStatus = getWorkspaceSessionStatus(ctx, workspaceId, parentSession.id, { limit: 2 });
     expect(pagedStatus.count).toBe(2);
-    expect(pagedStatus.total).toBe(1 + MAX_CONCURRENT_CHILDREN);
+    expect(pagedStatus.total).toBe(expectedTotal);
+    expect(pagedStatus.offset).toBe(0);
+    expect(pagedStatus.limit).toBe(2);
     expect(pagedStatus.hasMore).toBe(true);
+
+    const seenChildIds: string[] = [];
+    let offset = 0;
+    let lastHasMore = true;
+    let lastPageOffset = -1;
+    for (let i = 0; i < 10 && lastHasMore; i += 1) {
+      const page = getWorkspaceSessionStatus(ctx, workspaceId, parentSession.id, { limit: 2, offset });
+      expect(page.offset).toBe(offset);
+      expect(page.limit).toBe(2);
+      expect(page.total).toBe(expectedTotal);
+      seenChildIds.push(...page.sessions.map((s) => s.sessionId));
+      lastHasMore = page.hasMore;
+      lastPageOffset = page.offset;
+      offset += 2;
+    }
+    expect(lastHasMore).toBe(false);
+    expect(lastPageOffset).toBeGreaterThanOrEqual(0);
+    expect(seenChildIds).toHaveLength(expectedTotal);
+    expect(new Set(seenChildIds).size).toBe(expectedTotal);
 
     // 8. Deleting parent session detaches child sessions cleanly (no dangling parent_session_id).
     db.sessions.deleteSession(parentSession.id);
@@ -1606,5 +1698,127 @@ describe('space-admin child session delegation', () => {
     expect(childCancelReason).toBe('cancelled by space manager');
     // Session itself is preserved (unlike delete).
     expect(db.sessions.getSession(liveChild.sessionId)).toBeDefined();
+  });
+
+  it('propagates explicit cwd to bot threads, includes implicit leader with members, validates send mentions before creating direct session, and protects space manager self-edits', async () => {
+    const { ctx, db, workspaceId, workspacePath } = makeContext();
+    const subDir = path.join(workspacePath, 'packages', 'api');
+    fs.mkdirSync(subDir, { recursive: true });
+    const realSubDir = fs.realpathSync(subDir);
+
+    const startedRuns: Array<{ sessionId: string; agentId?: string; cwd: string }> = [];
+    const mockDriver = {
+      id: 'builtin',
+      requiresDetection: false,
+      start(req: { sessionId: string; agentId?: string; cwd: string; runId: string; onEvent: (ev: unknown) => void }) {
+        startedRuns.push({ sessionId: req.sessionId, agentId: req.agentId, cwd: req.cwd });
+        req.onEvent({ type: 'text_delta', delta: 'ok' });
+        return {
+          id: req.runId,
+          promise: Promise.resolve({ status: 'succeeded' as const, exitCode: 0, error: null }),
+          cancel: () => undefined,
+        };
+      },
+    };
+    (ctx.registry as unknown as { list: () => unknown[] }).list = () => [
+      { id: 'builtin', name: 'Builtin', bin: 'builtin' },
+      { id: 'claude', name: 'Claude', bin: 'claude' },
+    ];
+    (ctx.registry as unknown as { driver: (id: string) => unknown }).driver = (id: string) =>
+      id === 'builtin' || id === 'claude' ? mockDriver : undefined;
+    (ctx.registry as unknown as { detection: (id: string) => unknown }).detection = (id: string) =>
+      id === 'builtin' || id === 'claude' ? { id, available: true } : { id, available: false };
+
+    const ws = db.workspaces.getWorkspace(workspaceId)!;
+    const manager = ensureWorkspaceSpaceManager(db, ws)!;
+    const coder = createWorkspaceBot(ctx, workspaceId, { name: '开发Bot', runtime: 'builtin' });
+    const reviewer = createWorkspaceBot(ctx, workspaceId, { name: '审核Bot', runtime: 'builtin', readOnly: true });
+
+    const parentSession = db.sessions.createSession({
+      id: 'sess-manager-fixes',
+      runtime: 'builtin',
+      workspaceId,
+      permissionMode: 'auto',
+      cwd: ws.path,
+      title: manager.name,
+      directAgentId: manager.id,
+    });
+    adoptLeader(db, { id: parentSession.id, workspaceId }, manager);
+
+    // 1. Explicit `cwd` propagates to the selected Bot's thread and runCwd.
+    const childWithCwd = await createDelegatedSession(ctx, {
+      workspaceId,
+      parentSessionId: parentSession.id,
+      parentRunId: 'run-cwd-fix',
+      title: '子目录任务',
+      prompt: '检查 api 包',
+      bot: '开发Bot',
+      cwd: subDir,
+      autoSummarize: false,
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    const coderRun = startedRuns.find((r) => r.sessionId === childWithCwd.sessionId && r.agentId === coder.id);
+    expect(coderRun?.cwd).toBe(realSubDir);
+    expect(db.agents.getAgentThread(childWithCwd.sessionId, coder.id)?.cwd).toBe(realSubDir);
+
+    // 2. Specifying both `bot` and a conflicting `runtime` fails fast instead of silently ignoring `runtime`.
+    await expect(
+      createDelegatedSession(ctx, {
+        workspaceId,
+        parentSessionId: parentSession.id,
+        parentRunId: 'run-conflict-rt',
+        title: '冲突引擎',
+        prompt: '测试',
+        bot: '开发Bot',
+        runtime: 'claude',
+        autoSummarize: false,
+      }),
+    ).rejects.toThrow(/固定使用引擎/);
+
+    // 3. Omitting `bot` while passing `members` still runs the implicit runtime leader alongside members.
+    startedRuns.length = 0;
+    const runtimeWithMember = await createDelegatedSession(ctx, {
+      workspaceId,
+      parentSessionId: parentSession.id,
+      parentRunId: 'run-implicit-members',
+      title: '引擎加成员协作',
+      prompt: '并行分析',
+      runtime: 'claude',
+      members: ['审核Bot'],
+      autoSummarize: false,
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    const ranInRoom = startedRuns.filter((r) => r.sessionId === runtimeWithMember.sessionId);
+    expect(ranInRoom.some((r) => r.agentId === reviewer.id)).toBe(true);
+    expect(ranInRoom.some((r) => r.agentId && r.agentId !== reviewer.id)).toBe(true);
+
+    // 4. `space_send_session(bot, mentions)` rejects extra mentions BEFORE creating an empty 1:1 direct session.
+    expect(db.sessions.findDirectBotSession(workspaceId, coder.id)).toBeUndefined();
+    await expect(
+      sendToWorkspaceSession(ctx, {
+        workspaceId,
+        currentSessionId: parentSession.id,
+        currentRunId: 'run-direct-mentions',
+        bot: '开发Bot',
+        prompt: '请协作',
+        mentions: ['审核Bot'],
+        autoSummarize: false,
+      }),
+    ).rejects.toThrow(/1:1 Bot 会话不支持额外点名其他 Bot/);
+    expect(db.sessions.findDirectBotSession(workspaceId, coder.id)).toBeUndefined();
+
+    // 5. `space_update_bot` protects space_manager against disabling or rewriting its own guardrails/instructions.
+    expect(() => updateWorkspaceBot(ctx, workspaceId, manager.id, { enabled: false })).toThrow(
+      /不能通过管理工具停用空间管家自身/,
+    );
+    expect(() => updateWorkspaceBot(ctx, workspaceId, manager.id, { readOnly: true })).toThrow(
+      /只读属性由系统管理/,
+    );
+    expect(() => updateWorkspaceBot(ctx, workspaceId, manager.id, { instructions: 'hacked' })).toThrow(
+      /自身的人设指令不能通过管理工具改写/,
+    );
+    // Benign updates like display name / summary remain permitted.
+    const renamedManager = updateWorkspaceBot(ctx, workspaceId, manager.id, { summary: '总控管家' });
+    expect(renamedManager.summary).toBe('总控管家');
   });
 });
