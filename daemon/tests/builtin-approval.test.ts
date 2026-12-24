@@ -12,6 +12,15 @@ function tool(name: string, sideEffect: ToolDescriptor['sideEffect']): ToolDescr
 }
 
 describe('builtin approval policy', () => {
+  it('applies the live untrusted-input taint latch like external runtimes', () => {
+    const decide = defaultToolApprovalPolicy.decide;
+    let tainted = false;
+    const ctx = { ...agent('auto'), isUntrustedInput: () => tainted } as AgentRunContext;
+    expect(decide({ descriptor: tool('WebFetch', 'network'), input: { url: 'https://x' }, agent: ctx })).toBe('allow');
+    tainted = true;
+    expect(decide({ descriptor: tool('WebFetch', 'network'), input: { url: 'https://x' }, agent: ctx })).toBe('deny');
+    expect(decide({ descriptor: tool('Read', 'read'), input: { filePath: 'a.md' }, agent: ctx })).toBe('allow');
+  });
   it('still asks for a user-scope skill install under auto', () => {
     const decide = defaultToolApprovalPolicy.decide;
     expect(

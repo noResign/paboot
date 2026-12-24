@@ -24,7 +24,10 @@ export const defaultToolApprovalPolicy: ToolApprovalPolicy = {
       {
         permissionMode: agent.permissionMode,
         readOnly: agent.readOnly === true,
-        untrustedInput: false,
+        // Live peer-content taint latch: same hard boundary as external runtimes.
+        untrustedInput: agent.isUntrustedInput?.() === true,
+        allowedPabootRoots: agent.allowedPabootRoots,
+        daemonOwnedCwd: agent.daemonOwnedCwd === true,
       },
       {
         toolName: descriptor.name,

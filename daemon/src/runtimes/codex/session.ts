@@ -63,6 +63,10 @@ export interface CodexRunRequest {
   readOnly?: boolean;
   /** Live peer-content taint latch for this run. */
   isUntrustedInput?: () => boolean;
+  /** Workspace-scoped `.paboot` roots permitted in local `auto` Bash commands. */
+  allowedPabootRoots?: readonly string[];
+  /** The run's cwd is inside the daemon data dir; Bash `..` requires approval. */
+  daemonOwnedCwd?: boolean;
   env?: NodeJS.ProcessEnv;
   /** Extra `codex app-server` args (e.g. `-c mcp_servers.*` overrides). */
   extraArgs?: string[];
@@ -270,6 +274,8 @@ export function startCodexRun(req: CodexRunRequest): CodexActiveRun {
         readOnly: req.readOnly === true,
         untrustedInput: req.isUntrustedInput?.() === true,
         hasGrant: (key) => db.hasPermissionGrant(req.sessionId, key),
+        allowedPabootRoots: req.allowedPabootRoots,
+        daemonOwnedCwd: req.daemonOwnedCwd === true,
       },
       { toolName: approval.toolName, toolInput: approval.toolInput },
     );

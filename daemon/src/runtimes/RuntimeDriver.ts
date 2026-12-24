@@ -88,6 +88,13 @@ export interface RuntimeDriverRequest {
   /** Workspace dirs beyond `cwd` this run may touch. */
   extraDirs?: string[];
   /**
+   * Workspace-scoped `.paboot` subdirectories this local run may reference in
+   * non-destructive Bash commands under `auto` mode (omitted for peer runs).
+   */
+  allowedPabootRoots?: string[];
+  /** The run's cwd is inside the daemon data dir; Bash `..` requires approval. */
+  daemonOwnedCwd?: boolean;
+  /**
    * Paths this run must never touch, even under the `local` profile.
    * Peer runs set this to the daemon data dir.
    */

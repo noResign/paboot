@@ -8,7 +8,7 @@ import { evaluateToolPermission, isHighRiskApprovalRequired } from '../permissio
 import { fromLegacyPermissionMode } from '../permissions/permission-mode.js';
 import { toGrantKey } from '../permissions/tool-grants.js';
 import { blocksAfterUntrustedInput } from '../permissions/taint.js';
-import { workspaceRoots } from '../workspaces/workspace-service.js';
+import { isDaemonOwnedCwd, workspaceAllowedPabootRoots, workspaceRoots } from '../workspaces/workspace-service.js';
 
 function toDto(p: PermissionRequest): PermissionDto {
   return {
@@ -72,7 +72,18 @@ export function registerPermissionRoutes(app: Express, ctx: AppContext): void {
         res.status(409).json({ error: 'permission already resolved', code: 'permission_resolved' });
         return;
       }
-      if (isHighRiskApprovalRequired(p.toolName, p.toolInput)) {
+      const run = ctx.db.runs.getRun(p.runId);
+      const session = ctx.db.sessions.getSession(p.sessionId);
+      const workspace = session?.workspace_id ? ctx.db.workspaces.getWorkspace(session.workspace_id) : undefined;
+      const allowedPabootRoots =
+        run && run.trigger !== 'peer' && !ctx.db.runs.isRunUntrusted(run.id) && workspace
+          ? workspaceAllowedPabootRoots({
+              workspace,
+              knowledgeRoot: ctx.knowledge ? ctx.knowledge.root(workspace.id) : null,
+            })
+          : undefined;
+      const blockParentTraversal = isDaemonOwnedCwd(ctx.config?.dataDir, session?.cwd ?? workspace?.path);
+      if (isHighRiskApprovalRequired(p.toolName, p.toolInput, { allowedPabootRoots, blockParentTraversal })) {
         res.status(400).json({
           error: 'high-risk operations require per-call confirmation and cannot be granted with allow_all',
           code: 'allow_all_not_permitted',
@@ -157,12 +168,22 @@ export function registerPermissionRoutes(app: Express, ctx: AppContext): void {
       return;
     }
     const runAgent = run.agent_id ? getAgent(ctx.db, run.agent_id) : undefined;
+    const session = ctx.db.sessions.getSession(sessionId);
+    const workspace = session?.workspace_id ? ctx.db.workspaces.getWorkspace(session.workspace_id) : undefined;
+    const allowedPabootRoots = workspace
+      ? workspaceAllowedPabootRoots({
+          workspace,
+          knowledgeRoot: ctx.knowledge ? ctx.knowledge.root(workspace.id) : null,
+        })
+      : undefined;
     const verdict = evaluateToolPermission(
       {
         permissionMode: fromLegacyPermissionMode(run.permission_mode ?? 'auto'),
         readOnly: runAgent?.readOnly === true,
         untrustedInput: ctx.db.runs.isRunUntrusted(runId),
         hasGrant: (key) => ctx.db.sessions.hasPermissionGrant(sessionId, key),
+        allowedPabootRoots,
+        daemonOwnedCwd: isDaemonOwnedCwd(ctx.config?.dataDir, session?.cwd ?? workspace?.path),
       },
       { toolName, toolInput: body.toolInput ?? null },
     );

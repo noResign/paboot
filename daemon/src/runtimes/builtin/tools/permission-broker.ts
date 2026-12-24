@@ -40,6 +40,11 @@ export function createPermissionBroker(input: {
   permissions: PermissionBrokerBackend;
   notifier: PermissionBrokerNotifier;
   grants: PermissionBrokerGrants;
+  allowedPabootRoots?: readonly string[];
+  /** Live peer-content taint latch; drops the `.paboot` exemptions once set. */
+  isUntrustedInput?: () => boolean;
+  /** The run's cwd is inside the daemon data dir; Bash `..` requires approval. */
+  daemonOwnedCwd?: boolean;
 }): PermissionBroker {
   return {
     async request(request: ToolPermissionRequest): Promise<ToolPermissionDecision> {
@@ -47,7 +52,10 @@ export function createPermissionBroker(input: {
         return { status: 'denied', reason: 'no session for approval' };
       }
       if (
-        !isHighRiskApprovalRequired(request.toolName, request.toolInput) &&
+        !isHighRiskApprovalRequired(request.toolName, request.toolInput, {
+          allowedPabootRoots: input.isUntrustedInput?.() === true ? undefined : input.allowedPabootRoots,
+          ...(input.daemonOwnedCwd ? { blockParentTraversal: true } : {}),
+        }) &&
         grantKeyCandidates(request.toolName).some((key) => input.grants.hasPermissionGrant(request.sessionId!, key))
       ) {
         return { status: 'allowed', reason: 'session grant' };

@@ -1,4 +1,4 @@
-import { isDangerousBash, isReadOnlyBash } from './command-safety.js';
+import { isDangerousBash, isReadOnlyBash, type BashSafetyOptions } from './command-safety.js';
 import type { ProductPermissionMode } from './permission-mode.js';
 import { blocksInReadOnly } from './read-only.js';
 import { blocksAfterUntrustedInput } from './taint.js';
@@ -12,6 +12,18 @@ export interface ToolPermissionContext {
   untrustedInput: boolean;
   /** Session-level `allow_all` grant lookup; receives one candidate grant key. */
   hasGrant?: (grantKey: string) => boolean;
+  /**
+   * Workspace-scoped `.paboot` subdirectories permitted for non-destructive
+   * Bash commands under `auto` mode (local sessions only; never set for peer runs;
+   * ignored while `untrustedInput` is set).
+   */
+  allowedPabootRoots?: readonly string[];
+  /**
+   * The run's cwd sits inside the daemon data dir (built-in space / managed
+   * container): relative `..` in Bash could reach daemon internals, so every
+   * `..` requires approval. Applies regardless of taint.
+   */
+  daemonOwnedCwd?: boolean;
 }
 
 export interface ToolPermissionCall {
@@ -93,15 +105,23 @@ function isHighRiskSpaceAdminCall(toolName: string): boolean {
  * session-wide `allow_all` grant under `auto` mode. Each individual invocation
  * still requires explicit operator confirmation (unless `bypass` is active).
  */
-export function isHighRiskApprovalRequired(toolName: string, toolInput?: unknown): boolean {
+export function isHighRiskApprovalRequired(
+  toolName: string,
+  toolInput?: unknown,
+  options?: BashSafetyOptions,
+): boolean {
   if (toolName === 'mcp__paboot_memory__memory_forget') return true;
   if (isUserScopeSkillSave(toolName, toolInput)) return true;
   if (isHighRiskSpaceAdminCall(toolName)) return true;
   if (toolName === 'Bash' || toolName === 'bash' || toolName === 'shell' || toolName === 'run_command') {
     const command = readBashCommand(toolInput);
-    return command === undefined || isDangerousBash(command);
+    return command === undefined || isDangerousBash(command, options);
   }
   return false;
+}
+
+function isShellTool(toolName: string): boolean {
+  return toolName === 'Bash' || toolName === 'bash' || toolName === 'shell' || toolName === 'run_command';
 }
 
 /**
@@ -143,11 +163,33 @@ export function evaluateToolPermission(
     return { decision: 'deny', reason: ctx.readOnly ? 'agent is read-only' : 'session is read-only' };
   }
 
+  // Workspace `.paboot` exemptions are a local convenience; a run tainted by
+  // untrusted remote input falls back to the strict daemon-internals guard.
+  const exemptRoots =
+    !ctx.untrustedInput && ctx.allowedPabootRoots && ctx.allowedPabootRoots.length > 0
+      ? ctx.allowedPabootRoots
+      : undefined;
+  const bashOptions: BashSafetyOptions | undefined =
+    exemptRoots || ctx.daemonOwnedCwd
+      ? {
+          ...(exemptRoots ? { allowedPabootRoots: exemptRoots } : {}),
+          ...(ctx.daemonOwnedCwd ? { blockParentTraversal: true } : {}),
+        }
+      : undefined;
+
   // 2. Always-allowed read-only & writable-memory helpers.
   if (!effectiveReadOnly && MEMORY_WRITE_TOOLS.has(toolName)) {
     return { decision: 'allow', reason: 'memory write' };
   }
-  if (sideEffect === 'read' || sideEffect === 'control' || !blocksInReadOnly(toolName, toolInput)) {
+  // A syntactically read-only shell command (`cat X`) still must not read
+  // daemon internals / credentials (`cat ~/.paboot/token`, `head ~/.ssh/id_rsa`).
+  const shellCommand = isShellTool(toolName) ? readBashCommand(toolInput) : undefined;
+  const dangerousShell =
+    isShellTool(toolName) && (shellCommand === undefined || isDangerousBash(shellCommand, bashOptions));
+  if (
+    !dangerousShell &&
+    (sideEffect === 'read' || sideEffect === 'control' || !blocksInReadOnly(toolName, toolInput))
+  ) {
     return { decision: 'allow', reason: 'read-only tool' };
   }
 
@@ -158,7 +200,7 @@ export function evaluateToolPermission(
 
   // High-impact operations must never be bypassed by a broad session grant
   // (e.g. clicking "Allow all" on one git push must not silently allow `rm -rf`).
-  if (isHighRiskApprovalRequired(toolName, toolInput)) {
+  if (isHighRiskApprovalRequired(toolName, toolInput, bashOptions)) {
     return { decision: 'ask', reason: 'high-risk operation requires explicit approval' };
   }
 
@@ -178,7 +220,7 @@ export function evaluateToolPermission(
     }
     if (toolName === 'Bash' || sideEffect === 'execute') {
       const command = readBashCommand(toolInput);
-      if (command !== undefined && !isDangerousBash(command)) {
+      if (command !== undefined && !isDangerousBash(command, bashOptions)) {
         return { decision: 'allow', reason: 'auto mode command' };
       }
       return { decision: 'ask', reason: 'dangerous command requires approval' };

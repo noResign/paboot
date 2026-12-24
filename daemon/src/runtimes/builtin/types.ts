@@ -193,6 +193,12 @@ export interface AgentRunContext {
   pathPolicy: ResolvedPathPolicy;
   /** Approval behavior; independent from tool visibility and path policy. */
   permissionMode: ProductPermissionMode;
+  /** Workspace-scoped `.paboot` roots permitted in local `auto` Bash commands. */
+  allowedPabootRoots?: readonly string[];
+  /** Live peer-content taint latch; `.paboot` exemptions are ignored once set. */
+  isUntrustedInput?: () => boolean;
+  /** The run's cwd is inside the daemon data dir; Bash `..` requires approval. */
+  daemonOwnedCwd?: boolean;
   /**
    * Read-only member: write tools are not registered and the approval policy
    * denies anything with a write/execute side effect. Set by the run service

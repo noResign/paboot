@@ -43,6 +43,44 @@ export function workspaceRoots(db: Db, workspace: WorkspaceRow): string[] {
   return [workspace.path, ...db.workspaces.listWorkspaceDirs(workspace.id)];
 }
 
+/**
+ * Workspace-scoped `.paboot` subdirectories that a local session in this
+ * workspace may reference in non-destructive Bash commands under `auto` mode
+ * without tripping the daemon-internals guard:
+ * - its own knowledge root (`<dataDir>/workspaces/<id>`, or built-in space root)
+ * - its own built-in space / managed multi-repo cwd (`<dataDir>/spaces/...` or `<dataDir>/managed/...`)
+ * - its own project-local skills directory (`<workspace.path>/.paboot/skills`)
+ *
+ * Peer runs must NEVER receive these exemptions.
+ */
+export function workspaceAllowedPabootRoots(input: {
+  workspace: Pick<WorkspaceRow, 'id' | 'path' | 'builtin_key' | 'is_managed_cwd'>;
+  knowledgeRoot: string | null;
+}): string[] {
+  const roots: string[] = [];
+  const pushUnique = (dir: string | null | undefined): void => {
+    if (dir && !roots.includes(dir)) roots.push(dir);
+  };
+  pushUnique(input.knowledgeRoot);
+  if (input.workspace.builtin_key || input.workspace.is_managed_cwd === 1) {
+    pushUnique(input.workspace.path);
+  }
+  if (input.workspace.path) {
+    pushUnique(path.join(input.workspace.path, '.paboot', 'skills'));
+  }
+  return roots;
+}
+
+/**
+ * True when a run's cwd lives inside the daemon data dir (built-in spaces,
+ * managed multi-repo containers). Relative `..` from there can reach daemon
+ * internals without spelling `.paboot`, so Bash `..` is approval-gated.
+ */
+export function isDaemonOwnedCwd(dataDir: string | null | undefined, cwd: string | null | undefined): boolean {
+  if (typeof dataDir !== 'string' || dataDir === '') return false;
+  return typeof cwd === 'string' && cwd !== '' && workspaceContains(dataDir, cwd);
+}
+
 /** True when `candidate` is inside any of the workspace's roots. */
 export function workspaceContainsAny(roots: readonly string[], candidate: string): boolean {
   return roots.some((root) => workspaceContains(root, candidate));

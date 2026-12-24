@@ -1,4 +1,5 @@
 import type { NormalizedEvent } from '../../types/api.js';
+import { hasToolInput, normalizeAcpMcpToolName } from '../acp-tool-name.js';
 import { normalizePlanTodos } from '../plan-todos.js';
 import { formatToolResult } from '../tool-result.js';
 
@@ -39,9 +40,15 @@ const TOOL_NAMES: Record<string, string> = {
   web_fetch: 'WebFetch',
 };
 
-/** `mcp__<server>__<tool>` already matches paboot's convention. */
-export function mapToolName(raw: string): string {
-  return TOOL_NAMES[raw] ?? raw;
+/** Map DSH native tool aliases and MCP wrappers/titles to canonical paboot tool names. */
+export function mapToolName(
+  raw: string,
+  rawInput?: unknown,
+  knownServerNames: readonly string[] = [],
+): string {
+  const native = TOOL_NAMES[raw];
+  if (native) return native;
+  return normalizeAcpMcpToolName(raw, rawInput, knownServerNames) ?? raw;
 }
 
 export function asRecord(value: unknown): Record<string, unknown> | null {
@@ -80,7 +87,10 @@ export interface DeepSeekStreamMapper {
   toolCall(callId: string): ToolCallInfo | undefined;
 }
 
-export function createDeepSeekStreamMapper(onEvent: (ev: NormalizedEvent) => void): DeepSeekStreamMapper {
+export function createDeepSeekStreamMapper(
+  onEvent: (ev: NormalizedEvent) => void,
+  knownServerNames: readonly string[] = [],
+): DeepSeekStreamMapper {
   const calls = new Map<string, ToolCallInfo>();
   const thinkingStarted = new Set<string>();
   let planSeq = 0;
@@ -115,12 +125,21 @@ export function createDeepSeekStreamMapper(onEvent: (ev: NormalizedEvent) => voi
           const name = readString(u, 'name') ?? readString(u, 'title') ?? readString(u, 'kind') ?? 'tool';
           const input = u['rawInput'];
           calls.set(id, { name, input });
-          onEvent({ type: 'tool_use', id, name: mapToolName(name), input });
+          onEvent({ type: 'tool_use', id, name: mapToolName(name, input, knownServerNames), input });
           return;
         }
         case 'tool_call_update': {
           const id = readString(u, 'toolCallId');
           if (!id) return;
+          const prev = calls.get(id);
+          const updatedName = readString(u, 'name') ?? readString(u, 'title');
+          const updatedInput = u['rawInput'];
+          if (prev && (updatedName || hasToolInput(updatedInput))) {
+            calls.set(id, {
+              name: updatedName ?? prev.name,
+              input: hasToolInput(updatedInput) ? updatedInput : prev.input,
+            });
+          }
           const status = readString(u, 'status');
           if (status !== 'completed' && status !== 'failed') return;
           onEvent({

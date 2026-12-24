@@ -16,7 +16,12 @@ import type { RunOutcome } from '../runtimes/engine.js';
 import { log } from '../platform/log.js';
 import { getActiveRun } from '../runtimes/active-runs.js';
 import { cleanupNativeSessions } from './native-session-cleanup.js';
-import { existingDirs, workspaceRoots } from '../workspaces/workspace-service.js';
+import {
+  existingDirs,
+  isDaemonOwnedCwd,
+  workspaceAllowedPabootRoots,
+  workspaceRoots,
+} from '../workspaces/workspace-service.js';
 import { ensureKnowledgeRoot } from '../knowledge/paths.js';
 import {
   appendPrelude,
@@ -522,6 +527,14 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
         : [];
     });
 
+    const allowedPabootRoots =
+      input.trigger === 'peer'
+        ? undefined
+        : workspaceAllowedPabootRoots({
+            workspace,
+            knowledgeRoot: ctx.knowledge ? ctx.knowledge.root(workspace.id) : null,
+          });
+
     try {
       const active = driver.start({
         runId,
@@ -529,6 +542,8 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
         // The in-process runtime keys its transcripts by agent; other drivers
         // ignore this. Passing it here keeps `runtimes/` free of agent imports.
         readOnly: effectiveReadOnly,
+        ...(allowedPabootRoots ? { allowedPabootRoots } : {}),
+        ...(isDaemonOwnedCwd(ctx.config?.dataDir, runCwd) ? { daemonOwnedCwd: true } : {}),
         ...(agent
           ? {
               agentId: agent.id,

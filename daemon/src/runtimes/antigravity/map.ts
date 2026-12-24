@@ -1,4 +1,5 @@
 import type { NormalizedEvent } from '../../types/api.js';
+import { hasToolInput, normalizeAcpMcpToolName } from '../acp-tool-name.js';
 import { normalizePlanTodos } from '../plan-todos.js';
 import { formatToolResult } from '../tool-result.js';
 
@@ -47,9 +48,15 @@ const TOOL_NAMES: Record<string, string> = {
   ask_question: 'AskUserQuestion',
 };
 
-/** `mcp__<server>__<tool>` already matches paboot's convention. */
-export function mapToolName(raw: string): string {
-  return TOOL_NAMES[raw] ?? raw;
+/** Map Antigravity native tool aliases and MCP wrappers/titles to canonical paboot tool names. */
+export function mapToolName(
+  raw: string,
+  rawInput?: unknown,
+  knownServerNames: readonly string[] = [],
+): string {
+  const native = TOOL_NAMES[raw];
+  if (native) return native;
+  return normalizeAcpMcpToolName(raw, rawInput, knownServerNames) ?? raw;
 }
 
 export function asRecord(value: unknown): Record<string, unknown> | null {
@@ -92,6 +99,7 @@ export interface AntigravityStreamMapper {
 
 export function createAntigravityStreamMapper(
   onEvent: (ev: NormalizedEvent) => void,
+  knownServerNames: readonly string[] = [],
 ): AntigravityStreamMapper {
   const calls = new Map<string, ToolCallInfo>();
   const thinkingStarted = new Set<string>();
@@ -128,7 +136,7 @@ export function createAntigravityStreamMapper(
             readString(u, 'name') ?? readString(u, 'title') ?? readString(u, 'kind') ?? 'tool';
           const input = u['rawInput'];
           calls.set(id, { name, input });
-          const mappedName = mapToolName(name);
+          const mappedName = mapToolName(name, input, knownServerNames);
           if (name === 'update_steps' || mappedName === 'TodoWrite') {
             const rec = asRecord(input);
             const todos = normalizePlanTodos(rec?.['todos'] ?? rec?.['steps'] ?? rec?.['entries']);
@@ -156,6 +164,15 @@ export function createAntigravityStreamMapper(
         case 'tool_call_update': {
           const id = readString(u, 'toolCallId');
           if (!id) return;
+          const prev = calls.get(id);
+          const updatedName = readString(u, 'name') ?? readString(u, 'title');
+          const updatedInput = u['rawInput'];
+          if (prev && (updatedName || hasToolInput(updatedInput))) {
+            calls.set(id, {
+              name: updatedName ?? prev.name,
+              input: hasToolInput(updatedInput) ? updatedInput : prev.input,
+            });
+          }
           const status = readString(u, 'status');
           if (status !== 'completed' && status !== 'failed') return;
           onEvent({

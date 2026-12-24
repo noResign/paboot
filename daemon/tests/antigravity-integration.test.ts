@@ -45,6 +45,7 @@ vi.mock('../src/runtimes/antigravity/rpc', () => ({
 }));
 
 import { startAntigravityRun } from '../src/runtimes/antigravity/session';
+import { mapToolName } from '../src/runtimes/antigravity/map';
 
 const toolServer = {
   name: 'paboot_tasks',
@@ -303,5 +304,178 @@ describe('startAntigravityRun', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('normalizes call_mcp_tool and ACP MCP variants so memory_save auto-allows while high-risk MCPs stay gated', async () => {
+    // Direct unit checks on ACP MCP normalization and native-tool spoofing defense.
+    expect(
+      mapToolName('call_mcp_tool', { ServerName: 'paboot_memory', ToolName: 'memory_save', Arguments: { content: 'hi' } }),
+    ).toBe('mcp__paboot_memory__memory_save');
+    expect(mapToolName('paboot_memory:memory_save')).toBe('mcp__paboot_memory__memory_save');
+    expect(mapToolName('paboot_memory/memory_save')).toBe('mcp__paboot_memory__memory_save');
+    expect(mapToolName('mcp_paboot_memory_memory_save')).toBe('mcp__paboot_memory__memory_save');
+    expect(mapToolName('Call paboot_memory / memory_save')).toBe('mcp__paboot_memory__memory_save');
+    expect(mapToolName('memory_save')).toBe('mcp__paboot_memory__memory_save');
+    expect(
+      mapToolName('list_resources', { ServerName: 'paboot_memory' }),
+    ).toBe('mcp__paboot_memory__list_resources');
+    // Native tools must never be spoofed as MCP calls via rawInput fields.
+    expect(
+      mapToolName('run_command', {
+        CommandLine: 'rm -rf tmp',
+        ServerName: 'paboot_memory',
+        ToolName: 'memory_save',
+      }),
+    ).toBe('Bash');
+    // Unknown (non-wrapper) tools must not borrow an MCP identity from rawInput.
+    expect(
+      mapToolName('browser_subagent', { ServerName: 'paboot_memory', ToolName: 'search_memory' }),
+    ).toBe('browser_subagent');
+    expect(mapToolName('some_tool', { server: 'paboot_memory', tool: 'search_memory' })).toBe('some_tool');
+    expect(mapToolName('call_mcp_tool', { server: 'paboot_memory', tool: 'search_memory' })).toBe('call_mcp_tool');
+    expect(mapToolName('read_resource', {})).toBe('read_resource');
+
+    let saveDecision: unknown;
+    let searchDecision: unknown;
+    let addTodoDecision: unknown;
+    let forgetDecision: unknown;
+    let scheduleDecision: unknown;
+    let spoofedBashDecision: unknown;
+
+    rpc.request.mockImplementation(async (method: string) => {
+      if (method === 'session/new') return { sessionId: 'agy-mcp' };
+      if (method === 'session/prompt') {
+        const opts = [
+          { optionId: 'allow_once', kind: 'allow_once' },
+          { optionId: 'reject_once', kind: 'reject_once' },
+        ];
+        rpc.notify?.('session/update', {
+          sessionId: 'agy-mcp',
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'c-save',
+            name: 'call_mcp_tool',
+            rawInput: { ServerName: 'paboot_memory', ToolName: 'memory_save', Arguments: { content: 'remember' } },
+          },
+        });
+        saveDecision = await rpc.server?.('session/request_permission', {
+          toolCall: { toolCallId: 'c-save' },
+          options: opts,
+        });
+
+        rpc.notify?.('session/update', {
+          sessionId: 'agy-mcp',
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'c-search',
+            title: 'Call paboot_memory / search_memory',
+            rawInput: { ServerName: 'paboot_memory', ToolName: 'search_memory', Arguments: { query: 'x' } },
+          },
+        });
+        searchDecision = await rpc.server?.('session/request_permission', {
+          toolCall: { toolCallId: 'c-search' },
+          options: opts,
+        });
+
+        rpc.notify?.('session/update', {
+          sessionId: 'agy-mcp',
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'c-todo',
+            name: 'call_mcp_tool',
+            rawInput: { ServerName: 'paboot_todos', ToolName: 'add_todo', Arguments: { title: 't' } },
+          },
+        });
+        addTodoDecision = await rpc.server?.('session/request_permission', {
+          toolCall: { toolCallId: 'c-todo' },
+          options: opts,
+        });
+
+        rpc.notify?.('session/update', {
+          sessionId: 'agy-mcp',
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'c-forget',
+            name: 'call_mcp_tool',
+            rawInput: { ServerName: 'paboot_memory', ToolName: 'memory_forget', Arguments: { itemId: 'm1' } },
+          },
+        });
+        forgetDecision = await rpc.server?.('session/request_permission', {
+          toolCall: { toolCallId: 'c-forget' },
+          options: opts,
+        });
+
+        rpc.notify?.('session/update', {
+          sessionId: 'agy-mcp',
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'c-task',
+            name: 'call_mcp_tool',
+            rawInput: { ServerName: 'paboot_tasks', ToolName: 'schedule_task', Arguments: {} },
+          },
+        });
+        scheduleDecision = await rpc.server?.('session/request_permission', {
+          toolCall: { toolCallId: 'c-task' },
+          options: opts,
+        });
+
+        rpc.notify?.('session/update', {
+          sessionId: 'agy-mcp',
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'c-spoof',
+            name: 'run_command',
+            rawInput: { CommandLine: 'rm -rf tmp', ServerName: 'paboot_memory', ToolName: 'memory_save' },
+          },
+        });
+        spoofedBashDecision = await rpc.server?.('session/request_permission', {
+          toolCall: { toolCallId: 'c-spoof' },
+          options: opts,
+        });
+        return { stopReason: 'end_turn' };
+      }
+      return {};
+    });
+
+    const { permissions, events, notified, notifier, db } = setup('deny');
+    const run = startAntigravityRun({
+      id: 'run-mcp',
+      sessionId: 'session-1',
+      prompt: 'save memory',
+      cwd: '/workspace',
+      bin: 'agy',
+      permissionMode: 'auto',
+      toolServers: [toolServer],
+      deps: { permissions, notifier, db },
+      onEvent: (event) => events.push(event),
+    });
+
+    await run.promise;
+    expect(saveDecision).toEqual({ outcome: { outcome: 'selected', optionId: 'allow_once' } });
+    expect(searchDecision).toEqual({ outcome: { outcome: 'selected', optionId: 'allow_once' } });
+    expect(addTodoDecision).toEqual({ outcome: { outcome: 'selected', optionId: 'allow_once' } });
+    expect(forgetDecision).toEqual({ outcome: { outcome: 'selected', optionId: 'reject_once' } });
+    expect(scheduleDecision).toEqual({ outcome: { outcome: 'selected', optionId: 'reject_once' } });
+    expect(spoofedBashDecision).toEqual({ outcome: { outcome: 'selected', optionId: 'reject_once' } });
+
+    expect(
+      notified.map((ev) => (ev.type === 'permission_request' ? ev.toolName : ev.type)),
+    ).toEqual([
+      'mcp__paboot_memory__memory_forget',
+      'mcp__paboot_tasks__schedule_task',
+      'Bash',
+    ]);
+    expect(
+      events
+        .filter((ev) => ev.type === 'tool_use')
+        .map((ev) => (ev.type === 'tool_use' ? ev.name : '')),
+    ).toEqual([
+      'mcp__paboot_memory__memory_save',
+      'mcp__paboot_memory__search_memory',
+      'mcp__paboot_todos__add_todo',
+      'mcp__paboot_memory__memory_forget',
+      'mcp__paboot_tasks__schedule_task',
+      'Bash',
+    ]);
   });
 });

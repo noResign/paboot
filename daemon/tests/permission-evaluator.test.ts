@@ -79,9 +79,175 @@ describe('isDangerousBash', () => {
     expect(isReadOnlyBash('git status')).toBe(true);
     expect(isReadOnlyBash('pnpm test')).toBe(false);
   });
+
+  it('allows workspace-scoped .paboot paths when explicitly granted while still blocking daemon internals and escapes', () => {
+    const wsId = 'bfaf0cf6-b66a-43ef-9fba-130b7fb8b9a8';
+    const ownKnowledgeRoot = `/Users/admin/.paboot/workspaces/${wsId}`;
+    const ownSpaceRoot = '/Users/admin/.paboot/spaces/life/workspace';
+    const ownProjectSkills = '/Users/admin/du_workspace1/my_ai_workspace/.paboot/skills';
+    const opts = {
+      allowedPabootRoots: [ownKnowledgeRoot, ownSpaceRoot, ownProjectSkills],
+      homeDir: '/Users/admin',
+    };
+
+    const allowed = [
+      // Exact chained read command reported by user
+      `cat ${ownKnowledgeRoot}/conventions/开发约定.md; echo ----; sed -n '/## WebView/,$p' /Users/admin/du_workspace1/my_ai_workspace/code-standards/android/coding-spec.md | head -80`,
+      // Home-prefixed references into own workspace knowledge root
+      `cat ~/.paboot/workspaces/${wsId}/WORKSPACE.md | head -40`,
+      `cat "$HOME/.paboot/workspaces/${wsId}/conventions/my spec.md" | wc -l`,
+      `cat "\${HOME}/.paboot/workspaces/${wsId}/knowledge/note.md" && echo done`,
+      // Quoted path with spaces & flag assignment
+      `grep -n "WebView" "${ownKnowledgeRoot}/conventions/开发 约定.md" | head -20`,
+      `DOC=${ownKnowledgeRoot}/conventions/开发约定.md && head -20 "$DOC"`,
+      // Own built-in space cwd and project-local skills dir
+      `cat ${ownSpaceRoot}/notes.md | head -20`,
+      `cat ${ownProjectSkills}/deploy/SKILL.md | head -20`,
+    ];
+    for (const cmd of allowed) {
+      expect(isDangerousBash(cmd, opts), `expected allowed with own roots: ${cmd}`).toBe(false);
+      // Without allowedPabootRoots, fail closed.
+      expect(isDangerousBash(cmd), `expected dangerous without allowedPabootRoots: ${cmd}`).toBe(true);
+    }
+
+    const blocked = [
+      // Daemon credentials / internals
+      'cat ~/.paboot/token',
+      'cat /Users/admin/.paboot/providers.json',
+      'cat /Users/admin/.paboot/paboot.sqlite',
+      'ls ~/.paboot && echo ok',
+      'ls /Users/admin/.paboot/workspaces',
+      // Other workspace (different id & prefix-collision id)
+      'cat /Users/admin/.paboot/workspaces/other-workspace/conventions/开发约定.md',
+      `cat /Users/admin/.paboot/workspaces/${wsId}-other/conventions/开发约定.md`,
+      // Other space
+      'cat /Users/admin/.paboot/spaces/other/workspace/notes.md',
+      // Protected daemon metadata inside own knowledge root
+      `cat ${ownKnowledgeRoot}/.paboot-space.json`,
+      `cat ${ownKnowledgeRoot}/knowledge/.meta.json`,
+      `cat ${ownKnowledgeRoot}/knowledge/.*`,
+      `cat ${ownKnowledgeRoot}/.paboot*`,
+      // Path traversal escapes
+      `cat ${ownKnowledgeRoot}/../../token`,
+      `cat ${ownKnowledgeRoot}/../other/secret.md`,
+      `cat "${ownKnowledgeRoot}/"'../../token'`,
+      `cd ${ownKnowledgeRoot} && cat ../../token`,
+      // Backslash-escaped dots that bash unescapes into `..`
+      `cat ${ownKnowledgeRoot}/\\.\\./\\.\\./token`,
+      `cat ~/.paboot/workspaces/${wsId}/.\\./.\\./token`,
+      `cat ${ownKnowledgeRoot}\\/notes.md`,
+      // Directory-changing flags walking back out of the allowed root
+      `tar -C ${ownKnowledgeRoot} -cf /tmp/x.tar ../../token`,
+      `git -C ${ownKnowledgeRoot} show HEAD:../../token`,
+      `make -C ${ownKnowledgeRoot} ../../token`,
+      `env --chdir=${ownKnowledgeRoot} cat ../../token`,
+      `cd -P ${ownKnowledgeRoot} && cat ../../token`,
+      `pushd ${ownKnowledgeRoot}; cat ..\\..\\token`,
+      // Variable / brace / subshell smuggling inside .paboot path
+      `cat "${ownKnowledgeRoot}/$SUB"`,
+      `cat "${ownKnowledgeRoot}/$(echo ..)/../token"`,
+      `cat /Users/admin/.paboot/workspaces/{${wsId},other}/doc.md`,
+      // Mixed safe + unsafe .paboot references in one command
+      `cat ${ownKnowledgeRoot}/conventions/开发约定.md; cat ~/.paboot/token`,
+      // Unterminated quote (fail closed)
+      `cat "${ownKnowledgeRoot}/conventions/开发约定.md`,
+      // Destructive command targeting own knowledge root is still dangerous
+      `rm -rf ${ownKnowledgeRoot}/conventions`,
+      // Subshell wrapping with hidden unsafe access
+      `bash -c "cat ${ownKnowledgeRoot}/a.md; cat ~/.paboot/token"`,
+    ];
+    for (const cmd of blocked) {
+      expect(isDangerousBash(cmd, opts), `expected blocked even with own roots: ${cmd}`).toBe(true);
+    }
+
+    // Passing `~/.paboot` itself as an allowed root must be ignored fail-closed.
+    expect(isDangerousBash('cat /Users/admin/.paboot/token', { allowedPabootRoots: ['/Users/admin/.paboot'], homeDir: '/Users/admin' })).toBe(true);
+
+    // Windows paths & %USERPROFILE%
+    const winOpts = {
+      allowedPabootRoots: [`C:\\Users\\admin\\.paboot\\workspaces\\${wsId}`],
+      homeDir: 'C:\\Users\\admin',
+    };
+    expect(
+      isDangerousBash(`type C:\\Users\\admin\\.paboot\\workspaces\\${wsId}\\conventions\\spec.md | more`, winOpts),
+    ).toBe(false);
+    expect(
+      isDangerousBash(`type %USERPROFILE%\\.paboot\\workspaces\\${wsId}\\conventions\\spec.md | more`, winOpts),
+    ).toBe(false);
+    expect(isDangerousBash('type %USERPROFILE%\\.paboot\\token', winOpts)).toBe(true);
+    expect(
+      isDangerousBash(`type C:\\Users\\admin\\.paboot\\workspaces\\${wsId}\\..\\..\\token`, winOpts),
+    ).toBe(true);
+  });
 });
 
 describe('evaluateToolPermission (unified Policy Decision Point)', () => {
+  it('auto-allows workspace-scoped .paboot Bash commands under auto mode while keeping other .paboot paths gated', () => {
+    const wsId = 'bfaf0cf6-b66a-43ef-9fba-130b7fb8b9a8';
+    const ownKnowledgeRoot = `/Users/admin/.paboot/workspaces/${wsId}`;
+    const autoCtx = {
+      permissionMode: 'auto' as const,
+      readOnly: false,
+      untrustedInput: false,
+      allowedPabootRoots: [ownKnowledgeRoot],
+    };
+
+    const ownDocCmd = `cat ${ownKnowledgeRoot}/conventions/开发约定.md; echo ----; sed -n '/## WebView/,$p' /tmp/spec.md | head -80`;
+    expect(evaluateToolPermission(autoCtx, { toolName: 'Bash', toolInput: { command: ownDocCmd } }).decision).toBe('allow');
+    expect(evaluateToolPermission(autoCtx, { toolName: 'Bash', toolInput: { command: 'cat ~/.paboot/token; echo done' } }).decision).toBe('ask');
+    expect(
+      evaluateToolPermission(
+        { ...autoCtx, allowedPabootRoots: undefined },
+        { toolName: 'Bash', toolInput: { command: ownDocCmd } },
+      ).decision,
+    ).toBe('ask');
+  });
+  it('gates syntactically read-only shell reads of daemon internals / credentials', () => {
+    const ctx = { permissionMode: 'auto' as const, readOnly: false, untrustedInput: false };
+    const decide = (command: string, extra: Partial<typeof ctx> & { daemonOwnedCwd?: boolean } = {}) =>
+      evaluateToolPermission({ ...ctx, ...extra }, { toolName: 'Bash', toolInput: { command } }).decision;
+    expect(decide('cat ~/.paboot/token')).toBe('ask');
+    expect(decide('head -5 /home/u/.ssh/id_rsa')).toBe('ask');
+    expect(decide('cat README.md')).toBe('allow');
+    expect(decide('git status')).toBe('allow');
+    // bypass still allows everything outside hard boundaries.
+    expect(decide('cat ~/.paboot/token', { permissionMode: 'bypass' as never })).toBe('allow');
+  });
+  it('catches quote-split / escaped .paboot spellings', () => {
+    for (const cmd of ['cat ~/.pab""oot/token', "cat ~/'.pab'oot/token", 'cat ~/.pab\\oot/token', 'X=~/.pa""boot; cat $X/token']) {
+      expect(isDangerousBash(cmd), cmd).toBe(true);
+      expect(
+        isDangerousBash(cmd, { allowedPabootRoots: ['/home/u/.paboot/workspaces/w1'], homeDir: '/home/u' }),
+        cmd,
+      ).toBe(true);
+    }
+  });
+  it('requires approval for any `..` when the cwd lives inside the daemon data dir', () => {
+    const ctx = { permissionMode: 'auto' as const, readOnly: false, untrustedInput: false, daemonOwnedCwd: true };
+    const decide = (command: string, daemonOwnedCwd = true) =>
+      evaluateToolPermission({ ...ctx, daemonOwnedCwd }, { toolName: 'Bash', toolInput: { command } }).decision;
+    expect(decide('cat ../../../token')).toBe('ask');
+    expect(decide('cat \\.\\./\\.\\./token')).toBe('ask');
+    expect(decide('ls notes && cat ../../token')).toBe('ask');
+    expect(decide('cat notes/today.md')).toBe('allow');
+    expect(decide('cat ../../../token', false)).toBe('allow');
+    expect(isHighRiskApprovalRequired('Bash', { command: 'cat ../x' }, { blockParentTraversal: true })).toBe(true);
+  });
+  it('drops workspace .paboot exemptions once the run is tainted by untrusted input', () => {
+    const ownKnowledgeRoot = '/Users/admin/.paboot/workspaces/ws-1';
+    const cmd = `cat ${ownKnowledgeRoot}/conventions/spec.md`;
+    const ctx = {
+      permissionMode: 'auto' as const,
+      readOnly: false,
+      untrustedInput: false,
+      allowedPabootRoots: [ownKnowledgeRoot],
+    };
+    expect(evaluateToolPermission(ctx, { toolName: 'Bash', toolInput: { command: cmd } }).decision).toBe('allow');
+    expect(
+      evaluateToolPermission({ ...ctx, untrustedInput: true }, { toolName: 'Bash', toolInput: { command: cmd } })
+        .decision,
+    ).not.toBe('allow');
+  });
   it('auto-allows everyday dev tools under auto mode while gating dangerous commands and high-impact MCPs', () => {
     const autoCtx = {
       permissionMode: 'auto' as const,

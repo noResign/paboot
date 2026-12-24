@@ -7,6 +7,7 @@ import type { PermissionManager } from '../../permissions/permissions.js';
 import type { RunNotifier } from '../../runs/run-notifier.js';
 import type { NormalizedEvent } from '../../types/api.js';
 import type { RuntimeImageInput, ToolServerSpec } from '../types.js';
+import { hasToolInput } from '../acp-tool-name.js';
 import { asRecord, createDeepSeekStreamMapper, mapToolName, readString } from './map.js';
 import { normalizeModelValue } from './models.js';
 import { initializeDeepSeekAcp, spawnDeepSeekAcp } from './rpc.js';
@@ -50,6 +51,10 @@ export interface DeepSeekRunRequest {
   readOnly?: boolean;
   /** Live peer-content taint latch for this run. */
   isUntrustedInput?: () => boolean;
+  /** Workspace-scoped `.paboot` roots permitted in local `auto` Bash commands. */
+  allowedPabootRoots?: readonly string[];
+  /** The run's cwd is inside the daemon data dir; Bash `..` requires approval. */
+  daemonOwnedCwd?: boolean;
   env?: NodeJS.ProcessEnv;
   /** `dsh` executable (defaults to the caller's resolved bin). */
   bin: string;
@@ -153,7 +158,8 @@ export function startDeepSeekRun(req: DeepSeekRunRequest): DeepSeekActiveRun {
     req.onEvent(ev);
   };
 
-  const mapper = createDeepSeekStreamMapper((ev) => emit(ev));
+  const knownServerNames = (req.toolServers ?? []).map((server) => server.name);
+  const mapper = createDeepSeekStreamMapper((ev) => emit(ev), knownServerNames);
 
   const closeOpenTools = (): void => {
     for (const id of [...openTools]) {
@@ -215,9 +221,11 @@ export function startDeepSeekRun(req: DeepSeekRunRequest): DeepSeekActiveRun {
     const call = asRecord(request?.['toolCall']);
     const callId = readString(call, 'toolCallId') ?? '';
     const info = callId ? mapper.toolCall(callId) : undefined;
-    const rawName = info?.name ?? readString(call, 'name') ?? readString(call, 'title') ?? 'tool';
-    const toolName = mapToolName(rawName);
-    const toolInput = info?.input ?? call?.['rawInput'] ?? {};
+    const cachedName =
+      info?.name && info.name !== 'tool' && info.name !== 'other' ? info.name : null;
+    const rawName = cachedName ?? readString(call, 'name') ?? readString(call, 'title') ?? info?.name ?? 'tool';
+    const toolInput = hasToolInput(info?.input) ? info!.input : (call?.['rawInput'] ?? info?.input ?? {});
+    const toolName = mapToolName(rawName, toolInput, knownServerNames);
     const options = request?.['options'];
 
     const allowOption = offeredOptionId(options, 'allow');
@@ -229,6 +237,8 @@ export function startDeepSeekRun(req: DeepSeekRunRequest): DeepSeekActiveRun {
         readOnly: req.readOnly === true,
         untrustedInput: req.isUntrustedInput?.() === true,
         hasGrant: (key) => db.hasPermissionGrant(req.sessionId, key),
+        allowedPabootRoots: req.allowedPabootRoots,
+        daemonOwnedCwd: req.daemonOwnedCwd === true,
       },
       { toolName, toolInput },
     );

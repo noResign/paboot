@@ -29,6 +29,7 @@ import {
 import { SkillsCatalogContextSource } from './skills/catalog.js';
 import { resolveReplyStyleInstruction } from '../../context/reply-style.js';
 import { workspaceSpaceKey } from '../../spaces/identity.js';
+import { isDaemonOwnedCwd, workspaceAllowedPabootRoots } from '../../workspaces/workspace-service.js';
 import type { AgentContextProfile } from './runtime-context.js';
 import { createTranscriptStore } from './transcript/store.js';
 import { createAttachmentImageResolver } from './transcript/render.js';
@@ -261,6 +262,11 @@ async function runBuiltin(
       ],
     };
 
+    const allowedPabootRoots = req.peerToolPolicy
+      ? undefined
+      : (req.allowedPabootRoots ??
+          workspaceAllowedPabootRoots({ workspace, knowledgeRoot: ownKnowledgeRoot }));
+    const daemonOwnedCwd = req.daemonOwnedCwd === true || isDaemonOwnedCwd(ctx.config.dataDir, req.cwd);
     const agent = makeAgentContext({
       ctx,
       req,
@@ -273,6 +279,8 @@ async function runBuiltin(
       denyRoots,
       allowRoots,
       unrestrictedRoots,
+      allowedPabootRoots,
+      daemonOwnedCwd,
       readRootsOnly: req.readRootsOnly === true,
       protectSensitiveFiles: req.protectSensitiveFiles === true,
     });
@@ -280,6 +288,9 @@ async function runBuiltin(
       permissions: ctx.permissions,
       notifier: ctx.notifier,
       grants: ctx.db.sessions,
+      allowedPabootRoots,
+      ...(req.isUntrustedInput ? { isUntrustedInput: req.isUntrustedInput } : {}),
+      ...(daemonOwnedCwd ? { daemonOwnedCwd: true } : {}),
     });
     agent.permissionBroker = permissionBroker;
 
@@ -686,6 +697,8 @@ function makeAgentContext(input: {
   denyRoots: string[];
   allowRoots: string[];
   unrestrictedRoots: string[];
+  allowedPabootRoots?: readonly string[];
+  daemonOwnedCwd: boolean;
   readRootsOnly: boolean;
   protectSensitiveFiles: boolean;
 }): AgentRunContext {
@@ -721,6 +734,9 @@ function makeAgentContext(input: {
     extraDirs: input.req.extraDirs ?? [],
     pathPolicy,
     permissionMode: input.req.permissionMode,
+    ...(input.allowedPabootRoots ? { allowedPabootRoots: input.allowedPabootRoots } : {}),
+    ...(input.req.isUntrustedInput ? { isUntrustedInput: input.req.isUntrustedInput } : {}),
+    ...(input.daemonOwnedCwd ? { daemonOwnedCwd: true } : {}),
     readOnly: input.req.readOnly === true,
     signal: input.signal,
     budget: {

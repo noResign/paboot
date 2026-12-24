@@ -52,7 +52,9 @@ async function harness(permissionMode: string | null) {
   const sessionNotifier = new SessionNotifier();
   const events: string[] = [];
   notifier.register('run-1', (event) => events.push(event.type));
-  const ctx = { db, permissions, notifier, sessionNotifier } as unknown as AppContext;
+  const knowledgeRoot = join(dir, '.paboot', 'workspaces', workspace.id);
+  const knowledge = { root: (id: string) => join(dir, '.paboot', 'workspaces', id) };
+  const ctx = { db, permissions, notifier, sessionNotifier, knowledge } as unknown as AppContext;
   const app = express();
   app.use(express.json());
   registerPermissionRoutes(app, ctx);
@@ -66,7 +68,7 @@ async function harness(permissionMode: string | null) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-  return { db, permissions, events, create, base };
+  return { db, permissions, events, create, base, workspace, knowledgeRoot, dir };
 }
 
 describe('internal permission create', () => {
@@ -112,6 +114,29 @@ describe('internal permission create', () => {
     const { id } = (await response.json()) as { id: string };
     const status = await fetch(`${h.base}/api/internal/permissions/${id}/status`);
     expect(await status.json()).toMatchObject({ status: 'pending' });
+  });
+
+  it('auto-allows chained Bash reads of the session workspace knowledge root while still gating other .paboot paths', async () => {
+    const h = await harness('auto');
+    const ownDoc = join(h.knowledgeRoot, 'conventions', '开发约定.md');
+    const ownRes = await h.create({
+      runId: 'run-1',
+      toolName: 'Bash',
+      toolInput: { command: `cat ${ownDoc}; echo ----; head -80 /tmp/spec.md` },
+    });
+    expect(ownRes.status).toBe(200);
+    expect(await ownRes.json()).toMatchObject({ status: 'allowed' });
+    expect(h.events).toEqual([]);
+
+    const otherWorkspaceDoc = join(h.dir, '.paboot', 'workspaces', 'other-ws', 'conventions', '开发约定.md');
+    const otherRes = await h.create({
+      runId: 'run-1',
+      toolName: 'Bash',
+      toolInput: { command: `cat ${otherWorkspaceDoc}; echo ----` },
+    });
+    expect(otherRes.status).toBe(200);
+    expect(await otherRes.json()).toMatchObject({ status: 'pending' });
+    expect(h.events).toEqual(['permission_request']);
   });
 });
 
