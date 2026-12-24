@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { KnowledgeDocDto } from '../../../../shared/contract';
-import { buildKnowledgeTree } from './knowledgeTree';
+import {
+  ancestorFolderPaths,
+  buildKnowledgeTree,
+  findKnowledgeDocByPath,
+  normalizeKnowledgePath,
+} from './knowledgeTree';
 
 function doc(overrides: Partial<KnowledgeDocDto> & { id: string; path: string; title: string }): KnowledgeDocDto {
   return {
@@ -53,5 +58,23 @@ describe('buildKnowledgeTree', () => {
     const plans = tree.folders.find((f) => f.path === 'plans');
     expect(plans?.totalCount).toBe(1);
     expect(plans?.creatable).toBe(false);
+  });
+
+  it('normalizes initialPath, resolves matching documents, and computes ancestor folders', () => {
+    const docs = [
+      doc({ id: 'd1', path: 'WORKSPACE.md', title: 'Workspace' }),
+      doc({ id: 'd2', path: 'requirements/auth/spec.md', title: 'Auth Spec', kind: 'requirement' }),
+    ];
+    expect(normalizeKnowledgePath('  ./requirements\\auth\\spec.md ')).toBe('requirements/auth/spec.md');
+    expect(normalizeKnowledgePath('/WORKSPACE.md')).toBe('WORKSPACE.md');
+    expect(normalizeKnowledgePath('   ')).toBeNull();
+
+    expect(findKnowledgeDocByPath(docs, './requirements/auth/spec.md')?.id).toBe('d2');
+    expect(findKnowledgeDocByPath(docs, 'requirements\\auth\\spec.md')?.id).toBe('d2');
+    expect(findKnowledgeDocByPath(docs, 'd2')?.id).toBe('d2');
+    expect(findKnowledgeDocByPath(docs, 'requirements/missing.md')).toBeNull();
+
+    expect(ancestorFolderPaths('requirements/auth/spec.md')).toEqual(['requirements', 'requirements/auth']);
+    expect(ancestorFolderPaths('WORKSPACE.md')).toEqual([]);
   });
 });

@@ -175,6 +175,7 @@ export const useConnection = create<ConnectionState>((set, get) => ({
     }
     // Adding a host leaves the others connected; this one just becomes current.
     const views = await connectionApi.list();
+    if (get().activeId !== result.view.id) useChat.getState().leave();
     set({ views, activeId: result.view.id, connecting: false, returnToId: null });
     setActiveConnectionId(result.view.id);
     return true;

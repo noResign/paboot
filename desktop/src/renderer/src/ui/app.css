@@ -492,6 +492,7 @@ input.mono {
   display: none;
 }
 .ws-tab {
+  position: relative;
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -506,7 +507,27 @@ input.mono {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+.ws-tab.is-dragging {
+  opacity: 0.42;
+}
+.ws-tab.is-drop-before::before,
+.ws-tab.is-drop-after::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--primary);
+  pointer-events: none;
+}
+.ws-tab.is-drop-before::before {
+  left: -2px;
+}
+.ws-tab.is-drop-after::after {
+  right: -2px;
 }
 .ws-tab:hover {
   background: var(--surface-2);
@@ -3616,6 +3637,17 @@ kbd {
 }
 .md a {
   color: var(--primary);
+}
+/* Reference to a file in the current workspace's knowledge: opens the knowledge panel. */
+.md .md-knowledge-link {
+  color: var(--primary);
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+.md code.md-knowledge-link:hover,
+.md code.md-knowledge-link:focus-visible {
+  border-color: var(--primary);
 }
 .md blockquote {
   margin: 0 0 10px;

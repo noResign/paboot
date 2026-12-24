@@ -51,6 +51,44 @@ export function folderOf(posixPath: string): string {
   return index >= 0 ? posixPath.slice(0, index) : '';
 }
 
+/** Normalize a caller-provided knowledge document path (`\` -> `/`, strip leading `./` or `/`). */
+export function normalizeKnowledgePath(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/\\/g, '/').replace(/^(?:\.\/|\/)+/, '');
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+/** Match a document in the workspace knowledge list by relative POSIX path (or doc id fallback). */
+export function findKnowledgeDocByPath(
+  documents: readonly KnowledgeDocDto[],
+  rawPath: string | null | undefined,
+): KnowledgeDocDto | null {
+  const target = normalizeKnowledgePath(rawPath);
+  if (!target) return null;
+  return (
+    documents.find((doc) => normalizeKnowledgePath(doc.path) === target) ??
+    documents.find((doc) => doc.id === target) ??
+    null
+  );
+}
+
+/**
+ * Return every ancestor folder path for a nested document so callers can
+ * expand collapsed branches before selecting it (e.g. `requirements/v2/spec.md`
+ * → `['requirements', 'requirements/v2']`).
+ */
+export function ancestorFolderPaths(posixPath: string): string[] {
+  const normalized = normalizeKnowledgePath(posixPath);
+  if (!normalized) return [];
+  const parts = normalized.split('/').filter(Boolean);
+  if (parts.length <= 1) return [];
+  const out: string[] = [];
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    out.push(parts.slice(0, i + 1).join('/'));
+  }
+  return out;
+}
+
 export function topFolderForKind(kind: KnowledgeDocumentKind): TopFolderKey {
   if (kind === 'convention') return 'conventions';
   if (kind === 'requirement') return 'requirements';

@@ -2,11 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, exportKnowledge } from '../../ipc/client';
 import { Icon } from '../../ui/Icon';
 import { Markdown } from '../chat/Markdown';
+import { KnowledgeLinkContext, useKnowledgeLinks, type KnowledgeLinkHandlers } from './KnowledgeLinkContext';
 import { PLAN_STATUS_LABELS } from '../cabinet/planStatus';
 import {
   TOP_FOLDERS,
+  ancestorFolderPaths,
   basenameOf,
   buildKnowledgeTree,
+  findKnowledgeDocByPath,
+  normalizeKnowledgePath,
   topFolderForKind,
   type KnowledgeTreeFolder,
   type TopFolderKey,
@@ -24,6 +28,8 @@ const REPO_INSTRUCTIONS_ID = '__repo_instructions__';
 interface Props {
   workspaceId: string;
   workspaceName: string;
+  /** Optional relative path (e.g. `requirements/auth/spec.md` or `CLAUDE.md`) to open directly. */
+  initialPath?: string | null;
   onClose(): void;
 }
 
@@ -92,7 +98,7 @@ function renderPathBreadcrumb(posixPath: string): string {
  * auto-collected from disk; saving from the UI marks the document curated
  * silently without exposing verification workflow chrome.
  */
-export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
+export function KnowledgePanel({ workspaceId, workspaceName, initialPath, onClose }: Props) {
   const [query, setQuery] = useState('');
   const [documents, setDocuments] = useState<KnowledgeDocDto[]>([]);
   const [repoInstructions, setRepoInstructions] = useState<WorkspaceInstructionsDto | null>(null);
@@ -113,11 +119,33 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
   const requestSeq = useRef(0);
   const repoSeq = useRef(0);
   const autoOpenedRef = useRef(false);
+  /**
+   * The navigation target to open. A fresh object per request so re-clicking a
+   * link to the same document after browsing elsewhere still navigates.
+   */
+  const [navTarget, setNavTarget] = useState<{ path: string | null }>(() => ({ path: initialPath ?? null }));
+  const appliedNavTargetRef = useRef<{ path: string | null } | null>(null);
+
+  useEffect(() => {
+    setNavTarget((prev) => (prev.path === (initialPath ?? null) ? prev : { path: initialPath ?? null }));
+  }, [initialPath]);
+
+  // Knowledge links inside documents previewed here navigate within this panel
+  // instead of stacking another panel on top.
+  const outerLinks = useKnowledgeLinks();
+  const innerLinks = useMemo<KnowledgeLinkHandlers | null>(
+    () =>
+      outerLinks
+        ? { resolve: outerLinks.resolve, open: (path) => setNavTarget({ path }) }
+        : null,
+    [outerLinks],
+  );
 
   // Reset all workspace-scoped state defensively if `workspaceId` ever changes
   // without unmounting the modal.
   useEffect(() => {
     autoOpenedRef.current = false;
+    appliedNavTargetRef.current = null;
     setSelectedId(null);
     setDetail(null);
     setCreating(false);
@@ -210,9 +238,47 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
     [workspaceId],
   );
 
-  // Open the workspace overview (repo CLAUDE.md, or WORKSPACE.md, or first doc) automatically on first load.
+  // Open the navigation target directly when provided (on mount, when the
+  // caller changes `initialPath`, or when a knowledge link inside a previewed
+  // document is clicked), otherwise fall back to the workspace overview on first load.
   useEffect(() => {
-    if (autoOpenedRef.current || !loadedOnce || !repoLoaded || creating || selectedId) return;
+    if (!loadedOnce || !repoLoaded) return;
+    const targetPath = normalizeKnowledgePath(navTarget.path);
+    if (targetPath && appliedNavTargetRef.current !== navTarget) {
+      appliedNavTargetRef.current = navTarget;
+      if (
+        (targetPath === 'CLAUDE.md' || targetPath === 'AGENTS.md') &&
+        hasRepoDoc &&
+        repoInstructions
+      ) {
+        autoOpenedRef.current = true;
+        void openRepoInstructions(repoInstructions);
+        return;
+      }
+      const target = findKnowledgeDocByPath(documents, targetPath);
+      if (target) {
+        autoOpenedRef.current = true;
+        const ancestors = ancestorFolderPaths(target.path);
+        if (ancestors.length > 0) {
+          setCollapsed((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            for (const dir of ancestors) {
+              if (next[dir]) {
+                next[dir] = false;
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+        }
+        void open(target);
+        return;
+      }
+      setNotice(`知识库中未找到 ${targetPath}`);
+    }
+
+    if (autoOpenedRef.current || creating || selectedId) return;
     if (hasRepoDoc && repoInstructions) {
       autoOpenedRef.current = true;
       void openRepoInstructions(repoInstructions);
@@ -225,6 +291,7 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
   }, [
     loadedOnce,
     repoLoaded,
+    navTarget,
     creating,
     selectedId,
     hasRepoDoc,
@@ -552,7 +619,7 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
     form.kind !== 'requirement' &&
     form.kind !== 'plan';
 
-  return (
+  const panel = (
     <div
       className="kn-overlay"
       role="dialog"
@@ -857,4 +924,5 @@ export function KnowledgePanel({ workspaceId, workspaceName, onClose }: Props) {
       </div>
     </div>
   );
+  return <KnowledgeLinkContext.Provider value={innerLinks}>{panel}</KnowledgeLinkContext.Provider>;
 }

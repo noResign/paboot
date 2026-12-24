@@ -10,10 +10,14 @@ import {
 } from '../../store/workspaceList';
 import { lastWorkspaceIdentity, readLastWorkspace, writeLastWorkspace } from '../../store/lastWorkspace';
 import {
+  applyWorkspaceOrder,
   readPinnedWorkspaces,
+  readWorkspaceOrder,
+  reorderWorkspaceOrder,
   resolveBarWorkspaces,
   togglePinnedWorkspace,
   writePinnedWorkspaces,
+  writeWorkspaceOrder,
 } from '../../store/pinnedWorkspaces';
 import { lastSessionKey, readLastSession, writeLastSession } from '../../store/lastSession';
 import { readPersonalWelcomeDone, writePersonalWelcomeDone } from '../../store/personalWelcome';
@@ -49,9 +53,14 @@ import { createWindowFocus } from './windowFocus';
 import { PersonalWelcome } from './PersonalWelcome';
 import { ActivityBar, type ActivityNavItem, type ShellPage } from './ActivityBar';
 import { WorkspaceTabs } from './WorkspaceTabs';
+import { KnowledgePanel } from '../knowledge/KnowledgePanel';
+import { KnowledgeLinkContext, type KnowledgeLinkHandlers } from '../knowledge/KnowledgeLinkContext';
+import { resolveKnowledgeLink } from '../knowledge/knowledgeLink';
 import {
+  resolveScopedChoice,
   resolveWorkspaceSwitchTarget,
   workspaceViewKey,
+  type ConnectionScopedChoice,
   type WorkspaceViewSnapshot,
 } from './workspaceViewState';
 import { ensureBuiltinShellModules } from './builtinModules';
@@ -167,7 +176,11 @@ export function AppShell() {
   const openSession = useChat((state) => state.openSession);
   const startNew = useChat((state) => state.startNew);
   const stopRun = useChat((state) => state.stop);
-  const activeChat = useChat((state) => (state.activeKey ? state.byKey[state.activeKey] : undefined));
+  const activeChat = useChat((state) => {
+    if (!state.activeKey || !connectionId) return undefined;
+    const chat = state.byKey[state.activeKey];
+    return chat?.connectionId === connectionId ? chat : undefined;
+  });
   // Stable primitives, so a streamed token does not re-render the whole shell.
   const chatWaitingKey = useChat((state) => needsInputKey(state.byKey));
   const chatWorkspaceWaitingKey = useChat((state) => workspaceNeedsInputKey(state.byKey));
@@ -197,20 +210,31 @@ export function AppShell() {
    * and the daemon answered `GET /api/sessions?workspaceId=<unknown>` with 404 —
    * the rail flashed「加载失败（HTTP 404）」before the real list arrived.
    */
-  const [workspaceChoice, setWorkspaceChoice] = useState<{ connectionId: string | null; id: string }>({
+  const [workspaceChoice, setWorkspaceChoice] = useState<ConnectionScopedChoice<string>>({
     connectionId: null,
-    id: '',
+    value: '',
   });
-  const workspaceId = workspaceChoice.connectionId === connectionId ? workspaceChoice.id : '';
+  const workspaceId = resolveScopedChoice(workspaceChoice, connectionId, '');
   const setWorkspaceId = useCallback(
-    (id: string) => setWorkspaceChoice({ connectionId, id }),
+    (value: string) => setWorkspaceChoice({ connectionId, value }),
     [connectionId],
   );
   const workspaceIdentity = lastWorkspaceIdentity(connectionId, serverId);
   const [personalWelcomeDone, setPersonalWelcomeDone] = useState(() =>
     readPersonalWelcomeDone(workspaceIdentity),
   );
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Session ids are host-scoped just like workspace ids: resolving against the
+  // current `connectionId` during render prevents effects in the switch commit
+  // from calling `openSession(newHost, oldHostSessionId)` (HTTP 404).
+  const [selectedChoice, setSelectedChoice] = useState<ConnectionScopedChoice<string | null>>({
+    connectionId: null,
+    value: null,
+  });
+  const selectedId = resolveScopedChoice(selectedChoice, connectionId, null);
+  const setSelectedId = useCallback(
+    (value: string | null) => setSelectedChoice({ connectionId, value }),
+    [connectionId],
+  );
   /** Page/session to return to when the workspace overview was opened from somewhere. */
   const [overviewReturn, setOverviewReturn] = useState<{ page: Page; sessionId: string | null } | null>(null);
   /**
@@ -229,6 +253,9 @@ export function AppShell() {
   const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
   const [pinnedWorkspaceIds, setPinnedWorkspaceIds] = useState<string[] | null>(() =>
     readPinnedWorkspaces(workspaceIdentity),
+  );
+  const [workspaceOrder, setWorkspaceOrder] = useState<string[]>(() =>
+    readWorkspaceOrder(workspaceIdentity),
   );
   const [helpOpen, setHelpOpen] = useState(false);
   const [polledRunningWsIds, setPolledRunningWsIds] = useState<string[]>([]);
@@ -307,18 +334,17 @@ export function AppShell() {
   useEffect(() => {
     setPersonalWelcomeDone(readPersonalWelcomeDone(workspaceIdentity));
     setPinnedWorkspaceIds(readPinnedWorkspaces(workspaceIdentity));
+    setWorkspaceOrder(readWorkspaceOrder(workspaceIdentity));
   }, [workspaceIdentity]);
 
   useEffect(() => {
     setTaskFilter(null);
   }, [connectionId, workspaceId]);
 
-  // A different host means a different session list: drop the rail's selection.
-  // The workspace choice needs no reset here — it is scoped to its connection,
-  // so it already reads as empty for the new host; the default-workspace effect
-  // below then picks for that host.
+  // A different host means a different workspace & session list: both choices
+  // are already connection-scoped and read as empty on the first render for the
+  // new host, so only non-scoped shell UI states reset here.
   useEffect(() => {
-    setSelectedId(null);
     setOverviewOpen(false);
     setOverviewReturn(null);
     setWorkspacePickerOpen(false);
@@ -427,6 +453,10 @@ export function AppShell() {
   const restoredSessionKey = useRef<string | null>(null);
   /** Remember the page/overview/session each workspace was showing before switching away. */
   const workspaceViewsRef = useRef<Map<string, WorkspaceViewSnapshot>>(new Map());
+
+  useEffect(() => {
+    restoredSessionKey.current = null;
+  }, [connectionId]);
 
   // Remember the open session per workspace, so switching hosts restores it.
   useEffect(() => {
@@ -559,7 +589,10 @@ export function AppShell() {
   // built-in first-run space and all dev workspaces are explicit choices.
   // Inactive spaces stay in Settings for reactivation, but are not switchable
   // from the session page.
-  const shownWorkspaces = activeWorkspaces(scope.workspaces);
+  const shownWorkspaces = useMemo(
+    () => applyWorkspaceOrder(activeWorkspaces(scope.workspaces), workspaceOrder),
+    [scope.workspaces, workspaceOrder],
+  );
   const currentIsVisible = shownWorkspaces.some((workspace) => workspace.id === workspaceId);
   const { barWorkspaces, ephemeralIds: ephemeralWorkspaceIds } = useMemo(
     () =>
@@ -568,8 +601,28 @@ export function AppShell() {
         pinnedWorkspaceIds,
         workspaceId,
         currentIsVisible ? null : selectedWorkspace,
+        workspaceOrder,
       ),
-    [shownWorkspaces, pinnedWorkspaceIds, workspaceId, currentIsVisible, selectedWorkspace],
+    [shownWorkspaces, pinnedWorkspaceIds, workspaceId, currentIsVisible, selectedWorkspace, workspaceOrder],
+  );
+
+  const handleReorderWorkspaceTab = useCallback(
+    (sourceId: string, targetId: string, position: 'before' | 'after') => {
+      const visibleIds = shownWorkspaces.map((ws) => ws.id);
+      // A fallback tab (inactive / not in the list) has no slot to move into.
+      if (!visibleIds.includes(sourceId) || !visibleIds.includes(targetId)) return;
+      // Side effects stay out of state updaters (StrictMode may invoke them twice).
+      const next = reorderWorkspaceOrder(visibleIds, workspaceOrder, sourceId, targetId, position);
+      setWorkspaceOrder(next);
+      writeWorkspaceOrder(workspaceIdentity, next);
+      // Dragging a temporary (unpinned) tab into a specific position pins it there.
+      if (pinnedWorkspaceIds !== null && !pinnedWorkspaceIds.includes(sourceId)) {
+        const nextPinned = togglePinnedWorkspace(visibleIds, pinnedWorkspaceIds, sourceId);
+        setPinnedWorkspaceIds(nextPinned);
+        writePinnedWorkspaces(workspaceIdentity, nextPinned);
+      }
+    },
+    [shownWorkspaces, workspaceOrder, pinnedWorkspaceIds, workspaceIdentity],
   );
 
   const handleToggleWorkspacePin = useCallback(
@@ -1168,6 +1221,27 @@ export function AppShell() {
     [selectedWorkspace, connectionId, loadSessions, openSessionIn],
   );
 
+  /** Knowledge doc opened from a link in a Bot reply (scoped to its host + workspace). */
+  const [knowledgeTarget, setKnowledgeTarget] = useState<{
+    connectionId: string;
+    workspaceId: string;
+    path: string;
+  } | null>(null);
+  const knowledgeLinks = useMemo<KnowledgeLinkHandlers | null>(() => {
+    if (!connectionId || !selectedWorkspace) return null;
+    const target = selectedWorkspace;
+    return {
+      resolve: (raw) => resolveKnowledgeLink(raw, target),
+      open: (path) => setKnowledgeTarget({ connectionId, workspaceId: target.id, path }),
+    };
+  }, [connectionId, selectedWorkspace]);
+  const shownKnowledgeTarget =
+    knowledgeTarget &&
+    knowledgeTarget.connectionId === connectionId &&
+    knowledgeTarget.workspaceId === selectedWorkspace?.id
+      ? knowledgeTarget
+      : null;
+
   if (showPersonalWelcome) {
     return (
       <div className={`shell personal-welcome-shell${IS_MAC ? ' darwin' : ''}${IS_WINDOWS ? ' win32' : ''}`}>
@@ -1225,7 +1299,7 @@ export function AppShell() {
     },
   }));
 
-  return (
+  const shell = (
     <div className={`shell${IS_MAC ? ' darwin' : ''}${IS_WINDOWS ? ' win32' : ''}`}>
       <header className="shell-topbar">
         {page === 'chat' && (
@@ -1260,6 +1334,7 @@ export function AppShell() {
           pickerOpen={workspacePickerOpen}
           onPickerOpenChange={setWorkspacePickerOpen}
           onSelect={switchWorkspace}
+          onReorder={handleReorderWorkspaceTab}
           onTogglePin={handleToggleWorkspacePin}
           onResetPins={handleResetWorkspacePins}
           onManageWorkspaces={() => openSettings('workspaces')}
@@ -1488,6 +1563,16 @@ export function AppShell() {
       {paletteOpen && <CommandPalette items={buildPaletteItems()} onClose={() => setPaletteOpen(false)} />}
       {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
       {toast && <div className="toast">{toast}</div>}
+      {shownKnowledgeTarget && selectedWorkspace && (
+        <KnowledgePanel
+          key={`${shownKnowledgeTarget.connectionId}::${selectedWorkspace.id}`}
+          workspaceId={selectedWorkspace.id}
+          workspaceName={selectedWorkspaceLabel ?? selectedWorkspace.name}
+          initialPath={shownKnowledgeTarget.path}
+          onClose={() => setKnowledgeTarget(null)}
+        />
+      )}
     </div>
   );
+  return <KnowledgeLinkContext.Provider value={knowledgeLinks}>{shell}</KnowledgeLinkContext.Provider>;
 }

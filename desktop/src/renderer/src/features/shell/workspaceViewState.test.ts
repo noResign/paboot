@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  resolveScopedChoice,
   resolveWorkspaceSwitchTarget,
   workspaceViewKey,
   type WorkspaceViewSnapshot,
 } from './workspaceViewState';
 
 describe('workspaceViewState', () => {
+  it('resolves connection-scoped choices only while connectionId matches', () => {
+    const choice = { connectionId: 'host-a', value: 'sess-from-a' as string | null };
+    expect(resolveScopedChoice(choice, 'host-a', null)).toBe('sess-from-a');
+    expect(resolveScopedChoice(choice, 'host-b', null)).toBeNull();
+    expect(resolveScopedChoice(choice, null, null)).toBeNull();
+  });
+
   it('scopes view keys by connection and workspace', () => {
     expect(workspaceViewKey('c1', 'w1')).toBe('c1::w1');
     expect(workspaceViewKey('c2', 'w1')).toBe('c2::w1');

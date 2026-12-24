@@ -21,6 +21,23 @@ export function workspaceViewKey(
   return `${connectionId}::${workspaceId}`;
 }
 
+export interface ConnectionScopedChoice<T> {
+  connectionId: string | null;
+  value: T;
+}
+
+/**
+ * Resolve a host-scoped UI selection during render so switching hosts never
+ * leaves one commit holding the previous host's workspace or session id.
+ */
+export function resolveScopedChoice<T>(
+  choice: ConnectionScopedChoice<T>,
+  connectionId: string | null,
+  fallback: T,
+): T {
+  return choice.connectionId === connectionId ? choice.value : fallback;
+}
+
 export interface WorkspaceSwitchResolution {
   page: ShellPage;
   overviewOpen: boolean;

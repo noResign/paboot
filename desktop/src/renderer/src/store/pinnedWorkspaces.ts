@@ -9,6 +9,74 @@ import type { WorkspaceDto } from '../../../shared/contract';
  * while an active unpinned workspace appears temporarily at the end.
  */
 const PREFIX = 'paboot.pinnedWorkspaces.';
+const ORDER_PREFIX = 'paboot.workspaceOrder.';
+
+export function readWorkspaceOrder(identity: string | null): string[] {
+  if (!identity) return [];
+  try {
+    const raw = localStorage.getItem(ORDER_PREFIX + identity);
+    if (raw === null) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const ids = parsed.filter((item): item is string => typeof item === 'string' && item.length > 0);
+    return [...new Set(ids)];
+  } catch {
+    return [];
+  }
+}
+
+export function writeWorkspaceOrder(identity: string | null, ids: readonly string[]): void {
+  if (!identity) return;
+  try {
+    const deduped = [...new Set(ids.filter((id) => id.length > 0))];
+    if (deduped.length === 0) {
+      localStorage.removeItem(ORDER_PREFIX + identity);
+    } else {
+      localStorage.setItem(ORDER_PREFIX + identity, JSON.stringify(deduped));
+    }
+  } catch {
+    // Storage disabled/full: the in-memory preference still applies for this session.
+  }
+}
+
+/** Order workspaces according to a saved id list; unlisted workspaces stay at the end in original order. */
+export function applyWorkspaceOrder(
+  workspaces: readonly WorkspaceDto[],
+  order: readonly string[],
+): WorkspaceDto[] {
+  if (order.length === 0 || workspaces.length <= 1) return [...workspaces];
+  const rank = new Map(order.map((id, index) => [id, index] as const));
+  return [...workspaces].sort((a, b) => {
+    const ra = rank.get(a.id);
+    const rb = rank.get(b.id);
+    if (ra !== undefined && rb !== undefined) return ra - rb;
+    if (ra !== undefined) return -1;
+    if (rb !== undefined) return 1;
+    return 0;
+  });
+}
+
+/**
+ * Move `sourceId` immediately before or after `targetId` in the persisted
+ * workspace order while keeping all other known workspace ids intact.
+ */
+export function reorderWorkspaceOrder(
+  currentVisibleIds: readonly string[],
+  savedOrder: readonly string[],
+  sourceId: string,
+  targetId: string,
+  position: 'before' | 'after',
+): string[] {
+  const merged = [...new Set([...savedOrder, ...currentVisibleIds])];
+  if (!sourceId || !targetId || sourceId === targetId) return merged;
+  if (!merged.includes(sourceId) || !merged.includes(targetId)) return merged;
+  const withoutSource = merged.filter((id) => id !== sourceId);
+  const targetIndex = withoutSource.indexOf(targetId);
+  if (targetIndex < 0) return merged;
+  const insertAt = position === 'before' ? targetIndex : targetIndex + 1;
+  withoutSource.splice(insertAt, 0, sourceId);
+  return withoutSource;
+}
 
 export function readPinnedWorkspaces(identity: string | null): string[] | null {
   if (!identity) return null;
@@ -84,30 +152,32 @@ export function resolveBarWorkspaces(
   pinnedIds: readonly string[] | null,
   activeId: string,
   fallbackWorkspace: WorkspaceDto | null = null,
+  order: readonly string[] = [],
 ): ResolvedBarWorkspaces {
+  const orderedWorkspaces = applyWorkspaceOrder(allWorkspaces, order);
   const ephemeralIds = new Set<string>();
-  const activeFromList = allWorkspaces.find((ws) => ws.id === activeId) ?? null;
+  const activeFromList = orderedWorkspaces.find((ws) => ws.id === activeId) ?? null;
   const activeWorkspace = activeFromList ?? (fallbackWorkspace?.id === activeId ? fallbackWorkspace : null);
 
   if (pinnedIds === null) {
     const bar =
       activeWorkspace && !activeFromList
-        ? [activeWorkspace, ...allWorkspaces]
-        : [...allWorkspaces];
+        ? [activeWorkspace, ...orderedWorkspaces]
+        : [...orderedWorkspaces];
     if (activeWorkspace && !activeFromList) ephemeralIds.add(activeWorkspace.id);
     return { barWorkspaces: bar, ephemeralIds };
   }
 
   const pinnedSet = new Set(pinnedIds);
-  const bar = allWorkspaces.filter((ws) => pinnedSet.has(ws.id));
+  const bar = orderedWorkspaces.filter((ws) => pinnedSet.has(ws.id));
 
   if (activeWorkspace && !bar.some((ws) => ws.id === activeWorkspace.id)) {
     bar.push(activeWorkspace);
     ephemeralIds.add(activeWorkspace.id);
-  } else if (bar.length === 0 && allWorkspaces.length > 0) {
+  } else if (bar.length === 0 && orderedWorkspaces.length > 0) {
     // Never leave the topbar completely empty when workspaces exist.
-    bar.push(allWorkspaces[0]!);
-    ephemeralIds.add(allWorkspaces[0]!.id);
+    bar.push(orderedWorkspaces[0]!);
+    ephemeralIds.add(orderedWorkspaces[0]!.id);
   }
 
   return { barWorkspaces: bar, ephemeralIds };

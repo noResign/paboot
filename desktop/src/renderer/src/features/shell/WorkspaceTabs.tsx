@@ -26,6 +26,7 @@ interface Props {
   pickerOpen: boolean;
   onPickerOpenChange(open: boolean): void;
   onSelect(workspaceId: string): void;
+  onReorder(sourceId: string, targetId: string, position: 'before' | 'after'): void;
   onTogglePin(workspaceId: string): void;
   onResetPins(): void;
   onManageWorkspaces(): void;
@@ -50,6 +51,7 @@ export function WorkspaceTabs({
   pickerOpen,
   onPickerOpenChange,
   onSelect,
+  onReorder,
   onTogglePin,
   onResetPins,
   onManageWorkspaces,
@@ -62,6 +64,8 @@ export function WorkspaceTabs({
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
   const [popoverLeft, setPopoverLeft] = useState(0);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ id: string; position: 'before' | 'after' } | null>(null);
 
   const visibleList = useMemo(() => {
     const hasActive = workspaces.some((ws) => ws.id === activeId);
@@ -206,17 +210,67 @@ export function WorkspaceTabs({
             ? `${label}${statusNote}${ephemeralNote}`
             : `切换到「${label}」${statusNote}${digitHint ? ` ${digitHint}` : ''}`;
 
+          const isDragging = draggingId === ws.id;
+          const dropSide = dropTarget?.id === ws.id ? dropTarget.position : null;
+          const canDrag = barWorkspaces.length > 1;
+
           return (
             <button
               key={ws.id}
               type="button"
               role="tab"
+              draggable={canDrag}
               aria-selected={active}
               aria-current={active ? 'true' : undefined}
-              className={`ws-tab${active ? ' is-active' : ''}${ephemeral ? ' is-ephemeral' : ''}`}
+              className={
+                `ws-tab${active ? ' is-active' : ''}${ephemeral ? ' is-ephemeral' : ''}` +
+                `${isDragging ? ' is-dragging' : ''}` +
+                `${dropSide === 'before' ? ' is-drop-before' : ''}` +
+                `${dropSide === 'after' ? ' is-drop-after' : ''}`
+              }
               title={title}
               onClick={() => {
                 if (!active) onSelect(ws.id);
+              }}
+              onDragStart={(event) => {
+                if (!canDrag) return;
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', ws.id);
+                setDraggingId(ws.id);
+                setDropTarget(null);
+              }}
+              onDragOver={(event) => {
+                if (!draggingId || draggingId === ws.id) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                const rect = event.currentTarget.getBoundingClientRect();
+                const position: 'before' | 'after' =
+                  event.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
+                setDropTarget((prev) =>
+                  prev && prev.id === ws.id && prev.position === position
+                    ? prev
+                    : { id: ws.id, position },
+                );
+              }}
+              onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  setDropTarget((prev) => (prev?.id === ws.id ? null : prev));
+                }
+              }}
+              onDrop={(event) => {
+                if (!draggingId || draggingId === ws.id) return;
+                event.preventDefault();
+                const rect = event.currentTarget.getBoundingClientRect();
+                const position: 'before' | 'after' =
+                  event.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
+                const source = draggingId;
+                setDraggingId(null);
+                setDropTarget(null);
+                onReorder(source, ws.id, position);
+              }}
+              onDragEnd={() => {
+                setDraggingId(null);
+                setDropTarget(null);
               }}
             >
               <Icon name={personal ? 'layers' : 'folder'} size={12} className="ws-tab-icon" />

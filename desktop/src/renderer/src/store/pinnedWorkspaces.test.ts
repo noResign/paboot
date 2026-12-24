@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceDto } from '../../../shared/contract';
 import {
+  applyWorkspaceOrder,
   isWorkspacePinned,
+  reorderWorkspaceOrder,
   resolveBarWorkspaces,
   togglePinnedWorkspace,
 } from './pinnedWorkspaces';
@@ -62,5 +64,22 @@ describe('pinnedWorkspaces', () => {
     const { barWorkspaces, ephemeralIds } = resolveBarWorkspaces(list, ['deleted-id'], '');
     expect(barWorkspaces.map((w) => w.id)).toEqual(['life']);
     expect([...ephemeralIds]).toEqual(['life']);
+  });
+
+  it('applies persisted drag order to both all-visible and pinned workspace tabs and appends new workspaces', () => {
+    const ordered = applyWorkspaceOrder(list, ['c', 'a']);
+    expect(ordered.map((w) => w.id)).toEqual(['c', 'a', 'life', 'b']);
+
+    const reorderedBefore = reorderWorkspaceOrder(ids, [], 'c', 'life', 'before');
+    expect(reorderedBefore).toEqual(['c', 'life', 'a', 'b']);
+
+    const reorderedAfter = reorderWorkspaceOrder(ids, reorderedBefore, 'life', 'b', 'after');
+    expect(reorderedAfter).toEqual(['c', 'a', 'b', 'life']);
+
+    const { barWorkspaces: allBar } = resolveBarWorkspaces(list, null, 'a', null, reorderedAfter);
+    expect(allBar.map((w) => w.id)).toEqual(['c', 'a', 'b', 'life']);
+
+    const { barWorkspaces: pinnedBar } = resolveBarWorkspaces(list, ['life', 'c', 'a'], 'a', null, reorderedAfter);
+    expect(pinnedBar.map((w) => w.id)).toEqual(['c', 'a', 'life']);
   });
 });
