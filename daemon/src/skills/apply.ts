@@ -212,8 +212,9 @@ export function syncAllSkills(input: {
 
 /**
  * Link read-only template skills into Claude / Codex / DSH skill roots for
- * daemon-managed container workspaces (`managedCwd: true`). Never called for
- * user git repositories so we never leave untracked dot-dirs in user repos.
+ * daemon-owned workspaces (`managedCwd: true` multi-repo containers and
+ * built-in `builtin_key` singleton spaces). Never called for user git
+ * repositories so we never leave untracked dot-dirs in user repos.
  */
 export function syncTemplateSkills(input: {
   workspacePath: string;

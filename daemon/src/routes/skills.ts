@@ -23,7 +23,7 @@ import {
   type SkillRuntime,
 } from '../skills/runtime-scan.js';
 import { log } from '../platform/log.js';
-import { workspaceSpaceKey } from '../spaces/identity.js';
+import { isDaemonOwnedWorkspace, workspaceSpaceKey } from '../spaces/identity.js';
 import type {
   RuntimeSkillDto,
   SkillDetailDto,
@@ -388,7 +388,7 @@ export function registerSkillRoutes(app: Express, ctx: AppContext): void {
         return;
       }
       removeFromRuntimes(ctx, scope, id);
-      if (workspace.is_managed_cwd === 1) {
+      if (isDaemonOwnedWorkspace(workspace)) {
         syncTemplateSkills({
           workspacePath: workspace.path,
           templateSkillsDir: ctx.spaces?.skillsDirFor(workspaceSpaceKey(workspace)) ?? null,

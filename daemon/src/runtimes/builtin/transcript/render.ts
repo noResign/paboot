@@ -1,9 +1,14 @@
-import type { LlmContentBlock, LlmMessage } from '../../../llm/types.js';
+import fs from 'node:fs/promises';
+import { inspectRasterImage } from '../../../attachments/image-info.js';
+import type { LlmContentBlock, LlmImageBlock, LlmMessage } from '../../../llm/types.js';
 import { log } from '../../../platform/log.js';
 import type {
   NativeMessage,
   TranscriptContentBlock,
+  TranscriptToolImage,
 } from '../../../types/transcript.js';
+import { resolvePathAccess } from '../security/path-policy.js';
+import type { ResolvedPathPolicy } from '../types.js';
 import { projectActiveMessages } from './projection.js';
 
 type ImageBlock = Extract<TranscriptContentBlock, { type: 'image' }>;
@@ -12,6 +17,14 @@ export type TranscriptImageResolver = (
   block: ImageBlock,
 ) => Promise<LlmContentBlock | null> | LlmContentBlock | null;
 
+export type TranscriptToolImageResolver = (
+  image: TranscriptToolImage,
+) => Promise<LlmImageBlock | null> | LlmImageBlock | null;
+
+const MAX_TOOL_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_TOOL_IMAGE_DIMENSION = 16_384;
+const MAX_TOOL_IMAGE_PIXELS = 100_000_000;
+
 export interface TranscriptRenderOptions {
   /**
    * P3.2 can render with a placeholder. P3.7's attachment store supplies the
@@ -19,6 +32,12 @@ export interface TranscriptRenderOptions {
    * base64 bytes.
    */
   resolveImage?: TranscriptImageResolver;
+  /**
+   * Resolves local image files referenced by `tool_result.images` on demand at
+   * model-request time, re-validating PathPolicy and image headers without
+   * ever storing base64 bytes in SQLite.
+   */
+  resolveToolImage?: TranscriptToolImageResolver;
   /** When false, historical images become text placeholders. Default true. */
   supportsImages?: boolean;
   /**
@@ -43,6 +62,45 @@ export function createAttachmentImageResolver(store: {
   return async (block) => {
     const image = await store.providerImage(block.attachmentId, block.mediaType);
     return { type: 'image', mediaType: image.mediaType, data: image.data };
+  };
+}
+
+/**
+ * Re-read local image files referenced by `Read` tool results at request time.
+ * Always re-checks `PathPolicy`, size/dimension limits, and magic bytes so a
+ * modified/swapped file can never leak non-image content or escape policy.
+ */
+export function createToolFileImageResolver(input: {
+  policy: ResolvedPathPolicy;
+  cwd: string;
+  maxFileBytes?: number;
+}): TranscriptToolImageResolver {
+  const maxFileBytes = input.maxFileBytes ?? MAX_TOOL_IMAGE_BYTES;
+  return async (image) => {
+    const access = resolvePathAccess({
+      policy: input.policy,
+      cwd: input.cwd,
+      requestedPath: image.filePath,
+      capability: 'read',
+    });
+    const stat = await fs.stat(access.path);
+    if (!stat.isFile()) throw new Error('not a file');
+    if (stat.size > maxFileBytes) throw new Error(`image exceeds ${maxFileBytes} bytes`);
+    const buffer = await fs.readFile(access.path);
+    const info = inspectRasterImage(buffer);
+    if (!info) throw new Error('file is no longer a supported image');
+    if (
+      info.width > MAX_TOOL_IMAGE_DIMENSION ||
+      info.height > MAX_TOOL_IMAGE_DIMENSION ||
+      info.width * info.height > MAX_TOOL_IMAGE_PIXELS
+    ) {
+      throw new Error(`image dimensions exceed limit (${info.width}x${info.height})`);
+    }
+    return {
+      type: 'image',
+      mediaType: info.mediaType,
+      data: buffer.toString('base64'),
+    };
   };
 }
 
@@ -141,7 +199,7 @@ async function renderUserBlocks(
         break;
       }
       case 'tool_result':
-        out.push(toolResultBlock(block, message, options));
+        out.push(await toolResultBlock(block, message, options));
         break;
       case 'reasoning':
       case 'tool_call':
@@ -196,28 +254,87 @@ async function renderToolResultBlocks(
 ): Promise<LlmContentBlock[]> {
   const out: LlmContentBlock[] = [];
   for (const block of message.blocks) {
-    if (block.type === 'tool_result') out.push(toolResultBlock(block, message, options));
+    if (block.type === 'tool_result') out.push(await toolResultBlock(block, message, options));
     else if (block.type === 'image') out.push(await resolveImage(block, options));
     else if (block.type === 'text' && block.text) out.push({ type: 'text', text: block.text });
   }
   return out;
 }
 
-function toolResultBlock(
+async function toolResultBlock(
   block: Extract<TranscriptContentBlock, { type: 'tool_result' }>,
   message: NativeMessage,
   options: TranscriptRenderOptions,
-): LlmContentBlock {
+): Promise<LlmContentBlock> {
   const pruneThrough = options.pruneToolResultsThroughSeq;
   const keepBytes = options.toolResultKeepBytes ?? 8 * 1024;
-  const pruned =
-    pruneThrough !== undefined &&
-    message.seq <= pruneThrough &&
-    block.content.length > keepBytes;
+  const withinPruneWindow = pruneThrough !== undefined && message.seq <= pruneThrough;
+  const prunedText = withinPruneWindow && block.content.length > keepBytes;
+  let content = prunedText ? prunedToolResult(block.content) : block.content;
+
+  if (!block.images || block.images.length === 0) {
+    return {
+      type: 'tool_result',
+      toolUseId: block.toolUseId,
+      content,
+      ...(block.isError ? { isError: true } : {}),
+    };
+  }
+
+  // Stage-1 pruning always drops old tool-result images so earlier visual
+  // tokens do not keep piling up across turns.
+  if (withinPruneWindow) {
+    content = `${content}\n[earlier tool image omitted to save context]`;
+    return {
+      type: 'tool_result',
+      toolUseId: block.toolUseId,
+      content,
+      ...(block.isError ? { isError: true } : {}),
+    };
+  }
+
+  const resolvedImages: LlmImageBlock[] = [];
+  const omittedNotes: string[] = [];
+  for (const image of block.images) {
+    if (options.supportsImages === false) {
+      omittedNotes.push(
+        `[image ${image.filePath} omitted: ${image.mediaType}, ${image.width}x${image.height}; current model does not support images]`,
+      );
+      continue;
+    }
+    if (!options.resolveToolImage) {
+      omittedNotes.push(
+        `[image ${image.filePath} omitted: ${image.mediaType}, ${image.width}x${image.height}; image data is unavailable]`,
+      );
+      continue;
+    }
+    try {
+      const resolved = await options.resolveToolImage(image);
+      if (resolved) {
+        resolvedImages.push(resolved);
+      } else {
+        omittedNotes.push(
+          `[image ${image.filePath} omitted: ${image.mediaType}, ${image.width}x${image.height}; image data is unavailable]`,
+        );
+      }
+    } catch (error) {
+      log.warn(
+        `builtin transcript: tool image ${image.filePath} could not be loaded: ` +
+          `${error instanceof Error ? error.message : String(error)}`,
+      );
+      omittedNotes.push(
+        `[image ${image.filePath} omitted: ${image.mediaType}, ${image.width}x${image.height}; image data is unavailable]`,
+      );
+    }
+  }
+  if (omittedNotes.length > 0) {
+    content = content ? `${content}\n${omittedNotes.join('\n')}` : omittedNotes.join('\n');
+  }
   return {
     type: 'tool_result',
     toolUseId: block.toolUseId,
-    content: pruned ? prunedToolResult(block.content) : block.content,
+    content,
+    ...(resolvedImages.length > 0 ? { images: resolvedImages } : {}),
     ...(block.isError ? { isError: true } : {}),
   };
 }

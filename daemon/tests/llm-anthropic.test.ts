@@ -209,6 +209,12 @@ describe('Anthropic provider', () => {
           role: 'user',
           content: [
             { type: 'tool_result', toolUseId: 'tool-1', content: 'file body', isError: false },
+            {
+              type: 'tool_result',
+              toolUseId: 'tool-2',
+              content: '[image: a.png]',
+              images: [{ type: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' }],
+            },
           ],
         },
       ],
@@ -227,7 +233,20 @@ describe('Anthropic provider', () => {
       },
       {
         role: 'user',
-        content: [{ type: 'tool_result', tool_use_id: 'tool-1', content: 'file body' }],
+        content: [
+          { type: 'tool_result', tool_use_id: 'tool-1', content: 'file body' },
+          {
+            type: 'tool_result',
+            tool_use_id: 'tool-2',
+            content: [
+              { type: 'text', text: '[image: a.png]' },
+              {
+                type: 'image',
+                source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' },
+              },
+            ],
+          },
+        ],
       },
     ]);
   });

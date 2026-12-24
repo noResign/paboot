@@ -39,7 +39,13 @@ import { knowledgeContext } from './knowledge-context.js';
 import { memoryContext } from './memory-context.js';
 import { memoryRecall } from './memory-recall.js';
 import { planContext } from './plan-context.js';
-import { collectSpaceToolServers, spaceCapabilityContext } from './space-context.js';
+import {
+  clearSpaceCapabilityTracking,
+  collectSpaceToolServers,
+  recordSpaceCapabilityDelivered,
+  shouldResendSpaceCapabilityOnResume,
+  spaceCapabilityContext,
+} from './space-context.js';
 import {
   agentPrelude,
   extraDirsForRun,
@@ -402,22 +408,39 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     // rule rather than background memory.
     const replyStyleBlock = runtime === 'builtin' ? null : replyStylePrelude(ctx, runtime);
     const injected = appendPrelude(memoryBlock, replyStyleBlock);
-    // Per-turn context (room projection, memory recall, referenced plan) rides
-    // the user message and is rebuilt for every run — never the cacheable
-    // system block.
-    const perTurn = [input.roomContext?.trim(), recall?.prefix, turnPlan?.prefix].filter(
-      (part): part is string => typeof part === 'string' && part !== '',
-    );
-    const promptWithContext =
-      perTurn.length > 0 ? `${perTurn.join('\n\n')}\n\n${prompt}` : prompt;
     // The reply style makes `injected` non-null even with no other context, so
     // this capability probe now always runs; fall back to the defaults when a
     // runtime has no detection record instead of dereferencing `undefined`.
     const nativeSystemPrompt =
       injected !== null &&
       (ctx.registry.detection(runtime)?.capabilities ?? defaultCapabilities).nativeSystemPrompt === true;
-    const usePrelude = injected !== null && !nativeSystemPrompt && resumeNativeSessionId === null;
+    const isResume = resumeNativeSessionId !== null;
+    const spaceMemberKey = thread?.id ?? agent?.id ?? runtime;
+    const resendSpaceCapability = shouldResendSpaceCapabilityOnResume({
+      sessionId: session.id,
+      memberKey: spaceMemberKey,
+      nativeSystemPrompt,
+      isResume,
+      prelude: spaceCapabilityPrelude,
+    });
+    // Per-turn context (room projection, updated space context on resume, memory
+    // recall, referenced plan) rides the user message and is rebuilt for every
+    // run — never the cacheable system block.
+    const perTurn = [
+      input.roomContext?.trim(),
+      resendSpaceCapability ? spaceCapabilityPrelude?.prefix : undefined,
+      recall?.prefix,
+      turnPlan?.prefix,
+    ].filter((part): part is string => typeof part === 'string' && part !== '');
+    const promptWithContext =
+      perTurn.length > 0 ? `${perTurn.join('\n\n')}\n\n${prompt}` : prompt;
+    const usePrelude = injected !== null && !nativeSystemPrompt && !isResume;
     const promptSent = usePrelude && injected ? `${injected.prefix}\n\n${promptWithContext}` : promptWithContext;
+    if (resendSpaceCapability && spaceCapabilityPrelude) {
+      log.info(
+        `run ${runId}: space capability context changed on resume, resending via perTurn (${spaceCapabilityPrelude.used} chars)`,
+      );
+    }
     if (knowledge) {
       const mode = nativeSystemPrompt
         ? 'system prompt'
@@ -616,6 +639,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
       ) {
         if (thread) ctx.db.agents.clearAgentThreadNativeId(thread.id);
         else ctx.db.sessions.clearNativeSessionId(sessionId);
+        clearSpaceCapabilityTracking(sessionId, spaceMemberKey);
         finalOutcome = { ...outcome, error: RESET_NATIVE_SESSION_MESSAGE };
         log.warn(
           `run ${runId}: native session ${resumeNativeSessionId} no longer exists; reset for the next run`,
@@ -625,8 +649,18 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
         // 会话/工作区在运行期间被删了：清掉从 cancel 到进程退出之间迟到写入的事件，
         // 并跳过收尾持久化（会话行都没了，写消息只会留下孤儿行）。
         runDeleted = true;
+        clearSpaceCapabilityTracking(sessionId);
         ctx.db.sessions.deleteEventsForRun(runId);
       } else {
+        if (
+          !nativeSystemPrompt &&
+          runtime !== 'builtin' &&
+          runtime !== 'command' &&
+          input.trigger !== 'peer' &&
+          (finalOutcome.status === 'succeeded' || assistantText.trim().length > 0)
+        ) {
+          recordSpaceCapabilityDelivered(sessionId, spaceMemberKey, spaceCapabilityPrelude);
+        }
         ctx.db.sessions.touchSession(sessionId);
         // Persist the assistant's aggregated visible text as a message so the
         // transcript is complete without replaying every event. Tool / thinking

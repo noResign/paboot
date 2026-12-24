@@ -32,7 +32,10 @@ import { workspaceSpaceKey } from '../../spaces/identity.js';
 import { isDaemonOwnedCwd, workspaceAllowedPabootRoots } from '../../workspaces/workspace-service.js';
 import type { AgentContextProfile } from './runtime-context.js';
 import { createTranscriptStore } from './transcript/store.js';
-import { createAttachmentImageResolver } from './transcript/render.js';
+import {
+  createAttachmentImageResolver,
+  createToolFileImageResolver,
+} from './transcript/render.js';
 import { NativeToolProvider } from './tools/native.js';
 import { createReadTool } from './tools/read.js';
 import { ReadFilesTracker } from './tools/read-files.js';
@@ -370,6 +373,7 @@ async function runBuiltin(
         maxLimit: builtinConfig.tools.read.maxLimit,
         maxLineChars: builtinConfig.tools.read.maxLineChars,
         maxOutputTokens: budget.maxResultTokens,
+        supportsImages: resolved.snapshot.supportsImages,
         measure,
         recordRead: (path) => readFiles.add(path),
       }),
@@ -497,6 +501,13 @@ async function runBuiltin(
     const imageResolver = resolved.snapshot.supportsImages
       ? createAttachmentImageResolver(ctx.attachments)
       : undefined;
+    const toolImageResolver = resolved.snapshot.supportsImages
+      ? createToolFileImageResolver({
+          policy: agent.pathPolicy,
+          cwd: agent.cwd,
+          maxFileBytes: builtinConfig.tools.read.maxFileBytes,
+        })
+      : undefined;
     const startedAt = Date.now();
     let lastContextReport: string | null = null;
     // Resolved once per run: adding it to every model step's system prompt.
@@ -598,6 +609,7 @@ async function runBuiltin(
           }),
       },
       ...(imageResolver ? { resolveImage: imageResolver } : {}),
+      ...(toolImageResolver ? { resolveToolImage: toolImageResolver } : {}),
       ...(debugRecorder
         ? {
             debugStep: (record) =>

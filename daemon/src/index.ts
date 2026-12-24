@@ -35,7 +35,7 @@ import { clearRuntimeInfo, startHeartbeat, writeRuntimeInfo } from './app/runtim
 import { startServer } from './app/server.js';
 import { resolveServerId } from './db/server-id.js';
 import { LIFE_DEFINITION, LIFE_SPACE_KEY } from './spaces/definitions.js';
-import { workspaceSpaceKey } from './spaces/identity.js';
+import { isDaemonOwnedWorkspace, workspaceSpaceKey } from './spaces/identity.js';
 import { hasRealRepoInstructions } from './spaces/seed.js';
 import { BUNDLED_SPACES_DIR, extraSpaceDirs } from './spaces/bundled.js';
 import { loadSpaceCapabilities, SpaceCapabilityRegistry } from './spaces/capabilities.js';
@@ -375,7 +375,7 @@ async function main(): Promise<void> {
       extraManagedRoots: knownTemplateRoots,
     });
     for (const workspace of allWorkspaces) {
-      if (workspace.is_managed_cwd !== 1) continue;
+      if (!isDaemonOwnedWorkspace(workspace)) continue;
       syncTemplateSkills({
         workspacePath: workspace.path,
         templateSkillsDir: ctx.spaces?.skillsDirFor(workspaceSpaceKey(workspace)) ?? null,

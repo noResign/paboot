@@ -1,12 +1,23 @@
 export type TranscriptRole = 'user' | 'assistant' | 'tool';
 
+export type TranscriptImageMediaType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+
+/** Local filesystem image returned by a tool call (bytes stay on disk, never in SQLite). */
+export interface TranscriptToolImage {
+  filePath: string;
+  mediaType: TranscriptImageMediaType;
+  bytes: number;
+  width: number;
+  height: number;
+}
+
 export type TranscriptContentBlock =
   | { type: 'text'; text: string }
   | { type: 'reasoning'; text: string; provider?: string; signature?: string }
   | {
       type: 'image';
       attachmentId: string;
-      mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+      mediaType: TranscriptImageMediaType;
       bytes: number;
       width: number;
       height: number;
@@ -14,7 +25,13 @@ export type TranscriptContentBlock =
       offloaded?: true;
     }
   | { type: 'tool_call'; id: string; name: string; arguments: string }
-  | { type: 'tool_result'; toolUseId: string; content: string; isError?: boolean };
+  | {
+      type: 'tool_result';
+      toolUseId: string;
+      content: string;
+      images?: TranscriptToolImage[];
+      isError?: boolean;
+    };
 
 export type NativeMessageSource =
   | { kind: 'user' }

@@ -1,8 +1,13 @@
+import type { TranscriptToolImage } from '../../../types/transcript.js';
 import type { AgentRunContext, ToolDescriptor } from '../types.js';
+
+export type ToolResultImage = TranscriptToolImage;
 
 export interface ToolResult {
   content: string;
   isError: boolean;
+  /** Optional local image references returned by multimodal read tools. */
+  images?: ToolResultImage[];
   meta?: unknown;
   interrupted?: boolean;
 }

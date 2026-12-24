@@ -106,6 +106,7 @@ function measureMessage(
         break;
       case 'tool_result':
         tokens += measure(block.content);
+        if (block.images && block.images.length > 0) hasImages = true;
         break;
     }
   }

@@ -216,6 +216,54 @@ describe('OpenAI-compatible provider', () => {
     expect(body).not.toHaveProperty('stream_options');
   });
 
+  it('emits tool_result images in a trailing user message after role: tool', () => {
+    const body = buildOpenAIBody({
+      ...request(),
+      messages: [
+        {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 'call_img', name: 'Read', input: { file_path: 'a.png' } }],
+        },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              toolUseId: 'call_img',
+              content: '[image: a.png]',
+              images: [{ type: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' }],
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(body['messages']).toEqual([
+      { role: 'system', content: 'You are paboot.' },
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [
+          {
+            id: 'call_img',
+            type: 'function',
+            function: { name: 'Read', arguments: '{"file_path":"a.png"}' },
+          },
+        ],
+      },
+      { role: 'tool', tool_call_id: 'call_img', content: '[image: a.png]' },
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'image_url',
+            image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' },
+          },
+        ],
+      },
+    ]);
+  });
+
   it('forwards reasoningEffort and retries without reasoning_effort when a gateway rejects it', async () => {
     expect(buildOpenAIBody({ ...request(), reasoningEffort: 'xhigh' })['reasoning_effort']).toBe('high');
     expect(buildOpenAIBody({ ...request(), reasoningEffort: 'medium' })['reasoning_effort']).toBe('medium');

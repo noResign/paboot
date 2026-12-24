@@ -425,7 +425,16 @@ function renderAnthropicBlock(block: LlmContentBlock): Record<string, unknown> {
       return {
         type: 'tool_result',
         tool_use_id: block.toolUseId,
-        content: block.content,
+        content:
+          block.images && block.images.length > 0
+            ? [
+                ...(block.content ? [{ type: 'text', text: block.content }] : []),
+                ...block.images.map((image) => ({
+                  type: 'image',
+                  source: { type: 'base64', media_type: image.mediaType, data: image.data },
+                })),
+              ]
+            : block.content,
         ...(block.isError ? { is_error: true } : {}),
       };
   }

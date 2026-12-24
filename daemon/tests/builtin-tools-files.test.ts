@@ -89,6 +89,73 @@ function nativeMessage(
   };
 }
 
+const ONE_BY_ONE_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+describe('Read tool local images', () => {
+  it('reads PNG/JPEG/WebP/GIF images as multimodal tool results when model supports images', async () => {
+    const root = tempDir();
+    const imgPath = path.join(root, 'assets', 'mockup.png');
+    fs.mkdirSync(path.dirname(imgPath), { recursive: true });
+    fs.writeFileSync(imgPath, ONE_BY_ONE_PNG);
+    const agent = makeAgent({ root });
+    const tracker = new ReadFilesTracker();
+
+    const tool = createReadTool({
+      supportsImages: true,
+      recordRead: (p) => tracker.add(p),
+    });
+    const result = await tool.call({ file_path: imgPath }, callContext(agent));
+
+    expect(result.isError).toBe(false);
+    expect(result.content).toContain('image/png');
+    expect(result.content).toContain('1x1');
+    expect(result.images).toEqual([
+      {
+        filePath: fs.realpathSync.native(imgPath),
+        mediaType: 'image/png',
+        bytes: ONE_BY_ONE_PNG.length,
+        width: 1,
+        height: 1,
+      },
+    ]);
+    expect(result.meta).toMatchObject({ kind: 'image', mediaType: 'image/png', width: 1, height: 1 });
+    expect(tracker.has(fs.realpathSync.native(imgPath))).toBe(true);
+  });
+
+  it('rejects reading images when model does not support images, while still rejecting non-image binaries', async () => {
+    const root = tempDir();
+    const imgPath = path.join(root, 'shot.png');
+    const binPath = path.join(root, 'blob.bin');
+    fs.writeFileSync(imgPath, ONE_BY_ONE_PNG);
+    fs.writeFileSync(binPath, Buffer.from([0x00, 0x01, 0x02, 0x03]));
+    const agent = makeAgent({ root });
+
+    await expect(
+      createReadTool({ supportsImages: false }).call({ file_path: imgPath }, callContext(agent)),
+    ).rejects.toMatchObject({ code: 'read_images_unsupported' });
+
+    await expect(
+      createReadTool({ supportsImages: true }).call({ file_path: binPath }, callContext(agent)),
+    ).rejects.toMatchObject({ code: 'read_binary' });
+  });
+
+  it('enforces PathPolicy boundaries when reading image files', async () => {
+    const root = tempDir();
+    const deniedDir = path.join(root, 'secret');
+    fs.mkdirSync(deniedDir, { recursive: true });
+    const deniedImg = path.join(deniedDir, 'private.png');
+    fs.writeFileSync(deniedImg, ONE_BY_ONE_PNG);
+    const agent = makeAgent({ root, denyRoots: [deniedDir] });
+
+    await expect(
+      createReadTool({ supportsImages: true }).call({ file_path: deniedImg }, callContext(agent)),
+    ).rejects.toThrow(/denied/);
+  });
+});
+
 describe('Write tool', () => {
   it('creates parent directories and writes content', async () => {
     const root = tempDir();

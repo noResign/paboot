@@ -23,13 +23,13 @@ import {
 } from '../permissions/security-profile.js';
 import { applyWorkspaceTemplate, unbindWorkspaceTemplate } from '../spaces/apply.js';
 import { ensureWorkspaceSpaceManager } from '../space-admin/ensure.js';
-import { isBuiltinSpace, workspaceSpaceKey } from '../spaces/identity.js';
+import { isBuiltinSpace, isDaemonOwnedWorkspace, workspaceSpaceKey } from '../spaces/identity.js';
 import { hasRealRepoInstructions, isGeneratedSpaceInstructionStub } from '../spaces/seed.js';
 import { syncTemplateSkills } from '../skills/apply.js';
 import { log } from '../platform/log.js';
 
 function syncManagedWorkspaceTemplateSkills(ctx: AppContext, workspace: WorkspaceRow): void {
-  if (workspace.is_managed_cwd !== 1 || !ctx.spaces) return;
+  if (!isDaemonOwnedWorkspace(workspace) || !ctx.spaces) return;
   try {
     syncTemplateSkills({
       workspacePath: workspace.path,

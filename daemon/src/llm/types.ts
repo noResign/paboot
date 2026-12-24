@@ -43,19 +43,31 @@ export interface ToolSchema {
 /** Image formats the shared request accepts; attachments convert to one of these. */
 export type ImageMediaType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
 
+export interface LlmImageBlock {
+  type: 'image';
+  mediaType: ImageMediaType;
+  data: string;
+}
+
 /**
  * Neutral conversation content; adapters render it into their own format.
  *
  * The image block carries raw base64 **without** a `data:` URL prefix. Images
  * only become base64 at the model-request boundary; the builtin transcript and
- * events keep attachment references, not the bytes (see builtin P5.1 design).
+ * events keep attachment/file references, not the bytes (see builtin P5.1 design).
  */
 export type LlmContentBlock =
   | { type: 'text'; text: string }
   | { type: 'thinking'; thinking: string; signature: string }
-  | { type: 'image'; mediaType: ImageMediaType; data: string }
+  | LlmImageBlock
   | { type: 'tool_use'; id: string; name: string; input: unknown }
-  | { type: 'tool_result'; toolUseId: string; content: string; isError?: boolean };
+  | {
+      type: 'tool_result';
+      toolUseId: string;
+      content: string;
+      images?: LlmImageBlock[];
+      isError?: boolean;
+    };
 
 export interface LlmMessage {
   role: 'user' | 'assistant';

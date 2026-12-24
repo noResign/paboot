@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { Db } from '../src/db/db';
 import {
+  createToolFileImageResolver,
   createTranscriptStore,
   projectActiveMessages,
   renderTranscriptMessages,
@@ -373,5 +374,125 @@ describe('transcript request projection', () => {
         content: [{ type: 'text', text: '[image att-1 omitted: image/webp, 2x3; image data is unavailable]' }],
       },
     ]);
+  });
+
+  it('resolves local tool_result images on demand, prunes old images, and degrades cleanly on missing/denied files', async () => {
+    const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'paboot-tool-img-')));
+    tempDirs.push(tmp);
+    const pngBytes = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const imgPath = path.join(tmp, 'ui.png');
+    fs.writeFileSync(imgPath, pngBytes);
+
+    const resolver = createToolFileImageResolver({
+      policy: {
+        mode: 'server-strict',
+        grants: [{ root: tmp, capabilities: ['read'] }],
+        denyRoots: [],
+        allowRoots: [],
+        unrestrictedRoots: [],
+      },
+      cwd: tmp,
+    });
+
+    const messages = [
+      message(1, 'user', [{ type: 'text', text: 'check ui.png' }], { kind: 'user' }),
+      message(
+        2,
+        'assistant',
+        [{ type: 'tool_call', id: 'tool-img', name: 'Read', arguments: JSON.stringify({ file_path: imgPath }) }],
+        { kind: 'model', provider: 'anthropic', model: 'claude-sonnet-4-6' },
+      ),
+      message(
+        3,
+        'tool',
+        [
+          {
+            type: 'tool_result',
+            toolUseId: 'tool-img',
+            content: `[image: ${imgPath} (image/png, 1x1, ${pngBytes.length} bytes)]`,
+            images: [
+              {
+                filePath: imgPath,
+                mediaType: 'image/png',
+                bytes: pngBytes.length,
+                width: 1,
+                height: 1,
+              },
+            ],
+          },
+        ],
+        { kind: 'tool', callId: 'tool-img' },
+      ),
+    ];
+
+    // 1. Live resolution attaches base64 image block to tool_result.
+    const rendered = await renderTranscriptMessages(messages, {
+      supportsImages: true,
+      resolveToolImage: resolver,
+    });
+    expect(rendered[2]).toEqual({
+      role: 'user',
+      content: [
+        {
+          type: 'tool_result',
+          toolUseId: 'tool-img',
+          content: `[image: ${imgPath} (image/png, 1x1, ${pngBytes.length} bytes)]`,
+          images: [{ type: 'image', mediaType: 'image/png', data: pngBytes.toString('base64') }],
+        },
+      ],
+    });
+
+    // 2. Stage-1 pruning strips tool-result images even when text is short.
+    const pruned = await renderTranscriptMessages(messages, {
+      supportsImages: true,
+      resolveToolImage: resolver,
+      pruneToolResultsThroughSeq: 3,
+    });
+    expect(pruned[2]).toEqual({
+      role: 'user',
+      content: [
+        {
+          type: 'tool_result',
+          toolUseId: 'tool-img',
+          content: `[image: ${imgPath} (image/png, 1x1, ${pngBytes.length} bytes)]\n[earlier tool image omitted to save context]`,
+        },
+      ],
+    });
+
+    // 3. Non-vision model degrades to a text note without throwing.
+    const noVision = await renderTranscriptMessages(messages, {
+      supportsImages: false,
+      resolveToolImage: resolver,
+    });
+    expect(noVision[2]).toMatchObject({
+      role: 'user',
+      content: [
+        {
+          type: 'tool_result',
+          toolUseId: 'tool-img',
+          content: expect.stringContaining('current model does not support images'),
+        },
+      ],
+    });
+
+    // 4. Deleted image on disk degrades gracefully instead of breaking resume.
+    fs.unlinkSync(imgPath);
+    const missing = await renderTranscriptMessages(messages, {
+      supportsImages: true,
+      resolveToolImage: resolver,
+    });
+    expect(missing[2]).toMatchObject({
+      role: 'user',
+      content: [
+        {
+          type: 'tool_result',
+          toolUseId: 'tool-img',
+          content: expect.stringContaining('image data is unavailable'),
+        },
+      ],
+    });
   });
 });

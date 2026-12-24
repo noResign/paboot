@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { AppContext } from '../app/context.js';
 import type { SessionRow, WorkspaceRow } from '../db/db.js';
 import { renderContextPrelude, type ContextPrelude } from '../context/prelude.js';
@@ -28,6 +29,65 @@ export function spaceCapabilityContext(
   const blocks = collectSpaceCapabilityBlocks(ctx, session, workspace, runtime);
   if (blocks.length === 0) return null;
   return renderContextPrelude(semanticBlocksToSections(blocks), runtime);
+}
+
+const MAX_TRACKED_SPACE_CONTEXTS = 2_000;
+const lastSpaceCapabilityHash = new Map<string, string>();
+
+export function spaceCapabilityHash(prelude: ContextPrelude | null): string {
+  if (!prelude || !prelude.prefix) return '';
+  return createHash('sha256').update(prelude.prefix).digest('hex');
+}
+
+function spaceCapabilityTrackingKey(sessionId: string, memberKey: string): string {
+  return `${sessionId}::${memberKey}`;
+}
+
+/**
+ * External runtimes without `nativeSystemPrompt` (e.g. Antigravity / DeepSeek
+ * ACP) only receive the stable prelude on their first turn. When a space
+ * capability's context changes mid-session (e.g. binding a session to a
+ * requirement or moving workflow phases), detect the hash diff per
+ * `(sessionId, memberKey)` and resend it once via `perTurn` on resume.
+ */
+export function shouldResendSpaceCapabilityOnResume(input: {
+  sessionId: string;
+  memberKey: string;
+  nativeSystemPrompt: boolean;
+  isResume: boolean;
+  prelude: ContextPrelude | null;
+}): boolean {
+  if (input.nativeSystemPrompt || !input.isResume) return false;
+  if (!input.prelude || !input.prelude.prefix) return false;
+  const key = spaceCapabilityTrackingKey(input.sessionId, input.memberKey);
+  return lastSpaceCapabilityHash.get(key) !== spaceCapabilityHash(input.prelude);
+}
+
+export function recordSpaceCapabilityDelivered(
+  sessionId: string,
+  memberKey: string,
+  prelude: ContextPrelude | null,
+): void {
+  const key = spaceCapabilityTrackingKey(sessionId, memberKey);
+  const hash = spaceCapabilityHash(prelude);
+  if (lastSpaceCapabilityHash.has(key)) {
+    lastSpaceCapabilityHash.delete(key);
+  } else if (lastSpaceCapabilityHash.size >= MAX_TRACKED_SPACE_CONTEXTS) {
+    const oldest = lastSpaceCapabilityHash.keys().next().value;
+    if (oldest !== undefined) lastSpaceCapabilityHash.delete(oldest);
+  }
+  lastSpaceCapabilityHash.set(key, hash);
+}
+
+export function clearSpaceCapabilityTracking(sessionId: string, memberKey?: string): void {
+  if (memberKey !== undefined) {
+    lastSpaceCapabilityHash.delete(spaceCapabilityTrackingKey(sessionId, memberKey));
+    return;
+  }
+  const prefix = `${sessionId}::`;
+  for (const key of lastSpaceCapabilityHash.keys()) {
+    if (key.startsWith(prefix)) lastSpaceCapabilityHash.delete(key);
+  }
 }
 
 /**

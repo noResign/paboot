@@ -363,8 +363,11 @@ function renderOpenAIMessages(message: LlmMessage): Record<string, unknown>[] {
   }
 
   // OpenAI represents tool results as their own role, before any remaining user
-  // content from the same neutral message.
+  // content from the same neutral message. Images returned by tool calls cannot
+  // sit inside `role: "tool"` across OpenAI-compatible gateways, so attach them
+  // in the trailing `role: "user"` message right after the tool results.
   const out: Record<string, unknown>[] = [];
+  const toolImages: Extract<LlmContentBlock, { type: 'image' }>[] = [];
   for (const block of message.content) {
     if (block.type === 'tool_result') {
       out.push({
@@ -372,11 +375,15 @@ function renderOpenAIMessages(message: LlmMessage): Record<string, unknown>[] {
         tool_call_id: block.toolUseId,
         content: block.content,
       });
+      if (block.images?.length) toolImages.push(...block.images);
     }
   }
-  const userContent = message.content
-    .filter((block) => block.type !== 'tool_result')
-    .map(renderOpenAIUserBlock);
+  const userContent = [
+    ...message.content
+      .filter((block) => block.type !== 'tool_result')
+      .map(renderOpenAIUserBlock),
+    ...toolImages.map(renderOpenAIUserBlock),
+  ];
   if (userContent.length > 0) out.push({ role: 'user', content: userContent });
   return out;
 }

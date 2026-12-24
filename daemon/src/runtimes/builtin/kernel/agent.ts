@@ -21,6 +21,7 @@ import type { TranscriptStore } from '../transcript/store.js';
 import {
   renderTranscriptMessages,
   type TranscriptImageResolver,
+  type TranscriptToolImageResolver,
 } from '../transcript/render.js';
 import type {
   AgentEventSink,
@@ -102,6 +103,7 @@ export interface AgentKernelDeps {
     ) => Promise<NativeCompaction | null>;
   };
   resolveImage?: TranscriptImageResolver;
+  resolveToolImage?: TranscriptToolImageResolver;
   /** [debug] Debug observability; failures never break the run. */
   debugStep?: (record: KernelStepDebugRecord) => void;
   debugStepResult?: (result: KernelStepDebugResult) => void;
@@ -588,6 +590,7 @@ export class AgentKernel {
       supportsImages: this.deps.modelSnapshot.supportsImages,
       provider: this.deps.provider.id,
       ...(this.deps.resolveImage ? { resolveImage: this.deps.resolveImage } : {}),
+      ...(this.deps.resolveToolImage ? { resolveToolImage: this.deps.resolveToolImage } : {}),
       ...(prune ?? {}),
     };
   }
@@ -704,6 +707,7 @@ export class AgentKernel {
         type: 'tool_result',
         toolUseId: callId,
         content: result.content,
+        ...(result.images && result.images.length > 0 ? { images: result.images } : {}),
         ...(result.isError ? { isError: true } : {}),
       }],
       source: { kind: 'tool', callId },

@@ -20,7 +20,7 @@ import { SkillRegistry } from '../skills/registry.js';
 import { skillRootsFor } from '../skills/roots.js';
 import { deleteSkill } from '../skills/service.js';
 import { applyWorkspaceTemplate } from '../spaces/apply.js';
-import { workspaceSpaceKey } from '../spaces/identity.js';
+import { isDaemonOwnedWorkspace, workspaceSpaceKey } from '../spaces/identity.js';
 import { hasRealRepoInstructions, isGeneratedSpaceInstructionStub } from '../spaces/seed.js';
 import {
   readWorkspaceInstructionFiles,
@@ -229,6 +229,14 @@ export function deleteWorkspaceSkill(ctx: AppContext, workspaceId: string, id: s
       homes: ctx.config.runtimeHomes,
       extraManagedRoots: ctx.spaces?.allSkillsDirs() ?? [],
     });
+    if (isDaemonOwnedWorkspace(workspace) && ctx.spaces) {
+      syncTemplateSkills({
+        workspacePath: workspace.path,
+        templateSkillsDir: ctx.spaces.skillsDirFor(workspaceSpaceKey(workspace)),
+        knownTemplateRoots: ctx.spaces.allSkillsDirs(),
+        homes: ctx.config.runtimeHomes,
+      });
+    }
   } catch (err) {
     log.warn('space-admin: failed to sync skills after delete', err);
   }
@@ -468,7 +476,7 @@ export function applyWorkspaceSpaceTemplate(
     overwriteDocs: options.overwriteDocs === true,
     restoreMissingBots: options.restoreMissingBots === true,
   });
-  if (applied.workspace.is_managed_cwd === 1 && ctx.spaces) {
+  if (isDaemonOwnedWorkspace(applied.workspace) && ctx.spaces) {
     try {
       syncTemplateSkills({
         workspacePath: applied.workspace.path,

@@ -15,6 +15,18 @@ export function isPersonalSpace(workspace: Pick<WorkspaceRow, 'family'>): boolea
 }
 
 /**
+ * Workspaces whose primary `cwd` is owned by the daemon (built-in singleton
+ * spaces under `<dataDir>/spaces/` or managed multi-repo containers under
+ * `<dataDir>/managed/`). Safe for linking read-only template skills into
+ * runtime discovery roots without leaving untracked dot-dirs in user git repos.
+ */
+export function isDaemonOwnedWorkspace(
+  workspace: Pick<WorkspaceRow, 'builtin_key' | 'is_managed_cwd'>,
+): boolean {
+  return workspace.is_managed_cwd === 1 || Boolean(workspace.builtin_key);
+}
+
+/**
  * Effective space key bound to a workspace: an explicit reusable `template_key`
  * takes precedence over a singleton `builtin_key`.
  */
