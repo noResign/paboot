@@ -201,6 +201,7 @@ describe('space capability context dynamic resend on resume', () => {
           claude: path.join(dir, '.claude-home'),
           codex: path.join(dir, '.codex-home'),
           dsh: path.join(dir, '.dsh-home'),
+          antigravity: path.join(dir, '.gemini-config'),
         },
       },
     } as unknown as AppContext;
@@ -304,6 +305,7 @@ describe('builtin singleton space template skills sync', () => {
       claude: path.join(root, 'homes', 'claude'),
       codex: path.join(root, 'homes', 'codex'),
       dsh: path.join(root, 'homes', 'dsh'),
+      antigravity: path.join(root, 'homes', 'antigravity'),
     };
 
     const db = new Db(':memory:');
@@ -315,7 +317,8 @@ describe('builtin singleton space template skills sync', () => {
       builtinKey: 'product',
     });
 
-    // 1. Initial sync links singleton native-skills into .claude / .codex / .dsh.
+    // 1. Initial sync links singleton native-skills into .claude / .codex / .dsh
+    //    and materializes a managed real-directory copy in .agents for Antigravity.
     syncTemplateSkills({
       workspacePath: workspace.path,
       templateSkillsDir: spaces.skillsDirFor('product'),
@@ -327,9 +330,14 @@ describe('builtin singleton space template skills sync', () => {
       expect(fs.lstatSync(linkPath).isSymbolicLink()).toBe(true);
       expect(fs.realpathSync(linkPath)).toBe(fs.realpathSync(skillDir));
     }
+    const agyCopy = path.join(wsPath, '.agents', 'skills', 'req-review');
+    expect(fs.lstatSync(agyCopy).isSymbolicLink()).toBe(false);
+    expect(fs.lstatSync(agyCopy).isDirectory()).toBe(true);
+    expect(fs.existsSync(path.join(agyCopy, '.paboot-managed.json'))).toBe(true);
+    expect(fs.readFileSync(path.join(agyCopy, 'SKILL.md'), 'utf8')).toContain('Review requirement specs');
 
     // 2. Saving a workspace override shadows the template skill, and deleting it
-    //    via space-admin restores the singleton native-skills symlink.
+    //    via space-admin restores the singleton native-skills symlinks & managed copy.
     upsertSkill(
       { kind: 'workspace', workspacePath: wsPath },
       'req-review',
@@ -347,5 +355,8 @@ describe('builtin singleton space template skills sync', () => {
       expect(fs.lstatSync(linkPath).isSymbolicLink()).toBe(true);
       expect(fs.realpathSync(linkPath)).toBe(fs.realpathSync(skillDir));
     }
+    expect(fs.lstatSync(agyCopy).isSymbolicLink()).toBe(false);
+    expect(fs.lstatSync(agyCopy).isDirectory()).toBe(true);
+    expect(fs.existsSync(path.join(agyCopy, '.paboot-managed.json'))).toBe(true);
   });
 });

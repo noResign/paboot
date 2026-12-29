@@ -23,6 +23,7 @@ function setup(options: { allowUserScope?: boolean } = {}) {
     claude: tempDir('paboot-save-claude-'),
     codex: tempDir('paboot-save-codex-'),
     dsh: tempDir('paboot-save-dsh-'),
+    antigravity: tempDir('paboot-save-antigravity-'),
   };
   const tool = createSaveSkillTool({
     workspacePath,
@@ -49,7 +50,7 @@ describe('builtin save_skill tool', () => {
     const raw = fs.readFileSync(skillMd, 'utf8');
     expect(raw).toContain('description: Release helper');
     expect(raw).toContain('Do the release.');
-    for (const dir of ['.claude', '.codex', '.dsh']) {
+    for (const dir of ['.claude', '.codex', '.dsh', '.agents']) {
       expect(
         fs.lstatSync(path.join(workspacePath, dir, 'skills', 'release')).isSymbolicLink(),
       ).toBe(true);

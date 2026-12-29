@@ -114,7 +114,8 @@ function makeContext(): {
       runtimeHomes: {
         claude: path.join(dataDir, 'claude'),
         codex: path.join(dataDir, 'codex'),
-        deepseek: path.join(dataDir, 'deepseek'),
+        dsh: path.join(dataDir, 'dsh'),
+        antigravity: path.join(dataDir, 'antigravity'),
       },
     } as never,
   } as unknown as AppContext;

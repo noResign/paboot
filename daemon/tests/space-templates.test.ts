@@ -283,17 +283,34 @@ describe('Space Templates engine', () => {
     expect(created.workspace.path).toBe(fs.realpathSync(path.join(dataDir, 'managed', created.workspace.id)));
     expect(created.workspace.dirs).toEqual([apiRepo, webRepo]);
 
-    // Managed container workspaces auto-symlink template skills into external runtime dirs.
+    // Managed container workspaces materialize template skills into external runtime dirs:
+    // Claude / Codex / DSH use symlinks; Antigravity uses a managed real-directory copy
+    // because `agy acp` ignores workspace symlinks pointing outside the workspace root.
     for (const dotDir of ['.claude', '.codex', '.dsh']) {
       const linked = path.join(created.workspace.path, dotDir, 'skills', 'spec-review');
       expect(fs.lstatSync(linked).isSymbolicLink()).toBe(true);
     }
+    const agySkill = path.join(created.workspace.path, '.agents', 'skills', 'spec-review');
+    expect(fs.lstatSync(agySkill).isSymbolicLink()).toBe(false);
+    expect(fs.lstatSync(agySkill).isDirectory()).toBe(true);
+    expect(fs.existsSync(path.join(agySkill, 'SKILL.md'))).toBe(true);
+    expect(fs.existsSync(path.join(agySkill, '.paboot-managed.json'))).toBe(true);
+
     const runtimeSkillsRes = await fetch(`${base}/api/workspaces/${created.workspace.id}/runtime-skills`);
     const runtimeSkillsBody = (await runtimeSkillsRes.json()) as {
-      skills: Array<{ id: string; managedByPaboot: boolean }>;
+      skills: Array<{ runtime: string; id: string; symlink: boolean; managedByPaboot: boolean }>;
     };
-    expect(runtimeSkillsBody.skills.filter((s) => s.id === 'spec-review')).toHaveLength(3);
-    expect(runtimeSkillsBody.skills.every((s) => s.managedByPaboot)).toBe(true);
+    const specEntries = runtimeSkillsBody.skills.filter((s) => s.id === 'spec-review');
+    expect(specEntries).toHaveLength(4);
+    expect(specEntries.every((s) => s.managedByPaboot)).toBe(true);
+    expect(specEntries.find((s) => s.runtime === 'antigravity')?.symlink).toBe(false);
+
+    // Managed copy cannot be deleted via runtime-skills endpoint (409).
+    const delAgyManaged = await fetch(
+      `${base}/api/workspaces/${created.workspace.id}/runtime-skills/antigravity/spec-review`,
+      { method: 'DELETE' },
+    );
+    expect(delAgyManaged.status).toBe(409);
 
     // Read-only template skills return 409 template_skill_readonly on delete or runtime sync change.
     const delTemplateSkill = await fetch(

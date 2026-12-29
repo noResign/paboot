@@ -120,7 +120,7 @@
 | `GET /api/workspaces/:id/skills/:sid` | 是 | 工作区技能详情（含正文） |
 | `PUT /api/workspaces/:id/skills/:sid` | 是 | upsert 工作区技能；operator-only |
 | `DELETE /api/workspaces/:id/skills/:sid` | 是 | 删除工作区技能；operator-only |
-| `GET /api/runtime-skills` | 是 | 扫描用户级 `.claude/.codex/.dsh/skills` 的结果（含其他工具安装的技能） |
+| `GET /api/runtime-skills` | 是 | 扫描用户级 Claude / Codex / DSH / Antigravity 技能目录的结果（含其他工具安装的技能） |
 | `DELETE /api/runtime-skills/:runtime/:id` | 是 | 删除 runtime 目录里的技能（真实目录递归删、符号链接只删链接；paboot 链接 409）；operator-only |
 | `GET /api/workspaces/:id/runtime-skills` | 是 | 扫描该工作区项目级 runtime 技能目录 |
 | `DELETE /api/workspaces/:id/runtime-skills/:runtime/:sid` | 是 | 同上，工作区作用域；operator-only |

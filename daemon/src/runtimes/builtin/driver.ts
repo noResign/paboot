@@ -411,6 +411,7 @@ async function runBuiltin(
               workspacePath: workspace.path,
               dataDir: ctx.config.dataDir,
               runtimeHomes: ctx.config.runtimeHomes,
+              extraManagedRoots: ctx.spaces?.allSkillsDirs(),
               allowUserScope: builtinConfig.securityProfile === 'local',
             }),
           ]),

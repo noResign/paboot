@@ -19,18 +19,22 @@ function syncFilePath(scope: SkillScope, id: string): string {
   return path.join(skillScopeDir(scope), id, SYNC_FILE);
 }
 
+const VALID_RUNTIMES = new Set<string>(SKILL_TARGET_RUNTIMES);
+
 function normalize(value: unknown): SkillTargetRuntime[] {
   if (!Array.isArray(value)) return [...SKILL_TARGET_RUNTIMES];
   const seen = new Set<SkillTargetRuntime>();
   for (const item of value) {
-    if (item === 'claude' || item === 'codex' || item === 'dsh') seen.add(item);
+    if (typeof item === 'string' && VALID_RUNTIMES.has(item)) {
+      seen.add(item as SkillTargetRuntime);
+    }
   }
   return SKILL_TARGET_RUNTIMES.filter((runtime) => seen.has(runtime));
 }
 
 /**
- * Runtimes this skill is linked into. No sidecar (the default) means all three;
- * an explicit empty list means "paboot only" and is preserved.
+ * Runtimes this skill is linked into. No sidecar (the default) means all
+ * supported runtimes; an explicit empty list means "paboot only" and is preserved.
  */
 export function readSkillRuntimes(scope: SkillScope, id: string): SkillTargetRuntime[] {
   if (!SKILL_ID_PATTERN.test(id)) return [];

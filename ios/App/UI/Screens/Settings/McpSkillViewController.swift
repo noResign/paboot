@@ -159,7 +159,7 @@ final class McpSkillViewController: UIViewController {
             contentStack.addArrangedSubview(makeSectionTitle("其他工具装的技能"))
             let runtimeHint = UILabel()
             runtimeHint.text =
-                "扫描 Claude Code / Codex / DSH 自己的技能目录（跟随上方作用域），只显示不是 paboot 管的。"
+                "扫描 Claude Code / Codex / DSH / Antigravity 自己的技能目录（跟随上方作用域），只显示不是 paboot 管的。"
             runtimeHint.font = Typography.caption
             runtimeHint.textColor = Theme.Colors.textSecondary
             runtimeHint.numberOfLines = 0
@@ -272,7 +272,9 @@ final class McpSkillViewController: UIViewController {
         switch runtime {
         case "claude": return "Claude Code"
         case "codex": return "Codex"
-        default: return "DSH"
+        case "dsh": return "DSH"
+        case "antigravity": return "Antigravity"
+        default: return runtime
         }
     }
 
@@ -470,10 +472,13 @@ final class McpSkillViewController: UIViewController {
             stack.addArrangedSubview(whenLabel)
         }
 
+        let runtimesScroll = UIScrollView()
+        runtimesScroll.showsHorizontalScrollIndicator = false
         let runtimes = UIStackView()
         runtimes.axis = .horizontal
         runtimes.spacing = Spacing.sm
-        for runtime in ["claude", "codex", "dsh"] {
+        runtimes.translatesAutoresizingMaskIntoConstraints = false
+        for runtime in ["claude", "codex", "dsh", "antigravity"] {
             let on = skill.runtimes.contains(runtime)
             let toggle = actionButton((on ? "✓ " : "") + runtimeLabel(runtime)) { [weak self] in
                 Task { await self?.viewModel.toggleSkillRuntime(skill, runtime: runtime) }
@@ -481,7 +486,15 @@ final class McpSkillViewController: UIViewController {
             toggle.isEnabled = !busy
             runtimes.addArrangedSubview(toggle)
         }
-        stack.addArrangedSubview(runtimes)
+        runtimesScroll.addSubview(runtimes)
+        NSLayoutConstraint.activate([
+            runtimes.topAnchor.constraint(equalTo: runtimesScroll.contentLayoutGuide.topAnchor),
+            runtimes.bottomAnchor.constraint(equalTo: runtimesScroll.contentLayoutGuide.bottomAnchor),
+            runtimes.leadingAnchor.constraint(equalTo: runtimesScroll.contentLayoutGuide.leadingAnchor),
+            runtimes.trailingAnchor.constraint(equalTo: runtimesScroll.contentLayoutGuide.trailingAnchor),
+            runtimes.heightAnchor.constraint(equalTo: runtimesScroll.frameLayoutGuide.heightAnchor),
+        ])
+        stack.addArrangedSubview(runtimesScroll)
 
         let actions = UIStackView()
         actions.axis = .horizontal

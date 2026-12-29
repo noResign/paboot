@@ -11,6 +11,8 @@ export interface SaveSkillToolOptions {
   workspacePath: string;
   dataDir: string;
   runtimeHomes: RuntimeHomes;
+  /** Read-only template skill roots so workspace overrides can replace managed template copies/links. */
+  extraManagedRoots?: readonly string[];
   /** Shared user scope writes to the daemon data dir; disabled for strict/peer runs. */
   allowUserScope?: boolean;
 }
@@ -34,8 +36,8 @@ export function createSaveSkillTool(options: SaveSkillToolOptions): ToolImplemen
     description:
       'Create or update a skill in paboot\'s canonical skill directory (`<workspace>/.paboot/skills/<id>/SKILL.md`, ' +
       'or the shared user scope under the paboot data dir). SKILL.md is generated from the arguments, and paboot ' +
-      'links the skill into Claude/Codex/DSH automatically. Use this when the user asks to install or create a skill; ' +
-      'do not hand-write `.claude/`, `.codex/`, or `.dsh/` skill folders — paboot owns those mirrors. ' +
+      'links the skill into Claude/Codex/DSH/Antigravity automatically. Use this when the user asks to install or create a skill; ' +
+      'do not hand-write `.claude/`, `.codex/`, `.dsh/`, or `.agents/` skill folders — paboot owns those mirrors. ' +
       'Default scope is `workspace`; use `user` only for a skill meant to be shared across projects.',
     inputSchema: {
       type: 'object',
@@ -91,7 +93,7 @@ export function createSaveSkillTool(options: SaveSkillToolOptions): ToolImplemen
           : { kind: 'workspace', workspacePath: options.workspacePath };
       try {
         const saved = upsertSkill(scope, args.id, args.input);
-        const applied = applySkill(scope, args.id, options.runtimeHomes);
+        const applied = applySkill(scope, args.id, options.runtimeHomes, options.extraManagedRoots);
         const runtimes = applied.applied.length > 0 ? applied.applied.join(', ') : 'none';
         return {
           content:

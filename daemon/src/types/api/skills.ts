@@ -56,7 +56,7 @@ export interface UpsertSkillRequest {
 
 // ---- Skills discovered in the runtimes' own directories ----
 
-export type SkillRuntime = 'claude' | 'codex' | 'dsh';
+export type SkillRuntime = 'claude' | 'codex' | 'dsh' | 'antigravity';
 
 export interface RuntimeSkillDto {
   runtime: SkillRuntime;

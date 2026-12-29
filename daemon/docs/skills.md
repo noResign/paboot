@@ -17,6 +17,13 @@ paboot 是唯一编辑入口；保存 / 删除时会把技能**链接到各 runt
 | Claude Code | `$CLAUDE_CONFIG_DIR/skills`（默认 `~/.claude/skills`） | `<workspace>/.claude/skills` |
 | Codex | `$CODEX_HOME/skills`（默认 `~/.codex/skills`） | `<workspace>/.codex/skills` |
 | DSH | `$DSH_HOME/skills`（默认 `~/.dsh/skills`） | `<workspace>/.dsh/skills` |
+| Antigravity | `$ANTIGRAVITY_CONFIG_DIR/skills`（默认 `~/.gemini/config/skills`） | `<workspace>/.agents/skills` |
+
+> 实测（Antigravity `agy 1.6.4`）：全局目录 `~/.gemini/config/skills` 与工作区内软链
+> （`<workspace>/.agents/skills/<id>` → `<workspace>/.paboot/skills/<id>`）均能被 `agy acp` 发现；
+> 但 `agy acp` 会忽略工作区 `.agents/skills/` 中解析到**工作区之外**的软链。因此，空间内置模板技能
+> 同步到 `.agents/skills/<id>` 时采用**受管目录拷贝**（写入 `.paboot-managed.json` 标记来源与内容指纹），
+> 支持增量更新、解绑清理与工作区覆盖替换，同时绝不覆盖无标记的用户自有目录。
 
 > 实测（Codex CLI 0.160）：用户级 `$CODEX_HOME/skills` 会被 `skills/list` 扫描，接受我们的
 > frontmatter（`when-to-use` / `allowed-tools` 不会被拒绝），并且能正确跟随符号链接目录
@@ -43,7 +50,7 @@ paboot 是唯一编辑入口；保存 / 删除时会把技能**链接到各 runt
 `PUT` 是 upsert，body 为 `{ name?, description, whenToUse?, allowedTools?, body, files? }`。
 id 必须匹配 `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`。写接口 operator-only。
 
-`SkillDto.runtimes`（`claude|codex|dsh`）表示这个技能同步到哪些 runtime。默认全部；通过
+`SkillDto.runtimes`（`claude|codex|dsh|antigravity`）表示这个技能同步到哪些 runtime。默认全部；通过
 `PUT .../runtimes`（body `{ runtimes: [...] }`）设置，传空数组即只留在 paboot。选择存在技能目录内的
 `.runtime-sync.json`（点文件，不出现在文件清单里）。保存 / 删除 / daemon 启动的 `syncAllSkills()`
 都按这份配置建或删链接，所以取消同步不会被重启打回来。覆盖导入（`overwrite=1`）是整目录替换，
@@ -59,7 +66,7 @@ id 必须匹配 `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`。写接口 operator-only。
 ## 扫描 / 管理 runtime 目录里已有的技能
 
 `GET /api/runtime-skills`、`GET /api/workspaces/:id/runtime-skills` 会按当前作用域扫描
-`.claude/.codex/.dsh` 的 `skills/`，返回每个 runtime 能发现的技能（含其他工具安装、非 paboot
+Claude / Codex / DSH / Antigravity（全局为各自 config 下的 `skills/`，工作区为 `.claude/.codex/.dsh/.agents` 的 `skills/`），返回每个 runtime 能发现的技能（含其他工具安装、非 paboot
 管理的）。每条带 `runtime / id / name / description / path / layout(dir|file) / symlink /
 managedByPaboot`，界面上显示真实路径并允许删除：
 
@@ -95,7 +102,7 @@ builtin runtime 多一个 `save_skill` 原生工具：用户在对话里让 AI �
 配置链接到 runtime 目录。它绕过路径策略（用户级技能在 dataDir 下，普通 Write 够不到），但仍走正常
 写审批；read-only 与 peer run 不挂载这个工具。`scope=user` 会写 dataDir 并链接到 runtime home，
 所以即使在 `auto` 模式下也会强制走审批；工作区作用域仍按普通写处理。工具描述里已写明存放规范和
-「不要手写 `.claude/.codex/.dsh` 镜像」，因此不需要往系统提示词里塞路径。
+「不要手写 `.claude/.codex/.dsh/.agents` 镜像」，因此不需要往系统提示词里塞路径。
 
 ## Agent 白名单
 
@@ -106,6 +113,6 @@ builtin runtime 多一个 `save_skill` 原生工具：用户在对话里让 AI �
 ## 测试
 
 `tests/builtin-skills.test.ts`（builtin 行为）、`tests/skills-service.test.ts`（双作用域 CRUD /
-路径穿越 / 符号链接）、`tests/skills-apply.test.ts`（三个 runtime 链接 / 冲突 / 悬空链接清理）、
+路径穿越 / 符号链接）、`tests/skills-apply.test.ts`（四个 runtime 链接 / 冲突 / 悬空链接清理）、
 `tests/skills-routes.test.ts`（接口 + 落盘 + 运行时列表/删除 + zip 导入）、
 `tests/skills-runtime.test.ts`、`tests/skills-import.test.ts`。

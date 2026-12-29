@@ -86,8 +86,8 @@ export interface Config {
   /** How long finished runs stay visible in the live page. */
   debugKeepMinutes: number;
   /**
-   * Where Claude / Codex / DSH keep their user config. Managed skills are
-   * linked into `<root>/skills` so each runtime discovers them natively.
+   * Where Claude / Codex / DSH / Antigravity keep their user config. Managed
+   * skills are linked into `<root>/skills` so each runtime discovers them natively.
    */
   runtimeHomes: RuntimeHomes;
 }
@@ -282,6 +282,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Conf
       claude: expandHome(env.CLAUDE_CONFIG_DIR?.trim() || path.join(os.homedir(), '.claude')),
       codex: expandHome(env.CODEX_HOME?.trim() || path.join(os.homedir(), '.codex')),
       dsh: expandHome(env.DSH_HOME?.trim() || path.join(os.homedir(), '.dsh')),
+      antigravity: expandHome(
+        env.ANTIGRAVITY_CONFIG_DIR?.trim() || path.join(os.homedir(), '.gemini', 'config'),
+      ),
     },
   };
 }

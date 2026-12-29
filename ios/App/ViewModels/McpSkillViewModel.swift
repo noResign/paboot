@@ -352,7 +352,7 @@ final class McpSkillViewModel {
             } else {
                 next.insert(runtime)
             }
-            let ordered = ["claude", "codex", "dsh"].filter { next.contains($0) }
+            let ordered = ["claude", "codex", "dsh", "antigravity"].filter { next.contains($0) }
             _ = try await skillRepository.setRuntimes(
                 workspaceId: scopedWorkspaceId,
                 id: skill.id,
@@ -421,7 +421,9 @@ final class McpSkillViewModel {
         switch runtime {
         case "claude": return "Claude Code"
         case "codex": return "Codex"
-        default: return "DSH"
+        case "dsh": return "DSH"
+        case "antigravity": return "Antigravity"
+        default: return runtime
         }
     }
 

@@ -22,6 +22,7 @@ function homes(): RuntimeHomes {
     claude: tempDir('paboot-home-claude-'),
     codex: tempDir('paboot-home-codex-'),
     dsh: tempDir('paboot-home-dsh-'),
+    antigravity: tempDir('paboot-home-antigravity-'),
   };
 }
 
@@ -59,6 +60,8 @@ describe('runtime skill scan', () => {
 
     expect(byKey.get('claude:linked')?.managedByPaboot).toBe(true);
     expect(byKey.get('claude:linked')?.symlink).toBe(true);
+    expect(byKey.get('antigravity:linked')?.managedByPaboot).toBe(true);
+    expect(byKey.get('antigravity:linked')?.symlink).toBe(true);
     expect(byKey.get('claude:user-owned')?.managedByPaboot).toBe(false);
     expect(byKey.get('dsh:flat')?.layout).toBe('file');
     expect(skills.some((skill) => skill.id.startsWith('.'))).toBe(false);

@@ -144,7 +144,7 @@ export const ROUTES = {
     `/api/workspaces/${encodeURIComponent(id)}/skills/${encodeURIComponent(skillId)}`,
   workspaceSkillRuntimes: (id: string, skillId: string) =>
     `/api/workspaces/${encodeURIComponent(id)}/skills/${encodeURIComponent(skillId)}/runtimes`,
-  /** Skills already present in the runtimes' .claude/.codex/.dsh dirs. */
+  /** Skills already present in the runtimes' .claude/.codex/.dsh/.agents (or ~/.gemini/config) dirs. */
   runtimeSkills: '/api/runtime-skills',
   runtimeSkill: (runtime: string, id: string) =>
     `/api/runtime-skills/${encodeURIComponent(runtime)}/${encodeURIComponent(id)}`,

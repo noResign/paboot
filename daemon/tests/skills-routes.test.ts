@@ -44,6 +44,7 @@ async function startApi() {
     claude: tempDir('paboot-home-claude-'),
     codex: tempDir('paboot-home-codex-'),
     dsh: tempDir('paboot-home-dsh-'),
+    antigravity: tempDir('paboot-home-antigravity-'),
   };
   const ctx = { db, config: { dataDir, runtimeHomes: homes } } as unknown as AppContext;
   const app = express();
@@ -90,13 +91,13 @@ describe('skill routes', () => {
     expect(one.skill.body).toContain('do the thing');
 
     // Saving links the skill into every runtime's user skill root.
-    for (const home of [h.homes.claude, h.homes.codex, h.homes.dsh]) {
+    for (const home of [h.homes.claude, h.homes.codex, h.homes.dsh, h.homes.antigravity]) {
       expect(fs.lstatSync(path.join(home, 'skills', 'release')).isSymbolicLink()).toBe(true);
     }
 
     expect((await h.request('DELETE', '/api/skills/release')).status).toBe(200);
     expect((await h.request('GET', '/api/skills/release')).status).toBe(404);
-    for (const home of [h.homes.claude, h.homes.codex, h.homes.dsh]) {
+    for (const home of [h.homes.claude, h.homes.codex, h.homes.dsh, h.homes.antigravity]) {
       expect(fs.existsSync(path.join(home, 'skills', 'release'))).toBe(false);
     }
   });
@@ -114,7 +115,7 @@ describe('skill routes', () => {
     expect(
       fs.existsSync(path.join(h.workspace.path, '.paboot', 'skills', 'local', 'SKILL.md')),
     ).toBe(true);
-    for (const dir of ['.claude', '.codex', '.dsh']) {
+    for (const dir of ['.claude', '.codex', '.dsh', '.agents']) {
       expect(
         fs.lstatSync(path.join(h.workspace.path, dir, 'skills', 'local')).isSymbolicLink(),
       ).toBe(true);
@@ -158,7 +159,7 @@ describe('skill routes', () => {
 
     const list = (await (await h.request('GET', '/api/runtime-skills')).json()) as RuntimeSkillsResponse;
     const managed = list.skills.filter((skill) => skill.id === 'release');
-    expect(managed).toHaveLength(3);
+    expect(managed).toHaveLength(4);
     expect(managed.every((skill) => skill.managedByPaboot)).toBe(true);
     expect(list.skills.find((skill) => skill.id === 'foreign')?.managedByPaboot).toBe(false);
 
@@ -181,7 +182,7 @@ describe('skill routes', () => {
 
     const list = (await (await h.request('GET', '/api/skills')).json()) as SkillsResponse;
     expect(list.skills.map((skill) => skill.id)).toContain('demo-skill');
-    for (const home of [h.homes.claude, h.homes.codex, h.homes.dsh]) {
+    for (const home of [h.homes.claude, h.homes.codex, h.homes.dsh, h.homes.antigravity]) {
       expect(fs.lstatSync(path.join(home, 'skills', 'demo-skill')).isSymbolicLink()).toBe(true);
     }
 
@@ -203,10 +204,18 @@ describe('skill routes', () => {
     const runtime = (await (
       await h.request('GET', `/api/workspaces/${h.workspace.id}/runtime-skills`)
     ).json()) as RuntimeSkillsResponse;
-    expect(runtime.skills.filter((skill) => skill.id === 'local')).toHaveLength(3);
+    expect(runtime.skills.filter((skill) => skill.id === 'local')).toHaveLength(4);
     expect(
       (await h.request('DELETE', `/api/workspaces/${h.workspace.id}/runtime-skills/dsh/local`))
         .status,
+    ).toBe(409);
+    expect(
+      (
+        await h.request(
+          'DELETE',
+          `/api/workspaces/${h.workspace.id}/runtime-skills/antigravity/local`,
+        )
+      ).status,
     ).toBe(409);
   });
 
@@ -215,20 +224,25 @@ describe('skill routes', () => {
     await h.request('PUT', '/api/skills/release', { description: 'release', body: 'body' });
 
     const set = await h.request('PUT', '/api/skills/release/runtimes', {
-      runtimes: ['claude'],
+      runtimes: ['claude', 'antigravity'],
     });
     expect(set.status).toBe(200);
-    expect(((await set.json()) as { runtimes: string[] }).runtimes).toEqual(['claude']);
+    expect(((await set.json()) as { runtimes: string[] }).runtimes).toEqual([
+      'claude',
+      'antigravity',
+    ]);
 
     const list = (await (await h.request('GET', '/api/skills')).json()) as SkillsResponse;
-    expect(list.skills[0]?.runtimes).toEqual(['claude']);
+    expect(list.skills[0]?.runtimes).toEqual(['claude', 'antigravity']);
     expect(fs.existsSync(path.join(h.homes.claude, 'skills', 'release'))).toBe(true);
     expect(fs.existsSync(path.join(h.homes.codex, 'skills', 'release'))).toBe(false);
     expect(fs.existsSync(path.join(h.homes.dsh, 'skills', 'release'))).toBe(false);
+    expect(fs.existsSync(path.join(h.homes.antigravity, 'skills', 'release'))).toBe(true);
 
     const cleared = await h.request('PUT', '/api/skills/release/runtimes', { runtimes: [] });
     expect(cleared.status).toBe(200);
     expect(fs.existsSync(path.join(h.homes.claude, 'skills', 'release'))).toBe(false);
+    expect(fs.existsSync(path.join(h.homes.antigravity, 'skills', 'release'))).toBe(false);
   });
 
   it('rejects an unknown runtime name instead of clearing every link', async () => {

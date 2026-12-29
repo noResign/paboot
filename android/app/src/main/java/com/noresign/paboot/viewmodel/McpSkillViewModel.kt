@@ -216,7 +216,7 @@ class McpSkillViewModel(
             } else {
                 skill.runtimes + runtime
             }
-            val ordered = listOf("claude", "codex", "dsh").filter { it in next }
+            val ordered = listOf("claude", "codex", "dsh", "antigravity").filter { it in next }
             when (val result = skillRepository.setRuntimes(scopeWorkspaceId(), skill.id, ordered)) {
                 is NetworkResult.Success -> {
                     _state.value = _state.value.copy(busy = false)
@@ -352,6 +352,8 @@ class McpSkillViewModel(
     private fun runtimeLabel(runtime: String): String = when (runtime) {
         "claude" -> "Claude Code"
         "codex" -> "Codex"
-        else -> "DSH"
+        "dsh" -> "DSH"
+        "antigravity" -> "Antigravity"
+        else -> runtime
     }
 }

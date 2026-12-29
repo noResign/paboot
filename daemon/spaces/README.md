@@ -35,9 +35,12 @@ Each immediate subdirectory is one space definition or reusable space template:
 - **Read-only live assets** (`skills/`, `bin/`, `ui`): mounted dynamically by
   the bound `template_key` without copying into user repositories. Skill
   precedence is `workspace (.paboot/skills) > template (spaces/<key>/skills) > user (<dataDir>/skills)`.
-  For managed container workspaces (`managedCwd: true`), read-only template skills
-  are also symlinked into `<managedCwd>/.{claude,codex,dsh}/skills/` so external
-  runtimes discover them natively; for user git repositories, template skills
+  For daemon-owned workspaces (`managedCwd: true` or `builtin_key` singleton
+  spaces), read-only template skills are also materialized into
+  `<workspace>/.{claude,codex,dsh,agents}/skills/` (symlinks for Claude/Codex/DSH,
+  and `.paboot-managed.json`-stamped managed directory copies for Antigravity
+  because `agy acp` ignores workspace symlinks resolving outside the workspace) so
+  external runtimes discover them natively; for user git repositories, template skills
   stay read-only in Builtin until the user saves a workspace override.
 - **Seeded editable assets** (`content/`, `bots/`): materialized once per
   workspace. `.paboot-space.json` tracks seeded file SHA-256 hashes and

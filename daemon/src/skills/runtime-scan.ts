@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { runtimeSkillRoots, type RuntimeHomes } from './apply.js';
 import { isInside, linkTarget, realOrNull, removeLink } from './fs-safety.js';
+import { isManagedCopyDir } from './managed-copy.js';
 import { parseSkillDocument, SKILL_ID_PATTERN } from './registry.js';
 import { skillScopeDir, type SkillScope } from './roots.js';
 import { SkillError } from './service.js';
@@ -116,9 +117,11 @@ export function listRuntimeSkills(
       const abs = path.join(root.dir, entry.name);
       const parsed = readEntry(abs, entry.name);
       if (!parsed) continue;
-      const resolved = entry.isSymbolicLink()
-        ? (realOrNull(abs) ?? linkTarget(abs))
-        : null;
+      const isSymlink = entry.isSymbolicLink();
+      const resolved = isSymlink ? (realOrNull(abs) ?? linkTarget(abs)) : null;
+      const managedByPaboot = isSymlink
+        ? resolved !== null && managedRoots.some((managed) => isInside(managed, resolved))
+        : isManagedCopyDir(abs, managedRoots);
       out.push({
         runtime: root.runtime,
         id: parsed.id,
@@ -127,9 +130,8 @@ export function listRuntimeSkills(
         ...(parsed.whenToUse ? { whenToUse: parsed.whenToUse } : {}),
         path: abs,
         layout: parsed.layout,
-        symlink: entry.isSymbolicLink(),
-        managedByPaboot:
-          resolved !== null && managedRoots.some((managed) => isInside(managed, resolved)),
+        symlink: isSymlink,
+        managedByPaboot,
       });
     }
   }
@@ -188,6 +190,14 @@ export function deleteRuntimeSkill(
     return;
   }
   if (stat.isDirectory()) {
+    const managedRoots = resolveManagedRoots(scope, extraManagedRoots);
+    if (isManagedCopyDir(target, managedRoots)) {
+      throw new SkillError(
+        'this skill is managed by paboot; delete it from the paboot list instead',
+        'skill_managed_by_paboot',
+        409,
+      );
+    }
     fs.rmSync(target, { recursive: true, force: true });
     return;
   }

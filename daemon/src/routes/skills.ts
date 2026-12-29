@@ -12,7 +12,7 @@ import {
   type SkillScope,
   type SkillWriteInput,
 } from '../skills/service.js';
-import type { LoadedSkill, SkillManifest } from '../skills/types.js';
+import { SKILL_RUNTIMES, type LoadedSkill, type SkillManifest } from '../skills/types.js';
 import { applySkill, syncTemplateSkills, unapplySkill } from '../skills/apply.js';
 import { importSkillZip } from '../skills/import.js';
 import { readSkillRuntimes, writeSkillRuntimes } from '../skills/sync-targets.js';
@@ -66,12 +66,14 @@ function importBytes(body: unknown): Uint8Array {
   return body;
 }
 
+const VALID_SKILL_RUNTIMES = new Set<string>(SKILL_RUNTIMES);
+
 function readRuntime(value: string): SkillRuntime {
-  if (value === 'claude' || value === 'codex' || value === 'dsh') return value;
+  if (VALID_SKILL_RUNTIMES.has(value)) return value as SkillRuntime;
   throw new SkillError(`unknown runtime: ${value}`, 'invalid_skill_runtime', 400);
 }
 
-/** Link one skill into Claude / Codex / DSH; conflicts are warnings, not errors. */
+/** Link one skill into Claude / Codex / DSH / Antigravity; conflicts are warnings, not errors. */
 function applyToRuntimes(ctx: AppContext, scope: SkillScope, id: string): void {
   try {
     const extraManagedRoots = ctx.spaces?.allSkillsDirs();
@@ -90,7 +92,7 @@ function hasTemplateSkill(ctx: AppContext, workspace: WorkspaceRow, id: string):
 }
 
 function templateSkillRuntimes(workspace: WorkspaceRow): SkillRuntime[] {
-  return workspace.is_managed_cwd === 1 ? ['claude', 'codex', 'dsh'] : [];
+  return isDaemonOwnedWorkspace(workspace) ? [...SKILL_RUNTIMES] : [];
 }
 
 function removeFromRuntimes(ctx: AppContext, scope: SkillScope, id: string): void {
@@ -181,7 +183,7 @@ function readRuntimesInput(body: unknown): SkillRuntime[] {
     throw new SkillError('runtimes must be an array', 'invalid_skill', 400);
   }
   const unknown = value.find(
-    (item) => item !== 'claude' && item !== 'codex' && item !== 'dsh',
+    (item) => typeof item !== 'string' || !VALID_SKILL_RUNTIMES.has(item),
   );
   if (unknown !== undefined) {
     throw new SkillError(`unknown runtime: ${String(unknown)}`, 'invalid_skill_runtime', 400);

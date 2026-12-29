@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -401,7 +402,9 @@ fun McpSkillScreen(
 private fun runtimeLabel(runtime: String): String = when (runtime) {
     "claude" -> "Claude Code"
     "codex" -> "Codex"
-    else -> "DSH"
+    "dsh" -> "DSH"
+    "antigravity" -> "Antigravity"
+    else -> runtime
 }
 
 private fun displayName(context: Context, uri: Uri): String? {
@@ -563,8 +566,11 @@ private fun SkillList(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("claude", "codex", "dsh").forEach { runtime ->
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf("claude", "codex", "dsh", "antigravity").forEach { runtime ->
                             FilterChip(
                                 selected = runtime in skill.runtimes,
                                 enabled = !busy,
@@ -586,7 +592,7 @@ private fun SkillList(
                 Spacer(modifier = Modifier.height(8.dp))
                 Text("其他工具装的技能", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "扫描 Claude Code / Codex / DSH 自己的技能目录（跟随上方作用域），只显示不是 paboot 管的。",
+                    "扫描 Claude Code / Codex / DSH / Antigravity 自己的技能目录（跟随上方作用域），只显示不是 paboot 管的。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

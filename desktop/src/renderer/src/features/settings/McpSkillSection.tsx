@@ -65,10 +65,11 @@ const RUNTIME_LABEL: Record<SkillRuntime, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
   dsh: 'DSH',
+  antigravity: 'Antigravity',
 };
 
-/** Older daemons omit `runtimes`; their skills are linked into all three. */
-const ALL_RUNTIMES: SkillRuntime[] = ['claude', 'codex', 'dsh'];
+/** Older daemons omit `runtimes`; their skills are linked into all supported runtimes. */
+const ALL_RUNTIMES: SkillRuntime[] = ['claude', 'codex', 'dsh', 'antigravity'];
 
 function errorText(res: { status: number; data: unknown }): string {
   const { apiCode, message } = apiErrorOf(res.data);
@@ -499,8 +500,8 @@ export function McpSkillSection({ currentWorkspaceId }: { currentWorkspaceId?: s
                 {isTemplate ? (
                   <div className="hint" style={{ margin: 0 }}>
                     {linkedExternals
-                      ? '模版只读技能 · 已自动挂载到 Builtin / Claude / Codex / DSH'
-                      : '模版只读技能 · Builtin 自动加载（点击「复制并覆盖」可自定义并同步到 Claude / Codex / DSH）'}
+                      ? '模版只读技能 · 已自动挂载到 Builtin / Claude / Codex / DSH / Antigravity'
+                      : '模版只读技能 · Builtin 自动加载（点击「复制并覆盖」可自定义并同步到 Claude / Codex / DSH / Antigravity）'}
                   </div>
                 ) : (
                   <div className="skill-sync">
@@ -551,7 +552,7 @@ export function McpSkillSection({ currentWorkspaceId }: { currentWorkspaceId?: s
         <h3>其他工具装的技能</h3>
       </div>
       <div className="hint">
-        扫描 Claude Code / Codex / DSH 自己的技能目录（跟随上方作用域），只显示不是 paboot 管的。
+        扫描 Claude Code / Codex / DSH / Antigravity 自己的技能目录（跟随上方作用域），只显示不是 paboot 管的。
         paboot 同步过去的技能在上方开关里控制。
       </div>
       <div className="provider-list">
