@@ -909,6 +909,52 @@ public final class PabootAPI {
         try await request("POST", path: "api/sessions/\(id)/clear-history", authenticated: true, as: OkResponse.self)
     }
 
+    public func sessionOverview(id: String) async throws -> SessionOverviewResponse {
+        try await request("GET", path: "api/sessions/\(id)/overview", authenticated: true, as: SessionOverviewResponse.self)
+    }
+
+    public func addSessionOverviewItem(id: String, content: String) async throws -> SessionOverviewItemMutationResponse {
+        try await request(
+            "POST",
+            path: "api/sessions/\(id)/overview/items",
+            body: try encode(CreateSessionOverviewItemRequest(content: content)),
+            authenticated: true,
+            as: SessionOverviewItemMutationResponse.self
+        )
+    }
+
+    public func updateSessionOverviewItem(
+        id: String,
+        itemId: String,
+        content: String
+    ) async throws -> SessionOverviewItemMutationResponse {
+        try await request(
+            "PATCH",
+            path: "api/sessions/\(id)/overview/items/\(itemId)",
+            body: try encode(UpdateSessionOverviewItemRequest(content: content)),
+            authenticated: true,
+            as: SessionOverviewItemMutationResponse.self
+        )
+    }
+
+    public func deleteSessionOverviewItem(id: String, itemId: String) async throws -> SessionOverviewDeleteResponse {
+        try await request(
+            "DELETE",
+            path: "api/sessions/\(id)/overview/items/\(itemId)",
+            authenticated: true,
+            as: SessionOverviewDeleteResponse.self
+        )
+    }
+
+    public func organizeSessionOverview(id: String) async throws -> OrganizeSessionOverviewResponse {
+        try await request(
+            "POST",
+            path: "api/sessions/\(id)/overview/organize",
+            authenticated: true,
+            as: OrganizeSessionOverviewResponse.self
+        )
+    }
+
     public func deleteSession(id: String) async throws -> OkResponse {
         try await request("DELETE", path: "api/sessions/\(id)", authenticated: true, as: OkResponse.self)
     }

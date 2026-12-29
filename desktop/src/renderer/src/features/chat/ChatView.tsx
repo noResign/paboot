@@ -36,6 +36,7 @@ import { useSessionPanel } from '../cabinet/useSessionPanel';
 import { apiErrorOf, friendlyMessage } from '../../../../shared/errors';
 import { subscribeMembersChanged } from '../../store/sessionBus';
 import { SessionPermissionsDialog } from '../permissions/SessionPermissionsDialog';
+import { SessionOverviewPopover } from './SessionOverviewPopover';
 import { TranscriptSkeleton } from '../../ui/Skeleton';
 import type { ChatSessionState } from '../../store/chat/types';
 import type {
@@ -481,10 +482,6 @@ export function ChatView({
     });
   }, []);
 
-  const handleResend = useCallback((text: string, attachmentIds?: string[]) => {
-    latestTranscriptActionsRef.current.resend(text, attachmentIds);
-  }, []);
-
   const handleCancelTask = useCallback(
     (taskId: string) => {
       void cancelTask(taskId).then(() => latestTranscriptActionsRef.current.refreshAgents());
@@ -513,6 +510,14 @@ export function ChatView({
       turnSending: chat?.turnSending,
     }),
   });
+
+  const handleResend = useCallback(
+    (text: string, attachmentIds?: string[]) => {
+      latestTranscriptActionsRef.current.resend(text, attachmentIds);
+      jumpToBottom();
+    },
+    [jumpToBottom],
+  );
 
   if (!chat) {
     return <div className="main-body">从左侧选择一个会话</div>;
@@ -874,6 +879,22 @@ export function ChatView({
             </button>
           )}
           {chat.contextUsage ? <ContextRing usage={chat.contextUsage} /> : <ContextRingPlaceholder />}
+          {chat.sessionId && (
+            <SessionOverviewPopover
+              sessionId={chat.sessionId}
+              readOnlyView={readOnly}
+              aiOrganizeDisabled={
+                chat.permissionMode === 'readOnly' || chat.purpose === 'cabinet' || panelRunning
+              }
+              busy={busy}
+              onOrganized={() => {
+                jumpToBottom();
+                void ensureRoomStream();
+                onSessionActivity?.();
+              }}
+              onNotify={onNotify}
+            />
+          )}
           {panel ? (
             <CabinetHeaderControls
               panel={panel}
@@ -1207,6 +1228,7 @@ export function ChatView({
               // One interactive path: create the session lazily if needed, open the
               // room stream, then POST a turn. Single-agent sessions simply route
               // that turn to the leader.
+              jumpToBottom();
               void send(text, attachmentIds, mentionIds, planId).then(() => refreshAgents());
             }}
             canStop={!inNoteMode && !readOnly && !busy && roomRunning}

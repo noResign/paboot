@@ -13,6 +13,7 @@ import { resolveReadPolicy, type MemoryReadPolicy } from '../memory/read-policy.
 import { isMemoryInjectionEnabled } from '../memory/settings.js';
 import type { MemoryStore } from '../memory/store/index.js';
 import { log } from '../platform/log.js';
+import { SESSION_OVERVIEW_TOOL_GUIDANCE } from '../session-overview/index.js';
 import { workspaceSpaceKey } from '../spaces/identity.js';
 import { findRealRepoInstructionFile } from '../spaces/seed.js';
 import type { ContextScope, ContextSection, ContextSectionKind } from './types.js';
@@ -422,7 +423,28 @@ export function collectSharedRunContextBlocks(
   });
   if (memory) blocks.push(memory);
 
+  const overviewBlock = buildSessionOverviewGuidanceBlock(input.session);
+  if (overviewBlock) blocks.push(overviewBlock);
+
   blocks.push(...collectSpaceCapabilityBlocks(ctx, input.session, input.workspace, 'builtin'));
 
   return blocks;
+}
+
+export function buildSessionOverviewGuidanceBlock(
+  session: Pick<SessionRow, 'runtime' | 'purpose'>,
+): SemanticContextBlock | null {
+  if (session.runtime === 'command') return null;
+  if (session.purpose === 'task_config' || session.purpose === 'peer' || session.purpose === 'cabinet') {
+    return null;
+  }
+  return {
+    source: 'session:overview',
+    kind: 'environment',
+    scope: 'session',
+    content: SESSION_OVERVIEW_TOOL_GUIDANCE,
+    stability: 'stable',
+    trust: 'system',
+    priority: 9,
+  };
 }

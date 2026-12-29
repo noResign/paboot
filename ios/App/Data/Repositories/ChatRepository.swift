@@ -42,6 +42,11 @@ protocol ChatRepositoryProtocol {
     func quota(agentId: String) async throws -> RuntimeQuotaDto
     func uploadAttachment(data: Data, contentType: String) async throws -> AttachmentDto
     func attachmentData(id: String) async throws -> Data
+    func sessionOverview(sessionId: String) async throws -> SessionOverviewResponse
+    func addSessionOverviewItem(sessionId: String, content: String) async throws -> SessionOverviewItemMutationResponse
+    func updateSessionOverviewItem(sessionId: String, itemId: String, content: String) async throws -> SessionOverviewItemMutationResponse
+    func deleteSessionOverviewItem(sessionId: String, itemId: String) async throws -> SessionOverviewDeleteResponse
+    func organizeSessionOverview(sessionId: String) async throws -> OrganizeSessionOverviewResponse
 }
 
 final class ChatRepository: ChatRepositoryProtocol, RunWatchingRepository {
@@ -64,6 +69,55 @@ final class ChatRepository: ChatRepositoryProtocol, RunWatchingRepository {
         let client = try clientOrThrow()
         do {
             return try await client.api.session(id: id)
+        } catch {
+            throw map(error)
+        }
+    }
+
+    func sessionOverview(sessionId: String) async throws -> SessionOverviewResponse {
+        let client = try clientOrThrow()
+        do {
+            return try await client.api.sessionOverview(id: sessionId)
+        } catch {
+            throw map(error)
+        }
+    }
+
+    func addSessionOverviewItem(sessionId: String, content: String) async throws -> SessionOverviewItemMutationResponse {
+        let client = try clientOrThrow()
+        do {
+            return try await client.api.addSessionOverviewItem(id: sessionId, content: content)
+        } catch {
+            throw map(error)
+        }
+    }
+
+    func updateSessionOverviewItem(
+        sessionId: String,
+        itemId: String,
+        content: String
+    ) async throws -> SessionOverviewItemMutationResponse {
+        let client = try clientOrThrow()
+        do {
+            return try await client.api.updateSessionOverviewItem(id: sessionId, itemId: itemId, content: content)
+        } catch {
+            throw map(error)
+        }
+    }
+
+    func deleteSessionOverviewItem(sessionId: String, itemId: String) async throws -> SessionOverviewDeleteResponse {
+        let client = try clientOrThrow()
+        do {
+            return try await client.api.deleteSessionOverviewItem(id: sessionId, itemId: itemId)
+        } catch {
+            throw map(error)
+        }
+    }
+
+    func organizeSessionOverview(sessionId: String) async throws -> OrganizeSessionOverviewResponse {
+        let client = try clientOrThrow()
+        do {
+            return try await client.api.organizeSessionOverview(id: sessionId)
         } catch {
             throw map(error)
         }

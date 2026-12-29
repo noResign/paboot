@@ -10,6 +10,6 @@ import { TOOLS } from './tools/index.js';
 serveStdioMcp({
   name: 'paboot_memory',
   instructions:
-    'Use paboot_memory to search long-term memories, inspect session episodes & handoffs, or directly save/forget durable memories.',
+    'Use paboot_memory to search long-term memories, inspect session episodes & handoffs, directly save/forget durable memories, or maintain this session\'s concise top-right overview panel (session_overview_get / session_overview_update).',
   tools: TOOLS,
 });

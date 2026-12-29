@@ -3,6 +3,7 @@
 
 import type { PanelSummaryDto } from './panels.js';
 import type { PermissionStatus } from './permissions.js';
+import type { SessionOverviewItemDto } from './session-overview.js';
 import type { SessionDto } from './sessions.js';
 
 export interface QuestionOption {
@@ -187,3 +188,5 @@ export type SessionEvent =
   | { type: 'panel_updated'; sessionId: string; panel: PanelSummaryDto }
   /** A member joined/left or the leader changed; refetch the roster. */
   | { type: 'members_changed'; sessionId: string }
+  /** Session overview bullet list changed; carries the authoritative snapshot. */
+  | { type: 'overview_updated'; sessionId: string; items: SessionOverviewItemDto[] }

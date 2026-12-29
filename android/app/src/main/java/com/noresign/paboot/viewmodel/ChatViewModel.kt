@@ -32,6 +32,7 @@ import com.noresign.paboot.util.friendlyMessage
 import com.noresign.paboot.network.daemon.ChatStreamEvent
 import com.noresign.paboot.network.daemon.SessionWatchEvent
 import com.noresign.paboot.network.daemon.dto.SessionEventDto
+import com.noresign.paboot.network.daemon.dto.SessionOverviewItemDto
 import com.noresign.paboot.network.daemon.dto.SessionRunBriefDto
 import com.noresign.paboot.model.chat.AttachmentDraft
 import com.noresign.paboot.model.chat.ChatUiMessage
@@ -128,6 +129,21 @@ class ChatViewModel(
 
     private val _directAgentName = MutableStateFlow<String?>(null)
     val directAgentName = _directAgentName.asStateFlow()
+
+    private val _overviewItems = MutableStateFlow<List<SessionOverviewItemDto>>(emptyList())
+    val overviewItems = _overviewItems.asStateFlow()
+
+    private val _overviewLoading = MutableStateFlow(false)
+    val overviewLoading = _overviewLoading.asStateFlow()
+
+    private val _overviewSaving = MutableStateFlow(false)
+    val overviewSaving = _overviewSaving.asStateFlow()
+
+    private val _overviewOrganizing = MutableStateFlow(false)
+    val overviewOrganizing = _overviewOrganizing.asStateFlow()
+
+    private val _overviewError = MutableStateFlow<String?>(null)
+    val overviewError = _overviewError.asStateFlow()
 
     /**
      * 会话成员（助手）。
@@ -326,6 +342,11 @@ class ChatViewModel(
         _quickPrompts.value = emptyList()
         _quickPromptsSupported.value = true
         _quickPromptError.value = null
+        _overviewItems.value = emptyList()
+        _overviewLoading.value = false
+        _overviewSaving.value = false
+        _overviewOrganizing.value = false
+        _overviewError.value = null
         _sessionPermissionMode.value = "auto"
         _sessionMemoryMode.value = "normal"
         _models.value = emptyList()
@@ -397,6 +418,7 @@ class ChatViewModel(
                         openRoomStream(sessionId, after = roomCursor)
                         startSessionWatch(sessionId)
                         loadSessionAgents(sessionId)
+                        loadSessionOverview(sessionId, silent = true)
                         loadQuickPrompts()
                         session.workspaceId?.let { loadWorkspaceAgents(it) } ?: refreshWorkspaceAgents()
                     }
@@ -481,6 +503,11 @@ class ChatViewModel(
             is SessionEventDto.PanelUpdated -> Unit
             is SessionEventDto.MembersChanged -> {
                 if (event.sessionId == sid) loadSessionAgents(sid)
+            }
+            is SessionEventDto.OverviewUpdated -> {
+                if (event.sessionId == sid) {
+                    _overviewItems.value = event.items
+                }
             }
         }
     }
@@ -968,6 +995,7 @@ class ChatViewModel(
                             RunWatchCenter.clearFor(session.id)
                             startSessionWatch(session.id)
                             loadSessionAgents(session.id)
+                            loadSessionOverview(session.id, silent = true)
 
                             val firstTurn = created.data.turn
                             if (firstTurn != null) {
@@ -2023,6 +2051,131 @@ class ChatViewModel(
 
     fun consumeError() {
         _error.value = null
+    }
+
+    // ── 会话概览（右上角简洁要点列表）────────────────────────────
+
+    fun loadSessionOverview(sessionId: String? = this.sessionId, silent: Boolean = false) {
+        val sid = sessionId ?: return
+        if (!silent) _overviewLoading.value = true
+        viewModelScope.launch {
+            try {
+                when (val r = repository.sessionOverview(sid)) {
+                    is NetworkResult.Success -> {
+                        if (this@ChatViewModel.sessionId == sid) {
+                            _overviewItems.value = r.data.items
+                            _overviewError.value = null
+                        }
+                    }
+                    is NetworkResult.Error -> {
+                        if (this@ChatViewModel.sessionId == sid && !silent && r.code != 404) {
+                            _overviewError.value = friendlyError(r)
+                        }
+                    }
+                }
+            } finally {
+                if (!silent) _overviewLoading.value = false
+            }
+        }
+    }
+
+    fun addOverviewItem(content: String) {
+        val sid = sessionId ?: return
+        val trimmed = content.trim()
+        if (trimmed.isEmpty() || _overviewSaving.value) return
+        _overviewSaving.value = true
+        _overviewError.value = null
+        viewModelScope.launch {
+            try {
+                when (val r = repository.addSessionOverviewItem(sid, trimmed)) {
+                    is NetworkResult.Success -> {
+                        if (this@ChatViewModel.sessionId == sid) {
+                            _overviewItems.value = r.data.items
+                        }
+                    }
+                    is NetworkResult.Error -> {
+                        _overviewError.value = friendlyError(r)
+                    }
+                }
+            } finally {
+                _overviewSaving.value = false
+            }
+        }
+    }
+
+    fun updateOverviewItem(itemId: String, content: String) {
+        val sid = sessionId ?: return
+        val trimmed = content.trim()
+        if (trimmed.isEmpty() || _overviewSaving.value) return
+        _overviewSaving.value = true
+        _overviewError.value = null
+        viewModelScope.launch {
+            try {
+                when (val r = repository.updateSessionOverviewItem(sid, itemId, trimmed)) {
+                    is NetworkResult.Success -> {
+                        if (this@ChatViewModel.sessionId == sid) {
+                            _overviewItems.value = r.data.items
+                        }
+                    }
+                    is NetworkResult.Error -> {
+                        _overviewError.value = friendlyError(r)
+                    }
+                }
+            } finally {
+                _overviewSaving.value = false
+            }
+        }
+    }
+
+    fun deleteOverviewItem(itemId: String) {
+        val sid = sessionId ?: return
+        if (_overviewSaving.value) return
+        _overviewSaving.value = true
+        _overviewError.value = null
+        viewModelScope.launch {
+            try {
+                when (val r = repository.deleteSessionOverviewItem(sid, itemId)) {
+                    is NetworkResult.Success -> {
+                        if (this@ChatViewModel.sessionId == sid) {
+                            _overviewItems.value = r.data.items
+                        }
+                    }
+                    is NetworkResult.Error -> {
+                        _overviewError.value = friendlyError(r)
+                    }
+                }
+            } finally {
+                _overviewSaving.value = false
+            }
+        }
+    }
+
+    fun organizeOverview(onDispatched: () -> Unit = {}) {
+        val sid = sessionId ?: return
+        if (_overviewOrganizing.value || _streaming.value) return
+        _overviewOrganizing.value = true
+        _overviewError.value = null
+        viewModelScope.launch {
+            try {
+                when (val r = repository.organizeSessionOverview(sid)) {
+                    is NetworkResult.Success -> {
+                        if (roomStreamJob?.isActive != true) {
+                            openRoomStream(sid, after = roomCursor)
+                        }
+                        onDispatched()
+                    }
+                    is NetworkResult.Error -> {
+                        _overviewError.value = friendlyError(r)
+                    }
+                }
+            } finally {
+                _overviewOrganizing.value = false
+            }
+        }
+    }
+
+    fun clearOverviewError() {
+        _overviewError.value = null
     }
 
     override fun onCleared() {

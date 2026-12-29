@@ -52,19 +52,25 @@ export function listWorkspaceSessions(
   const pageIds = page.map((s) => s.id);
   const msgCounts = ctx.db.messages.countMessagesBySessionIds(pageIds);
   const membersBySession = ctx.db.agents.listSessionAgentMembersBySessionIds(pageIds);
-  const items = page.map((s) => ({
-    id: s.id,
-    title: s.title || '(未命名会话)',
-    purpose: s.purpose ?? null,
-    directAgentId: s.direct_agent_id ?? null,
-    planId: s.plan_id ?? null,
-    permissionMode: s.permission_mode,
-    cwd: s.cwd,
-    messageCount: msgCounts.get(s.id) ?? 0,
-    members: membersBySession.get(s.id) ?? [],
-    createdAt: s.created_at,
-    lastActiveAt: s.last_active_at,
-  }));
+  const overviewBySession = ctx.db.sessionOverview.listItemsBySessionIds(pageIds);
+  const items = page.map((s) => {
+    const overviewRows = overviewBySession.get(s.id) ?? [];
+    return {
+      id: s.id,
+      title: s.title || '(未命名会话)',
+      purpose: s.purpose ?? null,
+      directAgentId: s.direct_agent_id ?? null,
+      planId: s.plan_id ?? null,
+      permissionMode: s.permission_mode,
+      cwd: s.cwd,
+      messageCount: msgCounts.get(s.id) ?? 0,
+      members: membersBySession.get(s.id) ?? [],
+      overview: overviewRows.slice(0, 6).map((row) => clipText(row.content, 160)),
+      overviewTotal: overviewRows.length,
+      createdAt: s.created_at,
+      lastActiveAt: s.last_active_at,
+    };
+  });
   return { total, offset, limit, sessions: items };
 }
 

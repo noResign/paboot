@@ -38,6 +38,7 @@ const READ_ONLY_ALLOWED_MCP_TOOLS = new Set([
   'mcp__paboot_memory__search_memory',
   'mcp__paboot_memory__memory_timeline',
   'mcp__paboot_memory__memory_source',
+  'mcp__paboot_memory__session_overview_get',
 ]);
 
 function readCommand(toolInput: unknown): string | undefined {

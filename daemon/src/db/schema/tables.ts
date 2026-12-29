@@ -4,6 +4,7 @@ import { RUNTIME_SCHEMA_SQL } from './tables/runtime.js';
 import { TASKS_SCHEMA_SQL } from './tables/tasks.js';
 import { AGENTS_SCHEMA_SQL } from './tables/agents.js';
 import { PEERS_SCHEMA_SQL } from './tables/peers.js';
+import { SESSION_OVERVIEW_SCHEMA_SQL } from './tables/session-overview.js';
 
 /**
  * Baseline CREATE TABLE / INDEX / TRIGGER statements for the daemon database.
@@ -16,4 +17,5 @@ export const BASE_SCHEMA_SQL = [
   TASKS_SCHEMA_SQL,
   AGENTS_SCHEMA_SQL,
   PEERS_SCHEMA_SQL,
+  SESSION_OVERVIEW_SCHEMA_SQL,
 ].join('\n');

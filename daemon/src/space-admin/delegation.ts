@@ -632,6 +632,7 @@ export function getWorkspaceSessionStatus(
   const latestRuns = ctx.db.runs.getLatestRunsBySessionIds(targetIds);
   const latestRunIds = [...latestRuns.values()].map((r) => r.id);
   const contextUsage = ctx.db.runs.contextUsageForRuns(latestRunIds);
+  const overviewBySession = ctx.db.sessionOverview.listItemsBySessionIds(targetIds);
 
   const statuses = targets.map((s) => {
     const running = runningRunSessions.has(s.id) || openTaskSessions.has(s.id);
@@ -669,6 +670,12 @@ export function getWorkspaceSessionStatus(
       contextWindow,
       contextUtilization,
       lastAssistantSnippet: lastAssistantSnippet(ctx, s.id, 300),
+      overview: (overviewBySession.get(s.id) ?? []).map((row) => ({
+        id: row.id,
+        content: row.content,
+        source: row.source,
+        updatedAt: row.updated_at,
+      })),
       lastActiveAt: s.last_active_at,
     };
   });

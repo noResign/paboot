@@ -12,7 +12,13 @@ import com.noresign.paboot.network.daemon.dto.ChangesResponse
 import com.noresign.paboot.network.daemon.dto.DiffResponse
 import com.noresign.paboot.network.daemon.dto.ConfigResponse
 import com.noresign.paboot.network.daemon.dto.ConfigUpdateResponse
+import com.noresign.paboot.network.daemon.dto.CreateSessionOverviewItemRequest
 import com.noresign.paboot.network.daemon.dto.CreateWorkspaceRequest
+import com.noresign.paboot.network.daemon.dto.OrganizeSessionOverviewResponse
+import com.noresign.paboot.network.daemon.dto.SessionOverviewDeleteResponse
+import com.noresign.paboot.network.daemon.dto.SessionOverviewItemMutationResponse
+import com.noresign.paboot.network.daemon.dto.SessionOverviewResponse
+import com.noresign.paboot.network.daemon.dto.UpdateSessionOverviewItemRequest
 import com.noresign.paboot.network.daemon.dto.DirectoriesResponse
 import com.noresign.paboot.network.daemon.dto.EventsResponse
 import com.noresign.paboot.network.daemon.dto.FileContentDto
@@ -137,6 +143,31 @@ interface PabootApi {
 
     @POST("api/sessions/{id}/clear-history")
     suspend fun clearSessionHistory(@Path("id") id: String): OkResponse
+
+    @GET("api/sessions/{id}/overview")
+    suspend fun sessionOverview(@Path("id") id: String): SessionOverviewResponse
+
+    @POST("api/sessions/{id}/overview/items")
+    suspend fun addSessionOverviewItem(
+        @Path("id") id: String,
+        @Body body: CreateSessionOverviewItemRequest,
+    ): SessionOverviewItemMutationResponse
+
+    @PATCH("api/sessions/{id}/overview/items/{itemId}")
+    suspend fun updateSessionOverviewItem(
+        @Path("id") id: String,
+        @Path("itemId") itemId: String,
+        @Body body: UpdateSessionOverviewItemRequest,
+    ): SessionOverviewItemMutationResponse
+
+    @DELETE("api/sessions/{id}/overview/items/{itemId}")
+    suspend fun deleteSessionOverviewItem(
+        @Path("id") id: String,
+        @Path("itemId") itemId: String,
+    ): SessionOverviewDeleteResponse
+
+    @POST("api/sessions/{id}/overview/organize")
+    suspend fun organizeSessionOverview(@Path("id") id: String): OrganizeSessionOverviewResponse
 
     @DELETE("api/sessions/{id}")
     suspend fun deleteSession(@Path("id") id: String): OkResponse

@@ -39,7 +39,12 @@ import {
   notifyQuestion,
   notifyRunFinished,
 } from '../notify/notifier';
-import { publishMembersChanged, publishPanelUpdate, publishWorkspaceBotsChanged } from './sessionBus';
+import {
+  publishMembersChanged,
+  publishOverviewUpdated,
+  publishPanelUpdate,
+  publishWorkspaceBotsChanged,
+} from './sessionBus';
 
 /**
  * Chat state, keyed by `connectionId::sessionId`. M1 shows one conversation at
@@ -2087,6 +2092,11 @@ function applySessionEvent(
 
   if (event.type === 'members_changed') {
     publishMembersChanged(event.sessionId);
+    return;
+  }
+
+  if (event.type === 'overview_updated') {
+    publishOverviewUpdated(event.sessionId, event.items);
     return;
   }
 

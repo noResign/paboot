@@ -26,6 +26,8 @@ const BARE_PABOOT_MCP_TOOLS: Readonly<Record<string, string>> = {
   memory_source: 'mcp__paboot_memory__memory_source',
   memory_save: 'mcp__paboot_memory__memory_save',
   memory_forget: 'mcp__paboot_memory__memory_forget',
+  session_overview_get: 'mcp__paboot_memory__session_overview_get',
+  session_overview_update: 'mcp__paboot_memory__session_overview_update',
   save_plan: 'mcp__paboot_plans__save_plan',
   update_plan: 'mcp__paboot_plans__update_plan',
   delete_plan: 'mcp__paboot_plans__delete_plan',

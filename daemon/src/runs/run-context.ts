@@ -12,6 +12,7 @@ import {
   RESPONSE_STYLE_CLOSE,
   RESPONSE_STYLE_OPEN,
 } from '../context/reply-style.js';
+import { buildSessionOverviewGuidanceBlock } from '../context/semantic.js';
 import { ensureKnowledgeRoot } from '../knowledge/paths.js';
 import { resolveLlmModel } from '../llm/model-selection.js';
 import { captureRunMessages } from '../memory/ingest.js';
@@ -57,6 +58,21 @@ export function agentPrelude(
   return {
     prefix: `${MEMORY_CONTEXT_OPEN}\n${body}\n${MEMORY_CONTEXT_CLOSE}`,
     used: body.length,
+    overBudget: false,
+    omitted: 0,
+  };
+}
+
+export function sessionOverviewPrelude(
+  session: SessionRow,
+  runtime: string,
+): ContextPrelude | null {
+  if (runtime === 'builtin' || runtime === 'command') return null;
+  const block = buildSessionOverviewGuidanceBlock(session);
+  if (!block) return null;
+  return {
+    prefix: `${MEMORY_CONTEXT_OPEN}\n${block.content}\n${MEMORY_CONTEXT_CLOSE}`,
+    used: block.content.length,
     overBudget: false,
     omitted: 0,
   };

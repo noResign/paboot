@@ -54,6 +54,11 @@ export const ROUTES = {
   knowledgeExport: (id: string) =>
     `/api/workspaces/${encodeURIComponent(id)}/knowledge/export`,
   sessionPanel: (id: string) => `/api/sessions/${encodeURIComponent(id)}/panel`,
+  sessionOverview: (id: string) => `/api/sessions/${encodeURIComponent(id)}/overview`,
+  sessionOverviewItems: (id: string) => `/api/sessions/${encodeURIComponent(id)}/overview/items`,
+  sessionOverviewItem: (id: string, itemId: string) =>
+    `/api/sessions/${encodeURIComponent(id)}/overview/items/${encodeURIComponent(itemId)}`,
+  sessionOverviewOrganize: (id: string) => `/api/sessions/${encodeURIComponent(id)}/overview/organize`,
   sessionLeader: (id: string) => `/api/sessions/${encodeURIComponent(id)}/leader`,
   panels: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/panels`,
   advisors: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/advisors`,

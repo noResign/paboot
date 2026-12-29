@@ -357,3 +357,95 @@ public struct CreateTurnRequest: Encodable, Equatable, Sendable {
         self.attachmentIds = attachmentIds
     }
 }
+
+/// Concise bullet entry in a session's top-right overview panel.
+public struct SessionOverviewItemDto: Decodable, Equatable, Sendable {
+    public let id: String
+    public let content: String
+    public let source: String
+    public let authorAgentId: String?
+    public let createdAt: Int64
+    public let updatedAt: Int64
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        content = try container.decodeIfPresent(String.self, forKey: .content) ?? ""
+        source = try container.decodeIfPresent(String.self, forKey: .source) ?? "ai"
+        authorAgentId = try container.decodeIfPresent(String.self, forKey: .authorAgentId)
+        createdAt = try container.decodeIfPresent(Int64.self, forKey: .createdAt) ?? 0
+        updatedAt = try container.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, content, source, authorAgentId, createdAt, updatedAt
+    }
+}
+
+public struct SessionOverviewResponse: Decodable, Equatable, Sendable {
+    public let sessionId: String
+    public let items: [SessionOverviewItemDto]
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = try container.decodeIfPresent(String.self, forKey: .sessionId) ?? ""
+        items = try container.decodeIfPresent([SessionOverviewItemDto].self, forKey: .items) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey { case sessionId, items }
+}
+
+public struct CreateSessionOverviewItemRequest: Encodable, Equatable, Sendable {
+    public let content: String
+    public init(content: String) { self.content = content }
+}
+
+public struct UpdateSessionOverviewItemRequest: Encodable, Equatable, Sendable {
+    public let content: String
+    public init(content: String) { self.content = content }
+}
+
+public struct SessionOverviewItemMutationResponse: Decodable, Equatable, Sendable {
+    public let sessionId: String
+    public let item: SessionOverviewItemDto?
+    public let items: [SessionOverviewItemDto]
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = try container.decodeIfPresent(String.self, forKey: .sessionId) ?? ""
+        item = try container.decodeIfPresent(SessionOverviewItemDto.self, forKey: .item)
+        items = try container.decodeIfPresent([SessionOverviewItemDto].self, forKey: .items) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey { case sessionId, item, items }
+}
+
+public struct SessionOverviewDeleteResponse: Decodable, Equatable, Sendable {
+    public let sessionId: String
+    public let items: [SessionOverviewItemDto]
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = try container.decodeIfPresent(String.self, forKey: .sessionId) ?? ""
+        items = try container.decodeIfPresent([SessionOverviewItemDto].self, forKey: .items) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey { case sessionId, items }
+}
+
+public struct OrganizeSessionOverviewResponse: Decodable, Equatable, Sendable {
+    public let turnId: String
+    public let taskId: String
+    public let agentId: String
+    public let agentName: String
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        turnId = try container.decodeIfPresent(String.self, forKey: .turnId) ?? ""
+        taskId = try container.decodeIfPresent(String.self, forKey: .taskId) ?? ""
+        agentId = try container.decodeIfPresent(String.self, forKey: .agentId) ?? ""
+        agentName = try container.decodeIfPresent(String.self, forKey: .agentName) ?? ""
+    }
+
+    private enum CodingKeys: String, CodingKey { case turnId, taskId, agentId, agentName }
+}

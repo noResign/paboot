@@ -131,6 +131,8 @@ describe('paboot_memory MCP server v2', () => {
       'memory_source',
       'memory_save',
       'memory_forget',
+      'session_overview_get',
+      'session_overview_update',
     ]);
     client.stop();
   });

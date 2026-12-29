@@ -32,7 +32,7 @@ export function createSpaceReadTools(
         name: 'space_list_sessions',
         title: '列出空间会话',
         description:
-          '列出当前工作区内的聊天会话（按最近活跃时间倒序），返回会话 ID、标题、成员、消息数与时间。',
+          '列出当前工作区内的聊天会话（按最近活跃时间倒序），返回会话 ID、标题、成员、消息数、会话概览要点（overview）与时间。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -53,7 +53,7 @@ export function createSpaceReadTools(
       },
       (raw) => {
         const input = asRecord(raw);
-        return okJson(
+        return okUntrustedHistory(
           listWorkspaceSessions(ctx, workspaceId, {
             currentSessionId,
             includeCurrent: asBoolean(input.includeCurrent),
@@ -161,7 +161,7 @@ export function createSpaceReadTools(
         name: 'space_get_session_status',
         title: '查看子会话状态',
         description:
-          '查看指定会话或当前会话派发的全部子会话的实时状态（running / waiting_permission / failed / idle）、待审批数、上下文占用（contextTokens / contextWindow / contextUtilization）与最新回复摘要，便于决定优先复用还是新建子会话。省略 sessionId 时按 limit/offset 分页返回子会话，返回 total/hasMore/offset/limit。',
+          '查看指定会话或当前会话派发的全部子会话的实时状态（running / waiting_permission / failed / idle）、待审批数、上下文占用（contextTokens / contextWindow / contextUtilization）、会话概览条目（overview）与最新回复摘要，便于决定优先复用还是新建子会话。省略 sessionId 时按 limit/offset 分页返回子会话，返回 total/hasMore/offset/limit。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -184,7 +184,7 @@ export function createSpaceReadTools(
       },
       (raw) => {
         const input = asRecord(raw);
-        return okJson(
+        return okUntrustedHistory(
           getWorkspaceSessionStatus(ctx, workspaceId, currentSessionId, {
             sessionId: asString(input.sessionId),
             limit: asNumber(input.limit),

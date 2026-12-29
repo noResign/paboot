@@ -56,6 +56,12 @@ final class ChatViewModel {
         var forwardSubmitting = false
         var forwardError: String?
         var deletingSession = false
+        /// 右上角会话概览面板条目与状态。
+        var overviewItems: [SessionOverviewItemDto] = []
+        var overviewLoading = false
+        var overviewSaving = false
+        var overviewOrganizing = false
+        var overviewError: String?
     }
 
     @Published private(set) var state = State()
@@ -288,6 +294,7 @@ final class ChatViewModel {
             await refreshSessionAgents()
             loadWorkspaceAgents(workspaceId: session.workspaceId)
             loadQuickPrompts()
+            loadSessionOverview(silent: true)
 
             let rebuilt = await reconstructHistory(runs: detail.runs, rawMessages: detail.messages)
             guard !Task.isCancelled else { return }
@@ -760,6 +767,7 @@ final class ChatViewModel {
                     self.state.modelParameters = session.modelParameters ?? [:]
                     self.startSessionWatch(sessionId: session.id)
                     Task { await self.refreshSessionAgents() }
+                    self.loadSessionOverview(silent: true)
 
                     if let firstTurn = created.turn {
                         self.stampTurnOnUserBubble(commandId: commandId, turnId: firstTurn.turnId)
@@ -1150,6 +1158,10 @@ final class ChatViewModel {
                 Task { [weak self] in
                     await self?.refreshSessionAgents()
                 }
+            }
+        case .overviewUpdated(let eventSessionId, let items):
+            if eventSessionId == sid {
+                state.overviewItems = items
             }
         case .unknown:
             break
@@ -1814,6 +1826,115 @@ final class ChatViewModel {
 
     func clearForwardError() {
         state.forwardError = nil
+    }
+
+    // MARK: - Session Overview
+
+    func loadSessionOverview(silent: Bool = false) {
+        guard let sid = sessionId else { return }
+        if !silent { state.overviewLoading = true }
+        Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if !silent { self.state.overviewLoading = false }
+            }
+            do {
+                let response = try await self.repository.sessionOverview(sessionId: sid)
+                if self.sessionId == sid {
+                    self.state.overviewItems = response.items
+                    self.state.overviewError = nil
+                }
+            } catch {
+                if self.sessionId == sid && !silent {
+                    self.state.overviewError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func addOverviewItem(_ content: String) {
+        guard let sid = sessionId else { return }
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !state.overviewSaving else { return }
+        state.overviewSaving = true
+        state.overviewError = nil
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.state.overviewSaving = false }
+            do {
+                let response = try await self.repository.addSessionOverviewItem(sessionId: sid, content: trimmed)
+                if self.sessionId == sid {
+                    self.state.overviewItems = response.items
+                }
+            } catch {
+                self.state.overviewError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+        }
+    }
+
+    func updateOverviewItem(id itemId: String, content: String) {
+        guard let sid = sessionId else { return }
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !state.overviewSaving else { return }
+        state.overviewSaving = true
+        state.overviewError = nil
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.state.overviewSaving = false }
+            do {
+                let response = try await self.repository.updateSessionOverviewItem(
+                    sessionId: sid,
+                    itemId: itemId,
+                    content: trimmed
+                )
+                if self.sessionId == sid {
+                    self.state.overviewItems = response.items
+                }
+            } catch {
+                self.state.overviewError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+        }
+    }
+
+    func deleteOverviewItem(id itemId: String) {
+        guard let sid = sessionId, !state.overviewSaving else { return }
+        state.overviewSaving = true
+        state.overviewError = nil
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.state.overviewSaving = false }
+            do {
+                let response = try await self.repository.deleteSessionOverviewItem(sessionId: sid, itemId: itemId)
+                if self.sessionId == sid {
+                    self.state.overviewItems = response.items
+                }
+            } catch {
+                self.state.overviewError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+        }
+    }
+
+    func organizeOverview(onDispatched: (() -> Void)? = nil) {
+        guard let sid = sessionId, !state.overviewOrganizing, !state.streaming else { return }
+        state.overviewOrganizing = true
+        state.overviewError = nil
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.state.overviewOrganizing = false }
+            do {
+                _ = try await self.repository.organizeSessionOverview(sessionId: sid)
+                if self.roomStreamTask == nil {
+                    self.openRoomStream(sessionId: sid, after: self.roomCursor)
+                }
+                onDispatched?()
+            } catch {
+                self.state.overviewError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+        }
+    }
+
+    func clearOverviewError() {
+        state.overviewError = nil
     }
 
     private func stopStreamingLocally() {

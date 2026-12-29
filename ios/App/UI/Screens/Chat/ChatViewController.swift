@@ -1023,7 +1023,30 @@ final class ChatViewController: UIViewController {
             menu: menu
         )
         item.accessibilityLabel = "会话设置"
-        navigationItem.rightBarButtonItem = item
+
+        if state.sessionId != nil {
+            let overviewItem = UIBarButtonItem(
+                title: "概览",
+                style: .plain,
+                target: self,
+                action: #selector(presentOverview)
+            )
+            overviewItem.accessibilityLabel = "会话概览"
+            navigationItem.rightBarButtonItems = [item, overviewItem]
+        } else {
+            navigationItem.rightBarButtonItems = [item]
+        }
+    }
+
+    @objc private func presentOverview() {
+        let sheet = SessionOverviewSheetViewController(viewModel: viewModel)
+        let navigation = UINavigationController(rootViewController: sheet)
+        navigation.modalPresentationStyle = .pageSheet
+        if let presentation = navigation.sheetPresentationController {
+            presentation.detents = [.medium(), .large()]
+            presentation.prefersGrabberVisible = true
+        }
+        present(navigation, animated: true)
     }
 
     private func presentAssistants() {

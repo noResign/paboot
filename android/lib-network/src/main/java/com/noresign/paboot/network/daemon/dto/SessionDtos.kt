@@ -159,7 +159,62 @@ sealed class SessionEventDto {
     @Serializable
     @SerialName("members_changed")
     data class MembersChanged(val sessionId: String) : SessionEventDto()
+
+    @Serializable
+    @SerialName("overview_updated")
+    data class OverviewUpdated(
+        val sessionId: String,
+        val items: List<SessionOverviewItemDto> = emptyList(),
+    ) : SessionEventDto()
 }
+
+/** 会话概览条目（右上角简洁要点列表）。 */
+@Serializable
+data class SessionOverviewItemDto(
+    val id: String,
+    val content: String,
+    val source: String = "ai",
+    val authorAgentId: String? = null,
+    val createdAt: Long = 0,
+    val updatedAt: Long = 0,
+)
+
+@Serializable
+data class SessionOverviewResponse(
+    val sessionId: String = "",
+    val items: List<SessionOverviewItemDto> = emptyList(),
+)
+
+@Serializable
+data class CreateSessionOverviewItemRequest(
+    val content: String,
+)
+
+@Serializable
+data class UpdateSessionOverviewItemRequest(
+    val content: String,
+)
+
+@Serializable
+data class SessionOverviewItemMutationResponse(
+    val sessionId: String = "",
+    val item: SessionOverviewItemDto? = null,
+    val items: List<SessionOverviewItemDto> = emptyList(),
+)
+
+@Serializable
+data class SessionOverviewDeleteResponse(
+    val sessionId: String = "",
+    val items: List<SessionOverviewItemDto> = emptyList(),
+)
+
+@Serializable
+data class OrganizeSessionOverviewResponse(
+    val turnId: String = "",
+    val taskId: String = "",
+    val agentId: String = "",
+    val agentName: String = "",
+)
 
 /** 把默认应答角色移交给房间成员（移动端暂无入口，仅同步类型）。 */
 @Serializable

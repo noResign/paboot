@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isNearBottom, STICK_THRESHOLD_PX } from './scroll';
+import { isNearBottom, nextFollowingState, STICK_THRESHOLD_PX } from './scroll';
 
 const base = { scrollHeight: 1000, clientHeight: 800, scrollTop: 200 };
 /** The furthest the container can scroll: 1000 - 800. */
@@ -21,5 +21,37 @@ describe('isNearBottom', () => {
 
   it('is true when the content fits entirely (nothing to scroll)', () => {
     expect(isNearBottom({ scrollHeight: 500, clientHeight: 800, scrollTop: 0 })).toBe(true);
+  });
+});
+
+describe('nextFollowingState', () => {
+  it('stays following when new content grows scrollHeight without upward scroll', () => {
+    expect(
+      nextFollowingState({
+        wasFollowing: true,
+        prevScrollTop: 200,
+        metrics: { scrollHeight: 1300, clientHeight: 800, scrollTop: 200 },
+      }),
+    ).toBe(true);
+  });
+
+  it('detaches when the user actively scrolls upward away from the bottom', () => {
+    expect(
+      nextFollowingState({
+        wasFollowing: true,
+        prevScrollTop: 200,
+        metrics: { scrollHeight: 1000, clientHeight: 800, scrollTop: 100 },
+      }),
+    ).toBe(false);
+  });
+
+  it('re-attaches once a detached user scrolls back near the bottom', () => {
+    expect(
+      nextFollowingState({
+        wasFollowing: false,
+        prevScrollTop: 80,
+        metrics: { scrollHeight: 1000, clientHeight: 800, scrollTop: 180 },
+      }),
+    ).toBe(true);
   });
 });

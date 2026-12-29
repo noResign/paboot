@@ -1,4 +1,4 @@
-import type { PanelSummaryDto } from '../../../shared/contract';
+import type { PanelSummaryDto, SessionOverviewItemDto } from '../../../shared/contract';
 
 /**
  * In-renderer fan-out for session hints that the chat store receives.
@@ -77,4 +77,25 @@ export function publishWorkspaceBotsChanged(workspaceId: string): void {
 export function subscribeWorkspaceBotsChanged(listener: WorkspaceBotsListener): () => void {
   workspaceBotsListeners.add(listener);
   return () => workspaceBotsListeners.delete(listener);
+}
+
+type OverviewListener = (sessionId: string, items: SessionOverviewItemDto[]) => void;
+const overviewListeners = new Set<OverviewListener>();
+
+export function publishOverviewUpdated(
+  sessionId: string,
+  items: SessionOverviewItemDto[],
+): void {
+  for (const listener of overviewListeners) {
+    try {
+      listener(sessionId, items);
+    } catch {
+      // Same isolation as above.
+    }
+  }
+}
+
+export function subscribeOverviewUpdated(listener: OverviewListener): () => void {
+  overviewListeners.add(listener);
+  return () => overviewListeners.delete(listener);
 }

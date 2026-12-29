@@ -5,12 +5,18 @@ import com.noresign.paboot.data.local.SettingsStore
 import com.noresign.paboot.network.daemon.PabootStream
 import com.noresign.paboot.network.daemon.ChatStreamEvent
 import com.noresign.paboot.network.daemon.SessionWatchEvent
+import com.noresign.paboot.network.daemon.dto.CreateSessionOverviewItemRequest
 import com.noresign.paboot.network.daemon.dto.CreateSessionRequest
 import com.noresign.paboot.network.daemon.dto.CreateSessionResponse
 import com.noresign.paboot.network.daemon.dto.CreateTurnRequest
 import com.noresign.paboot.network.daemon.dto.EventsResponse
 import com.noresign.paboot.network.daemon.dto.MemorySessionModeRequest
+import com.noresign.paboot.network.daemon.dto.OrganizeSessionOverviewResponse
 import com.noresign.paboot.network.daemon.dto.PermissionDecisionRequest
+import com.noresign.paboot.network.daemon.dto.SessionOverviewDeleteResponse
+import com.noresign.paboot.network.daemon.dto.SessionOverviewItemMutationResponse
+import com.noresign.paboot.network.daemon.dto.SessionOverviewResponse
+import com.noresign.paboot.network.daemon.dto.UpdateSessionOverviewItemRequest
 import com.noresign.paboot.network.http.NetworkResult
 import com.noresign.paboot.network.http.safeApiCall
 import com.noresign.paboot.network.daemon.dto.SessionDetailResponse
@@ -98,6 +104,45 @@ class ChatRepository(
             is NetworkResult.Success -> NetworkResult.Success(Unit)
             is NetworkResult.Error -> r
         }
+    }
+
+    suspend fun sessionOverview(sessionId: String): NetworkResult<SessionOverviewResponse> {
+        val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
+        return safeApiCall { api.sessionOverview(sessionId) }
+    }
+
+    suspend fun addSessionOverviewItem(
+        sessionId: String,
+        content: String,
+    ): NetworkResult<SessionOverviewItemMutationResponse> {
+        val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
+        return safeApiCall {
+            api.addSessionOverviewItem(sessionId, CreateSessionOverviewItemRequest(content))
+        }
+    }
+
+    suspend fun updateSessionOverviewItem(
+        sessionId: String,
+        itemId: String,
+        content: String,
+    ): NetworkResult<SessionOverviewItemMutationResponse> {
+        val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
+        return safeApiCall {
+            api.updateSessionOverviewItem(sessionId, itemId, UpdateSessionOverviewItemRequest(content))
+        }
+    }
+
+    suspend fun deleteSessionOverviewItem(
+        sessionId: String,
+        itemId: String,
+    ): NetworkResult<SessionOverviewDeleteResponse> {
+        val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
+        return safeApiCall { api.deleteSessionOverviewItem(sessionId, itemId) }
+    }
+
+    suspend fun organizeSessionOverview(sessionId: String): NetworkResult<OrganizeSessionOverviewResponse> {
+        val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
+        return safeApiCall { api.organizeSessionOverview(sessionId) }
     }
 
     suspend fun cancelRun(runId: String): NetworkResult<Unit> {

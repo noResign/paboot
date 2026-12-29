@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isNearBottom } from './scroll';
+import { isNearBottom, nextFollowingState } from './scroll';
 
 interface Options {
   /** Changing this resets to "following" — e.g. when the user opens another session. */
@@ -31,6 +31,7 @@ const JUMP_HIDE_MS = 3000;
 export function useStickToBottom({ resetKey, signature }: Options): StickToBottom {
   const ref = useRef<HTMLDivElement | null>(null);
   const following = useRef(true);
+  const lastScrollTop = useRef(0);
   const [showJump, setShowJump] = useState(false);
   const hideTimer = useRef<number | null>(null);
 
@@ -62,6 +63,7 @@ export function useStickToBottom({ resetKey, signature }: Options): StickToBotto
     const element = ref.current;
     if (!element) return;
     element.scrollTop = element.scrollHeight;
+    lastScrollTop.current = element.scrollTop;
   }, []);
 
   const scheduleScrollToBottom = useCallback(() => {
@@ -82,7 +84,39 @@ export function useStickToBottom({ resetKey, signature }: Options): StickToBotto
     scrollToBottom();
   }, [resetKey, scrollToBottom, clearHideTimer, cancelScheduledScroll]);
 
+  const observerRef = useRef<ResizeObserver | null>(null);
+  const observedContentRef = useRef<Element | null>(null);
+
+  // Catch height growth that does not change `signature` (async images,
+  // RunTrace expand, status/error rows, or composer resize shrinking clientHeight).
   useEffect(() => {
+    const element = ref.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (!following.current) return;
+      scheduleScrollToBottom();
+    });
+    observer.observe(element);
+    const content = element.firstElementChild;
+    if (content) observer.observe(content);
+    observerRef.current = observer;
+    observedContentRef.current = content;
+    return () => {
+      observer.disconnect();
+      observerRef.current = null;
+      observedContentRef.current = null;
+    };
+  }, [resetKey, scheduleScrollToBottom]);
+
+  useEffect(() => {
+    const element = ref.current;
+    const observer = observerRef.current;
+    const content = element?.firstElementChild ?? null;
+    if (observer && content !== observedContentRef.current) {
+      if (observedContentRef.current) observer.unobserve(observedContentRef.current);
+      if (content) observer.observe(content);
+      observedContentRef.current = content;
+    }
     if (!following.current) return;
     scheduleScrollToBottom();
   }, [signature, scheduleScrollToBottom]);
@@ -90,10 +124,16 @@ export function useStickToBottom({ resetKey, signature }: Options): StickToBotto
   const onScroll = useCallback(() => {
     const element = ref.current;
     if (!element) return;
-    const near = isNearBottom(element);
-    following.current = near;
+    const prevScrollTop = lastScrollTop.current;
+    lastScrollTop.current = element.scrollTop;
+    const nextFollow = nextFollowingState({
+      wasFollowing: following.current,
+      prevScrollTop,
+      metrics: element,
+    });
+    following.current = nextFollow;
     clearHideTimer();
-    if (near) {
+    if (nextFollow || isNearBottom(element)) {
       setShowJump(false);
       return;
     }
@@ -111,7 +151,8 @@ export function useStickToBottom({ resetKey, signature }: Options): StickToBotto
     clearHideTimer();
     setShowJump(false);
     scrollToBottom();
-  }, [scrollToBottom, clearHideTimer]);
+    scheduleScrollToBottom();
+  }, [scrollToBottom, scheduleScrollToBottom, clearHideTimer]);
 
   return { ref, showJump, jumpToBottom, onScroll };
 }

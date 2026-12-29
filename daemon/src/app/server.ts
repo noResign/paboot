@@ -23,6 +23,7 @@ import { registerSkillRoutes } from '../routes/skills.js';
 import { registerPermissionRoutes } from '../routes/permissions.js';
 import { registerProviderRoutes } from '../routes/providers.js';
 import { registerRunRoutes } from '../routes/runs.js';
+import { registerSessionOverviewRoutes } from '../routes/session-overview.js';
 import { registerSessionPermissionRoutes } from '../routes/session-permissions.js';
 import { registerSessionRoutes } from '../routes/sessions.js';
 import { registerScheduledTaskRoutes } from '../routes/scheduled-tasks.js';
@@ -82,6 +83,7 @@ export function createApp(ctx: AppContext, hooks: ServerHooks = {}): Express {
   registerSkillRoutes(app, ctx);
   registerMemoryRoutes(app, ctx);
   registerRunRoutes(app, ctx);
+  registerSessionOverviewRoutes(app, ctx);
   registerSessionPermissionRoutes(app, ctx);
   registerSessionRoutes(app, ctx);
   registerScheduledTaskRoutes(app, ctx);

@@ -52,6 +52,7 @@ import {
   replyStylePrelude,
   roomPrelude,
   scheduleMemoryCapture,
+  sessionOverviewPrelude,
 } from './run-context.js';
 import { generateSessionTitle, titleFromPrompt } from './session-title.js';
 import { workspaceSpaceKey } from '../spaces/identity.js';
@@ -392,6 +393,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     const memoryBlock = mergePreludes(
       knowledge,
       memory,
+      sessionOverviewPrelude(session, runtime),
       plan,
       spaceCapabilityPrelude,
       runtime === 'builtin'

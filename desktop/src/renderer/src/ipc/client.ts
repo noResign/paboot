@@ -64,6 +64,7 @@ import type {
   DraftPanelRequest,
   DraftPanelResponse,
   ImplementPlanResponse,
+  OrganizeSessionOverviewResponse,
   PanelDetailResponse,
   PanelOpResponse,
   PanelOpsResponse,
@@ -73,6 +74,8 @@ import type {
   PlanVersionDetailResponse,
   PlanVersionsResponse,
   PlansResponse,
+  SessionOverviewItemDto,
+  SessionOverviewResponse,
   SessionPanelResponse,
   CreateMemoryItemRequest,
   MemoryBriefDto,
@@ -608,6 +611,30 @@ export const api = {
     request<{ ok: boolean }>({ method: 'DELETE', path: ROUTES.session(id) }),
   clearSessionHistory: (id: string) =>
     request<{ ok: boolean; id: string }>({ method: 'POST', path: ROUTES.sessionClearHistory(id) }),
+  sessionOverview: (sessionId: string) =>
+    request<SessionOverviewResponse>({ method: 'GET', path: ROUTES.sessionOverview(sessionId) }),
+  addSessionOverviewItem: (sessionId: string, content: string) =>
+    request<{ sessionId: string; item: SessionOverviewItemDto; items: SessionOverviewItemDto[] }>({
+      method: 'POST',
+      path: ROUTES.sessionOverviewItems(sessionId),
+      body: { content },
+    }),
+  updateSessionOverviewItem: (sessionId: string, itemId: string, content: string) =>
+    request<{ sessionId: string; item: SessionOverviewItemDto; items: SessionOverviewItemDto[] }>({
+      method: 'PATCH',
+      path: ROUTES.sessionOverviewItem(sessionId, itemId),
+      body: { content },
+    }),
+  deleteSessionOverviewItem: (sessionId: string, itemId: string) =>
+    request<{ sessionId: string; items: SessionOverviewItemDto[] }>({
+      method: 'DELETE',
+      path: ROUTES.sessionOverviewItem(sessionId, itemId),
+    }),
+  organizeSessionOverview: (sessionId: string) =>
+    request<OrganizeSessionOverviewResponse>({
+      method: 'POST',
+      path: ROUTES.sessionOverviewOrganize(sessionId),
+    }),
   quickPrompts: (scopeType: QuickPromptScopeType, scopeId: string) =>
     request<QuickPromptsResponse>({
       method: 'GET',

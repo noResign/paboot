@@ -688,6 +688,7 @@ export class SessionRepo extends DbRepo {
     this.db.prepare(`DELETE FROM runs WHERE session_id = ?`).run(id);
     this.db.prepare(`DELETE FROM messages WHERE session_id = ?`).run(id);
     this.db.prepare(`DELETE FROM session_permission_grants WHERE session_id = ?`).run(id);
+    this.db.prepare(`DELETE FROM session_overview_items WHERE session_id = ?`).run(id);
     // Multi-agent rows have no foreign keys. A deleted session must not leave
     // turns/tasks/memberships/threads behind for roster and reconcile queries.
     this.db.prepare(`DELETE FROM agent_tasks WHERE session_id = ?`).run(id);

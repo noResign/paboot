@@ -62,6 +62,7 @@
 		C00000000000000000000031 /* MemoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000030 /* MemoryViewController.swift */; };
 		C00000000000000000000033 /* WorkspaceSwitcherViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000032 /* WorkspaceSwitcherViewController.swift */; };
 		C00000000000000000000034 /* AssistantSheetViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000035 /* AssistantSheetViewController.swift */; };
+		F70000000000000000000001 /* SessionOverviewSheetViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F70000000000000000000002 /* SessionOverviewSheetViewController.swift */; };
 		C00000000000000000000036 /* AgentRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000037 /* AgentRepository.swift */; };
 		D00000000000000000000011 /* FilesRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000001 /* FilesRepository.swift */; };
 		D00000000000000000000012 /* MediaKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000002 /* MediaKind.swift */; };
@@ -160,6 +161,7 @@
 		C00000000000000000000030 /* MemoryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryViewController.swift; sourceTree = "<group>"; };
 		C00000000000000000000032 /* WorkspaceSwitcherViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceSwitcherViewController.swift; sourceTree = "<group>"; };
 		C00000000000000000000035 /* AssistantSheetViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantSheetViewController.swift; sourceTree = "<group>"; };
+		F70000000000000000000002 /* SessionOverviewSheetViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionOverviewSheetViewController.swift; sourceTree = "<group>"; };
 		C00000000000000000000037 /* AgentRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentRepository.swift; sourceTree = "<group>"; };
 		D00000000000000000000001 /* FilesRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesRepository.swift; sourceTree = "<group>"; };
 		D00000000000000000000002 /* MediaKind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaKind.swift; sourceTree = "<group>"; };
@@ -483,6 +485,7 @@
 				AAAA000000000000000000A5 /* ChatMessageCells.swift */,
 				D10000000000000000000002 /* UserInputViewController.swift */,
 				C00000000000000000000035 /* AssistantSheetViewController.swift */,
+				F70000000000000000000002 /* SessionOverviewSheetViewController.swift */,
 				F60000000000000000000014 /* QuickPromptsViewController.swift */,
 				F60000000000000000000015 /* ForwardMessageViewController.swift */,
 			);
@@ -646,6 +649,7 @@
 				C00000000000000000000031 /* MemoryViewController.swift in Sources */,
 				C00000000000000000000033 /* WorkspaceSwitcherViewController.swift in Sources */,
 				C00000000000000000000034 /* AssistantSheetViewController.swift in Sources */,
+				F70000000000000000000001 /* SessionOverviewSheetViewController.swift in Sources */,
 				C00000000000000000000036 /* AgentRepository.swift in Sources */,
 				C00000000000000000000019 /* SessionPermissionsViewController.swift in Sources */,
 				C0000000000000000000001A /* PermissionModeRow.swift in Sources */,

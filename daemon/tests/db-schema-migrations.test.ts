@@ -59,6 +59,7 @@ idx_runs_session_status
 idx_runs_session_turn
 idx_runs_task
 idx_session_agents_agent
+idx_session_overview_session_created
 idx_session_turns_command
 idx_session_turns_session
 idx_sessions_delegation_batch
@@ -90,6 +91,7 @@ quick_prompts
 runs
 scheduled_tasks
 session_agents
+session_overview_items
 session_permission_grants
 session_turns
 sessions

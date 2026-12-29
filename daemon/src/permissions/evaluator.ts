@@ -57,9 +57,13 @@ const MEMORY_READ_TOOLS = new Set([
   'mcp__paboot_memory__search_memory',
   'mcp__paboot_memory__memory_timeline',
   'mcp__paboot_memory__memory_source',
+  'mcp__paboot_memory__session_overview_get',
 ]);
 
-const MEMORY_WRITE_TOOLS = new Set(['mcp__paboot_memory__memory_save']);
+const MEMORY_WRITE_TOOLS = new Set([
+  'mcp__paboot_memory__memory_save',
+  'mcp__paboot_memory__session_overview_update',
+]);
 
 /**
  * MCP tools that remain explicitly approval-gated even under `auto` mode

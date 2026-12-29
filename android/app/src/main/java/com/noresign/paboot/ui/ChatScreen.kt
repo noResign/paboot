@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.foundation.lazy.LazyColumn
 import com.noresign.paboot.network.daemon.dto.AgentProfileDto
@@ -63,6 +64,7 @@ import com.noresign.paboot.ui.chat.ChatImagePrep
 import com.noresign.paboot.ui.chat.ForwardMessageSheet
 import com.noresign.paboot.ui.chat.QuickPromptBar
 import com.noresign.paboot.ui.chat.QuickPromptsSheet
+import com.noresign.paboot.ui.chat.SessionOverviewSheet
 import com.noresign.paboot.ui.identity.agentColor
 import com.noresign.paboot.ui.identity.clampPermissionMode
 import com.noresign.paboot.ui.identity.permissionModeLabel
@@ -174,6 +176,11 @@ fun ChatScreen(
     val quota by viewModel.quota.collectAsState()
     val transcribing by viewModel.transcribing.collectAsState()
     val voiceError by viewModel.voiceError.collectAsState()
+    val overviewItems by viewModel.overviewItems.collectAsState()
+    val overviewLoading by viewModel.overviewLoading.collectAsState()
+    val overviewSaving by viewModel.overviewSaving.collectAsState()
+    val overviewOrganizing by viewModel.overviewOrganizing.collectAsState()
+    val overviewError by viewModel.overviewError.collectAsState()
     val currentSessionId = activeSessionId ?: sessionId
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -193,6 +200,7 @@ fun ChatScreen(
     val tabStateHolder = rememberSaveableStateHolder()
     var showModels by remember { mutableStateOf(false) }
     var showSessionMenu by remember { mutableStateOf(false) }
+    var showOverviewSheet by remember { mutableStateOf(false) }
     var showQuickPromptsSheet by remember { mutableStateOf(false) }
     var confirmDirectReset by remember { mutableStateOf(false) }
     var confirmDirectClearHistory by remember { mutableStateOf(false) }
@@ -447,6 +455,16 @@ fun ChatScreen(
                 },
                 actions = {
                     contextUsage?.let { ContextIndicator(it) }
+                    if (currentSessionId != null) {
+                        IconButton(
+                            onClick = {
+                                viewModel.loadSessionOverview(currentSessionId, silent = false)
+                                showOverviewSheet = true
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Layers, contentDescription = "会话概览")
+                        }
+                    }
                     Box {
                         IconButton(onClick = { showSessionMenu = true }) {
                             Icon(Icons.Rounded.Tune, contentDescription = "会话设置")
@@ -1214,6 +1232,27 @@ fun ChatScreen(
                 showSessionTasks = false
                 selectedTab = MainTab.Tasks
             },
+        )
+    }
+
+    if (showOverviewSheet && currentSessionId != null) {
+        SessionOverviewSheet(
+            items = overviewItems,
+            loading = overviewLoading,
+            saving = overviewSaving,
+            organizing = overviewOrganizing,
+            organizeEnabled = !streaming && sessionPermissionMode != "readOnly",
+            error = overviewError,
+            onDismissError = { viewModel.clearOverviewError() },
+            onAdd = { viewModel.addOverviewItem(it) },
+            onUpdate = { id, content -> viewModel.updateOverviewItem(id, content) },
+            onDelete = { viewModel.deleteOverviewItem(it) },
+            onOrganize = {
+                viewModel.organizeOverview {
+                    Toast.makeText(context, "已让当前会话 Bot 整理概览", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { showOverviewSheet = false },
         )
     }
 }

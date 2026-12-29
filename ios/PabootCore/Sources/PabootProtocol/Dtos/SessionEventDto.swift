@@ -43,10 +43,12 @@ public enum SessionEventDto: Decodable, Equatable, Sendable {
     case panelUpdated(sessionId: String, panel: PanelSummaryDto)
     /// A room member joined/left or the leader changed; refetch the roster.
     case membersChanged(sessionId: String)
+    /// Session overview bullet list changed; carries the authoritative snapshot.
+    case overviewUpdated(sessionId: String, items: [SessionOverviewItemDto])
     case unknown(type: String)
 
     private enum CodingKeys: String, CodingKey {
-        case type, session, sessionId, run, title, panel
+        case type, session, sessionId, run, title, panel, items
     }
 
     public init(from decoder: Decoder) throws {
@@ -79,6 +81,11 @@ public enum SessionEventDto: Decodable, Equatable, Sendable {
         case "members_changed":
             self = .membersChanged(
                 sessionId: try container.decode(String.self, forKey: .sessionId)
+            )
+        case "overview_updated":
+            self = .overviewUpdated(
+                sessionId: try container.decode(String.self, forKey: .sessionId),
+                items: try container.decodeIfPresent([SessionOverviewItemDto].self, forKey: .items) ?? []
             )
         default:
             self = .unknown(type: type)
