@@ -49,6 +49,7 @@ interface AppearanceState {
   toggleRail(): void;
   toggleChat(): void;
   toggleAside(): void;
+  setAsideVisible(visible: boolean): void;
   setAsideWidth(width: number): void;
   setSessionSection(workspaceId: string, section: SessionSectionId, enabled: boolean): void;
 }
@@ -188,6 +189,11 @@ export const useAppearance = create<AppearanceState>((set, get) => ({
     // Closing the file panel while chat is collapsed would leave only a thin
     // strip; restore the chat column automatically.
     set(nextAside ? { asideVisible: true } : { asideVisible: false, chatVisible: true });
+    persist(get());
+  },
+  setAsideVisible(visible) {
+    if (get().asideVisible === visible) return;
+    set(visible ? { asideVisible: true } : { asideVisible: false, chatVisible: true });
     persist(get());
   },
   setAsideWidth(asideWidth) {

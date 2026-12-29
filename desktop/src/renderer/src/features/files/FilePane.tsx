@@ -59,20 +59,23 @@ export function FilePane({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const selectionKind = selection?.kind ?? null;
+  const selectionPath = selection?.path ?? null;
+
   useEffect(() => {
     // Clear first, even when there is nothing to load: a deselected file — or a
     // workspace switch — must not leave the previous file on screen.
     setFile(null);
     setDiff(null);
     setError(null);
-    if (!workspaceId || !selection) {
+    if (!workspaceId || !selectionKind || !selectionPath) {
       setLoading(false);
       return;
     }
     let live = true;
     setLoading(true);
-    const query = { workspaceId, root: root ?? undefined, path: selection.path };
-    void (selection.kind === 'diff' ? api.changesDiff(query) : api.fileContent(query)).then((res) => {
+    const query = { workspaceId, root: root ?? undefined, path: selectionPath };
+    void (selectionKind === 'diff' ? api.changesDiff(query) : api.fileContent(query)).then((res) => {
       if (!live) return;
       setLoading(false);
       if (!res.ok) {
@@ -80,17 +83,23 @@ export function FilePane({
         setError(friendlyMessage(apiCode, res.status, message, '读取失败'));
         return;
       }
-      if (selection.kind === 'diff') setDiff(res.data as DiffResponse);
+      if (selectionKind === 'diff') setDiff(res.data as DiffResponse);
       else setFile(res.data as FileContentDto);
     });
     return () => {
       live = false;
     };
-  }, [workspaceId, root, selection]);
+  }, [workspaceId, root, selectionKind, selectionPath]);
 
   const stats = diff && !diff.binary ? countPatch(diff.patch) : null;
   const dir = selection ? directoryLabel(selection.path) : null;
   const name = selection ? fileName(selection.path) : '未选择文件';
+  const lineBadge =
+    selection?.line !== undefined
+      ? selection.endLine && selection.endLine !== selection.line
+        ? `L${selection.line}-${selection.endLine}`
+        : `L${selection.line}`
+      : null;
 
   return (
     <div className="fpane">
@@ -104,6 +113,7 @@ export function FilePane({
           {dir && <span className="fpane-dir">{dir}</span>}
           <span className="fpane-name">{name}</span>
         </span>
+        {lineBadge && <span className="fpane-size mono">{lineBadge}</span>}
         {diff && <span className={`fw-badge ${diff.status}`}>{STATUS_LABEL[diff.status]}</span>}
         {stats && (
           <span className="fpane-counts mono">
@@ -151,7 +161,13 @@ export function FilePane({
         ) : diff ? (
           <DiffViewer diff={diff} view={view} />
         ) : file ? (
-          <FileContent file={file} workspaceId={workspaceId} />
+          <FileContent
+            file={file}
+            workspaceId={workspaceId}
+            highlightLine={selection?.line}
+            highlightEndLine={selection?.endLine}
+            focusSeq={selection?.focusSeq}
+          />
         ) : (
           <div className="fnotice">左侧选一个文件，这里显示它的内容或改动。</div>
         )}

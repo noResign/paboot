@@ -30,6 +30,16 @@ interface AsideSnapshot {
  * different key and starts at 改动 again.
  */
 let lastAside: AsideSnapshot | null = null;
+/** Tracks the last consumed `openRequest` so collapsing/reopening never replays an old click. */
+let lastHandledOpenKey: string | null = null;
+
+export interface AsideOpenFileRequest {
+  seq: number;
+  root: string | null;
+  path: string;
+  line?: number;
+  endLine?: number;
+}
 
 /**
  * The chat's right panel (`desktop_ui_design.md` §6.8).
@@ -47,12 +57,15 @@ let lastAside: AsideSnapshot | null = null;
  */
 export function ChatAside({
   workspaceId,
+  openRequest = null,
   fill = false,
   onToggleFill,
   onCollapse,
   maxWidth,
 }: {
   workspaceId: string | null;
+  /** External request (e.g. clicking a file link in chat) to reveal a file in the viewer. */
+  openRequest?: AsideOpenFileRequest | null;
   /** True when the adjacent chat column is collapsed so the aside takes the remainder. */
   fill?: boolean;
   /** Toggle full-width file view (collapses/restores the adjacent chat column). */
@@ -105,6 +118,23 @@ export function ChatAside({
     setRoot(null);
     setSelection(null);
   }, [workspaceId]);
+
+  // Honor external open-file requests (e.g. clicking a file link in a Bot reply).
+  useEffect(() => {
+    if (!openRequest) return;
+    const reqKey = `${panelKey}:${openRequest.seq}`;
+    if (reqKey === lastHandledOpenKey) return;
+    lastHandledOpenKey = reqKey;
+    setMode('all');
+    setRoot(openRequest.root);
+    setSelection({
+      path: openRequest.path,
+      kind: 'content',
+      ...(openRequest.line !== undefined ? { line: openRequest.line } : {}),
+      ...(openRequest.endLine !== undefined ? { endLine: openRequest.endLine } : {}),
+      focusSeq: openRequest.seq,
+    });
+  }, [openRequest, panelKey]);
 
   // Write-through for the next mount. Closing the panel does not run a cleanup,
   // so this has to mirror every committed state.

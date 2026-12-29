@@ -42,7 +42,7 @@ import { ChatView } from '../chat/ChatView';
 import { NewSessionDialog } from '../new-session/NewSessionDialog';
 import { SettingsPage, type SettingsSection } from '../settings/SettingsPage';
 import { WorkspaceOverview } from '../workspaces/WorkspaceOverview';
-import { ChatAside } from '../files/ChatAside';
+import { ChatAside, type AsideOpenFileRequest } from '../files/ChatAside';
 import { CommandPalette } from '../palette/CommandPalette';
 import { ShortcutHelp } from '../palette/ShortcutHelp';
 import { ConnectionSwitcher } from '../connect/ConnectionSwitcher';
@@ -55,7 +55,7 @@ import { ActivityBar, type ActivityNavItem, type ShellPage } from './ActivityBar
 import { WorkspaceTabs } from './WorkspaceTabs';
 import { KnowledgePanel } from '../knowledge/KnowledgePanel';
 import { KnowledgeLinkContext, type KnowledgeLinkHandlers } from '../knowledge/KnowledgeLinkContext';
-import { resolveKnowledgeLink } from '../knowledge/knowledgeLink';
+import { resolveKnowledgeLink, resolveWorkspaceFileLink } from '../knowledge/knowledgeLink';
 import {
   resolveScopedChoice,
   resolveWorkspaceSwitchTarget,
@@ -195,6 +195,7 @@ export function AppShell() {
   const asideVisible = useAppearance((state) => state.asideVisible);
   const asideWidth = useAppearance((state) => state.asideWidth);
   const toggleAside = useAppearance((state) => state.toggleAside);
+  const setAsideVisible = useAppearance((state) => state.setAsideVisible);
   const railVisible = useAppearance((state) => state.railVisible);
   const toggleRail = useAppearance((state) => state.toggleRail);
   const chatVisible = useAppearance((state) => state.chatVisible);
@@ -1227,19 +1228,41 @@ export function AppShell() {
     workspaceId: string;
     path: string;
   } | null>(null);
+  /** Workspace file opened from a link in a Bot reply (scoped to its host + workspace). */
+  const asideFileSeqRef = useRef(0);
+  const [asideFileTarget, setAsideFileTarget] = useState<
+    (AsideOpenFileRequest & { connectionId: string; workspaceId: string }) | null
+  >(null);
   const knowledgeLinks = useMemo<KnowledgeLinkHandlers | null>(() => {
     if (!connectionId || !selectedWorkspace) return null;
     const target = selectedWorkspace;
     return {
       resolve: (raw) => resolveKnowledgeLink(raw, target),
       open: (path) => setKnowledgeTarget({ connectionId, workspaceId: target.id, path }),
+      resolveFile: (raw) => resolveWorkspaceFileLink(raw, target),
+      openFile: (file) => {
+        asideFileSeqRef.current += 1;
+        setAsideFileTarget({
+          seq: asideFileSeqRef.current,
+          connectionId,
+          workspaceId: target.id,
+          ...file,
+        });
+        setAsideVisible(true);
+      },
     };
-  }, [connectionId, selectedWorkspace]);
+  }, [connectionId, selectedWorkspace, setAsideVisible]);
   const shownKnowledgeTarget =
     knowledgeTarget &&
     knowledgeTarget.connectionId === connectionId &&
     knowledgeTarget.workspaceId === selectedWorkspace?.id
       ? knowledgeTarget
+      : null;
+  const shownAsideFileTarget: AsideOpenFileRequest | null =
+    asideFileTarget &&
+    asideFileTarget.connectionId === connectionId &&
+    asideFileTarget.workspaceId === selectedWorkspace?.id
+      ? asideFileTarget
       : null;
 
   if (showPersonalWelcome) {
@@ -1494,6 +1517,7 @@ export function AppShell() {
         <ChatAside
           key={connectionId ?? 'none'}
           workspaceId={workspaceId || null}
+          openRequest={shownAsideFileTarget}
           fill={asideFill}
           onToggleFill={page === 'chat' ? toggleChat : undefined}
           onCollapse={toggleAside}

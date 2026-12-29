@@ -41,6 +41,28 @@ function MarkdownLink({ href, children }: { href?: string; children?: ReactNode 
       </a>
     );
   }
+  const fileTarget = href && links?.resolveFile ? links.resolveFile(href) : null;
+  if (fileTarget && links?.openFile) {
+    const lineSuffix =
+      fileTarget.line !== undefined
+        ? fileTarget.endLine && fileTarget.endLine !== fileTarget.line
+          ? `#L${fileTarget.line}-L${fileTarget.endLine}`
+          : `#L${fileTarget.line}`
+        : '';
+    return (
+      <a
+        href={href}
+        className="md-knowledge-link"
+        title={`在文件栏中打开 ${fileTarget.path}${lineSuffix}`}
+        onClick={(event) => {
+          event.preventDefault();
+          links.openFile?.(fileTarget);
+        }}
+      >
+        {children}
+      </a>
+    );
+  }
   // Links must not navigate this window: target=_blank routes through
   // the main process's window-open handler, which whitelists http(s).
   return (

@@ -19,6 +19,9 @@ export type FileMode = 'changes' | 'all';
 export interface FileSelection {
   path: string;
   kind: 'diff' | 'content';
+  line?: number;
+  endLine?: number;
+  focusSeq?: number;
 }
 
 const STATUS_LETTER: Record<string, string> = {

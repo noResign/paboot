@@ -6858,6 +6858,17 @@ a.btn {
   min-width: 100%;
   overflow: visible;
 }
+.fcode-view {
+  padding: 6px 0;
+}
+.fcode-row.is-highlighted {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+.fcode-row.is-highlighted .fcode-ln {
+  color: var(--primary);
+  font-weight: 600;
+}
 
 /* Image/video preview: contain within the pane rather than crop. */
 .fmedia {
