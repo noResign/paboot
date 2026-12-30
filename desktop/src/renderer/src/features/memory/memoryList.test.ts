@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildCategoryChips,
+  buildMemoryBotOptions,
+  buildSourceChips,
   compareMemoryItems,
+  createLatestRequestGate,
+  filterByMemorySource,
   filterMemoryEpisodes,
   filterMemoryItems,
+  memoryBotLabel,
 } from './memoryList';
 import type { MemoryEpisodeDto, MemoryItemDto } from '../../../../shared/contract';
 
@@ -83,6 +88,51 @@ describe('compareMemoryItems and filterMemoryItems', () => {
     expect(filterMemoryItems(items, 'SQLITE').map((i) => i.id)).toEqual(['b']);
     expect(filterMemoryItems(items, 'pnpm test').map((i) => i.id)).toEqual(['c']);
     expect(filterMemoryItems(items, '').map((i) => i.id)).toEqual(['b', 'a', 'c']);
+  });
+
+  it('separates workspace general from user global scope and matches Bot source chips', () => {
+    const items = [
+      makeItem({ id: 'ws', scope: 'workspace:w1', agentId: null, agentName: null, updatedAt: 1000 }),
+      makeItem({ id: 'u1', scope: 'user', scopeLabel: '全局', agentId: null, agentName: null, updatedAt: 1500 }),
+      makeItem({ id: 'b1', agentId: 'bot-a', agentName: '英语教练', updatedAt: 3000 }),
+      makeItem({ id: 'b2', agentId: 'bot-a', agentName: '英语教练', updatedAt: 2000 }),
+      makeItem({ id: 'b3', agentId: 'bot-b', agentName: '健身教练', updatedAt: 4000 }),
+    ];
+    expect(filterMemoryItems(items, '英语').map((i) => i.id)).toEqual(['b1', 'b2']);
+    expect(memoryBotLabel(items[0]!)).toBeNull();
+    expect(memoryBotLabel(items[2]!)).toBe('英语教练');
+
+    expect(buildSourceChips([items[0]!], 'all')).toEqual([]);
+    expect(buildSourceChips(items, 'all')).toEqual([
+      { id: 'all', label: '全部来源', count: 5 },
+      { id: 'workspace', label: '工作区通用', count: 1 },
+      { id: 'user', label: '全局个人', count: 1 },
+      { id: 'agent:bot-a', label: '英语教练', count: 2 },
+      { id: 'agent:bot-b', label: '健身教练', count: 1 },
+    ]);
+    expect(filterByMemorySource(items, 'workspace').map((i) => i.id)).toEqual(['ws']);
+    expect(filterByMemorySource(items, 'user').map((i) => i.id)).toEqual(['u1']);
+    expect(filterByMemorySource(items, 'agent:bot-a').map((i) => i.id)).toEqual(['b1', 'b2']);
+  });
+
+  it('includes local Bots with zero memories in brief/create options while excluding peer Bots', () => {
+    const options = buildMemoryBotOptions(
+      [
+        { id: 'bot-new', name: '新创建的Bot', kind: 'builtin', enabled: true },
+        { id: 'bot-off', name: '已停用Bot', kind: 'runtime', enabled: false },
+        { id: 'bot-peer', name: '远端Bot', kind: 'peer', enabled: true },
+      ],
+      [makeItem({ id: 'm1', agentId: 'bot-from-item', agentName: '历史Bot' })],
+    );
+    expect(options.map((bot) => bot.id)).toEqual(['bot-from-item', 'bot-new', 'bot-off']);
+  });
+
+  it('ignores stale responses via monotonic request gate on rapid perspective switches', () => {
+    const gate = createLatestRequestGate();
+    const first = gate.next();
+    const second = gate.next();
+    expect(gate.isCurrent(first)).toBe(false);
+    expect(gate.isCurrent(second)).toBe(true);
   });
 });
 

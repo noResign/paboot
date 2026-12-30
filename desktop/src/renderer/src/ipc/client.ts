@@ -873,8 +873,12 @@ export const api = {
       path: ROUTES.planTasks(workspaceId, planId),
       body: { index, done },
     }),
-  memoryBrief: (scope: string) =>
-    request<MemoryBriefDto>({ method: 'GET', path: ROUTES.memoryBrief, query: { scope } }),
+  memoryBrief: (scope: string, agentId?: string | null) =>
+    request<MemoryBriefDto>({
+      method: 'GET',
+      path: ROUTES.memoryBrief,
+      query: agentId ? { scope, agentId } : { scope },
+    }),
   memoryItems: (scope: string) =>
     request<MemoryItemsResponse>({ method: 'GET', path: ROUTES.memoryItems, query: { scope } }),
   memoryItem: (scope: string, id: string) =>

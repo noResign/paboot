@@ -18,6 +18,7 @@ import { resolveLlmModel } from '../llm/model-selection.js';
 import { captureRunMessages } from '../memory/ingest.js';
 import { captureRunObservation } from '../memory/observe.js';
 import { resolveRunMemoryScope } from '../memory/scope-resolver.js';
+import { resolveMemoryOwnerAgentId } from '../memory/types.js';
 import { log } from '../platform/log.js';
 import { existingDirs, workspaceRoots } from '../workspaces/workspace-service.js';
 
@@ -193,12 +194,20 @@ export function scheduleMemoryCapture(
         });
         if (!memoryModel || !memoryModel.provider.available) return;
 
+        // Attribute background extraction to a Bot only for 1:1 direct-bot sessions.
+        // Group rooms distill into workspace-wide memory (`agentId = null`).
+        const directAgent = latestSession.direct_agent_id
+          ? ctx.db.agents.getAgent(latestSession.direct_agent_id)
+          : undefined;
+        const captureAgentId = resolveMemoryOwnerAgentId(directAgent);
+
         const captured = captureRunMessages({
           store: memory,
           session: latestSession,
           workspace: latestWorkspace,
           messages,
           runId,
+          agentId: captureAgentId,
           settings,
         });
         if (captured > 0) {

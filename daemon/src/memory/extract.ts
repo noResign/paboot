@@ -373,3 +373,15 @@ export function sourceRole(source: Pick<MemorySource, 'metaJson'>): 'user' | 'as
     return null;
   }
 }
+
+export function sourceAgentId(source: Pick<MemorySource, 'metaJson'>): string | null {
+  if (!source.metaJson || source.metaJson === '{}') return null;
+  try {
+    const parsed = JSON.parse(source.metaJson) as unknown;
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const raw = (parsed as Record<string, unknown>)['agentId'];
+    return typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}

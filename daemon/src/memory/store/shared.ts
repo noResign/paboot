@@ -8,7 +8,7 @@ export const SOURCE_COLUMNS = `
   created_at AS createdAt`;
 
 export const ITEM_COLUMNS = `
-  id, scope, end_id AS endId, category, topic_key AS topicKey, content,
+  id, scope, end_id AS endId, agent_id AS agentId, category, topic_key AS topicKey, content,
   keywords_json AS keywordsJson, authority, share_class AS shareClass,
   promoted_from AS promotedFrom, confidence, importance, sensitivity, status,
   hit_count AS hitCount, last_used_at AS lastUsedAt,

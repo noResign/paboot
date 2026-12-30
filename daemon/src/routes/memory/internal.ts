@@ -3,7 +3,11 @@ import type { AppContext } from '../../app/context.js';
 import { filterCaptureText } from '../../memory/capture-filter.js';
 import { itemAllowed, scopeAllowsSensitivity } from '../../memory/read-policy.js';
 import { normalizeTopicKey } from '../../memory/store/index.js';
-import type { MemoryCategory, MemoryScope } from '../../memory/types.js';
+import {
+  resolveMemoryOwnerAgentId,
+  type MemoryCategory,
+  type MemoryScope,
+} from '../../memory/types.js';
 import type {
   MemoryEpisodeDto,
   MemoryEpisodesResponse,
@@ -234,6 +238,12 @@ export function registerInternalMemoryRoutes(app: Express, ctx: AppContext): voi
           : 'normal';
 
     const endId = null;
+    const runAgent = target.run?.agent_id
+      ? ctx.db.agents.getAgent(target.run.agent_id)
+      : session.direct_agent_id
+        ? ctx.db.agents.getAgent(session.direct_agent_id)
+        : undefined;
+    const saveAgentId = writeScope === 'user' ? null : resolveMemoryOwnerAgentId(runAgent);
     const sourceResult = ctx.memory!.sources.insertSource({
       scope: writeScope,
       workspaceId: writeScope === 'user' ? null : target.workspace.id,
@@ -247,7 +257,10 @@ export function registerInternalMemoryRoutes(app: Express, ctx: AppContext): voi
       content,
       sensitivity,
       status: 'extracted',
-      meta: { origin: 'mcp_memory_save' },
+      meta: {
+        origin: 'mcp_memory_save',
+        ...(saveAgentId ? { agentId: saveAgentId } : {}),
+      },
     });
 
     // Explicit `memory_save` overrides any earlier topic tombstone and updates
@@ -258,6 +271,7 @@ export function registerInternalMemoryRoutes(app: Express, ctx: AppContext): voi
       {
         scope: writeScope,
         endId,
+        agentId: saveAgentId,
         category,
         topicKey,
         content,

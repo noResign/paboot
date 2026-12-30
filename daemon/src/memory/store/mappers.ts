@@ -71,6 +71,7 @@ export function mapItem(row: RawItem): MemoryItem {
     id: row.id,
     scope: row.scope,
     endId: row.endId,
+    agentId: row.agentId ?? null,
     category: row.category,
     topicKey: row.topicKey,
     content: row.content,
@@ -116,6 +117,7 @@ export function mapEpisode(row: RawEpisode): MemoryEpisode {
 
 export interface RawSessionSnapshot {
   sessionId: string;
+  agentId: string;
   scope: MemoryScope;
   markdown: string;
   itemIdsJson: string;
@@ -126,6 +128,7 @@ export interface RawSessionSnapshot {
 export function mapSessionSnapshot(row: RawSessionSnapshot): MemorySessionSnapshot {
   return {
     sessionId: row.sessionId,
+    agentId: row.agentId ?? '',
     scope: row.scope,
     markdown: row.markdown,
     itemIds: parseStringArray(row.itemIdsJson),

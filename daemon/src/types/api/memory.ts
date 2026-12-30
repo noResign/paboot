@@ -36,6 +36,10 @@ export interface MemoryItemDto {
   /** Human-readable scope: 全局 / 个人空间 / workspace name. */
   scopeLabel: string;
   endId: string | null;
+  /** Owning Bot id when distilled/saved by a specific Bot; null for workspace-wide or user items. */
+  agentId?: string | null;
+  /** Display name of the owning Bot when `agentId` is set and the Bot still exists. */
+  agentName?: string | null;
   category: MemoryCategoryDto;
   topicKey: string;
   content: string;
@@ -70,6 +74,7 @@ export interface CreateMemoryItemRequest {
   topicKey?: string;
   keywords?: string[];
   sensitivity?: MemorySensitivityDto;
+  agentId?: string | null;
 }
 
 export interface UpdateMemoryItemRequest {

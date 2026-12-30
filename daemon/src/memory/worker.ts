@@ -1,6 +1,7 @@
 import {
   MemoryExtractionError,
   extractMemory,
+  sourceAgentId,
   type ExtractionResult,
   type WorkspaceFamily,
 } from './extract.js';
@@ -343,7 +344,8 @@ export class MemoryWorker {
   ): Promise<void> {
     const first = sources[0]!;
     const family = this.resolveFamily(first.scope);
-    const existingItems = selectExistingItems(this.store, first.scope, sources);
+    const batchAgentId = resolveBatchAgentId(sources);
+    const existingItems = selectExistingItems(this.store, first.scope, sources, batchAgentId);
     const batchKey = `extract:${first.scope}:${first.id}:${sources.length}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 60_000);
@@ -365,6 +367,7 @@ export class MemoryWorker {
           {
             scope: first.scope,
             endId: first.endId,
+            agentId: batchAgentId,
             category: op.category,
             topicKey: op.topicKey,
             content: op.content,
@@ -610,19 +613,36 @@ function groupTurns(sources: readonly MemorySource[]): SourceTurn[] {
 }
 
 /**
+ * Attribute a consolidation batch to a Bot only when every source in the batch
+ * carrying an `agentId` agrees on the same Bot (i.e. a 1:1 direct-bot session).
+ */
+function resolveBatchAgentId(sources: readonly MemorySource[]): string | null {
+  let owner: string | null = null;
+  for (const source of sources) {
+    const agentId = sourceAgentId(source);
+    if (!agentId) return null;
+    if (owner === null) owner = agentId;
+    else if (owner !== agentId) return null;
+  }
+  return owner;
+}
+
+/**
  * Pick up to `maxItems` existing active items to supply as `[existing_memories]`
- * during Read-Modify-Write extraction. When a scope grows past `maxItems`,
- * prioritizes items matched by the current batch's terms via FTS/LIKE so older
- * topics still merge/dedupe cleanly, then fills remaining slots with the most
- * recently updated / user-confirmed items.
+ * during Read-Modify-Write extraction. Restricts to items with the same owner
+ * (`agentId === batchAgentId`) so one Bot's extraction never mutates another
+ * Bot's or workspace-wide entries.
  */
 function selectExistingItems(
   store: MemoryStore,
   scope: MemoryScope,
   sources: readonly MemorySource[],
+  batchAgentId: string | null,
   maxItems = 60,
 ): MemoryItem[] {
-  const all = store.items.listItems(scope, 'active');
+  const all = store.items
+    .listItems(scope, 'active')
+    .filter((item) => item.agentId === batchAgentId);
   if (all.length <= maxItems) return all;
 
   const byId = new Map(all.map((item) => [item.id, item]));

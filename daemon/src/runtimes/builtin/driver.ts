@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import type { AppContext } from '../../app/context.js';
 import { collectSharedRunContextBlocks } from '../../context/semantic.js';
+import { resolveMemoryOwnerAgentId } from '../../memory/types.js';
 import type { SessionRow, WorkspaceRow } from '../../db/db.js';
 import { log } from '../../platform/log.js';
 import type { NormalizedEvent, PermissionStatus, QuestionDto } from '../../types/api.js';
@@ -238,6 +239,9 @@ async function runBuiltin(
     // only projected onto builtin's runtime-context channel here. It stays
     // per-step (like the other builtin sources) so mid-run edits to knowledge,
     // memory policy or ends show up on the next model step.
+    const memoryAgentId = req.agentId
+      ? resolveMemoryOwnerAgentId(ctx.db.agents.getAgent(req.agentId))
+      : null;
     const contextProfile: AgentContextProfile = {
       agentId,
       promptPreset: preset,
@@ -251,6 +255,7 @@ async function runBuiltin(
             session,
             workspace,
             planId: req.planId ?? session.plan_id ?? null,
+            agentId: memoryAgentId,
             ...(context.now === undefined ? {} : { now: context.now }),
           }),
         ),

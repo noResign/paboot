@@ -17,8 +17,8 @@ Memory v2 采用 **四层结构（L0–L3）**，通过「新会话前缀冻结 
 
 ## 2. 存储与跨空间隔离策略
 
-- 独立 SQLite 库 `<dataDir>/memory/memory.db`，开启 WAL + `busy_timeout=5000`，`MEMORY_SCHEMA_VERSION = 2`。
-  打开旧版 v1 `memory.db` 时会自动清理旧版 `mem_*` 表并重建为 v2 结构（主库消息与 K2 知识文件不受影响，K2 索引在启动时自动同步重建）。
+- 独立 SQLite 库 `<dataDir>/memory/memory.db`，开启 WAL + `busy_timeout=5000`，`MEMORY_SCHEMA_VERSION = 3`。
+  打开旧版 v1 `memory.db` 时自动清理旧版 `mem_*` 表并重建；打开 v2 `memory.db` 时**原地无损增量迁移**至 v3（为 `mem_items` 追加可空 `agent_id` 列、重建按 `(scope, COALESCE(agent_id, ''), category, topic_key)` 的 active 唯一索引、并将 `mem_session_snapshots` 派生缓存主键扩展为 `(session_id, agent_id)`）。主库消息与 K2 知识文件不受影响。
 - 主库只保留工作区与会话级开关（`memory_settings`、`workspaces.profile_mode`、`workspaces.life_readable`、`sessions.memory_mode`），不做跨库外键。
 - **产品默认开关（`memory/settings.ts`）**：
   - `life`（个人空间）：默认 `enabled = true`、`injectionEnabled = true`、`profileMode = 'portable'`（可选 `off | portable | full`）。
@@ -50,7 +50,12 @@ Memory v2 采用 **四层结构（L0–L3）**，通过「新会话前缀冻结 
 - **Read-Modify-Write 一步到位归纳（`memory/extract.ts`）**：
   - Worker 按会话防抖批处理（默认同会话满 20 条 pending 或空闲 5 分钟触发，且后台调度按会话独立判断就绪状态，不提前切分正在活跃对话的会话；同一 `run_id` 的 user/assistant 永不拆半）。
   - 说话人边界与高门槛过滤：`[source]` 显式标注 `role=user / role=assistant`，服务端硬约束每条后台 `add`/`update` 必须至少包含一条非 `assistant` 原话证据，杜绝仅凭助手长篇排查分析或周会草稿生成 L2 记忆；单次排查细节、读代码可还原的实现细节与临时版本方案归入 L3 `episode` 而不写入 L2。
-  - 抽取前选出当前 scope 最相关的已有 `active` 记忆（超过 60 条时先按当前批次词项检索相关 Top-36，再补足最近更新/用户确认条目至 60 条）作为 `[existing_memories]` 一并交给 LLM，由 LLM 直接输出结构化决策：
+  - 抽取前选出当前 scope **同归属**（`item.agentId === batchAgentId`）最相关的已有 `active` 记忆（超过 60 条时先按当前批次词项检索相关 Top-36，再补足最近更新/用户确认条目至 60 条）作为 `[existing_memories]` 一并交给 LLM，由 LLM 直接输出结构化决策：
+  - **Bot 归属规则（`mem_items.agent_id`）**：不新增独立 scope，仍在原 `workspace:<id>` 内通过可空 `agent_id` 标记记忆来源：
+    - 1:1 Bot 会话（后台自动归纳、`memory_save`、`remember`）→ 归属该 Bot；
+    - 多 Bot 群聊房间：后台自动归纳归 `NULL`（工作区通用），单 Bot 主动调 `memory_save` → 归属该 Bot；
+    - 隐式默认 Bot（`is_implicit=1`）、内阁临时成员（`panel_id!=null`）及 `user` 全局 scope → 统一为 `NULL`；
+    - 删 Bot（`deleteAgentProfile`）时调用 `releaseAgentItems` 将其记忆 `agent_id` 置空转为工作区通用记忆（保留原 `updated_at` 随现有衰减机制自然归档清理，撞 `topic_key` 唯一键时自动加短后缀去重），并清除该 Bot 的快照缓存。
     - `add`：新增跨周/跨任务仍有价值的稳定事实或约定，生成规范化 `topicKey`、精炼 `content`、3–8 个检索别名 `keywords`（同义词、缩写、关联实体名）及原文 `quote`；
     - `update`：补充或修正已有条目（**硬约束**：`authority = 'user_confirmed'` 的条目永远禁止被后台 LLM 自动覆盖或降级）；
     - `noop`：日常排查/一次性闲聊或已有记忆已覆盖，直接忽略（默认优先返回空 `operations`）。
@@ -65,16 +70,19 @@ Memory v2 采用 **四层结构（L0–L3）**，通过「新会话前缀冻结 
 
 ### 5.1 会话冻结 L1 核心画像（`memory/brief.ts` + `runs/memory-context.ts`）
 
-- 新会话首次组装语义上下文时，按 `authority = 'user_confirmed'` → 重要度与基于 `max(updated_at, last_used_at)` 的间隔重复衰减分 → `hit_count` 选取高价值 `mem_items` 编译为紧凑的 `## 长期记忆画像` 列表（默认预算 1400 字符），附上简短的 `paboot_memory` 工具说明，并持久化写入 `mem_session_snapshots(session_id)`。
-- **字节级稳定**：同一会话后续轮次直接复用 `mem_session_snapshots` 中的冻结文本，即使后台归纳了新记忆也不会改动当前会话的 system prompt 前缀，避免破坏 LLM Prefix Cache。
+- 新会话首次组装语义上下文时，按 `authority = 'user_confirmed'` → 重要度与基于 `max(updated_at, last_used_at)` 的间隔重复衰减分 → `hit_count` 选取高价值 `mem_items` 编译为紧凑的 `## 长期记忆画像` 列表（默认预算 1400 字符），附上简短的 `paboot_memory` 工具说明，并持久化写入 `mem_session_snapshots(session_id, agent_id)`。
+- **Bot 视角优先级与软上限**：
+  - 具名 Bot 发言时，L1 按 **本 Bot 专属记忆（默认 60% 软上限，约 840 字）> 工作区通用记忆（`agent_id IS NULL`）> `user` 全局画像** 顺次装入；其他 Bot 沉淀的记忆不主动塞入 L1（防止串味与挤占预算），但工作区/全局未占满剩余 40% 时本 Bot 溢出项可回收空余预算。
+  - 非 Bot / 隐式运行时视角保持原逻辑读全量（工作区通用记忆略优先于单 Bot 条目）。
+- **字节级稳定**：同一会话内按 `(session_id, agent_id)` 独立冻结，多 Bot 群聊中各 Bot 拥有各自视角的冻结前缀，互不破坏 LLM Prefix Cache。
 - **本会话回声过滤**：证据仅来自当前会话的新条目不进入该会话的实时编译或召回。
 
 ### 5.2 全句均匀采样 + 关键词别名按轮召回（`memory/recall.ts` + `runs/memory-recall.ts`）
 
 - 每轮用户消息发送前执行轻量召回，结果拼在**当前用户消息前导**（`<paboot-memory-context>`），不污染 system prompt：
   1. **全句均匀采样分词**：从整句头部到尾部均匀步进提取拉丁标识符、中文 2-gram 与 3-gram（上限 48 个词项），解决长句后半段实体词被截断以及双字名词（如项目代号、宠物品种）漏召回的问题；
-  2. **检索阶梯（`mem_search` FTS5 trigram + LIKE 回退）**：同时匹配记忆正文、`topic_key` 与 `keywords` 检索别名；命中 `item.keywords` 精确别名的 2 字词视为强相关命中；
-  3. **去重过滤**：自动排除已在当前会话 L1 快照（`frozenItemIds`）中注入过的条目，以及证据仅来自当前会话的回声条目；命中的 L2 条目自动递增 `hit_count` 与 `last_used_at`；
+  2. **检索阶梯（`mem_search` FTS5 trigram + LIKE 回退）**：同时匹配记忆正文、`topic_key` 与 `keywords` 检索别名；命中 `item.keywords` 精确别名的 2 字词视为强相关命中；**全量可搜（含其他 Bot 沉淀的记忆）**，Bot 视角下先取 Top-40 候选再按单调复合分（`score + boost`，本 Bot `+0.18` > 工作区通用 `+0.08` > 全局 `user` `+0.04` > 其他 Bot `0`）排序以保证严格弱序与传递性，命中其他 Bot 条目时标注 `[记忆 · <Bot名>]`；
+  3. **去重过滤**：自动排除已在当前 `(session_id, agent_id)` L1 快照（`frozenItemIds`）中注入过的条目，以及证据仅来自当前会话的回声条目；命中的 L2 条目自动递增 `hit_count` 与 `last_used_at`；
   4. **跨会话衔接（`[上次衔接]`）**：当用户发出「继续 / 接着上次 / 上次说到哪」等延续信号时，自动附带最近其他会话 `mem_episodes` 中非空的 `handoff` 衔接点与小结。
 
 ## 6. HTTP 接口
@@ -83,11 +91,11 @@ Memory v2 采用 **四层结构（L0–L3）**，通过「新会话前缀冻结 
 
 | 端点 | 方法 | 说明 |
 |---|---|---|
-| `/api/memory/items` | GET | 列出可读 scope 的记忆条目（默认 `status=active`） |
-| `/api/memory/items` | POST | 手动新建记忆条目（直接标记为 `authority='user_confirmed'`） |
+| `/api/memory/items` | GET | 列出可读 scope 的记忆条目（默认 `status=active`，可选 `agentId=<id\|workspace\|user>` 筛选，返回 `agentId`/`agentName`；`workspace` 仅含本工作区非 Bot 条目，`user` 仅含全局个人画像） |
+| `/api/memory/items` | POST | 手动新建记忆条目（直接标记为 `authority='user_confirmed'`，可选 `agentId` 归属工作区内具名 Bot） |
 | `/api/memory/items/:id` | GET / PATCH / DELETE | 查看单条 / 编辑确认（置 `user_confirmed`）/ 忘记（归档 + 写墓碑） |
 | `/api/memory/items/:id/promote` | POST | 将工作区记忆晋升为 `user` 全局记忆（`portable / personal / life_only`） |
-| `/api/memory/brief` | GET | 预览当前 scope 实时编译的 L1 核心画像（含 `markdown`、`usedItemIds`、`charCount`） |
+| `/api/memory/brief` | GET | 预览当前 scope 实时编译的 L1 核心画像（可选 `agentId` 预览指定 Bot 视角，含 `markdown`、`usedItemIds`、`charCount`） |
 | `/api/memory/episodes` | GET | 按更新时间倒序返回可读 scope 的 L3 会话足迹（含 `handoff` 与读写文件列表） |
 | `/api/memory/search` | GET | `q` + 可选 `files` 检索 L2 `item` / L3 `episode` / K2 `document` / L0 `source` |
 | `/api/memory/sources/:id` | GET | 查看 L0 原始捕获记录（受 read-policy 约束） |

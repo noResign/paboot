@@ -10041,6 +10041,10 @@ a.btn {
   color: var(--primary-deep);
   background: var(--primary-subtle);
 }
+.mem-tag.is-bot {
+  color: var(--primary-deep);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
 .mem-tag.is-warn {
   color: var(--warning);
   background: color-mix(in srgb, var(--warning) 14%, transparent);

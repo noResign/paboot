@@ -3,6 +3,7 @@ package com.noresign.paboot.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,6 +67,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.noresign.paboot.network.daemon.dto.AgentProfileDto
 import com.noresign.paboot.network.daemon.dto.MemoryBriefDto
 import com.noresign.paboot.network.daemon.dto.MemoryEpisodeDto
 import com.noresign.paboot.network.daemon.dto.MemoryItemDto
@@ -115,13 +117,76 @@ private fun dateLabel(timestamp: Long?): String {
     return SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(timestamp))
 }
 
+private data class MemorySourceFilterOption(
+    val id: String,
+    val label: String,
+    val count: Int,
+)
+
+private fun memoryBotLabel(item: MemoryItemDto): String? {
+    val agentId = item.agentId
+    if (agentId.isNullOrBlank()) return null
+    val agentName = item.agentName?.trim()
+    return if (agentName.isNullOrEmpty()) "Bot" else agentName
+}
+
+private fun buildSourceOptions(
+    items: List<MemoryItemDto>,
+    selectedSource: String,
+): List<MemorySourceFilterOption> {
+    val botCounts = LinkedHashMap<String, Pair<String, Int>>()
+    var workspaceCount = 0
+    var userCount = 0
+    for (item in items) {
+        if (item.scope == "user") {
+            userCount += 1
+            continue
+        }
+        val agentId = item.agentId
+        if (agentId.isNullOrBlank()) {
+            workspaceCount += 1
+        } else {
+            val label = memoryBotLabel(item) ?: "Bot"
+            val current = botCounts[agentId]
+            botCounts[agentId] = if (current == null) label to 1 else current.first to (current.second + 1)
+        }
+    }
+    if (botCounts.isEmpty() && userCount == 0 && selectedSource == "all") return emptyList()
+    val result = mutableListOf(MemorySourceFilterOption("all", "全部来源", items.size))
+    if (workspaceCount > 0 || selectedSource == "workspace") {
+        result.add(MemorySourceFilterOption("workspace", "工作区通用", workspaceCount))
+    }
+    if (userCount > 0 || selectedSource == "user") {
+        result.add(MemorySourceFilterOption("user", "全局个人", userCount))
+    }
+    botCounts.entries
+        .sortedWith(compareByDescending<Map.Entry<String, Pair<String, Int>>> { it.value.second }.thenBy { it.value.first })
+        .forEach { (agentId, info) ->
+            result.add(MemorySourceFilterOption("agent:$agentId", info.first, info.second))
+        }
+    return result
+}
+
+private fun matchesSource(item: MemoryItemDto, source: String): Boolean = when {
+    source == "all" -> true
+    source == "workspace" -> item.scope != "user" && item.agentId.isNullOrBlank()
+    source == "user" -> item.scope == "user"
+    source.startsWith("agent:") -> item.agentId == source.removePrefix("agent:")
+    else -> true
+}
+
 private fun matchesQuery(item: MemoryItemDto, query: String): Boolean {
     if (query.isBlank()) return true
     val needle = query.trim().lowercase()
+    val agentName = item.agentName.orEmpty()
     val haystack = buildString {
         append(item.content.lowercase())
         append('\n')
         append(item.topicKey.lowercase())
+        if (agentName.isNotEmpty()) {
+            append('\n')
+            append(agentName.lowercase())
+        }
         item.keywords.forEach {
             append('\n')
             append(it.lowercase())
@@ -134,10 +199,18 @@ private fun matchesQuery(item: MemoryItemDto, query: String): Boolean {
     return haystack.contains(needle)
 }
 
-private fun grouped(items: List<MemoryItemDto>, query: String): List<MemoryGroup> =
+private fun grouped(
+    items: List<MemoryItemDto>,
+    query: String,
+    sourceFilter: String = "all",
+): List<MemoryGroup> =
     MEMORY_GROUPS.mapNotNull { (category, label) ->
         val rows = items
-            .filter { it.category == category && matchesQuery(it, query) }
+            .filter {
+                it.category == category &&
+                    matchesSource(it, sourceFilter) &&
+                    matchesQuery(it, query)
+            }
             .sortedWith(
                 compareByDescending<MemoryItemDto> { it.authority == "user_confirmed" }
                     .thenByDescending { it.importance }
@@ -164,6 +237,7 @@ fun MemoryScreen(
     var forgetting by remember { mutableStateOf<MemoryItemDto?>(null) }
     var selected by remember { mutableStateOf<MemoryItemDto?>(null) }
     var query by remember { mutableStateOf("") }
+    var selectedSource by remember { mutableStateOf("all") }
     var collapsed by remember { mutableStateOf(setOf<String>()) }
     var briefExpanded by remember { mutableStateOf(false) }
 
@@ -224,7 +298,12 @@ fun MemoryScreen(
             }
 
             is MemoryUiState.Content -> {
-                val groups = remember(current.items, query) { grouped(current.items, query) }
+                val sourceOptions = remember(current.items, selectedSource) {
+                    buildSourceOptions(current.items, selectedSource)
+                }
+                val groups = remember(current.items, query, selectedSource) {
+                    grouped(current.items, query, selectedSource)
+                }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
@@ -246,12 +325,18 @@ fun MemoryScreen(
                             )
                         }
                     }
-                    current.brief?.takeIf { it.markdown.isNotBlank() }?.let { brief ->
+                    val showBriefCard =
+                        current.brief?.markdown?.isNotBlank() == true ||
+                            (current.briefAgentId != null && current.bots.isNotEmpty())
+                    if (showBriefCard) {
                         item(key = "brief") {
                             MemoryBriefCard(
-                                brief = brief,
+                                brief = current.brief,
+                                bots = current.bots,
+                                selectedAgentId = current.briefAgentId,
                                 expanded = briefExpanded,
                                 onToggle = { briefExpanded = !briefExpanded },
+                                onSelectAgent = { viewModel.selectBriefAgent(it) },
                             )
                         }
                     }
@@ -262,6 +347,17 @@ fun MemoryScreen(
                     }
                     item(key = "search") {
                         SearchField(query = query, onQueryChange = { query = it })
+                    }
+                    if (sourceOptions.size > 1) {
+                        item(key = "source-filter") {
+                            SourceFilterRow(
+                                options = sourceOptions,
+                                selected = selectedSource,
+                                onSelect = { next ->
+                                    selectedSource = if (next == selectedSource && next != "all") "all" else next
+                                },
+                            )
+                        }
                     }
 
                     if (current.items.isEmpty()) {
@@ -573,10 +669,16 @@ private fun MemorySettingsCard(settings: WorkspaceMemoryDto?) {
 
 @Composable
 private fun MemoryBriefCard(
-    brief: MemoryBriefDto,
+    brief: MemoryBriefDto?,
+    bots: List<AgentProfileDto>,
+    selectedAgentId: String?,
     expanded: Boolean,
     onToggle: () -> Unit,
+    onSelectAgent: (String?) -> Unit,
 ) {
+    val usedCount = brief?.usedItemIds?.size ?: 0
+    val charCount = brief?.charCount ?: 0
+    val markdown = brief?.markdown?.trim().orEmpty()
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -599,7 +701,7 @@ private fun MemoryBriefCard(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    "${brief.usedItemIds.size} 条 · ${brief.charCount} 字",
+                    "$usedCount 条 · $charCount 字",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -610,6 +712,28 @@ private fun MemoryBriefCard(
                     modifier = Modifier.size(18.dp),
                 )
             }
+            if (bots.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BriefPerspectiveChip(
+                        label = "通用视角",
+                        active = selectedAgentId == null,
+                        onClick = { onSelectAgent(null) },
+                    )
+                    bots.forEach { bot ->
+                        val suffix = if (bot.enabled) "" else "（停用）"
+                        BriefPerspectiveChip(
+                            label = "${bot.name}$suffix",
+                            active = selectedAgentId == bot.id,
+                            onClick = { onSelectAgent(bot.id) },
+                        )
+                    }
+                }
+            }
             if (expanded) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -617,11 +741,15 @@ private fun MemoryBriefCard(
                     color = MaterialTheme.colorScheme.surfaceVariant,
                 ) {
                     Text(
-                        brief.markdown.trim(),
+                        markdown.ifBlank { "当前视角下暂无默认带入的记忆。" },
                         modifier = Modifier.padding(12.dp),
                         style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        fontFamily = if (markdown.isNotBlank()) FontFamily.Monospace else FontFamily.Default,
+                        color = if (markdown.isNotBlank()) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
             } else {
@@ -632,6 +760,36 @@ private fun MemoryBriefCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun BriefPerspectiveChip(
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (active) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+    ) {
+        Text(
+            label,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = if (active) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
     }
 }
 
@@ -863,6 +1021,14 @@ private fun MemoryRow(
                         MaterialTheme.colorScheme.surfaceVariant
                     },
                 )
+                val botLabel = memoryBotLabel(item)
+                if (botLabel != null) {
+                    MemoryTag(
+                        botLabel,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    )
+                }
                 if (item.scope != currentScope && item.scopeLabel.isNotEmpty()) {
                     MemoryTag(
                         item.scopeLabel,
@@ -893,6 +1059,50 @@ private fun MemoryRow(
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp),
         )
+    }
+}
+
+@Composable
+private fun SourceFilterRow(
+    options: List<MemorySourceFilterOption>,
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        options.forEach { option ->
+            val active = option.id == selected
+            Surface(
+                shape = CircleShape,
+                color = if (active) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                ),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { onSelect(option.id) },
+            ) {
+                Text(
+                    "${option.label} ${option.count}",
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (active) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -989,6 +1199,14 @@ private fun MemoryDetail(
                     MaterialTheme.colorScheme.surfaceVariant
                 },
             )
+            val detailBotLabel = memoryBotLabel(item)
+            if (detailBotLabel != null) {
+                MemoryTag(
+                    "Bot · $detailBotLabel",
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                )
+            }
             if (item.scopeLabel.isNotEmpty()) {
                 MemoryTag(
                     item.scopeLabel,

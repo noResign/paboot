@@ -270,6 +270,7 @@ export function resolveMemoryIndexBlock(input: {
   policy: MemoryReadPolicy;
   store?: MemoryStore;
   sessionId?: string;
+  agentId?: string | null;
   includePrivate?: boolean;
   now?: number;
 }): ResolvedMemoryContextBlock | null {
@@ -286,6 +287,7 @@ export function resolveMemoryIndexBlock(input: {
       const frozen = resolveSessionMemoryPrompt(input.store, input.sessionId, input.policy, {
         ...(input.now === undefined ? {} : { now: input.now }),
         ...(input.includePrivate === undefined ? {} : { includePrivate: input.includePrivate }),
+        ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
       });
       content = frozen.content;
       itemIds = frozen.itemIds;
@@ -294,6 +296,7 @@ export function resolveMemoryIndexBlock(input: {
       const brief = buildMemoryBrief(input.store, input.policy, {
         ...(input.now === undefined ? {} : { now: input.now }),
         ...(input.includePrivate === undefined ? {} : { includePrivate: input.includePrivate }),
+        ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
       });
       if (brief) {
         content = `${brief.markdown}\n\n${MEMORY_INDEX}`;
@@ -324,6 +327,7 @@ export function buildMemoryIndexBlock(input: {
   policy: MemoryReadPolicy;
   store?: MemoryStore;
   sessionId?: string;
+  agentId?: string | null;
   includePrivate?: boolean;
   now?: number;
 }): SemanticContextBlock | null {
@@ -334,7 +338,7 @@ export function collectResolvedMemoryBlock(
   ctx: AppContext,
   session: SessionRow,
   workspace: WorkspaceRow,
-  options: { now?: number } = {},
+  options: { now?: number; agentId?: string | null } = {},
 ): ResolvedMemoryContextBlock | null {
   if (session.runtime === 'command') return null;
   if (!ctx.memory) return null;
@@ -349,6 +353,7 @@ export function collectResolvedMemoryBlock(
       policy,
       store: ctx.memory,
       sessionId: session.id,
+      ...(options.agentId === undefined ? {} : { agentId: options.agentId }),
       includePrivate: workspace.family === 'life',
       ...(options.now === undefined ? {} : { now: options.now }),
     });
@@ -363,7 +368,7 @@ export function collectMemoryIndexBlock(
   ctx: AppContext,
   session: SessionRow,
   workspace: WorkspaceRow,
-  options: { now?: number } = {},
+  options: { now?: number; agentId?: string | null } = {},
 ): SemanticContextBlock | null {
   return collectResolvedMemoryBlock(ctx, session, workspace, options)?.block ?? null;
 }
@@ -399,6 +404,8 @@ export function collectSharedRunContextBlocks(
     session: SessionRow;
     workspace: WorkspaceRow;
     planId?: string | null;
+    /** Owning Bot for Bot-perspective L1 memory prioritization; null for non-Bot. */
+    agentId?: string | null;
     /** Normalized current time for deterministic profile rendering/tests. */
     now?: number;
   },
@@ -420,6 +427,7 @@ export function collectSharedRunContextBlocks(
 
   const memory = collectMemoryIndexBlock(ctx, input.session, input.workspace, {
     ...(input.now === undefined ? {} : { now: input.now }),
+    ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
   });
   if (memory) blocks.push(memory);
 

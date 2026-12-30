@@ -1,15 +1,22 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../ipc/client';
 import { Icon } from '../../ui/Icon';
 import {
   buildCategoryChips,
+  buildMemoryBotOptions,
+  buildSourceChips,
+  createLatestRequestGate,
+  filterByMemorySource,
   filterMemoryEpisodes,
   filterMemoryItems,
   MEMORY_CATEGORY_LABEL,
   MEMORY_CATEGORY_SPECS,
+  memoryBotLabel,
   type MemoryCategoryFilter,
+  type MemorySourceFilter,
 } from './memoryList';
 import type {
+  AgentProfileDto,
   MemoryBriefDto,
   MemoryCategoryDto,
   MemoryEpisodeDto,
@@ -49,6 +56,9 @@ interface ItemDraft {
   content: string;
   keywordsText: string;
   sensitivity: MemorySensitivityDto;
+  /** Explicit owner for new items (`null` = workspace-wide); read-only display when editing. */
+  agentId: string | null;
+  agentLabel?: string | null;
 }
 
 function shortId(id: string): string {
@@ -123,8 +133,10 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
 
   const [tab, setTab] = useState<Tab>('items');
   const [items, setItems] = useState<MemoryItemDto[]>([]);
+  const [workspaceAgents, setWorkspaceAgents] = useState<AgentProfileDto[]>([]);
   const [episodes, setEpisodes] = useState<MemoryEpisodeDto[]>([]);
   const [brief, setBrief] = useState<MemoryBriefDto | null>(null);
+  const [briefRefreshTick, setBriefRefreshTick] = useState(0);
   const [status, setStatus] = useState<MemoryStatusDto | null>(null);
   const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [settings, setSettings] = useState<WorkspaceMemoryDto | null>(null);
@@ -132,6 +144,8 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const briefGateRef = useRef(createLatestRequestGate());
 
   const [showBriefPreview, setShowBriefPreview] = useState(false);
   const [showAdvancedControls, setShowAdvancedControls] = useState(false);
@@ -141,7 +155,9 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
   const [promoteClass, setPromoteClass] = useState<MemoryShareClassDto>('portable');
 
   const [query, setQuery] = useState('');
+  const [selectedSource, setSelectedSource] = useState<MemorySourceFilter>('all');
   const [selectedCategory, setSelectedCategory] = useState<MemoryCategoryFilter>('all');
+  const [briefAgentId, setBriefAgentId] = useState<string>('');
 
   const [selectedEpisodeId, setSelectedEpisodeId] = useState<string | null>(null);
 
@@ -153,16 +169,16 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
   const [selectedHitId, setSelectedHitId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const [itemsRes, episodesRes, briefRes, statusRes, settingsRes] = await Promise.all([
+    const [itemsRes, episodesRes, statusRes, settingsRes, agentsRes] = await Promise.all([
       api.memoryItems(scope),
       api.memoryEpisodes(scope),
-      api.memoryBrief(scope),
       api.memoryStatus(scope),
       api.workspaceMemory(workspaceId),
+      api.workspaceAgents(workspaceId, true),
     ]);
     setLoading(false);
     if (settingsRes.ok) setSettings(settingsRes.data);
-    if (briefRes.ok) setBrief(briefRes.data);
+    if (agentsRes.ok) setWorkspaceAgents(agentsRes.data.agents);
     if (episodesRes.ok) {
       setEpisodes(episodesRes.data.episodes);
       setSelectedEpisodeId((cur) =>
@@ -177,6 +193,8 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
     } else {
       setStatusUnavailable(true);
     }
+
+    setBriefRefreshTick((tick) => tick + 1);
 
     if (!itemsRes.ok) {
       const code = (itemsRes.data as { code?: string } | null)?.code;
@@ -195,6 +213,17 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Independent L1 brief loader with monotonic request guard so switching Bot
+  // perspective never reloads the whole panel and stale responses never win.
+  useEffect(() => {
+    const token = briefGateRef.current.next();
+    void (async () => {
+      const res = await api.memoryBrief(scope, briefAgentId || null);
+      if (!briefGateRef.current.isCurrent(token)) return;
+      if (res.ok) setBrief(res.data);
+    })();
+  }, [scope, briefAgentId, briefRefreshTick]);
 
   useEffect(() => {
     if (!notice) return;
@@ -215,17 +244,36 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
     [items, query],
   );
 
+  const sourceChips = useMemo(
+    () => buildSourceChips(queryFilteredItems, selectedSource),
+    [queryFilteredItems, selectedSource],
+  );
+
+  const sourceFilteredItems = useMemo(
+    () => filterByMemorySource(queryFilteredItems, selectedSource),
+    [queryFilteredItems, selectedSource],
+  );
+
+  const botOptions = useMemo(
+    () => buildMemoryBotOptions(workspaceAgents, items),
+    [workspaceAgents, items],
+  );
+  const localWritableBots = useMemo(
+    () => buildMemoryBotOptions(workspaceAgents),
+    [workspaceAgents],
+  );
+
   const categoryChips = useMemo(
-    () => buildCategoryChips(queryFilteredItems, isLife, selectedCategory),
-    [queryFilteredItems, isLife, selectedCategory],
+    () => buildCategoryChips(sourceFilteredItems, isLife, selectedCategory),
+    [sourceFilteredItems, isLife, selectedCategory],
   );
 
   const visibleItems = useMemo(
     () =>
       selectedCategory === 'all'
-        ? queryFilteredItems
-        : queryFilteredItems.filter((item) => item.category === selectedCategory),
-    [queryFilteredItems, selectedCategory],
+        ? sourceFilteredItems
+        : sourceFilteredItems.filter((item) => item.category === selectedCategory),
+    [sourceFilteredItems, selectedCategory],
   );
 
   const visibleEpisodes = useMemo(
@@ -282,6 +330,13 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
     setForgetId(null);
     setNotice(null);
     setError(null);
+    const filteredBotId = selectedSource.startsWith('agent:')
+      ? selectedSource.slice('agent:'.length)
+      : null;
+    const prefilledAgentId =
+      filteredBotId && localWritableBots.some((bot) => bot.id === filteredBotId)
+        ? filteredBotId
+        : null;
     setDraft({
       id: null,
       category: selectedCategory === 'all' ? defaultCategory : selectedCategory,
@@ -289,6 +344,7 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
       content: '',
       keywordsText: '',
       sensitivity: 'normal',
+      agentId: prefilledAgentId,
     });
   }
 
@@ -304,6 +360,8 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
       content: item.content,
       keywordsText: item.keywords.join(', '),
       sensitivity: item.sensitivity,
+      agentId: item.agentId ?? null,
+      agentLabel: memoryBotLabel(item),
     });
   }
 
@@ -328,6 +386,7 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
             ...(topicKey ? { topicKey } : {}),
             ...(keywords.length > 0 ? { keywords } : {}),
             sensitivity: draft.sensitivity,
+            ...(draft.agentId ? { agentId: draft.agentId } : {}),
           })
         : await api.updateMemoryItem(scope, draft.id, {
             category: draft.category,
@@ -348,6 +407,9 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
         : selectedCategory;
     if (nextCategory !== selectedCategory) {
       setSelectedCategory(nextCategory);
+    }
+    if (selectedSource !== 'all' && filterByMemorySource([savedItem], selectedSource).length === 0) {
+      setSelectedSource(savedItem.agentId ? `agent:${savedItem.agentId}` : 'workspace');
     }
     if (query.trim() && filterMemoryItems([savedItem], query).length === 0) {
       setQuery('');
@@ -744,6 +806,31 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
               </>
             ) : tab === 'items' ? (
               <>
+                {items.length > 0 && sourceChips.length > 1 && (
+                  <div className="mem-chips" role="tablist" aria-label="按来源筛选记忆">
+                    {sourceChips.map((chip) => {
+                      const active = selectedSource === chip.id;
+                      return (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          className={`mem-chip${active ? ' is-active' : ''}`}
+                          onClick={() =>
+                            setSelectedSource((cur) =>
+                              cur === chip.id && chip.id !== 'all' ? 'all' : chip.id,
+                            )
+                          }
+                        >
+                          <span>{chip.label}</span>
+                          <span className="mem-chip-count">{chip.count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {items.length > 0 && categoryChips.length > 1 && (
                   <div className="mem-chips" role="tablist" aria-label="按分类筛选记忆">
                     {categoryChips.map((chip) => {
@@ -828,6 +915,11 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
                               >
                                 {AUTHORITY_LABEL[item.authority]}
                               </span>
+                              {memoryBotLabel(item) && (
+                                <span className="mem-tag is-bot" title="由该 Bot 沉淀的专属记忆">
+                                  {memoryBotLabel(item)}
+                                </span>
+                              )}
                               {item.scope !== scope && item.scopeLabel && (
                                 <span className="mem-tag">{item.scopeLabel}</span>
                               )}
@@ -977,6 +1069,38 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
                         </label>
                       </div>
 
+                      {draft.id === null ? (
+                        <label className="mem-field">
+                          <span>记忆归属</span>
+                          <select
+                            className="mem-select"
+                            aria-label="记忆归属"
+                            style={{ height: 34, background: 'var(--surface-solid)' }}
+                            value={draft.agentId ?? ''}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                agentId: e.target.value || null,
+                              })
+                            }
+                          >
+                            <option value="">工作区通用（所有 Bot 共享）</option>
+                            {localWritableBots.map((bot) => (
+                              <option key={bot.id} value={bot.id}>
+                                Bot 专属：{bot.name}
+                                {!bot.enabled ? '（已停用）' : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ) : (
+                        draft.agentLabel && (
+                          <p className="hint" style={{ margin: 0, fontSize: 12 }}>
+                            当前归属：Bot · {draft.agentLabel}
+                          </p>
+                        )
+                      )}
+
                       <label className="mem-field">
                         <span>记忆内容</span>
                         <textarea
@@ -1061,13 +1185,31 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
                         </span>
                         {brief?.truncated && <span className="mem-tag">已按字数上限精简</span>}
                       </div>
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => setShowBriefPreview(false)}
-                      >
-                        返回详情
-                      </button>
+                      <div className="mem-head-btns">
+                        {botOptions.length > 0 && (
+                          <select
+                            className="mem-select"
+                            aria-label="预览视角"
+                            value={briefAgentId}
+                            onChange={(event) => setBriefAgentId(event.target.value)}
+                          >
+                            <option value="">通用视角</option>
+                            {botOptions.map((bot) => (
+                              <option key={bot.id} value={bot.id}>
+                                Bot 视角：{bot.name}
+                                {!bot.enabled ? '（已停用）' : ''}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => setShowBriefPreview(false)}
+                        >
+                          返回详情
+                        </button>
+                      </div>
                     </div>
 
                     <div className="mem-preview-callout">
@@ -1106,6 +1248,11 @@ export function MemoryPanel({ workspaceId, workspaceName, family, onClose }: Pro
                         >
                           {AUTHORITY_LABEL[selected.authority]}
                         </span>
+                        {memoryBotLabel(selected) && (
+                          <span className="mem-tag is-bot" title="由该 Bot 沉淀的专属记忆">
+                            Bot · {memoryBotLabel(selected)}
+                          </span>
+                        )}
                         <span className="mem-tag">{selected.scopeLabel}</span>
                         {selected.sensitivity === 'private' && (
                           <span className="mem-tag is-warn">私密</span>

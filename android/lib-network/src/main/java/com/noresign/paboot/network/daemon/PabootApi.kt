@@ -627,7 +627,10 @@ interface PabootApi {
     suspend fun memoryStatus(@Query("scope") scope: String): MemoryStatusDto
 
     @GET("api/memory/brief")
-    suspend fun memoryBrief(@Query("scope") scope: String): MemoryBriefDto
+    suspend fun memoryBrief(
+        @Query("scope") scope: String,
+        @Query("agentId") agentId: String? = null,
+    ): MemoryBriefDto
 
     @GET("api/memory/episodes")
     suspend fun memoryEpisodes(@Query("scope") scope: String): MemoryEpisodesResponse

@@ -3,6 +3,7 @@ package com.noresign.paboot.data.repository
 import com.noresign.paboot.data.local.SettingsStore
 import com.noresign.paboot.network.daemon.PabootApi
 import com.noresign.paboot.network.daemon.PabootClient
+import com.noresign.paboot.network.daemon.dto.AgentProfileDto
 import com.noresign.paboot.network.daemon.dto.MemoryBriefDto
 import com.noresign.paboot.network.daemon.dto.MemoryEpisodeDto
 import com.noresign.paboot.network.daemon.dto.MemoryItemDto
@@ -41,9 +42,17 @@ class MemoryRepository(
         return safeApiCall { api.workspaceMemory(workspaceId) }
     }
 
-    suspend fun brief(workspaceId: String): NetworkResult<MemoryBriefDto> {
+    suspend fun brief(workspaceId: String, agentId: String? = null): NetworkResult<MemoryBriefDto> {
         val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
-        return safeApiCall { api.memoryBrief(scope(workspaceId)) }
+        return safeApiCall { api.memoryBrief(scope(workspaceId), agentId) }
+    }
+
+    suspend fun localBots(workspaceId: String): NetworkResult<List<AgentProfileDto>> {
+        val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
+        return when (val r = safeApiCall { api.workspaceAgents(workspaceId, includeDisabled = "1") }) {
+            is NetworkResult.Success -> NetworkResult.Success(r.data.agents.filter { it.kind != "peer" })
+            is NetworkResult.Error -> r
+        }
     }
 
     suspend fun episodes(workspaceId: String): NetworkResult<List<MemoryEpisodeDto>> {

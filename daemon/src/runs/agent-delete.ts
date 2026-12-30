@@ -108,6 +108,9 @@ export async function deleteAgentProfile(ctx: AppContext, id: string): Promise<A
 
   removeAgent(ctx.db, id);
   removeExposure(ctx.db, id);
+  // Release Bot-attributed memories back to workspace-wide scope so they
+  // naturally follow the existing decay / GC lifecycle without data loss.
+  ctx.memory?.items.releaseAgentItems(id);
   void cleanupNativeSessions(ctx, discardedMemberSessions);
   return existing;
 }

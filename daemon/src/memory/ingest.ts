@@ -9,6 +9,8 @@ export interface CaptureRunInput {
   workspace: WorkspaceRow;
   messages: readonly MessageRow[];
   runId: string;
+  /** Owning Bot for 1:1 direct-bot sessions; null/omitted for group or non-Bot chats. */
+  agentId?: string | null;
   /** Effective switches for the workspace at capture time. */
   settings?: MemorySettingsRow;
 }
@@ -63,7 +65,10 @@ export function captureRunMessages(input: CaptureRunInput): number {
       messageId: message.id,
       occurredAt: message.created_at,
       content,
-      meta: { role: message.role },
+      meta: {
+        role: message.role,
+        ...(input.agentId ? { agentId: input.agentId } : {}),
+      },
     });
     if (result.created) captured += 1;
   }

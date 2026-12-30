@@ -3,6 +3,7 @@ package com.noresign.paboot.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.noresign.paboot.data.repository.MemoryRepository
+import com.noresign.paboot.network.daemon.dto.AgentProfileDto
 import com.noresign.paboot.network.daemon.dto.MemoryBriefDto
 import com.noresign.paboot.network.daemon.dto.MemoryEpisodeDto
 import com.noresign.paboot.network.daemon.dto.MemoryItemDto
@@ -21,6 +22,8 @@ sealed class MemoryUiState {
         val status: MemoryStatusDto?,
         val settings: WorkspaceMemoryDto? = null,
         val brief: MemoryBriefDto? = null,
+        val briefAgentId: String? = null,
+        val bots: List<AgentProfileDto> = emptyList(),
         val episodes: List<MemoryEpisodeDto> = emptyList(),
     ) : MemoryUiState()
     data class Error(val message: String) : MemoryUiState()
@@ -41,18 +44,27 @@ class MemoryViewModel(
     val message = _message.asStateFlow()
 
     private var workspaceId: String? = null
+    private var selectedBriefAgentId: String? = null
+    private var briefGeneration: Int = 0
 
     fun load(workspaceId: String, refresh: Boolean = false) {
+        if (this.workspaceId != workspaceId) {
+            selectedBriefAgentId = null
+        }
         this.workspaceId = workspaceId
         if (!refresh && _state.value is MemoryUiState.Content) return
         _state.value = MemoryUiState.Loading
+        val generation = ++briefGeneration
+        val targetBriefAgentId = selectedBriefAgentId
         viewModelScope.launch {
             val items = repository.list(workspaceId)
             val status = repository.status(workspaceId)
             val settings = repository.settings(workspaceId)
-            val brief = repository.brief(workspaceId)
+            val brief = repository.brief(workspaceId, targetBriefAgentId)
+            val bots = repository.localBots(workspaceId)
             val episodes = repository.episodes(workspaceId)
             val currentSettings = (settings as? NetworkResult.Success)?.data
+            val localBots = (bots as? NetworkResult.Success)?.data ?: emptyList()
             when {
                 items is NetworkResult.Error &&
                     items.apiCode == "memory_not_enabled" &&
@@ -61,16 +73,46 @@ class MemoryViewModel(
                     status = null,
                     settings = currentSettings,
                     brief = null,
+                    briefAgentId = targetBriefAgentId,
+                    bots = localBots,
                     episodes = emptyList(),
                 )
                 items is NetworkResult.Error -> _state.value = MemoryUiState.Error(friendlyError(items))
-                items is NetworkResult.Success -> _state.value = MemoryUiState.Content(
-                    items = items.data,
-                    status = (status as? NetworkResult.Success)?.data,
-                    settings = currentSettings,
-                    brief = (brief as? NetworkResult.Success)?.data,
-                    episodes = (episodes as? NetworkResult.Success)?.data ?: emptyList(),
-                )
+                items is NetworkResult.Success -> {
+                    val prevBrief = (_state.value as? MemoryUiState.Content)?.brief
+                    _state.value = MemoryUiState.Content(
+                        items = items.data,
+                        status = (status as? NetworkResult.Success)?.data,
+                        settings = currentSettings,
+                        brief = if (generation == briefGeneration) {
+                            (brief as? NetworkResult.Success)?.data
+                        } else {
+                            prevBrief
+                        },
+                        briefAgentId = selectedBriefAgentId,
+                        bots = localBots,
+                        episodes = (episodes as? NetworkResult.Success)?.data ?: emptyList(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectBriefAgent(agentId: String?) {
+        val currentWorkspaceId = workspaceId ?: return
+        if (selectedBriefAgentId == agentId) return
+        selectedBriefAgentId = agentId
+        val generation = ++briefGeneration
+        val current = _state.value
+        if (current is MemoryUiState.Content) {
+            _state.value = current.copy(briefAgentId = agentId)
+        }
+        viewModelScope.launch {
+            val result = repository.brief(currentWorkspaceId, agentId)
+            if (generation != briefGeneration) return@launch
+            val latest = _state.value
+            if (latest is MemoryUiState.Content && result is NetworkResult.Success) {
+                _state.value = latest.copy(brief = result.data, briefAgentId = agentId)
             }
         }
     }

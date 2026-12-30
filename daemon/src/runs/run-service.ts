@@ -38,6 +38,7 @@ import { configuredDefaultModel, configuredMemoryModel, resolveLlmModel } from '
 import { knowledgeContext } from './knowledge-context.js';
 import { memoryContext } from './memory-context.js';
 import { memoryRecall } from './memory-recall.js';
+import { resolveMemoryOwnerAgentId } from '../memory/types.js';
 import { planContext } from './plan-context.js';
 import {
   clearSpaceCapabilityTracking,
@@ -368,8 +369,9 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
     //     edited doc takes effect next turn while an unchanged block keeps the
     //     cache warm;
     //   otherwise → first-message prelude only (K0 behavior), never on resume.
+    const memoryAgentId = resolveMemoryOwnerAgentId(agent);
     const knowledge = knowledgeContext(ctx, session, workspace, runtime);
-    const memory = memoryContext(ctx, session, workspace, runtime);
+    const memory = memoryContext(ctx, session, workspace, runtime, memoryAgentId);
     const spaceCapabilityPrelude =
       input.trigger === 'peer' ? null : spaceCapabilityContext(ctx, session, workspace, runtime);
     // A session-bound plan is stable context; a turn-level reference is not
@@ -382,7 +384,7 @@ export function startSessionRun(ctx: AppContext, input: StartSessionRunInput): R
       turnPlanId && runtime !== 'builtin' && runtime !== 'command'
         ? planContext(ctx, session, workspace, runtime, turnPlanId)
         : null;
-    const recall = memoryRecall(ctx, session, workspace, prompt, runtime);
+    const recall = memoryRecall(ctx, session, workspace, prompt, runtime, memoryAgentId);
     // Only stable context goes into the (cacheable) system prompt. Per-turn
     // recall is appended to *this user message* instead: it changes every turn,
     // and putting it in the system block would invalidate the whole prefix.

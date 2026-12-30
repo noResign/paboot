@@ -46,22 +46,87 @@ private func memoryDateLabel(_ timestamp: Int64?) -> String {
     return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(timestamp) / 1000))
 }
 
+private struct MemorySourceOption: Equatable {
+    let id: String
+    let label: String
+    let count: Int
+}
+
+private func memoryBotLabel(_ item: MemoryItemDto) -> String? {
+    guard let agentId = item.agentId, !agentId.isEmpty else { return nil }
+    let trimmed = item.agentName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return trimmed.isEmpty ? "Bot" : trimmed
+}
+
+private func memorySourceOptions(_ items: [MemoryItemDto], selectedSource: String) -> [MemorySourceOption] {
+    var botCounts: [String: (label: String, count: Int)] = [:]
+    var workspaceCount = 0
+    var userCount = 0
+    for item in items {
+        if item.scope == "user" {
+            userCount += 1
+            continue
+        }
+        if let agentId = item.agentId, !agentId.isEmpty {
+            let label = memoryBotLabel(item) ?? "Bot"
+            let existing = botCounts[agentId]
+            botCounts[agentId] = (existing?.label ?? label, (existing?.count ?? 0) + 1)
+        } else {
+            workspaceCount += 1
+        }
+    }
+    if botCounts.isEmpty && userCount == 0 && selectedSource == "all" { return [] }
+    var options: [MemorySourceOption] = [
+        MemorySourceOption(id: "all", label: "全部来源", count: items.count)
+    ]
+    if workspaceCount > 0 || selectedSource == "workspace" {
+        options.append(MemorySourceOption(id: "workspace", label: "工作区通用", count: workspaceCount))
+    }
+    if userCount > 0 || selectedSource == "user" {
+        options.append(MemorySourceOption(id: "user", label: "全局个人", count: userCount))
+    }
+    let sortedBots = botCounts.sorted { lhs, rhs in
+        if lhs.value.count != rhs.value.count { return lhs.value.count > rhs.value.count }
+        return lhs.value.label < rhs.value.label
+    }
+    for (agentId, info) in sortedBots {
+        options.append(MemorySourceOption(id: "agent:\(agentId)", label: info.label, count: info.count))
+    }
+    return options
+}
+
+private func memoryMatchesSource(_ item: MemoryItemDto, source: String) -> Bool {
+    if source == "all" { return true }
+    if source == "workspace" { return item.scope != "user" && (item.agentId == nil || item.agentId?.isEmpty == true) }
+    if source == "user" { return item.scope == "user" }
+    if source.hasPrefix("agent:") {
+        let wanted = String(source.dropFirst("agent:".count))
+        return item.agentId == wanted
+    }
+    return true
+}
+
 private func memoryMatches(_ item: MemoryItemDto, query: String) -> Bool {
     let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     if needle.isEmpty { return true }
     let haystack = [
         item.content,
         item.topicKey,
+        item.agentName ?? "",
         item.keywords.joined(separator: "\n"),
         item.evidence.map { $0.quote ?? "" }.joined(separator: "\n"),
     ].joined(separator: "\n").lowercased()
     return haystack.contains(needle)
 }
 
-private func groupedMemory(_ items: [MemoryItemDto], query: String) -> [MemoryGroup] {
+private func groupedMemory(_ items: [MemoryItemDto], query: String, sourceFilter: String = "all") -> [MemoryGroup] {
     memoryGroupSpec.compactMap { spec in
         let rows = items
-            .filter { $0.category == spec.category && memoryMatches($0, query: query) }
+            .filter {
+                $0.category == spec.category &&
+                    memoryMatchesSource($0, source: sourceFilter) &&
+                    memoryMatches($0, query: query)
+            }
             .sorted { lhs, rhs in
                 let leftConfirmed = lhs.authority == "user_confirmed" ? 1 : 0
                 let rightConfirmed = rhs.authority == "user_confirmed" ? 1 : 0
@@ -82,15 +147,23 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
 
     private let statusLabel = UILabel()
     private let searchBar = UISearchBar()
+    private let sourceScrollView = UIScrollView()
+    private let sourceStack = UIStackView()
+    private var sourceBarHeightConstraint: NSLayoutConstraint?
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let emptyLabel = UILabel()
 
     private var items: [MemoryItemDto] = []
+    private var bots: [AgentProfileDto] = []
     private var groups: [MemoryGroup] = []
+    private var sourceOptions: [MemorySourceOption] = []
+    private var selectedSource = "all"
     private var status: MemoryStatusDto?
     private var settings: WorkspaceMemoryDto?
     private var brief: MemoryBriefDto?
+    private var briefAgentId: String?
+    private var briefGeneration = 0
     private var briefExpanded = false
     private var episodes: [MemoryEpisodeDto] = []
     private var statusUnavailable = false
@@ -128,10 +201,19 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
         statusLabel.textColor = Theme.Colors.textSecondary
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        searchBar.placeholder = "搜索内容、关键词或来源原话"
+        searchBar.placeholder = "搜索内容、关键词、Bot 或来源原话"
         searchBar.delegate = self
         searchBar.searchBarStyle = .minimal
         searchBar.translatesAutoresizingMaskIntoConstraints = false
+
+        sourceScrollView.showsHorizontalScrollIndicator = false
+        sourceScrollView.translatesAutoresizingMaskIntoConstraints = false
+        sourceScrollView.isHidden = true
+
+        sourceStack.axis = .horizontal
+        sourceStack.spacing = Spacing.xs
+        sourceStack.translatesAutoresizingMaskIntoConstraints = false
+        sourceScrollView.addSubview(sourceStack)
 
         tableView.dataSource = self
         tableView.delegate = self
@@ -152,9 +234,13 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
 
         view.addSubview(statusLabel)
         view.addSubview(searchBar)
+        view.addSubview(sourceScrollView)
         view.addSubview(tableView)
         view.addSubview(spinner)
         view.addSubview(emptyLabel)
+
+        let barHeight = sourceScrollView.heightAnchor.constraint(equalToConstant: 0)
+        sourceBarHeightConstraint = barHeight
 
         NSLayoutConstraint.activate([
             statusLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: Spacing.xs),
@@ -165,7 +251,17 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
             searchBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Spacing.sm),
             searchBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Spacing.sm),
 
-            tableView.topAnchor.constraint(equalTo: searchBar.bottomAnchor),
+            sourceScrollView.topAnchor.constraint(equalTo: searchBar.bottomAnchor),
+            sourceScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Spacing.lg),
+            sourceScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Spacing.lg),
+            barHeight,
+
+            sourceStack.topAnchor.constraint(equalTo: sourceScrollView.contentLayoutGuide.topAnchor, constant: 4),
+            sourceStack.bottomAnchor.constraint(equalTo: sourceScrollView.contentLayoutGuide.bottomAnchor, constant: -4),
+            sourceStack.leadingAnchor.constraint(equalTo: sourceScrollView.contentLayoutGuide.leadingAnchor),
+            sourceStack.trailingAnchor.constraint(equalTo: sourceScrollView.contentLayoutGuide.trailingAnchor),
+
+            tableView.topAnchor.constraint(equalTo: sourceScrollView.bottomAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -233,8 +329,21 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
                 settings = currentSettings
                 updateStatusLabel()
             }
-            if let currentBrief = try? await repository.brief(workspaceId: workspaceId) {
+            if let currentBots = try? await repository.localBots(workspaceId: workspaceId) {
                 guard generation == loadGeneration else { return }
+                bots = currentBots
+                if let selectedId = briefAgentId, !currentBots.contains(where: { $0.id == selectedId }) {
+                    briefAgentId = nil
+                }
+            }
+            let targetBriefAgentId = briefAgentId
+            briefGeneration += 1
+            let currentBriefGeneration = briefGeneration
+            if let currentBrief = try? await repository.brief(
+                workspaceId: workspaceId,
+                agentId: targetBriefAgentId
+            ) {
+                guard generation == loadGeneration && currentBriefGeneration == briefGeneration else { return }
                 brief = currentBrief
                 rebuildGroups()
             }
@@ -279,10 +388,51 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
         return "\n" + parts.joined(separator: " · ")
     }
 
+    private func rebuildSourceBar() {
+        let nextOptions = memorySourceOptions(items, selectedSource: selectedSource)
+        sourceOptions = nextOptions
+        let visible = nextOptions.count > 1
+        sourceScrollView.isHidden = !visible
+        sourceBarHeightConstraint?.constant = visible ? 38 : 0
+
+        sourceStack.arrangedSubviews.forEach {
+            sourceStack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        guard visible else { return }
+
+        for (index, option) in nextOptions.enumerated() {
+            let active = option.id == selectedSource
+            var config = UIButton.Configuration.filled()
+            config.title = "\(option.label) \(option.count)"
+            config.cornerStyle = .capsule
+            config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
+            config.baseBackgroundColor = active ? Theme.Colors.primarySubtle : Theme.Colors.surface
+            config.baseForegroundColor = active ? Theme.Colors.primaryDeep : Theme.Colors.textSecondary
+            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var attrs = incoming
+                attrs.font = Typography.caption
+                return attrs
+            }
+            let button = UIButton(configuration: config)
+            button.tag = index
+            button.addTarget(self, action: #selector(didTapSourceChip(_:)), for: .touchUpInside)
+            sourceStack.addArrangedSubview(button)
+        }
+    }
+
+    @objc private func didTapSourceChip(_ sender: UIButton) {
+        guard sender.tag >= 0 && sender.tag < sourceOptions.count else { return }
+        let tapped = sourceOptions[sender.tag].id
+        selectedSource = (tapped == selectedSource && tapped != "all") ? "all" : tapped
+        rebuildGroups()
+    }
+
     private func rebuildGroups() {
-        groups = groupedMemory(items, query: query)
+        rebuildSourceBar()
+        groups = groupedMemory(items, query: query, sourceFilter: selectedSource)
         emptyLabel.isHidden = !groups.isEmpty || showsBrief || showsEpisodes
-        emptyLabel.text = query.isEmpty
+        emptyLabel.text = (query.isEmpty && selectedSource == "all")
             ? "还没有记忆。开启当前工作区的记忆并配置记忆模型后，对话会自动归纳。"
             : "没有匹配的记忆。"
         UIView.performWithoutAnimation { tableView.reloadData() }
@@ -293,9 +443,64 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
         rebuildGroups()
     }
 
+    private func switchBriefAgent(_ agentId: String?) {
+        guard briefAgentId != agentId else { return }
+        briefAgentId = agentId
+        briefGeneration += 1
+        let generation = briefGeneration
+        if let section = briefSection {
+            tableView.reloadSections(IndexSet(integer: section), with: .none)
+        }
+        Task {
+            let nextBrief = try? await repository.brief(
+                workspaceId: workspaceId,
+                agentId: agentId
+            )
+            guard generation == briefGeneration else { return }
+            if let nextBrief {
+                brief = nextBrief
+            }
+            rebuildGroups()
+        }
+    }
+
+    private func presentBriefPerspectivePicker() {
+        let sheet = UIAlertController(
+            title: "选择画像预览视角",
+            message: "查看新开对话时对应视角默认带入的核心记忆",
+            preferredStyle: .actionSheet
+        )
+        sheet.addAction(UIAlertAction(title: "通用视角\(briefAgentId == nil ? " ✓" : "")", style: .default) { [weak self] _ in
+            self?.switchBriefAgent(nil)
+        })
+        for bot in bots {
+            let disabled = bot.enabled ? "" : "（停用）"
+            let check = briefAgentId == bot.id ? " ✓" : ""
+            sheet.addAction(UIAlertAction(title: "Bot：\(bot.name)\(disabled)\(check)", style: .default) { [weak self] _ in
+                self?.switchBriefAgent(bot.id)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        }
+        present(sheet, animated: true)
+    }
+
+    private var currentBriefPerspectiveLabel: String {
+        guard let briefAgentId,
+              let bot = bots.first(where: { $0.id == briefAgentId }) else {
+            return "通用视角"
+        }
+        return "Bot：\(bot.name)\(bot.enabled ? "" : "（停用）")"
+    }
+
     private var showsBrief: Bool {
-        guard let brief else { return false }
-        return !brief.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if let brief, !brief.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        return briefAgentId != nil && !bots.isEmpty
     }
 
     private var showsEpisodes: Bool { !episodes.isEmpty }
@@ -322,8 +527,10 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        if let briefSection, section == briefSection, let brief {
-            return "新对话默认带入（\(brief.usedItemIds.count) 条 · \(brief.charCount) 字）"
+        if let briefSection, section == briefSection {
+            let count = brief?.usedItemIds.count ?? 0
+            let chars = brief?.charCount ?? 0
+            return "新对话默认带入（\(count) 条 · \(chars) 字）"
         }
         if let episodesSection, section == episodesSection {
             return "最近会话足迹（只读）"
@@ -333,25 +540,41 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        if let briefSection, section == briefSection { return 1 }
+        if let briefSection, section == briefSection { return bots.isEmpty ? 1 : 2 }
         if let episodesSection, section == episodesSection { return episodes.count }
         return groups[groupIndex(for: section)].items.count
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        if let briefSection, indexPath.section == briefSection, let brief {
+        if let briefSection, indexPath.section == briefSection {
+            if !bots.isEmpty && indexPath.row == 0 {
+                let cell = tableView.dequeueReusableCell(withIdentifier: "memory-brief-perspective")
+                    ?? UITableViewCell(style: .value1, reuseIdentifier: "memory-brief-perspective")
+                cell.textLabel?.text = "预览视角"
+                cell.textLabel?.font = Typography.body
+                cell.textLabel?.textColor = Theme.Colors.textPrimary
+                cell.detailTextLabel?.text = currentBriefPerspectiveLabel
+                cell.detailTextLabel?.font = Typography.caption
+                cell.detailTextLabel?.textColor = Theme.Colors.primaryDeep
+                cell.accessoryType = .disclosureIndicator
+                cell.backgroundColor = Theme.Colors.surface
+                return cell
+            }
             let cell = tableView.dequeueReusableCell(withIdentifier: "memory-brief")
                 ?? UITableViewCell(style: .subtitle, reuseIdentifier: "memory-brief")
+            let trimmed = brief?.markdown.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if briefExpanded {
-                cell.textLabel?.text = brief.markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+                cell.textLabel?.text = trimmed.isEmpty ? "当前视角下暂无默认带入的记忆。" : trimmed
                 cell.textLabel?.numberOfLines = 0
                 cell.textLabel?.font = Typography.caption
                 cell.detailTextLabel?.text = "点击收起"
             } else {
-                cell.textLabel?.text = "每次开启新对话时自动带入的核心记忆摘要"
+                cell.textLabel?.text = trimmed.isEmpty
+                    ? "当前视角下暂无默认带入的记忆"
+                    : "每次开启新对话时自动带入的核心记忆摘要"
                 cell.textLabel?.numberOfLines = 2
                 cell.textLabel?.font = Typography.body
-                cell.detailTextLabel?.text = "点击展开查看完整带入内容"
+                cell.detailTextLabel?.text = trimmed.isEmpty ? "可切换其他视角查看" : "点击展开查看完整带入内容"
             }
             cell.textLabel?.textColor = Theme.Colors.textPrimary
             cell.detailTextLabel?.font = Typography.caption
@@ -398,13 +621,14 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
         cell.textLabel?.numberOfLines = 2
         cell.textLabel?.font = Typography.body
         cell.textLabel?.textColor = Theme.Colors.textPrimary
+        let botSuffix = memoryBotLabel(item).map { " · Bot \($0)" } ?? ""
         let privateLabel = item.sensitivity == "private" ? " · 私密" : ""
         let scopeLabel =
             item.scope != "workspace:\(workspaceId)" && !item.scopeLabel.isEmpty
                 ? " · \(item.scopeLabel)"
                 : ""
         cell.detailTextLabel?.text =
-            "\(memoryAuthorityLabel(item))\(scopeLabel)\(privateLabel) · #\(shortItemId(item.id)) · \(memoryDateLabel(item.updatedAt))"
+            "\(memoryAuthorityLabel(item))\(botSuffix)\(scopeLabel)\(privateLabel) · #\(shortItemId(item.id)) · \(memoryDateLabel(item.updatedAt))"
         cell.detailTextLabel?.font = Typography.caption
         cell.detailTextLabel?.textColor = Theme.Colors.textSecondary
         cell.accessoryType = .disclosureIndicator
@@ -415,6 +639,10 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         if let briefSection, indexPath.section == briefSection {
+            if !bots.isEmpty && indexPath.row == 0 {
+                presentBriefPerspectivePicker()
+                return
+            }
             briefExpanded.toggle()
             tableView.reloadSections(IndexSet(integer: briefSection), with: .automatic)
             return
@@ -513,10 +741,11 @@ private final class MemoryDetailViewController: UIViewController {
         }
 
         let badge = UILabel()
+        let botSuffix = memoryBotLabel(item).map { " · Bot \($0)" } ?? ""
         let privateLabel = item.sensitivity == "private" ? " · 私密" : ""
         let scopeLabel = !item.scopeLabel.isEmpty ? " · \(item.scopeLabel)" : ""
         badge.text =
-            "\(memoryCategoryLabel(item.category)) · \(memoryAuthorityLabel(item))\(scopeLabel)\(privateLabel) · #mem_\(shortItemId(item.id))"
+            "\(memoryCategoryLabel(item.category)) · \(memoryAuthorityLabel(item))\(botSuffix)\(scopeLabel)\(privateLabel) · #mem_\(shortItemId(item.id))"
         badge.font = Typography.caption
         badge.textColor = Theme.Colors.textSecondary
         badge.numberOfLines = 0

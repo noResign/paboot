@@ -61,6 +61,7 @@ export class MemoryItemRepo {
     const topicKey = normalizeTopicKey(input.topicKey, content);
     const authority = input.authority ?? 'derived';
     const keywords = normalizeKeywords(input.keywords);
+    const agentId = input.scope === 'user' ? null : (input.agentId ?? null);
 
     if (authority === 'user_confirmed') {
       this.root.sources.removeTopicTombstone(input.scope, topicKey);
@@ -73,10 +74,13 @@ export class MemoryItemRepo {
         ? this.getItem(input.targetId)
         : undefined;
     const validTarget =
-      byTarget && byTarget.scope === input.scope && byTarget.status === 'active'
+      byTarget &&
+      byTarget.scope === input.scope &&
+      byTarget.status === 'active' &&
+      byTarget.agentId === agentId
         ? byTarget
         : undefined;
-    const byTopic = this.findActiveByTopic(input.scope, input.category, topicKey);
+    const byTopic = this.findActiveByTopic(input.scope, input.category, topicKey, agentId);
     const existing = validTarget ?? byTopic;
 
     const now = Date.now();
@@ -151,15 +155,16 @@ export class MemoryItemRepo {
       this.sql
         .prepare(
           `INSERT INTO mem_items
-             (id, scope, end_id, category, topic_key, content, keywords_json,
+             (id, scope, end_id, agent_id, category, topic_key, content, keywords_json,
               authority, share_class, promoted_from, confidence, importance,
               sensitivity, status, hit_count, last_used_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
         )
         .run(
           id,
           input.scope,
           input.endId ?? null,
+          agentId,
           input.category,
           topicKey,
           content,
@@ -205,14 +210,15 @@ export class MemoryItemRepo {
     scope: MemoryScope,
     category: MemoryCategory,
     topicKey: string,
+    agentId: string | null = null,
   ): MemoryItem | undefined {
     const row = this.sql
       .prepare(
         `SELECT ${ITEM_COLUMNS} FROM mem_items
-          WHERE scope = ? AND category = ? AND topic_key = ? AND status = 'active'
+          WHERE scope = ? AND COALESCE(agent_id, '') = ? AND category = ? AND topic_key = ? AND status = 'active'
           LIMIT 1`,
       )
-      .get(scope, category, topicKey) as unknown as RawItem | undefined;
+      .get(scope, agentId ?? '', category, topicKey) as unknown as RawItem | undefined;
     return row ? mapItem(row) : undefined;
   }
 
@@ -264,7 +270,12 @@ export class MemoryItemRepo {
     this.sql.exec('BEGIN');
     try {
       if (nextStatus === 'active') {
-        const collision = this.findActiveByTopic(current.scope, nextCategory, nextTopicKey);
+        const collision = this.findActiveByTopic(
+          current.scope,
+          nextCategory,
+          nextTopicKey,
+          current.agentId,
+        );
         if (collision && collision.id !== id) {
           this.archiveDuplicateInto(collision.id, id, now);
         }
@@ -496,24 +507,82 @@ export class MemoryItemRepo {
     return only;
   }
 
-  getSessionSnapshot(sessionId: string): MemorySessionSnapshot | undefined {
+  /**
+   * Release all memories attributed to a deleted Bot by clearing `agent_id` so
+   * they become workspace-wide memories and naturally follow the existing decay
+   * / GC lifecycle. Preserves `updated_at` so ageing derived items are not
+   * artificially refreshed. When clearing `agent_id` collides with an existing
+   * active workspace-wide item on `(scope, category, topic_key)`, disambiguates
+   * the released row's `topic_key` with a short id suffix.
+   */
+  releaseAgentItems(agentId: string): number {
+    if (!agentId) return 0;
+    const rows = this.sql
+      .prepare(`SELECT ${ITEM_COLUMNS} FROM mem_items WHERE agent_id = ?`)
+      .all(agentId) as unknown as RawItem[];
+    const items = rows.map(mapItem);
+
+    this.sql.exec('BEGIN');
+    try {
+      const clearSimple = this.sql.prepare(`UPDATE mem_items SET agent_id = NULL WHERE id = ?`);
+      const clearWithTopic = this.sql.prepare(
+        `UPDATE mem_items SET agent_id = NULL, topic_key = ? WHERE id = ?`,
+      );
+      for (const item of items) {
+        if (item.status !== 'active') {
+          clearSimple.run(item.id);
+          continue;
+        }
+        const collision = this.findActiveByTopic(item.scope, item.category, item.topicKey, null);
+        if (!collision || collision.id === item.id) {
+          clearSimple.run(item.id);
+        } else {
+          const suffix = item.id.replace(/-/g, '').slice(0, 6);
+          let candidate = `${item.topicKey.slice(0, 57)}-${suffix}`;
+          let counter = 1;
+          while (this.findActiveByTopic(item.scope, item.category, candidate, null)) {
+            candidate = `${item.topicKey.slice(0, 54)}-${suffix}${counter}`;
+            counter += 1;
+          }
+          clearWithTopic.run(candidate, item.id);
+          const refreshed = this.getItem(item.id);
+          if (refreshed) this.root.search.refreshItemIndex(refreshed);
+        }
+      }
+      this.sql.prepare(`DELETE FROM mem_session_snapshots WHERE agent_id = ?`).run(agentId);
+      this.sql.exec('COMMIT');
+      return items.length;
+    } catch (err) {
+      this.sql.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  getSessionSnapshot(
+    sessionId: string,
+    agentId: string | null = null,
+  ): MemorySessionSnapshot | undefined {
+    const key = agentId ?? '';
     const row = this.sql
       .prepare(
-        `SELECT session_id AS sessionId, scope, markdown, item_ids_json AS itemIdsJson,
-                truncated, created_at AS createdAt
-           FROM mem_session_snapshots WHERE session_id = ?`,
+        `SELECT session_id AS sessionId, agent_id AS agentId, scope, markdown,
+                item_ids_json AS itemIdsJson, truncated, created_at AS createdAt
+           FROM mem_session_snapshots WHERE session_id = ? AND agent_id = ?`,
       )
-      .get(sessionId) as unknown as RawSessionSnapshot | undefined;
+      .get(sessionId, key) as unknown as RawSessionSnapshot | undefined;
     return row ? mapSessionSnapshot(row) : undefined;
   }
 
-  saveSessionSnapshot(snapshot: MemorySessionSnapshot): void {
+  saveSessionSnapshot(
+    snapshot: Omit<MemorySessionSnapshot, 'agentId'> & { agentId?: string | null },
+  ): void {
+    const agentKey = snapshot.agentId ?? '';
     this.sql
       .prepare(
         `INSERT INTO mem_session_snapshots
-           (session_id, scope, markdown, item_ids_json, truncated, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(session_id) DO UPDATE SET
+           (session_id, agent_id, scope, markdown, item_ids_json, truncated, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(session_id, agent_id) DO UPDATE SET
            scope = excluded.scope,
            markdown = excluded.markdown,
            item_ids_json = excluded.item_ids_json,
@@ -522,6 +591,7 @@ export class MemoryItemRepo {
       )
       .run(
         snapshot.sessionId,
+        agentKey,
         snapshot.scope,
         snapshot.markdown,
         JSON.stringify(snapshot.itemIds),

@@ -20,6 +20,8 @@ data class MemoryItemDto(
     val scope: String = "",
     val scopeLabel: String = "",
     val endId: String? = null,
+    val agentId: String? = null,
+    val agentName: String? = null,
     val category: String = "context",
     val topicKey: String = "",
     val content: String = "",
@@ -55,6 +57,7 @@ data class CreateMemoryItemRequest(
     val topicKey: String? = null,
     val keywords: List<String>? = null,
     val sensitivity: String? = null,
+    val agentId: String? = null,
 )
 
 @Serializable

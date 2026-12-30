@@ -20,6 +20,8 @@ public struct MemoryItemDto: Decodable, Equatable, Sendable {
     public let scope: String
     public let scopeLabel: String
     public let endId: String?
+    public let agentId: String?
+    public let agentName: String?
     public let category: String
     public let topicKey: String
     public let content: String
@@ -43,6 +45,8 @@ public struct MemoryItemDto: Decodable, Equatable, Sendable {
         scope = try container.decodeIfPresent(String.self, forKey: .scope) ?? ""
         scopeLabel = try container.decodeIfPresent(String.self, forKey: .scopeLabel) ?? ""
         endId = try container.decodeIfPresent(String.self, forKey: .endId)
+        agentId = try container.decodeIfPresent(String.self, forKey: .agentId)
+        agentName = try container.decodeIfPresent(String.self, forKey: .agentName)
         category = try container.decodeIfPresent(String.self, forKey: .category) ?? "context"
         topicKey = try container.decodeIfPresent(String.self, forKey: .topicKey) ?? ""
         content = try container.decodeIfPresent(String.self, forKey: .content) ?? ""
@@ -62,7 +66,7 @@ public struct MemoryItemDto: Decodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, scope, scopeLabel, endId, category, topicKey, content, keywords, authority
+        case id, scope, scopeLabel, endId, agentId, agentName, category, topicKey, content, keywords, authority
         case shareClass, promotedFrom, confidence, importance, sensitivity, status
         case hitCount, lastUsedAt, evidence, createdAt, updatedAt
     }
@@ -100,19 +104,22 @@ public struct CreateMemoryItemRequest: Encodable, Equatable, Sendable {
     public let topicKey: String?
     public let keywords: [String]?
     public let sensitivity: String?
+    public let agentId: String?
 
     public init(
         category: String,
         content: String,
         topicKey: String? = nil,
         keywords: [String]? = nil,
-        sensitivity: String? = nil
+        sensitivity: String? = nil,
+        agentId: String? = nil
     ) {
         self.category = category
         self.content = content
         self.topicKey = topicKey
         self.keywords = keywords
         self.sensitivity = sensitivity
+        self.agentId = agentId
     }
 }
 

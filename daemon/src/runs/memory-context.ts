@@ -24,10 +24,11 @@ export function memoryContext(
   session: SessionRow,
   workspace: WorkspaceRow,
   runtime: string = session.runtime,
+  agentId: string | null = null,
 ): RunMemoryContext | null {
   if (!ctx.memory) return null;
   if (runtime === 'builtin') return null;
-  const resolved = collectResolvedMemoryBlock(ctx, session, workspace);
+  const resolved = collectResolvedMemoryBlock(ctx, session, workspace, { agentId });
   if (!resolved) return null;
   const prelude = renderContextPrelude(
     semanticBlocksToSections([resolved.block]),

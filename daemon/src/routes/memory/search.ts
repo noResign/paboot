@@ -1,6 +1,7 @@
 import type { Express } from 'express';
 import type { AppContext } from '../../app/context.js';
 import { buildMemoryBrief } from '../../memory/brief.js';
+import { resolveMemoryOwnerAgentId } from '../../memory/types.js';
 import { configuredMemoryModel, normalizeMemoryModelSelection } from '../../memory/model.js';
 import { itemAllowed, scopeAllowsSensitivity } from '../../memory/read-policy.js';
 import { effectiveMemorySettings } from '../../memory/settings.js';
@@ -33,9 +34,19 @@ export function registerMemorySearchRoutes(app: Express, ctx: AppContext): void 
   app.get('/api/memory/brief', (req, res) => {
     const target = resolveScope(ctx, req, res, { allowDisabled: true });
     if (!target) return;
+    const rawAgentId = typeof req.query['agentId'] === 'string' ? req.query['agentId'].trim() : '';
+    let briefAgentId: string | null = null;
+    if (rawAgentId) {
+      const agent = ctx.db.agents.getAgent(rawAgentId);
+      briefAgentId =
+        agent && (!target.workspace || agent.workspace_id === target.workspace.id)
+          ? resolveMemoryOwnerAgentId(agent)
+          : null;
+    }
     const brief = buildMemoryBrief(ctx.memory!, target.policy, {
       scope: target.scope,
       includePrivate: target.workspace?.family !== 'dev',
+      ...(briefAgentId ? { agentId: briefAgentId } : {}),
     });
     if (!brief) {
       res.json(emptyBrief(target.scope));

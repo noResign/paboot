@@ -8,11 +8,12 @@ import type {
   MemorySessionMode,
   MemoryShareClass,
 } from '../../memory/types.js';
+import { resolveMemoryOwnerAgentId } from '../../memory/types.js';
 import type {
   MemoryItemResponse,
   MemoryItemsResponse,
 } from '../../types/api.js';
-import { toMemoryItemDto } from './dto.js';
+import { createMemoryDtoCache, toMemoryItemDto } from './dto.js';
 import {
   isItemStatus,
   isMemoryCategory,
@@ -41,7 +42,18 @@ export function registerMemoryItemRoutes(app: Express, ctx: AppContext): void {
       res.status(400).json({ error: 'invalid memory item status', code: 'bad_request' });
       return;
     }
-    const items = memoryItemsFor(ctx, target, statusRaw).map((item) => toMemoryItemDto(ctx, item));
+    const agentFilter = typeof req.query['agentId'] === 'string' ? req.query['agentId'].trim() : '';
+    const filtered = memoryItemsFor(ctx, target, statusRaw).filter((item) => {
+      if (!agentFilter) return true;
+      if (agentFilter === 'workspace') return item.scope !== 'user' && item.agentId === null;
+      if (agentFilter === 'user') return item.scope === 'user';
+      return item.agentId === agentFilter;
+    });
+    const workspaceIds = target.policy.scopes
+      .map((s) => (s.scope.startsWith('workspace:') ? s.scope.slice('workspace:'.length) : null))
+      .filter((id): id is string => id !== null);
+    const cache = createMemoryDtoCache(ctx, workspaceIds);
+    const items = filtered.map((item) => toMemoryItemDto(ctx, item, cache));
     res.json({ items } satisfies MemoryItemsResponse);
   });
 
@@ -87,10 +99,26 @@ export function registerMemoryItemRoutes(app: Express, ctx: AppContext): void {
     }
     const topicKey = typeof body['topicKey'] === 'string' ? body['topicKey'].trim() : undefined;
     const keywords = parseKeywords(body['keywords']);
+    let agentId: string | null = null;
+    if (body['agentId'] !== undefined && body['agentId'] !== null && body['agentId'] !== '') {
+      if (typeof body['agentId'] !== 'string' || target.scope === 'user' || !target.workspace) {
+        res.status(400).json({ error: 'invalid agentId for this memory scope', code: 'bad_request' });
+        return;
+      }
+      const agent = ctx.db.agents.getAgent(body['agentId'].trim());
+      const resolvedOwner =
+        agent && agent.workspace_id === target.workspace.id ? resolveMemoryOwnerAgentId(agent) : null;
+      if (!resolvedOwner) {
+        res.status(400).json({ error: 'bot not found in workspace', code: 'bad_request' });
+        return;
+      }
+      agentId = resolvedOwner;
+    }
 
     const created = ctx.memory!.items.upsertItem({
       scope: target.scope,
       endId: null,
+      agentId,
       category,
       topicKey,
       content,
@@ -240,6 +268,10 @@ export function registerMemoryItemRoutes(app: Express, ctx: AppContext): void {
       });
       return;
     }
+    const directAgent = session.direct_agent_id
+      ? ctx.db.agents.getAgent(session.direct_agent_id)
+      : undefined;
+    const rememberAgentId = resolveMemoryOwnerAgentId(directAgent);
     const result = ctx.memory!.sources.insertSource({
       scope: scoped,
       workspaceId: workspace.id,
@@ -251,12 +283,16 @@ export function registerMemoryItemRoutes(app: Express, ctx: AppContext): void {
       occurredAt: message.created_at,
       content,
       status: 'extracted',
-      meta: { rememberedFromMessageId: message.id },
+      meta: {
+        rememberedFromMessageId: message.id,
+        ...(rememberAgentId ? { agentId: rememberAgentId } : {}),
+      },
     });
     const item = ctx.memory!.items.upsertItem(
       {
         scope: scoped,
         endId,
+        agentId: rememberAgentId,
         category: workspace.family === 'dev' ? 'convention' : 'context',
         content: content.slice(0, 240),
         authority: 'user_confirmed',

@@ -52,6 +52,7 @@ export function memoryRecall(
   workspace: WorkspaceRow,
   prompt: string,
   runtime: string = session.runtime,
+  agentId: string | null = null,
 ): RunMemoryRecall | null {
   if (!ctx.memory) return null;
   if (runtime === 'command') return null;
@@ -73,17 +74,21 @@ export function memoryRecall(
     const terms = query.split(' ').filter((term) => Array.from(term).length >= 2);
     if (query === '' && !cue) return null;
 
-    const frozenSnapshot = ctx.memory.items.getSessionSnapshot(session.id);
+    const frozenSnapshot = ctx.memory.items.getSessionSnapshot(session.id, agentId);
     const frozenItemIds = new Set(frozenSnapshot?.itemIds ?? []);
 
-    const hits =
+    const rawHits =
       query === ''
         ? []
         : ctx.memory.search.searchMemory({
             scopes: policy.scopes.map((item) => item.scope),
             query,
-            limit: 20,
+            limit: 40,
           });
+    // For a Bot run, rank by a single monotonic composite score (raw relevance
+    // + deterministic ownership boost) so ordering is transitive and stable,
+    // while still allowing cross-Bot hits when their relevance clearly wins.
+    const hits = agentId ? sortRecallHitsForAgent(ctx, rawHits, agentId) : rawHits;
 
     const lines: string[] = [];
     const seen = new Set<string>();
@@ -143,7 +148,7 @@ export function memoryRecall(
         drop({ kind: hitKind(hit.kind), refId: hit.refId, reason: 'not_relevant' });
         continue;
       }
-      const line = renderHit(ctx, hit, policy);
+      const line = renderHit(ctx, hit, policy, agentId);
       if (!line) {
         drop({ kind: hitKind(hit.kind), refId: hit.refId, reason: 'render_rejected' });
         continue;
@@ -198,15 +203,88 @@ export function memoryRecall(
   }
 }
 
+const OWN_BOT_RECALL_BOOST = 0.18;
+const WORKSPACE_GENERAL_RECALL_BOOST = 0.08;
+const NON_ITEM_RECALL_BOOST = 0.06;
+const USER_SCOPE_RECALL_BOOST = 0.04;
+
+export interface RecallSortableHit {
+  kind: string;
+  refId: string;
+  score: number;
+}
+
+/**
+ * Pure monotonic composite score for Bot-perspective recall ordering.
+ * Guarantees strict weak ordering (transitivity & determinism) regardless of
+ * input order or JS engine sort implementation.
+ */
+export function recallAgentBoost(
+  kind: string,
+  item: { scope: string; agentId: string | null } | undefined,
+  agentId: string,
+): number {
+  if (kind !== 'item') return NON_ITEM_RECALL_BOOST;
+  if (!item) return 0;
+  if (item.agentId === agentId) return OWN_BOT_RECALL_BOOST;
+  if (item.agentId === null && item.scope !== 'user') return WORKSPACE_GENERAL_RECALL_BOOST;
+  if (item.scope === 'user') return USER_SCOPE_RECALL_BOOST;
+  return 0;
+}
+
+export function sortRecallHitsByCompositeScore<T extends RecallSortableHit>(
+  hits: readonly T[],
+  lookupItem: (refId: string) => { scope: string; agentId: string | null } | undefined,
+  agentId: string,
+): T[] {
+  const scored = hits.map((hit) => {
+    const item = hit.kind === 'item' ? lookupItem(hit.refId) : undefined;
+    const boost = recallAgentBoost(hit.kind, item, agentId);
+    return { hit, composite: hit.score + boost };
+  });
+  scored.sort(
+    (a, b) =>
+      b.composite - a.composite ||
+      b.hit.score - a.hit.score ||
+      a.hit.kind.localeCompare(b.hit.kind) ||
+      a.hit.refId.localeCompare(b.hit.refId),
+  );
+  return scored.map((entry) => entry.hit);
+}
+
+function sortRecallHitsForAgent<T extends RecallSortableHit>(
+  ctx: AppContext,
+  hits: readonly T[],
+  agentId: string,
+): T[] {
+  const cache = new Map<string, { scope: string; agentId: string | null } | undefined>();
+  const lookupItem = (refId: string) => {
+    if (!cache.has(refId)) {
+      const item = ctx.memory!.items.getItem(refId);
+      cache.set(refId, item ? { scope: item.scope, agentId: item.agentId } : undefined);
+    }
+    return cache.get(refId);
+  };
+  return sortRecallHitsByCompositeScore(hits, lookupItem, agentId);
+}
+
 function renderHit(
   ctx: AppContext,
   hit: { kind: string; refId: string },
   policy: ReturnType<typeof resolveReadPolicy>,
+  agentId: string | null = null,
 ): string | null {
   if (hit.kind === 'item') {
     const item = ctx.memory!.items.getItem(hit.refId);
     if (!item || !itemAllowed(item, policy)) return null;
-    return `- [记忆] ${compact(item.content, 200)} #mem_${short(item.id)}`;
+    const ownerTag =
+      item.agentId && item.agentId !== agentId
+        ? (() => {
+            const name = ctx.db.agents.getAgent(item.agentId)?.name;
+            return name ? ` · ${name}` : '';
+          })()
+        : '';
+    return `- [记忆${ownerTag}] ${compact(item.content, 200)} #mem_${short(item.id)}`;
   }
   if (hit.kind === 'episode') {
     const episode = ctx.memory!.episodes.getEpisode(hit.refId);

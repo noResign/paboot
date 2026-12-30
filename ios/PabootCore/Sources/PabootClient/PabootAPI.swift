@@ -224,10 +224,14 @@ public final class PabootAPI {
         )
     }
 
-    public func memoryBrief(scope: String) async throws -> MemoryBriefDto {
-        try await get(
+    public func memoryBrief(scope: String, agentId: String? = nil) async throws -> MemoryBriefDto {
+        var query = [URLQueryItem(name: "scope", value: scope)]
+        if let agentId, !agentId.isEmpty {
+            query.append(URLQueryItem(name: "agentId", value: agentId))
+        }
+        return try await get(
             "api/memory/brief",
-            query: [URLQueryItem(name: "scope", value: scope)],
+            query: query,
             authenticated: true,
             as: MemoryBriefDto.self
         )

@@ -37,10 +37,23 @@ final class MemoryRepository {
         }
     }
 
-    func brief(workspaceId: String) async throws -> MemoryBriefDto {
+    func brief(workspaceId: String, agentId: String? = nil) async throws -> MemoryBriefDto {
         let client = try clientOrThrow()
         do {
-            return try await client.api.memoryBrief(scope: scope(workspaceId))
+            return try await client.api.memoryBrief(scope: scope(workspaceId), agentId: agentId)
+        } catch {
+            throw map(error)
+        }
+    }
+
+    func localBots(workspaceId: String) async throws -> [AgentProfileDto] {
+        let client = try clientOrThrow()
+        do {
+            let response = try await client.api.workspaceAgents(
+                workspaceId: workspaceId,
+                includeDisabled: true
+            )
+            return response.agents.filter { $0.kind != "peer" }
         } catch {
             throw map(error)
         }

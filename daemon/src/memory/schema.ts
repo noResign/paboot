@@ -6,7 +6,7 @@
  * the clean v2 8-table model (+ session L1 snapshot cache). K2 document mirrors
  * are immediately repopulated from the filesystem by `MemoryKnowledgeIndexer`.
  */
-export const MEMORY_SCHEMA_VERSION = 2;
+export const MEMORY_SCHEMA_VERSION = 3;
 
 export const LEGACY_MEMORY_DROP_SQL = `
 DROP TABLE IF EXISTS mem_search;
@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS mem_items (
   id            TEXT PRIMARY KEY,
   scope         TEXT NOT NULL,
   end_id        TEXT,
+  agent_id      TEXT,
   category      TEXT NOT NULL,
   topic_key     TEXT NOT NULL,
   content       TEXT NOT NULL,
@@ -92,9 +93,11 @@ CREATE TABLE IF NOT EXISTS mem_items (
   updated_at    INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_mem_items_active_topic
-  ON mem_items(scope, category, topic_key) WHERE status = 'active';
+  ON mem_items(scope, COALESCE(agent_id, ''), category, topic_key) WHERE status = 'active';
 CREATE INDEX IF NOT EXISTS ix_mem_items_scope
   ON mem_items(scope, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS ix_mem_items_agent
+  ON mem_items(agent_id) WHERE agent_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS mem_item_evidence (
   item_id   TEXT NOT NULL,
@@ -127,12 +130,14 @@ CREATE INDEX IF NOT EXISTS ix_mem_episodes_scope
   ON mem_episodes(scope, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS mem_session_snapshots (
-  session_id    TEXT PRIMARY KEY,
+  session_id    TEXT NOT NULL,
+  agent_id      TEXT NOT NULL DEFAULT '',
   scope         TEXT NOT NULL,
   markdown      TEXT NOT NULL,
   item_ids_json TEXT NOT NULL DEFAULT '[]',
   truncated     INTEGER NOT NULL DEFAULT 0,
-  created_at    INTEGER NOT NULL
+  created_at    INTEGER NOT NULL,
+  PRIMARY KEY (session_id, agent_id)
 );
 
 CREATE TABLE IF NOT EXISTS mem_tombstones (

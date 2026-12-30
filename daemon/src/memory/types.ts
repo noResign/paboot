@@ -69,11 +69,37 @@ export interface CreateSourceInput {
   status?: SourceStatus;
 }
 
+/**
+ * Resolve which Bot owns a memory item / L1 brief perspective.
+ *
+ * Implicit runtime shells (`isImplicit`) and ephemeral cabinet advisors
+ * (`panelId`) never own separate memory — they fall back to workspace-level
+ * (`null`) memory.
+ */
+export function resolveMemoryOwnerAgentId(
+  agent?: {
+    id: string;
+    kind?: string;
+    isImplicit?: boolean;
+    is_implicit?: number;
+    panelId?: string | null;
+    panel_id?: string | null;
+  } | null,
+): string | null {
+  if (!agent || !agent.id) return null;
+  if (agent.kind === 'peer') return null;
+  if (agent.isImplicit === true || agent.is_implicit === 1) return null;
+  if ((agent.panelId ?? agent.panel_id ?? null) !== null) return null;
+  return agent.id;
+}
+
 /** L2 topic-keyed semantic memory item. */
 export interface MemoryItem {
   id: string;
   scope: MemoryScope;
   endId: string | null;
+  /** Bot that distilled/saved this item; null for workspace-wide or user-scope items. */
+  agentId: string | null;
   category: MemoryCategory;
   topicKey: string;
   content: string;
@@ -105,6 +131,7 @@ export interface UpsertMemoryItemInput {
   id?: string;
   scope: MemoryScope;
   endId?: string | null;
+  agentId?: string | null;
   category: MemoryCategory;
   topicKey?: string | null;
   content: string;
@@ -163,9 +190,11 @@ export interface UpsertEpisodeInput {
   sensitivity?: 'normal' | 'private';
 }
 
-/** Frozen L1 core profile snapshot for one session. */
+/** Frozen L1 core profile snapshot for one `(session, agent)` perspective. */
 export interface MemorySessionSnapshot {
   sessionId: string;
+  /** Empty string for non-Bot perspective, or the owning Bot's `agent_id`. */
+  agentId: string;
   scope: MemoryScope;
   markdown: string;
   itemIds: string[];

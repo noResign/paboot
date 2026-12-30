@@ -14,21 +14,73 @@ export function scopeDto(resolved: ResolvedMemoryScope): MemoryScopeDto {
   return resolved.kind === 'user' ? 'user' : `workspace:${resolved.workspaceId!}`;
 }
 
-export function scopeLabelFor(ctx: AppContext, scope: MemoryScope): string {
+export interface MemoryDtoLookupCache {
+  workspaceLabels: Map<string, string>;
+  agentNames: Map<string, string | null>;
+}
+
+/**
+ * Preload workspace labels and Bot names once per list request so DTO
+ * serialization does not issue per-row `getWorkspace` / `getAgent` queries.
+ */
+export function createMemoryDtoCache(
+  ctx: AppContext,
+  workspaceIds?: Iterable<string>,
+): MemoryDtoLookupCache {
+  const workspaceLabels = new Map<string, string>();
+  const agentNames = new Map<string, string | null>();
+  for (const ws of ctx.db.workspaces.listWorkspaces()) {
+    workspaceLabels.set(ws.id, ws.family === 'life' ? '个人空间' : ws.name);
+  }
+  const targetWorkspaceIds = workspaceIds
+    ? new Set(workspaceIds)
+    : new Set(workspaceLabels.keys());
+  for (const wsId of targetWorkspaceIds) {
+    for (const agent of ctx.db.agents.listAgents(wsId)) {
+      agentNames.set(agent.id, agent.name);
+    }
+  }
+  return { workspaceLabels, agentNames };
+}
+
+export function scopeLabelFor(
+  ctx: AppContext,
+  scope: MemoryScope,
+  cache?: MemoryDtoLookupCache,
+): string {
   if (scope === 'user') return '全局';
   if (!scope.startsWith('workspace:')) return scope;
   const workspaceId = scope.slice('workspace:'.length);
+  if (cache?.workspaceLabels.has(workspaceId)) {
+    return cache.workspaceLabels.get(workspaceId)!;
+  }
   const workspace = ctx.db.workspaces.getWorkspace(workspaceId);
-  if (!workspace) return workspaceId;
-  return workspace.family === 'life' ? '个人空间' : workspace.name;
+  const label = !workspace ? workspaceId : workspace.family === 'life' ? '个人空间' : workspace.name;
+  cache?.workspaceLabels.set(workspaceId, label);
+  return label;
 }
 
-export function toMemoryItemDto(ctx: AppContext, item: MemoryItem): MemoryItemDto {
+export function toMemoryItemDto(
+  ctx: AppContext,
+  item: MemoryItem,
+  cache?: MemoryDtoLookupCache,
+): MemoryItemDto {
+  let agentName: string | null = null;
+  if (item.agentId) {
+    if (cache?.agentNames.has(item.agentId)) {
+      agentName = cache.agentNames.get(item.agentId) ?? null;
+    } else {
+      agentName = ctx.db.agents.getAgent(item.agentId)?.name ?? null;
+      cache?.agentNames.set(item.agentId, agentName);
+    }
+  }
   return {
     id: item.id,
     scope: item.scope,
-    scopeLabel: scopeLabelFor(ctx, item.scope),
+    scopeLabel: scopeLabelFor(ctx, item.scope, cache),
     endId: item.endId,
+    agentId: item.agentId,
+    agentName,
     category: item.category,
     topicKey: item.topicKey,
     content: item.content,
