@@ -959,6 +959,12 @@ final class ChatViewController: UIViewController {
         }
 
         var topSections: [UIMenu] = []
+        if state.sessionId != nil {
+            let overviewAction = UIAction(title: "会话概览") { [weak self] _ in
+                self?.presentOverview()
+            }
+            topSections.append(UIMenu(options: .displayInline, children: [overviewAction]))
+        }
         if let directId = state.directAgentId, state.sessionId != nil {
             let resetAttr: UIAction.Attributes = state.streaming ? .disabled : []
             let resetAction = UIAction(
@@ -1023,22 +1029,10 @@ final class ChatViewController: UIViewController {
             menu: menu
         )
         item.accessibilityLabel = "会话设置"
-
-        if state.sessionId != nil {
-            let overviewItem = UIBarButtonItem(
-                title: "概览",
-                style: .plain,
-                target: self,
-                action: #selector(presentOverview)
-            )
-            overviewItem.accessibilityLabel = "会话概览"
-            navigationItem.rightBarButtonItems = [item, overviewItem]
-        } else {
-            navigationItem.rightBarButtonItems = [item]
-        }
+        navigationItem.rightBarButtonItems = [item]
     }
 
-    @objc private func presentOverview() {
+    private func presentOverview() {
         let sheet = SessionOverviewSheetViewController(viewModel: viewModel)
         let navigation = UINavigationController(rootViewController: sheet)
         navigation.modalPresentationStyle = .pageSheet

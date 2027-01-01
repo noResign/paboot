@@ -28,7 +28,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.foundation.lazy.LazyColumn
 import com.noresign.paboot.network.daemon.dto.AgentProfileDto
@@ -455,16 +454,6 @@ fun ChatScreen(
                 },
                 actions = {
                     contextUsage?.let { ContextIndicator(it) }
-                    if (currentSessionId != null) {
-                        IconButton(
-                            onClick = {
-                                viewModel.loadSessionOverview(currentSessionId, silent = false)
-                                showOverviewSheet = true
-                            },
-                        ) {
-                            Icon(Icons.Rounded.Layers, contentDescription = "会话概览")
-                        }
-                    }
                     Box {
                         IconButton(onClick = { showSessionMenu = true }) {
                             Icon(Icons.Rounded.Tune, contentDescription = "会话设置")
@@ -473,6 +462,17 @@ fun ChatScreen(
                             expanded = showSessionMenu,
                             onDismissRequest = { showSessionMenu = false },
                         ) {
+                            if (currentSessionId != null) {
+                                DropdownMenuItem(
+                                    text = { Text("会话概览") },
+                                    onClick = {
+                                        showSessionMenu = false
+                                        viewModel.loadSessionOverview(currentSessionId, silent = false)
+                                        showOverviewSheet = true
+                                    },
+                                )
+                                HorizontalDivider()
+                            }
                             if (isDirectBot && currentSessionId != null) {
                                 DropdownMenuItem(
                                     text = { Text("清空上下文") },
