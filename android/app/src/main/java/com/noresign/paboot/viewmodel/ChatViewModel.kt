@@ -50,6 +50,7 @@ class ChatViewModel @Inject constructor(
 
     private val repository = deps.chatRepository
     private val sessionRepository = deps.sessionRepository
+    private val settingsStore = deps.settingsStore
 
     /** 会话主状态（顶栏元数据、流式状态、上下文占用与全局错误）。 */
     data class SessionState(
@@ -148,6 +149,7 @@ class ChatViewModel @Inject constructor(
     val quickPrompts = QuickPromptController(
         scope = viewModelScope,
         repository = deps.quickPromptRepository,
+        settingsStore = settingsStore,
         currentScope = {
             val directId = _sessionState.value.directAgentId
             val sid = sessionId
@@ -930,6 +932,12 @@ class ChatViewModel @Inject constructor(
 
     fun consumeError() {
         _sessionState.update { it.copy(error = null) }
+    }
+
+    fun isNotificationPromptShown(): Boolean = settingsStore.notificationPromptShown
+
+    fun markNotificationPromptShown() {
+        settingsStore.notificationPromptShown = true
     }
 
     override fun onCleared() {

@@ -3,19 +3,11 @@ package com.noresign.paboot.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,18 +17,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.FilterAltOff
 import androidx.compose.material.icons.rounded.Folder
@@ -45,62 +29,39 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.mikepenz.markdown.compose.LocalOrderedListHandler
-import com.mikepenz.markdown.m3.Markdown
-import com.mikepenz.markdown.m3.markdownColor
-import com.mikepenz.markdown.m3.markdownTypography
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.noresign.paboot.data.WorkspaceSelection
-import com.noresign.paboot.model.diff.SplitDiffKind
-import com.noresign.paboot.model.diff.parseSplitDiff
 import com.noresign.paboot.network.daemon.dto.ChangedFileDto
-import com.noresign.paboot.network.daemon.dto.FileEntryDto
 import com.noresign.paboot.ui.component.PullToRefreshContainer
 import com.noresign.paboot.ui.component.SegmentedTabs
 import com.noresign.paboot.ui.component.TopBarActionButton
-import com.noresign.paboot.ui.markdown.rememberSourceOrderedListHandler
-import com.noresign.paboot.ui.theme.CodeBody
-import com.noresign.paboot.viewmodel.DiffUiState
-import com.noresign.paboot.viewmodel.FileBrowserUiState
-import com.noresign.paboot.viewmodel.FileContentUiState
+import com.noresign.paboot.ui.files.DiffScreen
+import com.noresign.paboot.ui.files.FileBrowserContent
+import com.noresign.paboot.ui.files.FileContentScreen
+import com.noresign.paboot.ui.files.FilesErrorContent
+import com.noresign.paboot.ui.files.fileName
 import com.noresign.paboot.viewmodel.FilesMode
 import com.noresign.paboot.viewmodel.FilesUiState
 import com.noresign.paboot.viewmodel.FilesViewModel
@@ -438,7 +399,7 @@ private fun ChangesContent(
         is FilesUiState.Loading -> ScrollableHint {
             CircularProgressIndicator()
         }
-        is FilesUiState.Error -> ScrollableHint { ErrorContent(state.message, onRetry) }
+        is FilesUiState.Error -> ScrollableHint { FilesErrorContent(state.message, onRetry) }
         is FilesUiState.Content -> when {
             !state.isGitRepo && state.repos.isNotEmpty() -> RepoList(
                 state.repos,
@@ -554,501 +515,6 @@ private fun RepoList(repos: List<String>, onOpenRepo: (String) -> Unit, bottomOv
 }
 
 @Composable
-private fun FileBrowserContent(
-    state: FileBrowserUiState,
-    bottomOverlayPadding: Dp,
-    query: String,
-    onQueryChange: (String) -> Unit,
-    onBrowse: (String?) -> Unit,
-    onLoadMore: () -> Unit,
-    onOpenFile: (FileEntryDto) -> Unit,
-    onRetry: () -> Unit,
-) {
-    val visibleEntries = remember(state.entries, query) {
-        if (query.isBlank()) state.entries else state.entries.filter { it.name.contains(query, ignoreCase = true) }
-    }
-    val parent = state.parent
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val dismissInput: () -> Unit = {
-        focusManager.clearFocus()
-        keyboardController?.hide()
-        Unit
-    }
-    val dismissAndBrowse: (String?) -> Unit = { path ->
-        dismissInput()
-        onBrowse(path)
-    }
-    var searchBounds by remember { mutableStateOf<Rect?>(null) }
-    var rootPosition by remember { mutableStateOf(Offset.Zero) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .onGloballyPositioned { rootPosition = it.positionInRoot() }
-            .pointerInput(Unit) {
-                val touchSlop = viewConfiguration.touchSlop
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
-                    if (up != null && (up.position - down.position).getDistance() <= touchSlop) {
-                        val tapInRoot = down.position + rootPosition
-                        if (searchBounds?.contains(tapInRoot) != true) dismissInput()
-                    }
-                }
-            },
-    ) {
-        val breadcrumbScroll = rememberScrollState()
-        LaunchedEffect(state.path, breadcrumbScroll.maxValue) {
-            breadcrumbScroll.scrollTo(breadcrumbScroll.maxValue)
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(28.dp)
-                .padding(horizontal = 20.dp)
-                .horizontalScroll(breadcrumbScroll),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            breadcrumbs(state.path).forEachIndexed { index, crumb ->
-                if (index > 0) {
-                    Text(
-                        "/",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                        modifier = Modifier.padding(horizontal = 2.dp),
-                    )
-                }
-                Text(
-                    crumb.label,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Normal,
-                    ),
-                    color = if (index == 0) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .clickable { dismissAndBrowse(crumb.path) }
-                        .padding(horizontal = 2.dp, vertical = 4.dp),
-                )
-            }
-        }
-        CompactSearchField(
-            value = query,
-            onValueChange = onQueryChange,
-            placeholder = "筛选当前目录",
-            onSearch = dismissInput,
-            modifier = Modifier
-                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp)
-                .onGloballyPositioned { searchBounds = it.boundsInRoot() },
-        )
-
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                start = 20.dp,
-                top = 8.dp,
-                end = 20.dp,
-                bottom = 12.dp + bottomOverlayPadding,
-            ),
-            verticalArrangement = Arrangement.spacedBy(0.dp),
-        ) {
-            if (parent != null) {
-                item(key = "__up__") {
-                    UpRow(onClick = { dismissAndBrowse(parent) })
-                }
-            }
-            if (state.loading && state.entries.isEmpty()) {
-                item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
-            }
-
-            state.error?.let { message ->
-                item { ErrorContent(message, onRetry) }
-            }
-
-            if (visibleEntries.isEmpty() && query.isNotBlank()) {
-                item { Text("当前目录没有匹配项", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
-
-            items(visibleEntries, key = { it.path }) { entry ->
-                FileEntryRow(
-                    entry = entry,
-                    onOpen = {
-                        dismissInput()
-                        onOpenFile(entry)
-                    },
-                    onBrowse = { path ->
-                        dismissInput()
-                        onBrowse(path)
-                    },
-                )
-            }
-
-            if (state.nextCursor != null) {
-                item {
-                    OutlinedButton(
-                        onClick = { dismissInput(); onLoadMore() },
-                        enabled = !state.loadingMore,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(if (state.loadingMore) "加载中…" else "加载更多") }
-                }
-            }
-        }
-    }
-}
-
-private data class Breadcrumb(val label: String, val path: String?)
-
-private fun breadcrumbs(path: String): List<Breadcrumb> {
-    // 根不一定是工作区（可以切到任意目录），所以第一段用中性名。
-    val items = mutableListOf(Breadcrumb("根目录", null))
-    var current = ""
-    for (part in path.split('/').filter { it.isNotBlank() }) {
-        current = if (current.isEmpty()) part else "$current/$part"
-        items += Breadcrumb(part, current)
-    }
-    return items
-}
-
-@Composable
-private fun CompactSearchField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    onSearch: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        singleLine = true,
-        textStyle = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurface),
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-        modifier = modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        decorationBox = { innerTextField ->
-            Box {
-                if (value.isEmpty()) {
-                    Text(
-                        placeholder,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                innerTextField()
-            }
-        },
-    )
-}
-
-/** 「全部文件」里的上一级入口：与 iOS 相同，作为列表首行而不是独立按钮。 */
-@Composable
-private fun UpRow(onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.ArrowUpward,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp),
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(
-            "上一级",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f),
-        )
-        Icon(
-            imageVector = Icons.Rounded.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-        )
-    }
-}
-
-@Composable
-private fun FileEntryRow(
-    entry: FileEntryDto,
-    onOpen: () -> Unit,
-    onBrowse: (String?) -> Unit,
-) {
-    val isDirectory = entry.type == "directory"
-    val detail = buildList {
-        if (!isDirectory) entry.size?.let { add(formatBytes(it)) }
-        entry.modifiedAt?.let { add(formatTime(it)) }
-    }.joinToString(" · ")
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { if (isDirectory) onBrowse(entry.path) else onOpen() }
-            .padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = if (isDirectory) Icons.Rounded.Folder else Icons.Rounded.Description,
-            contentDescription = null,
-            tint = if (isDirectory) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp),
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(
-            entry.name,
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (detail.isNotEmpty()) {
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                detail,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-        }
-        if (isDirectory) {
-            Spacer(modifier = Modifier.width(4.dp))
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun FileContentScreen(
-    state: FileContentUiState,
-    onBack: () -> Unit,
-    bottomOverlayPadding: Dp,
-) {
-    val pathKey = when (state) {
-        is FileContentUiState.Loading -> state.path
-        is FileContentUiState.Ready -> state.content.path
-        is FileContentUiState.Error -> state.path
-    }
-    var wrap by remember(pathKey) { mutableStateOf(true) }
-    val isMarkdown = isMarkdownPath(pathKey)
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        fileName(pathKey),
-                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                actions = {
-                    TextButton(onClick = { wrap = !wrap }) {
-                        Text(if (wrap) "不换行" else "自动换行")
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
-        when (state) {
-            is FileContentUiState.Loading -> Box(
-                Modifier.fillMaxSize().padding(innerPadding),
-                contentAlignment = Alignment.Center,
-            ) { CircularProgressIndicator() }
-            is FileContentUiState.Error -> Box(
-                Modifier.fillMaxSize().padding(innerPadding),
-                contentAlignment = Alignment.Center,
-            ) { Text(state.message, color = MaterialTheme.colorScheme.error) }
-            is FileContentUiState.Ready -> {
-                val content = state.content
-                when {
-                    content.binary -> Box(
-                        Modifier.fillMaxSize().padding(innerPadding),
-                        contentAlignment = Alignment.Center,
-                    ) { Text("暂不支持预览二进制文件", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    else -> {
-                        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                            if (content.truncated) {
-                                Text(
-                                    "内容过大，已截断",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                                )
-                            }
-                            // 深色底放在整块内容容器上：短文件时 LazyColumn 可能只占文字宽度，
-                            // 右侧会露出 Scaffold 的白底。
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .background(IdeBackground),
-                            ) {
-                                if (isMarkdown) {
-                                    FileMarkdownContent(content.content, wrap, bottomOverlayPadding)
-                                } else {
-                                    FileTextContent(content.content, wrap, bottomOverlayPadding)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** 纯文本查看器：等宽，可换行或按最长行横向滚动。 */
-@Composable
-private fun FileTextContent(text: String, wrap: Boolean, bottomOverlayPadding: Dp) {
-    val lines = remember(text) { text.split('\n') }
-    if (wrap) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomOverlayPadding),
-        ) {
-            items(lines) { line ->
-                Text(
-                    line,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = IdeText,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-                )
-            }
-        }
-    } else {
-        val maxChars = remember(lines) { lines.maxOfOrNull { it.length } ?: 0 }
-        val lineWidth = remember(maxChars) { minOf(maxOf(360.dp, (maxChars * 7).dp), 3200.dp) }
-        val horizontalState = rememberScrollState()
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomOverlayPadding),
-        ) {
-            items(lines) { line ->
-                Row(modifier = Modifier.horizontalScroll(horizontalState)) {
-                    Text(
-                        line,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = IdeText,
-                        softWrap = false,
-                        maxLines = 1,
-                        modifier = Modifier.width(lineWidth).padding(horizontal = 12.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Markdown 文件按渲染结果展示；配色沿用文件查看器的 IDE 深色配色。
- *
- * 不换行时按源码最长行撑开内容宽度并整体横向滚动，与纯文本查看器 / iOS 的行为一致。
- */
-@Composable
-private fun FileMarkdownContent(markdown: String, wrap: Boolean, bottomOverlayPadding: Dp) {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val viewportWidth = maxWidth
-        val maxChars = remember(markdown) { markdown.lineSequence().maxOfOrNull { it.length } ?: 0 }
-        val sourceWidth = remember(maxChars) { minOf(maxOf(360.dp, (maxChars * 7).dp), 3200.dp) }
-        val contentWidth = if (wrap) viewportWidth else maxOf(viewportWidth, sourceWidth)
-
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .horizontalScroll(rememberScrollState()),
-        ) {
-            Column(
-                modifier = Modifier
-                    .width(contentWidth)
-                    .fillMaxHeight()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 12.dp)
-                    .padding(bottom = bottomOverlayPadding),
-            ) {
-                CompositionLocalProvider(LocalOrderedListHandler provides rememberSourceOrderedListHandler()) {
-                    Markdown(
-                        content = markdown,
-                        colors = fileMarkdownColors(),
-                        typography = fileMarkdownTypography(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun fileMarkdownColors() = markdownColor(
-    text = IdeText,
-    codeText = IdeText,
-    linkText = IdeHunk,
-    inlineCodeText = IdeHunk,
-    codeBackground = IdeHunkBackground,
-    inlineCodeBackground = IdeHunkBackground,
-    dividerColor = IdeDivider,
-    tableText = IdeText,
-    tableBackground = IdeHunkBackground,
-)
-
-@Composable
-private fun fileMarkdownTypography() = markdownTypography(
-    h1 = MaterialTheme.typography.titleMedium.copy(color = IdeText, fontWeight = FontWeight.Bold),
-    h2 = MaterialTheme.typography.titleMedium.copy(color = IdeText, fontWeight = FontWeight.Bold),
-    h3 = MaterialTheme.typography.titleSmall.copy(color = IdeText, fontWeight = FontWeight.SemiBold),
-    h4 = MaterialTheme.typography.bodyMedium.copy(color = IdeText, fontWeight = FontWeight.SemiBold),
-    h5 = MaterialTheme.typography.bodyMedium.copy(color = IdeText, fontWeight = FontWeight.SemiBold),
-    h6 = MaterialTheme.typography.bodyMedium.copy(color = IdeText, fontWeight = FontWeight.SemiBold),
-    text = MaterialTheme.typography.bodyMedium.copy(color = IdeText),
-    paragraph = MaterialTheme.typography.bodyMedium.copy(color = IdeText),
-    ordered = MaterialTheme.typography.bodyMedium.copy(color = IdeText),
-    bullet = MaterialTheme.typography.bodyMedium.copy(color = IdeText),
-    list = MaterialTheme.typography.bodyMedium.copy(color = IdeText),
-    code = CodeBody.copy(color = IdeText),
-    inlineCode = CodeBody,
-    quote = MaterialTheme.typography.bodyMedium.copy(color = IdeMuted),
-    link = MaterialTheme.typography.bodyMedium.copy(
-        color = IdeHunk,
-        textDecoration = TextDecoration.Underline,
-    ),
-)
-
-@Composable
-private fun ErrorContent(message: String, onRetry: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(message, color = MaterialTheme.colorScheme.error)
-        Spacer(modifier = Modifier.height(12.dp))
-        OutlinedButton(onClick = onRetry) { Text("重试") }
-    }
-}
-
-@Composable
 private fun EmptyHint(title: String, body: String) {
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -1150,225 +616,6 @@ private fun statusLetter(status: String): String = when (status) {
     else -> "M"
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun DiffScreen(
-    state: DiffUiState,
-    onBack: () -> Unit,
-    onOpenFullFile: () -> Unit,
-    bottomOverlayPadding: Dp,
-) {
-    var split by remember { mutableStateOf(true) }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        fileName(
-                            when (state) {
-                                is DiffUiState.Loading -> state.path
-                                is DiffUiState.Ready -> state.diff.path
-                                is DiffUiState.Error -> state.path
-                            },
-                        ),
-                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                actions = {
-                    if (state is DiffUiState.Ready) {
-                        TextButton(onClick = onOpenFullFile) { Text("全文") }
-                    }
-                    TextButton(onClick = { split = !split }) {
-                        Text(if (split) "统一" else "并排")
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentAlignment = Alignment.Center,
-        ) {
-            when (state) {
-                is DiffUiState.Loading -> CircularProgressIndicator()
-                is DiffUiState.Error -> Text(
-                    state.message,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(20.dp),
-                )
-                is DiffUiState.Ready -> DiffContent(
-                    state = state,
-                    split = split,
-                    bottomOverlayPadding = bottomOverlayPadding,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun DiffContent(state: DiffUiState.Ready, split: Boolean, bottomOverlayPadding: Dp) {
-    val diff = state.diff
-    if (diff.binary) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("暂不支持预览二进制文件", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    } else {
-        Column(modifier = Modifier.fillMaxSize()) {
-            if (diff.truncated) {
-                Text(
-                    "内容过大，已截断",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                )
-            }
-            if (split) {
-                SplitDiffContent(diff.patch, bottomOverlayPadding)
-            } else {
-                UnifiedDiffContent(diff.patch, bottomOverlayPadding)
-            }
-        }
-    }
-}
-
-@Composable
-private fun UnifiedDiffContent(patch: String, bottomOverlayPadding: Dp) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().background(IdeBackground),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomOverlayPadding),
-    ) {
-        items(patch.split('\n')) { line ->
-            val isHunk = line.startsWith("@@")
-            Text(
-                line,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = diffLineColor(line),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(if (isHunk) IdeHunkBackground else Color.Transparent)
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SplitDiffContent(patch: String, bottomOverlayPadding: Dp) {
-    val rows = remember(patch) { parseSplitDiff(patch) }
-    var expandedRow by remember(patch) { mutableStateOf<Int?>(null) }
-    val horizontalState = rememberScrollState()
-    val maxChars = remember(patch) { patch.split('\n').maxOfOrNull { it.length } ?: 0 }
-    val columnWidth = remember(maxChars) { minOf(maxOf(DiffColumnWidth, (maxChars * 7).dp), 3200.dp) }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().background(IdeBackground),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomOverlayPadding),
-    ) {
-        itemsIndexed(rows) { index, row ->
-            when (row.kind) {
-                SplitDiffKind.HUNK -> Text(
-                    row.fullText.orEmpty(),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = IdeHunk,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(IdeHunkBackground)
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                )
-                SplitDiffKind.META -> Text(
-                    row.fullText.orEmpty(),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = IdeMuted,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 2.dp),
-                )
-                SplitDiffKind.LINES -> {
-                    val expanded = expandedRow == index
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(horizontalState)
-                            .clickable { expandedRow = if (expanded) null else index }
-                            .padding(vertical = 1.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        SplitDiffCell(
-                            lineNumber = row.oldLineNumber,
-                            text = row.oldText,
-                            color = if (row.oldText != null && row.newText == null) IdeDeleted else IdeText,
-                            expanded = expanded,
-                            modifier = Modifier.width(columnWidth),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(18.dp)
-                                .background(IdeDivider)
-                                .align(Alignment.CenterVertically),
-                        )
-                        SplitDiffCell(
-                            lineNumber = row.newLineNumber,
-                            text = row.newText,
-                            color = if (row.newText != null && row.oldText == null) IdeAdded else IdeText,
-                            expanded = expanded,
-                            modifier = Modifier.width(columnWidth),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SplitDiffCell(
-    lineNumber: Int?,
-    text: String?,
-    color: Color,
-    expanded: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    Row(modifier = modifier) {
-        Text(
-            lineNumber?.toString().orEmpty(),
-            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-            color = IdeMuted,
-            modifier = Modifier.width(36.dp),
-        )
-        Text(
-            text.orEmpty(),
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-            color = color,
-            softWrap = expanded,
-            maxLines = if (expanded) Int.MAX_VALUE else 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-private fun diffLineColor(line: String): Color = when {
-    line.startsWith("+") && !line.startsWith("+++") -> IdeAdded
-    line.startsWith("-") && !line.startsWith("---") -> IdeDeleted
-    line.startsWith("@@") -> IdeHunk
-    else -> IdeText
-}
-
-private fun fileName(path: String): String = path.substringAfterLast('/').ifBlank { path }
-
-private fun isMarkdownPath(path: String): Boolean {
-    val ext = path.substringAfterLast('.', "").lowercase()
-    return ext == "md" || ext == "markdown"
-}
-
 /**
  * 改动行的目录前缀：只保留最后 [segments] 级 —— 前面的层级各行都在重复、信息量低，
  * 层级更多时以 `…/` 开头。顶层文件返回 null（没有目录可显示）。
@@ -1379,21 +626,3 @@ private fun directoryLabel(path: String, segments: Int = 3): String? {
     val prefix = if (parts.size > segments) "…/" else ""
     return "$prefix${parts.takeLast(segments).joinToString("/")}/"
 }
-
-private val IdeBackground = Color(0xFF1E1E1E)
-private val IdeHunkBackground = Color(0xFF2D2D30)
-private val IdeText = Color(0xFFD4D4D4)
-private val IdeMuted = Color(0xFF858585)
-private val IdeAdded = Color(0xFF89D185)
-private val IdeDeleted = Color(0xFFF48771)
-private val IdeHunk = Color(0xFF569CD6)
-private val IdeDivider = Color(0xFF3C3C3C)
-private val DiffColumnWidth = 520.dp
-
-private fun formatBytes(bytes: Long): String = when {
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> String.format("%.1f KB", bytes / 1024.0)
-    else -> String.format("%.1f MB", bytes / 1024.0 / 1024.0)
-}
-
-private fun formatTime(epochMs: Long): String = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(epochMs))

@@ -1,5 +1,6 @@
 package com.noresign.paboot.viewmodel.chat
 
+import com.noresign.paboot.data.local.SettingsStore
 import com.noresign.paboot.data.repository.AgentRepository
 import com.noresign.paboot.data.repository.AsrRepository
 import com.noresign.paboot.data.repository.AttachmentRepository
@@ -22,4 +23,5 @@ class ChatDependencies @Inject constructor(
     val workspaceRepository: WorkspaceRepository,
     val attachmentRepository: AttachmentRepository,
     val asrRepository: AsrRepository,
+    val settingsStore: SettingsStore,
 )

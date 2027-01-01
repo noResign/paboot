@@ -1,5 +1,6 @@
 package com.noresign.paboot.viewmodel.chat
 
+import com.noresign.paboot.data.local.SettingsStore
 import com.noresign.paboot.data.repository.QuickPromptRepository
 import com.noresign.paboot.network.daemon.dto.QuickPromptDto
 import com.noresign.paboot.network.http.NetworkResult
@@ -14,6 +15,7 @@ import kotlinx.coroutines.launch
 class QuickPromptController(
     private val scope: CoroutineScope,
     private val repository: QuickPromptRepository,
+    private val settingsStore: SettingsStore,
     private val currentScope: () -> Pair<String, String>?,
 ) {
 
@@ -105,6 +107,13 @@ class QuickPromptController(
                 _state.update { it.copy(saving = false) }
             }
         }
+    }
+
+    fun barVisible(scopeKey: String, defaultVisible: Boolean): Boolean =
+        settingsStore.quickPromptBarVisible(scopeKey, defaultVisible)
+
+    fun setBarVisible(scopeKey: String, visible: Boolean) {
+        settingsStore.setQuickPromptBarVisible(scopeKey, visible)
     }
 
     fun clearError() {

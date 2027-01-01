@@ -16,6 +16,8 @@ class AsrRepository @Inject constructor(
     private val secrets: SecretStore,
 ) {
 
+    fun hasApiKey(): Boolean = secrets.hasAsrApiKey()
+
     suspend fun transcribe(wav: ByteArray): NetworkResult<AsrTranscriptionDto> {
         val key = secrets.asrApiKey?.trim().orEmpty()
         if (key.isEmpty()) {

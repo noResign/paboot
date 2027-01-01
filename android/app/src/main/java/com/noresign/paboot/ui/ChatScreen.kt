@@ -2,52 +2,35 @@ package com.noresign.paboot.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import android.widget.Toast
-import androidx.core.content.ContextCompat
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.foundation.lazy.LazyColumn
-import com.noresign.paboot.network.daemon.dto.AgentProfileDto
-import com.noresign.paboot.network.daemon.dto.RoomCapacityDto
-import com.noresign.paboot.network.daemon.dto.SessionAgentDto
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -55,24 +38,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import com.noresign.paboot.audio.PcmWavRecorder
-import com.noresign.paboot.ui.chat.ChatImagePrep
-import com.noresign.paboot.ui.chat.ForwardMessageSheet
-import com.noresign.paboot.ui.chat.QuickPromptBar
-import com.noresign.paboot.ui.chat.QuickPromptsSheet
-import com.noresign.paboot.ui.chat.SessionOverviewSheet
-import com.noresign.paboot.ui.identity.agentColor
-import com.noresign.paboot.ui.identity.clampPermissionMode
-import com.noresign.paboot.ui.identity.permissionModeLabel
-import com.noresign.paboot.ui.identity.permissionModeOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,44 +48,50 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.hilt.navigation.compose.hiltViewModel
-import com.noresign.paboot.ui.theme.LocalSemanticColors
-import com.noresign.paboot.data.local.SecretStore
-import com.noresign.paboot.data.local.SettingsStore
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.noresign.paboot.audio.PcmWavRecorder
+import com.noresign.paboot.notify.ChatVisibility
 import com.noresign.paboot.notify.NotificationPermission
 import com.noresign.paboot.notify.RunNotifications
-import com.noresign.paboot.notify.ChatVisibility
-import com.noresign.paboot.viewmodel.chat.SessionConfigController
+import com.noresign.paboot.ui.chat.AssistantTabContent
+import com.noresign.paboot.ui.chat.ChatImagePrep
+import com.noresign.paboot.ui.chat.ContextIndicator
+import com.noresign.paboot.ui.chat.ForwardMessageSheet
 import com.noresign.paboot.ui.chat.InputBar
 import com.noresign.paboot.ui.chat.MentionCandidate
 import com.noresign.paboot.ui.chat.MentionOverlayBar
 import com.noresign.paboot.ui.chat.MessageList
-import com.noresign.paboot.ui.chat.VoiceInputOverlay
+import com.noresign.paboot.ui.chat.ModelPickerSheet
 import com.noresign.paboot.ui.chat.PermissionDialog
-import com.noresign.paboot.ui.chat.toolLabel
-import com.noresign.paboot.model.chat.ContextUsage
-import com.noresign.paboot.model.chat.runtimeQuotaBadge
-import com.noresign.paboot.ui.component.ContextRing
-import com.noresign.paboot.util.formatTokens
+import com.noresign.paboot.ui.chat.QuickPromptBar
+import com.noresign.paboot.ui.chat.QuickPromptsSheet
+import com.noresign.paboot.ui.chat.ReconnectBanner
+import com.noresign.paboot.ui.chat.SessionOverviewSheet
+import com.noresign.paboot.ui.chat.SessionPermissionsSheet
+import com.noresign.paboot.ui.chat.VoiceInputOverlay
+import com.noresign.paboot.ui.identity.clampPermissionMode
+import com.noresign.paboot.ui.identity.permissionModeLabel
+import com.noresign.paboot.ui.identity.permissionModeOptions
 import com.noresign.paboot.viewmodel.ChatViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -235,7 +209,7 @@ fun ChatScreen(
     }
     var quickPromptBarVisible by remember(quickPromptScopeKey, isDirectBot) {
         mutableStateOf(
-            quickPromptScopeKey?.let { SettingsStore.quickPromptBarVisible(it, defaultVisible = isDirectBot) }
+            quickPromptScopeKey?.let { viewModel.quickPrompts.barVisible(it, defaultVisible = isDirectBot) }
                 ?: isDirectBot,
         )
     }
@@ -363,7 +337,7 @@ fun ChatScreen(
 
     fun startRecording() {
         if (recording || transcribing) return
-        if (!SecretStore.hasAsrApiKey()) {
+        if (!viewModel.media.hasAsrApiKey()) {
             Toast.makeText(
                 context,
                 "请先在「模型 Provider」页配置 DeepSeek API Key",
@@ -430,10 +404,10 @@ fun ChatScreen(
     }
     // 任务真的跑起来了才要通知权限：此刻用途最明确，也最不像「一进来就要权限」
     LaunchedEffect(streaming) {
-        if (!streaming || SettingsStore.notificationPromptShown) return@LaunchedEffect
+        if (!streaming || viewModel.isNotificationPromptShown()) return@LaunchedEffect
         if (NotificationPermission.isGranted(context)) return@LaunchedEffect
         val permission = NotificationPermission.requiredPermission ?: return@LaunchedEffect
-        SettingsStore.notificationPromptShown = true
+        viewModel.markNotificationPromptShown()
         notificationPermissionLauncher.launch(permission)
     }
     LaunchedEffect(error) {
@@ -953,7 +927,7 @@ fun ChatScreen(
             error = quickPromptError,
             onToggleBarVisible = { visible ->
                 quickPromptBarVisible = visible
-                SettingsStore.setQuickPromptBarVisible(quickPromptScopeKey, visible)
+                viewModel.quickPrompts.setBarVisible(quickPromptScopeKey, visible)
             },
             onPick = { applyQuickPromptText(it.content) },
             onCreate = viewModel.quickPrompts::create,
@@ -1007,253 +981,34 @@ fun ChatScreen(
     }
 
     sessionPermissions?.let { state ->
-        ModalBottomSheet(onDismissRequest = viewModel.config::closePermissions) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-            ) {
-                Text("会话权限", style = MaterialTheme.typography.titleLarge)
-                Spacer(modifier = Modifier.height(12.dp))
-                when (state) {
-                    is SessionConfigController.PermissionsState.Loading -> CircularProgressIndicator()
-                    is SessionConfigController.PermissionsState.Error -> {
-                        Text(state.message, color = MaterialTheme.colorScheme.error)
-                        TextButton(onClick = viewModel.config::closePermissions) { Text("关闭") }
-                    }
-                    is SessionConfigController.PermissionsState.Ready -> {
-                        val effectiveMode = if (isDirectReadOnlyBot) {
-                            "readOnly"
-                        } else {
-                            clampPermissionMode(state.mode, bypassAllowed)
-                        }
-                        permissionModeOptions(runtime, bypassAllowed).forEach { (mode, desc) ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(enabled = !isDirectReadOnlyBot) {
-                                        viewModel.config.updatePermissionMode(mode)
-                                    }
-                                    .padding(vertical = 6.dp),
-                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                            ) {
-                                RadioButton(
-                                    selected = effectiveMode == mode,
-                                    enabled = !isDirectReadOnlyBot,
-                                    onClick = {
-                                        if (!isDirectReadOnlyBot) {
-                                            viewModel.config.updatePermissionMode(mode)
-                                        }
-                                    },
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(permissionModeLabel(mode), style = MaterialTheme.typography.bodyMedium)
-                                    Text(
-                                        desc,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                        if (isDirectReadOnlyBot) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                "该 Bot 在 Bot 管理页设为只读，会话权限已锁定为 Read-only；如需修改文件或执行写命令，请前往「设置 → Bots」切换为可写。",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text("已授权工具", style = MaterialTheme.typography.titleSmall)
-                        if (state.grants.isEmpty()) {
-                            Text(
-                                "暂无",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            state.grants.forEach { grant ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 4.dp),
-                                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                                ) {
-                                    Text(toolLabel(grant.toolName), modifier = Modifier.weight(1f))
-                                    TextButton(onClick = { viewModel.config.revokePermissionGrant(grant.toolName) }) {
-                                        Text("撤销")
-                                    }
-                                }
-                            }
-                            TextButton(onClick = viewModel.config::revokeAllPermissionGrants) { Text("全部撤销") }
-                        }
-                        Text(
-                            "权限模式只对后续 Run 生效。撤销授权会重新询问后续请求，但不会撤回已批准的操作；Codex 权限扩展可持续到当前轮结束，需要立即收回时请停止运行。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
+        SessionPermissionsSheet(
+            state = state,
+            runtime = runtime,
+            bypassAllowed = bypassAllowed,
+            isDirectReadOnlyBot = isDirectReadOnlyBot,
+            onUpdatePermissionMode = viewModel.config::updatePermissionMode,
+            onRevokeGrant = viewModel.config::revokePermissionGrant,
+            onRevokeAllGrants = viewModel.config::revokeAllPermissionGrants,
+            onDismiss = viewModel.config::closePermissions,
+        )
     }
 
     if (showModels) {
-        ModalBottomSheet(onDismissRequest = { showModels = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-            ) {
-                Text("模型", style = MaterialTheme.typography.titleLarge)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "切换后从下一轮开始生效；正在运行的任务不受影响。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                // 订阅额度：只有订阅套餐登录才有数值，API key 登录不占位。
-                runtimeQuotaBadge(quota)?.let { badge ->
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        badge.text,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.semantics {
-                            contentDescription = badge.detail.replace('\n', ' ')
-                        },
-                    )
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-
-                if (modelsLoading && models.isEmpty()) {
-                    CircularProgressIndicator()
-                } else {
-                    modelsError?.let { message ->
-                        Text(
-                            message,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                        TextButton(onClick = { viewModel.config.loadModels() }) { Text("重试") }
-                    }
-                    if (models.isEmpty()) {
-                        Text(
-                            "当前 Runtime 暂无可选模型",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else if (hasMultipleProviders) {
-                        val grouped = linkedMapOf<String, MutableList<com.noresign.paboot.network.daemon.dto.ModelOptionDto>>()
-                        models.forEach { option ->
-                            val key = option.providerLabel?.takeIf { it.isNotBlank() }
-                                ?: option.id.substringBefore(':', "").takeIf { it.isNotEmpty() && option.id.contains(':') }
-                                ?: "其他"
-                            grouped.getOrPut(key) { mutableListOf() }.add(option)
-                        }
-                        grouped.entries.forEachIndexed { groupIndex, (providerName, groupModels) ->
-                            if (groupIndex > 0) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                            }
-                            Text(
-                                providerName,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 4.dp),
-                            )
-                            groupModels.forEach { option ->
-                                val isSelected = activeModelId == option.id
-                                val effortBadge = option.parameters.firstOrNull()?.let { param ->
-                                    val id = if (isSelected) {
-                                        sessionModelParameters[param.id] ?: param.defaultId
-                                    } else {
-                                        param.defaultId
-                                    }
-                                    id?.let { v -> param.values.find { it.id == v }?.label?.ifBlank { v } ?: v }
-                                }
-                                SelectionRadioRow(
-                                    label = listOfNotNull(
-                                        option.label.ifBlank { option.id },
-                                        effortBadge,
-                                    ).joinToString("  "),
-                                    description = option.id,
-                                    selected = isSelected,
-                                    onClick = { viewModel.config.selectModel(option.id) },
-                                )
-                            }
-                        }
-                    } else {
-                        models.forEach { option ->
-                            val isSelected = activeModelId == option.id
-                            val effortBadge = option.parameters.firstOrNull()?.let { param ->
-                                val id = if (isSelected) {
-                                    sessionModelParameters[param.id] ?: param.defaultId
-                                } else {
-                                    param.defaultId
-                                }
-                                id?.let { v -> param.values.find { it.id == v }?.label?.ifBlank { v } ?: v }
-                            }
-                            SelectionRadioRow(
-                                label = listOfNotNull(
-                                    option.label.ifBlank { option.id },
-                                    effortBadge,
-                                ).joinToString("  "),
-                                description = option.id,
-                                selected = isSelected,
-                                onClick = { viewModel.config.selectModel(option.id) },
-                            )
-                        }
-                    }
-
-                    // 目录里声明的参数（例如 Thinking effort）。没有声明就不显示。
-                    activeModelOption?.parameters?.forEach { parameter ->
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            parameterLabel(parameter.id, parameter.label),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        val current = sessionModelParameters[parameter.id] ?: parameter.defaultId
-                        parameter.values.forEach { value ->
-                            SelectionRadioRow(
-                                label = value.label.ifBlank { value.id },
-                                description = null,
-                                selected = current == value.id,
-                                onClick = {
-                                    viewModel.config.selectModelAndParameter(
-                                        activeModelOption.id,
-                                        parameter.id,
-                                        value.id,
-                                    )
-                                },
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (sessionModel != null) {
-                            TextButton(
-                                onClick = {
-                                    viewModel.config.selectModel(null)
-                                    showModels = false
-                                },
-                            ) { Text("恢复 Runtime 默认") }
-                        } else {
-                            Spacer(modifier = Modifier.width(1.dp))
-                        }
-                        TextButton(onClick = { showModels = false }) { Text("完成") }
-                    }
-                }
-            }
-        }
+        ModelPickerSheet(
+            models = models,
+            modelsLoading = modelsLoading,
+            modelsError = modelsError,
+            sessionModel = sessionModel,
+            activeModelId = activeModelId,
+            activeModelOption = activeModelOption,
+            sessionModelParameters = sessionModelParameters,
+            hasMultipleProviders = hasMultipleProviders,
+            quota = quota,
+            onRetry = viewModel.config::loadModels,
+            onSelectModel = viewModel.config::selectModel,
+            onSelectModelAndParameter = viewModel.config::selectModelAndParameter,
+            onDismiss = { showModels = false },
+        )
     }
 
     if (showSessionTasks && currentSessionId != null) {
@@ -1308,234 +1063,5 @@ private fun appendVoiceTranscript(current: TextFieldValue, text: String): TextFi
     return TextFieldValue(updated, selection = TextRange(updated.length))
 }
 
-@Composable
-private fun SelectionRadioRow(
-    label: String,
-    description: String?,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = onClick)
-        Spacer(modifier = Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyMedium)
-            if (description != null) {
-                Text(
-                    description,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-/** 已知参数 id 的中文名；新参数沿用 daemon 给的 fallback label。 */
-private fun parameterLabel(id: String, fallback: String): String = when (id) {
-    "reasoningEffort" -> "Thinking effort"
-    else -> fallback.ifBlank { id }
-}
-
-/**
- * 断线重连中的提示条（设计规范 §7.5 的 `reconnecting` 态：琥珀转圈 + 文案）。
- * run 仍在电脑上跑，所以这里不打断阅读、也不清空消息，只提示"正在续上"。
- */
-@Composable
-private fun ReconnectBanner() {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(14.dp),
-            strokeWidth = 2.dp,
-            color = LocalSemanticColors.current.warning,
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = "连接断开，正在重连…",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-/**
- * 顶栏的上下文占用指示（docs/ui/mobile/pages/chat.md §6.3）：平时只占一个圆环，把宽度留给标题，
- * 点开才显示具体数值与百分比。
- *
- * 运行时不给窗口大小（Claude）时画不出比例，改用等宽小字显示占用量——一个空圆环会被读成
- * 「0%」，比不画还糟。
- */
-@Composable
-private fun ContextIndicator(usage: ContextUsage) {
-    var expanded by remember { mutableStateOf(false) }
-    // percent 是算出来的（自定义 getter），取一次复用，别每处再算一遍。
-    val percent = usage.percent
-    Box {
-        IconButton(
-            onClick = { expanded = true },
-            modifier = Modifier.semantics { contentDescription = "上下文占用 ${usage.display}" },
-        ) {
-            if (percent != null) {
-                ContextRing(percent = percent)
-            } else {
-                Text(
-                    text = formatTokens(usage.tokens),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(
-                text = { Text("上下文 ${usage.display}") },
-                onClick = { expanded = false },
-            )
-        }
-    }
-}
-
 /** 会话内的两个视图。群聊才有 tab 栏，单聊永远停在 Conversation。 */
 private enum class ChatTab { Conversation, Assistants }
-
-/**
- * 「助手」tab 的内容（不是 sheet）。
- *
- * 群聊里这是一等公民：用户要知道房间里有谁、谁现在能用。放在 tab 里而不是
- * 弹层里，是因为它需要能停留（切回来还在），并且和对话平级。
- */
-@Composable
-private fun AssistantTabContent(
-    agents: List<SessionAgentDto>,
-    workspaceAgents: List<AgentProfileDto>,
-    onResetContext: (String) -> Unit,
-    onAddAgent: (String) -> Unit,
-    onRemoveAgent: (String) -> Unit,
-    capacity: RoomCapacityDto? = null,
-    modifier: Modifier = Modifier,
-) {
-    // 满员时只读地拒绝添加：让按钮可见但按下没反应，比先让用户点了再报错好。
-    val roomFull = capacity != null && capacity.max > 0 && capacity.used >= capacity.max
-    // 清空会不可恢复地删掉 runtime 侧的会话记录，必须先确认，文案与 Desktop / iOS 一致。
-    var confirmReset by remember { mutableStateOf<SessionAgentDto?>(null) }
-    confirmReset?.let { target ->
-        AlertDialog(
-            onDismissRequest = { confirmReset = null },
-            title = { Text("清空「${target.name}」的上下文？") },
-            text = {
-                Text(
-                    "它的历史记录会保留，但下一次发言会从新的上下文开始，相当于新开一段对话。\n\n" +
-                        "runtime 侧的会话记录（例如 Claude 的 transcript、Codex 的 thread）会同时删除，无法恢复。\n\n" +
-                        "这不会清掉 runtime 自己保存的记忆（例如 Claude 的项目记忆）—— 那部分不归 paboot 管。",
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmReset = null
-                        onResetContext(target.id)
-                    },
-                ) { Text("清空上下文", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmReset = null }) { Text("取消") }
-            },
-        )
-    }
-    LazyColumn(modifier = modifier.padding(horizontal = 16.dp)) {
-        item {
-            Text(
-                if (capacity != null) "${agents.size}/${capacity.max} 个 Bot" else "${agents.size} 个 Bot",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 12.dp),
-            )
-        }
-        items(agents, key = { it.id }) { agent ->
-            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (agent.available) agentColor(agent.id) else MaterialTheme.colorScheme.outline,
-                            ),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(agent.name, style = MaterialTheme.typography.bodyLarge)
-                            if (agent.heavy) {
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    "外部 CLI",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                        Text(
-                            // 不可用要说清原因，否则用户只会看到「它不说话」。
-                            if (!agent.available) {
-                                if (agent.enabled) "当前离线" else "已停用"
-                            } else {
-                                agent.summary.ifBlank { agent.backend }
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (agent.available) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.error
-                            },
-                        )
-                    }
-                }
-                Row(Modifier.padding(start = 20.dp)) {
-                    if (agent.hasContext) {
-                        TextButton(onClick = { confirmReset = agent }) { Text("清空上下文") }
-                    }
-                    TextButton(onClick = { onRemoveAgent(agent.id) }) { Text("移出") }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            }
-        }
-        val addable = workspaceAgents.filter { candidate -> agents.none { it.id == candidate.id } }
-        if (addable.isNotEmpty()) {
-            item {
-                if (roomFull) {
-                    Text(
-                        "房间已满（${capacity?.max ?: 0} 个 Bot），先移出一个再加入",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                    )
-                } else {
-                    Text(
-                        "可添加：${addable.joinToString("、") { it.name }}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                    )
-                }
-                addable.forEach { candidate ->
-                    TextButton(
-                        onClick = { onAddAgent(candidate.id) },
-                        enabled = candidate.available && !roomFull,
-                    ) { Text("添加 ${candidate.name}") }
-                }
-            }
-        }
-    }
-}

@@ -84,6 +84,8 @@ class ChatMediaController(
         _state.update { it.copy(attachments = emptyList()) }
     }
 
+    fun hasAsrApiKey(): Boolean = asrRepository.hasApiKey()
+
     /**
      * 语音转写：成功后只发文本事件，由界面填进输入框让用户确认；永不自动发送。
      * 过短录音在本地直接判为「未识别」，省一次网络请求。
