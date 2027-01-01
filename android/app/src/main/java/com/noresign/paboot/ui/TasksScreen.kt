@@ -43,7 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,17 +88,17 @@ fun TasksScreen(
     bottomOverlayPadding: Dp = 0.dp,
     viewModel: ScheduledTasksViewModel = viewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val detail by viewModel.detail.collectAsState()
-    val message by viewModel.message.collectAsState()
-    val refreshing by viewModel.refreshing.collectAsState()
-    val submitting by viewModel.submitting.collectAsState()
-    val startingConfig by viewModel.startingConfig.collectAsState()
-    val editorError by viewModel.editorError.collectAsState()
-    val targetSessions by viewModel.targetSessions.collectAsState()
-    val startingTaskIds by viewModel.startingTaskIds.collectAsState()
-    val workspacePath by WorkspaceSelection.selectedPath.collectAsState()
-    val workspaceFamily by WorkspaceSelection.selectedFamily.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val detail by viewModel.detail.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
+    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
+    val submitting by viewModel.submitting.collectAsStateWithLifecycle()
+    val startingConfig by viewModel.startingConfig.collectAsStateWithLifecycle()
+    val editorError by viewModel.editorError.collectAsStateWithLifecycle()
+    val targetSessions by viewModel.targetSessions.collectAsStateWithLifecycle()
+    val startingTaskIds by viewModel.startingTaskIds.collectAsStateWithLifecycle()
+    val workspacePath by WorkspaceSelection.selectedPath.collectAsStateWithLifecycle()
+    val workspaceFamily by WorkspaceSelection.selectedFamily.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var editingTask by remember { mutableStateOf<ScheduledTaskDto?>(null) }
     var confirmConfig by remember { mutableStateOf(false) }
@@ -821,7 +821,7 @@ fun SessionTasksSheet(
     onManage: () -> Unit,
     viewModel: SessionTasksViewModel = viewModel(),
 ) {
-    val state by viewModel.state.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(sessionId) { viewModel.load(sessionId) }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {

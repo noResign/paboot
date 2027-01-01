@@ -54,7 +54,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,15 +88,15 @@ fun BotManagementScreen(
         viewModel.init(initialWorkspaceId)
     }
 
-    val uiState by viewModel.uiState.collectAsState()
-    val workspaces by viewModel.workspaces.collectAsState()
-    val selectedWorkspaceId by viewModel.selectedWorkspaceId.collectAsState()
-    val runtimes by viewModel.runtimes.collectAsState()
-    val editingDetail by viewModel.editingDetail.collectAsState()
-    val detailLoading by viewModel.detailLoading.collectAsState()
-    val saving by viewModel.saving.collectAsState()
-    val formError by viewModel.formError.collectAsState()
-    val message by viewModel.message.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val workspaces by viewModel.workspaces.collectAsStateWithLifecycle()
+    val selectedWorkspaceId by viewModel.selectedWorkspaceId.collectAsStateWithLifecycle()
+    val runtimes by viewModel.runtimes.collectAsStateWithLifecycle()
+    val editingDetail by viewModel.editingDetail.collectAsStateWithLifecycle()
+    val detailLoading by viewModel.detailLoading.collectAsStateWithLifecycle()
+    val saving by viewModel.saving.collectAsStateWithLifecycle()
+    val formError by viewModel.formError.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var workspaceMenuOpen by remember { mutableStateOf(false) }

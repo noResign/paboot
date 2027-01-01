@@ -47,7 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -106,11 +106,11 @@ fun TodosSection(
     modifier: Modifier = Modifier,
     viewModel: TodosViewModel = viewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val workspaceNames by viewModel.workspaceNames.collectAsState()
-    val message by viewModel.message.collectAsState()
-    val refreshing by viewModel.refreshing.collectAsState()
-    val statusFilter by viewModel.statusFilter.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val workspaceNames by viewModel.workspaceNames.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
+    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
+    val statusFilter by viewModel.statusFilter.collectAsStateWithLifecycle()
 
     var showCreate by remember { mutableStateOf(false) }
     var selectedId by remember { mutableStateOf<String?>(null) }

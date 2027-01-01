@@ -52,7 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -227,9 +227,9 @@ fun MemoryScreen(
     onBack: () -> Unit,
     viewModel: MemoryViewModel = viewModel(),
 ) {
-    val state by viewModel.state.collectAsState()
-    val busy by viewModel.busy.collectAsState()
-    val message by viewModel.message.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val busy by viewModel.busy.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
 
     var editing by remember { mutableStateOf<MemoryItemDto?>(null) }
     var editContent by remember { mutableStateOf("") }

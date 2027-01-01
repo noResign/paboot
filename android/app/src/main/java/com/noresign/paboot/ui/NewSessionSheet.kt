@@ -19,7 +19,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,10 +39,10 @@ fun NewSessionSheet(
     onCreate: (NewSessionConfig) -> Unit,
     viewModel: NewSessionViewModel = viewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val selectedAgent by viewModel.selectedAgent.collectAsState()
-    val selectedWorkspaceId by viewModel.selectedWorkspaceId.collectAsState()
-    val permissionMode by viewModel.permissionMode.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val selectedAgent by viewModel.selectedAgent.collectAsStateWithLifecycle()
+    val selectedWorkspaceId by viewModel.selectedWorkspaceId.collectAsStateWithLifecycle()
+    val permissionMode by viewModel.permissionMode.collectAsStateWithLifecycle()
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(

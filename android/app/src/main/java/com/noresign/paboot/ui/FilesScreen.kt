@@ -55,7 +55,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -111,20 +111,20 @@ fun FilesScreen(
     bottomOverlayPadding: Dp = 0.dp,
     viewModel: FilesViewModel = viewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val mode by viewModel.mode.collectAsState()
-    val diffState by viewModel.diffState.collectAsState()
-    val fileBrowser by viewModel.fileBrowser.collectAsState()
-    val fileContent by viewModel.fileContent.collectAsState()
-    val media by viewModel.media.collectAsState()
-    val selectedWorkspacePath by WorkspaceSelection.selectedPath.collectAsState()
-    val selectedWorkspaceFamily by WorkspaceSelection.selectedFamily.collectAsState()
-    val root by viewModel.root.collectAsState()
-    val knownRoots by viewModel.knownRoots.collectAsState()
-    val shortcuts by viewModel.shortcuts.collectAsState()
-    val rootPicker by viewModel.rootPicker.collectAsState()
-    val rootError by viewModel.rootError.collectAsState()
-    val refreshing by viewModel.refreshing.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val mode by viewModel.mode.collectAsStateWithLifecycle()
+    val diffState by viewModel.diffState.collectAsStateWithLifecycle()
+    val fileBrowser by viewModel.fileBrowser.collectAsStateWithLifecycle()
+    val fileContent by viewModel.fileContent.collectAsStateWithLifecycle()
+    val media by viewModel.media.collectAsStateWithLifecycle()
+    val selectedWorkspacePath by WorkspaceSelection.selectedPath.collectAsStateWithLifecycle()
+    val selectedWorkspaceFamily by WorkspaceSelection.selectedFamily.collectAsStateWithLifecycle()
+    val root by viewModel.root.collectAsStateWithLifecycle()
+    val knownRoots by viewModel.knownRoots.collectAsStateWithLifecycle()
+    val shortcuts by viewModel.shortcuts.collectAsStateWithLifecycle()
+    val rootPicker by viewModel.rootPicker.collectAsStateWithLifecycle()
+    val rootError by viewModel.rootError.collectAsStateWithLifecycle()
+    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     var fileBrowserQuery by rememberSaveable { mutableStateOf("") }
     val currentRoot = root ?: selectedWorkspacePath.orEmpty()
     val focusManager = LocalFocusManager.current

@@ -25,7 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -109,10 +109,10 @@ fun KnowledgeScreen(
     onBack: () -> Unit,
     viewModel: KnowledgeViewModel = viewModel(),
 ) {
-    val listState by viewModel.listState.collectAsState()
-    val detail by viewModel.detail.collectAsState()
-    val detailLoading by viewModel.detailLoading.collectAsState()
-    val message by viewModel.message.collectAsState()
+    val listState by viewModel.listState.collectAsStateWithLifecycle()
+    val detail by viewModel.detail.collectAsStateWithLifecycle()
+    val detailLoading by viewModel.detailLoading.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
 
     var query by remember { mutableStateOf("") }
 

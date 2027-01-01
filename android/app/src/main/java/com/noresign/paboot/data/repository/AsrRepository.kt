@@ -6,6 +6,7 @@ import com.noresign.paboot.network.asr.AsrTranscriptionDto
 import com.noresign.paboot.network.asr.DeepSeekAsrClient
 import com.noresign.paboot.network.http.NetworkResult
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 
 /** 语音识别：客户端直连 DeepSeek，key 来自设置页（见 [SecretStore]）。 */
 class AsrRepository(
@@ -19,6 +20,8 @@ class AsrRepository(
         }
         return try {
             NetworkResult.Success(DeepSeekAsrClient.transcribe(key, wav))
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: AsrHttpException) {
             NetworkResult.Error(error.status, "语音识别失败", apiCodeFor(error.status))
         } catch (error: IOException) {

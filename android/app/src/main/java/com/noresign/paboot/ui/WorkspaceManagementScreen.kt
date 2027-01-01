@@ -45,7 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -74,10 +74,10 @@ fun WorkspaceManagementScreen(
     onBack: () -> Unit,
     viewModel: SettingsViewModel = viewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val selectedWorkspaceId by viewModel.selectedWorkspaceId.collectAsState()
-    val directoryPicker by viewModel.directoryPicker.collectAsState()
-    val dirTargetWorkspaceId by viewModel.dirTargetWorkspaceId.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val selectedWorkspaceId by viewModel.selectedWorkspaceId.collectAsStateWithLifecycle()
+    val directoryPicker by viewModel.directoryPicker.collectAsStateWithLifecycle()
+    val dirTargetWorkspaceId by viewModel.dirTargetWorkspaceId.collectAsStateWithLifecycle()
 
     var renameTarget by remember { mutableStateOf<WorkspaceDto?>(null) }
     var renameText by remember { mutableStateOf("") }

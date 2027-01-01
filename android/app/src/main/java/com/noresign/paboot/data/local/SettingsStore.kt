@@ -12,13 +12,15 @@ object SettingsStore {
     private val kv: MMKV by lazy { MMKV.defaultMMKV() }
 
     private const val KEY_BASE_URL = "daemon_base_url"
-    private const val KEY_TOKEN = "daemon_token"
+    private const val KEY_TOKEN_LEGACY = "daemon_token"
+    private const val KEY_TOKEN_ENC = "daemon_token.enc"
     private const val KEY_NAME = "daemon_name"
     private const val KEY_WORKSPACE = "daemon_workspace"
     private const val KEY_SELECTED_WORKSPACE_ID = "selected_workspace_id"
     private const val KEY_SELECTED_WORKSPACE_PATH = "selected_workspace_path"
     private const val KEY_SELECTED_WORKSPACE_FAMILY = "selected_workspace_family"
-    private const val KEY_SAVED_CONNECTIONS = "saved_connections"
+    private const val KEY_SAVED_CONNECTIONS_LEGACY = "saved_connections"
+    private const val KEY_SAVED_CONNECTIONS_ENC = "saved_connections.enc"
     private const val KEY_BACKGROUND_NOTIFICATIONS = "background_notifications"
     private const val KEY_NOTIFICATION_PROMPT_SHOWN = "notification_prompt_shown"
     /** 前缀 + 会话 id；按会话记，不放在固定 key 上。 */
@@ -38,10 +40,11 @@ object SettingsStore {
             if (value.isNullOrBlank()) kv.removeValueForKey(KEY_BASE_URL) else kv.encode(KEY_BASE_URL, value)
         }
 
+    /** daemon Bearer token，经 [SecretStore]（Android Keystore AES/GCM）加密落盘。 */
     var token: String?
-        get() = kv.decodeString(KEY_TOKEN)
+        get() = SecretStore.readOrMigrate(KEY_TOKEN_ENC, KEY_TOKEN_LEGACY)
         set(value) {
-            if (value.isNullOrBlank()) kv.removeValueForKey(KEY_TOKEN) else kv.encode(KEY_TOKEN, value)
+            SecretStore.writeMigrated(KEY_TOKEN_ENC, KEY_TOKEN_LEGACY, value)
         }
 
     /** 上次使用的可读名称（连接成功后写入，用于连接页预填与列表展示）。 */
@@ -89,7 +92,7 @@ object SettingsStore {
      * 与 2 段（无 name、无 serverId），解析时按段数兼容，缺失的字段视为空。
      */
     val savedConnections: List<SavedConnection>
-        get() = kv.decodeString(KEY_SAVED_CONNECTIONS)
+        get() = SecretStore.readOrMigrate(KEY_SAVED_CONNECTIONS_ENC, KEY_SAVED_CONNECTIONS_LEGACY)
             .orEmpty()
             .split(ENTRY_SEPARATOR)
             .mapNotNull { entry ->
@@ -218,11 +221,11 @@ object SettingsStore {
             "${sanitizeField(it.name)}$FIELD_SEPARATOR${it.baseUrl}$FIELD_SEPARATOR${it.token}" +
                 "$FIELD_SEPARATOR${sanitizeField(it.serverId)}"
         }
-        if (encoded.isBlank()) {
-            kv.removeValueForKey(KEY_SAVED_CONNECTIONS)
-        } else {
-            kv.encode(KEY_SAVED_CONNECTIONS, encoded)
-        }
+        SecretStore.writeMigrated(
+            KEY_SAVED_CONNECTIONS_ENC,
+            KEY_SAVED_CONNECTIONS_LEGACY,
+            encoded.takeIf { it.isNotBlank() },
+        )
     }
 
     /** name 是自由输入，不能混入分隔符，否则会破坏编码。 */

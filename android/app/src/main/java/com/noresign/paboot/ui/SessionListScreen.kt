@@ -76,7 +76,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -117,17 +117,17 @@ fun SessionListScreen(
     bottomOverlayPadding: Dp = 0.dp,
     viewModel: SessionListViewModel = viewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val message by viewModel.message.collectAsState()
-    val renameSubmitting by viewModel.renameSubmitting.collectAsState()
-    val renameError by viewModel.renameError.collectAsState()
-    val refreshing by viewModel.refreshing.collectAsState()
-    val workspaceBots by viewModel.workspaceBots.collectAsState()
-    val directSessionsByAgent by viewModel.directSessionsByAgent.collectAsState()
-    val openingBotId by viewModel.openingBotId.collectAsState()
-    val sectionPrefs by viewModel.sectionPrefs.collectAsState()
-    val selectedWorkspaceId by WorkspaceSelection.selectedId.collectAsState()
-    val workspaces by viewModel.workspaces.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
+    val renameSubmitting by viewModel.renameSubmitting.collectAsStateWithLifecycle()
+    val renameError by viewModel.renameError.collectAsStateWithLifecycle()
+    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
+    val workspaceBots by viewModel.workspaceBots.collectAsStateWithLifecycle()
+    val directSessionsByAgent by viewModel.directSessionsByAgent.collectAsStateWithLifecycle()
+    val openingBotId by viewModel.openingBotId.collectAsStateWithLifecycle()
+    val sectionPrefs by viewModel.sectionPrefs.collectAsStateWithLifecycle()
+    val selectedWorkspaceId by WorkspaceSelection.selectedId.collectAsStateWithLifecycle()
+    val workspaces by viewModel.workspaces.collectAsStateWithLifecycle()
     // 设置页保留全部空间用于重新激活；会话页只展示已激活空间。
     val shownWorkspaces = workspaces.filter { it.enabled }
     val selectedWorkspace = workspaces.find { it.id == selectedWorkspaceId }

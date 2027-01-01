@@ -1,6 +1,7 @@
 package com.noresign.paboot.network.http
 
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import retrofit2.HttpException
@@ -47,6 +48,8 @@ sealed class NetworkResult<out T> {
 
 suspend fun <T> safeApiCall(call: suspend () -> T): NetworkResult<T> = try {
     NetworkResult.Success(call())
+} catch (e: CancellationException) {
+    throw e
 } catch (e: HttpException) {
     val body = parseApiErrorBody(e.response()?.errorBody()?.string())
     NetworkResult.Error(

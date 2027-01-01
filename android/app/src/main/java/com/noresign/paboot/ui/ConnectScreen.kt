@@ -34,7 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -79,11 +79,11 @@ fun ConnectScreen(
     onConnectSuccess: (String) -> Unit = {},
     viewModel: ConnectViewModel = viewModel()
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val baseUrl by viewModel.baseUrl.collectAsState()
-    val token by viewModel.token.collectAsState()
-    val savedConnections by viewModel.savedConnections.collectAsState()
-    val name by viewModel.name.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val baseUrl by viewModel.baseUrl.collectAsStateWithLifecycle()
+    val token by viewModel.token.collectAsStateWithLifecycle()
+    val savedConnections by viewModel.savedConnections.collectAsStateWithLifecycle()
+    val name by viewModel.name.collectAsStateWithLifecycle()
 
     // 连接成功即直接进入会话；失败才留在本页让 StatusCard 展示原因
     LaunchedEffect(uiState) {

@@ -36,7 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -70,8 +70,8 @@ fun WorkspaceOverviewScreen(
     onOpenKnowledge: (String) -> Unit,
     onOpenMemory: (String) -> Unit,
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val workspaces by viewModel.workspaces.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val workspaces by viewModel.workspaces.collectAsStateWithLifecycle()
     val workspace = workspaces.find { it.id == workspaceId }
     val sessions = (uiState as? SessionListUiState.Content)?.model?.allSessions
 
