@@ -1,21 +1,32 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Preserve stack trace line numbers in release builds.
+-keepattributes SourceFile,LineNumberTable
+-keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Type-safe Navigation Compose routes (route class names & fields become nav graph argument keys).
+-keep,includedescriptorclasses class com.noresign.paboot.navigation.AppRoutes { *; }
+-keep,includedescriptorclasses class com.noresign.paboot.navigation.AppRoutes$* { *; }
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Retrofit service interface & wire DTOs (kotlinx.serialization + generic suspend signatures).
+-keep interface com.noresign.paboot.network.daemon.PabootApi { *; }
+-keep class com.noresign.paboot.network.daemon.dto.** { *; }
+-keep class com.noresign.paboot.network.asr.** { *; }
+-keep class com.noresign.paboot.network.llm.** { *; }
+-keep class com.noresign.paboot.network.http.ApiErrorBody { *; }
+-keep class com.noresign.paboot.network.http.ApiErrorBody$* { *; }
+-keep class com.noresign.paboot.updater.UpdateManifest { *; }
+-keep class com.noresign.paboot.updater.UpdateManifest$* { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# kotlinx.serialization generated serializers & polymorphic descriptors.
+-keepclassmembers class * {
+    @kotlinx.serialization.SerialName <fields>;
+}
+-keep,includedescriptorclasses class com.noresign.paboot.**$$serializer { *; }
+-keepclassmembers class com.noresign.paboot.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.noresign.paboot.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# MMKV JNI bridge.
+-keep class com.tencent.mmkv.** { *; }

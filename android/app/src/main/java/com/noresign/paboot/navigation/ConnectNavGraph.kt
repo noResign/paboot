@@ -6,11 +6,11 @@ import androidx.navigation.compose.composable
 import com.noresign.paboot.ui.ConnectScreen
 
 fun NavGraphBuilder.connectNavGraph(navController: NavController) {
-    composable(AppRoutes.CONNECT) {
+    composable<AppRoutes.Connect> {
         ConnectScreen(
             onConnectSuccess = {
                 navController.navigateToMain()
-            }
+            },
         )
     }
 }

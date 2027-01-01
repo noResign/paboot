@@ -1,3 +1,5 @@
+import java.text.SimpleDateFormat
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -20,7 +22,7 @@ def versionCodeOverride = rawVersionCode
         : 1
 def versionNameOverride = project.findProperty("versionName")?.toString()
 def utcTimestamp = {
-    def fmt = new java.text.SimpleDateFormat("yyyyMMddHHmmss")
+    def fmt = new SimpleDateFormat("yyyyMMddHHmmss")
     fmt.timeZone = TimeZone.getTimeZone("UTC")
     fmt.format(new Date())
 }
@@ -75,7 +77,8 @@ android {
             }
         }
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (hasKeystore) {
                 signingConfig signingConfigs.release

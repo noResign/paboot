@@ -7,9 +7,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.noresign.paboot.data.local.SettingsStore
 
 /**
@@ -27,22 +29,22 @@ fun AppNavHost(
 
     // 已保存连接时冷启动直接以会话列表为起点，不再闪现连接页再跳走（点通知进来尤其明显）。
     // 连接失效不在这里拦：会话列表会显示错误 + 「重试」，改地址 / token 走设置页「重新连接」。
-    val startDestination = remember {
+    val startDestination: AppRoutes = remember {
         if (!SettingsStore.baseUrl.isNullOrBlank() && !SettingsStore.token.isNullOrBlank()) {
-            AppRoutes.MAIN
+            AppRoutes.Main
         } else {
-            AppRoutes.CONNECT
+            AppRoutes.Connect
         }
     }
 
-    LaunchedEffect(pendingSessionId, backStackEntry?.destination?.route) {
+    LaunchedEffect(pendingSessionId, backStackEntry?.id) {
         val target = pendingSessionId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-        val route = backStackEntry?.destination?.route ?: return@LaunchedEffect
-        if (route == AppRoutes.CONNECT) return@LaunchedEffect
+        val entry = backStackEntry ?: return@LaunchedEffect
+        if (entry.destination.hasRoute<AppRoutes.Connect>()) return@LaunchedEffect
         onPendingConsumed()
         // 已经停在目标会话上就不重复入栈（否则返回键要按两次）
-        if (route == AppRoutes.CONVERSATION &&
-            backStackEntry?.arguments?.getString("sessionId") == target
+        if (entry.destination.hasRoute<AppRoutes.Conversation>() &&
+            entry.toRoute<AppRoutes.Conversation>().sessionId == target
         ) {
             return@LaunchedEffect
         }

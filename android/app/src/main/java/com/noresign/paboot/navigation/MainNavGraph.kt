@@ -1,12 +1,11 @@
 package com.noresign.paboot.navigation
 
-import androidx.navigation.NavController
-import androidx.navigation.NavGraphBuilder
-import androidx.navigation.NavType
 import androidx.compose.runtime.remember
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.navigation.NavController
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
-import androidx.navigation.navArgument
+import androidx.navigation.toRoute
 import com.noresign.paboot.ui.BotManagementScreen
 import com.noresign.paboot.ui.ChatScreen
 import com.noresign.paboot.ui.KnowledgeScreen
@@ -19,7 +18,7 @@ import com.noresign.paboot.ui.WorkspaceOverviewScreen
 import com.noresign.paboot.viewmodel.SessionListViewModel
 
 fun NavGraphBuilder.mainNavGraph(navController: NavController) {
-    composable(AppRoutes.MAIN) {
+    composable<AppRoutes.Main> {
         MainScreen(
             onOpenSession = { id -> navController.navigateToConversation(id) },
             onNewSession = { navController.navigateToConversation(null) },
@@ -32,49 +31,30 @@ fun NavGraphBuilder.mainNavGraph(navController: NavController) {
         )
     }
 
-    composable(
-        route = AppRoutes.MCP_SKILLS,
-        arguments = listOf(
-            navArgument("workspaceId") {
-                type = NavType.StringType
-                nullable = true
-                defaultValue = null
-            }
-        ),
-    ) { entry ->
+    composable<AppRoutes.McpSkills> { entry ->
+        val route = entry.toRoute<AppRoutes.McpSkills>()
         McpSkillScreen(
-            workspaceId = entry.arguments?.getString("workspaceId"),
+            workspaceId = route.workspaceId,
             onBack = { navController.popBackStack() },
         )
     }
 
-    composable(
-        route = AppRoutes.BOTS,
-        arguments = listOf(
-            navArgument("workspaceId") {
-                type = NavType.StringType
-                nullable = true
-                defaultValue = null
-            }
-        ),
-    ) { entry ->
+    composable<AppRoutes.Bots> { entry ->
+        val route = entry.toRoute<AppRoutes.Bots>()
         BotManagementScreen(
-            initialWorkspaceId = entry.arguments?.getString("workspaceId"),
+            initialWorkspaceId = route.workspaceId,
             onBack = { navController.popBackStack() },
         )
     }
 
-    composable(
-        route = AppRoutes.WORKSPACE_OVERVIEW,
-        arguments = listOf(navArgument("workspaceId") { type = NavType.StringType }),
-    ) { entry ->
-        val workspaceId = entry.arguments?.getString("workspaceId").orEmpty()
+    composable<AppRoutes.WorkspaceOverview> { entry ->
+        val route = entry.toRoute<AppRoutes.WorkspaceOverview>()
         // Reuse the main tab's VM so the overview reads the same workspace list
         // and session counts without a second network round trip.
-        val mainEntry = remember(entry) { navController.getBackStackEntry(AppRoutes.MAIN) }
+        val mainEntry = remember(entry) { navController.getBackStackEntry<AppRoutes.Main>() }
         val sessionViewModel: SessionListViewModel = hiltViewModel(mainEntry)
         WorkspaceOverviewScreen(
-            workspaceId = workspaceId,
+            workspaceId = route.workspaceId,
             viewModel = sessionViewModel,
             onBack = { navController.popBackStack() },
             onOpenKnowledge = { id -> navController.navigateToKnowledge(id) },
@@ -82,49 +62,34 @@ fun NavGraphBuilder.mainNavGraph(navController: NavController) {
         )
     }
 
-    composable(
-        route = AppRoutes.MEMORY,
-        arguments = listOf(navArgument("workspaceId") { type = NavType.StringType }),
-    ) { entry ->
-        val workspaceId = entry.arguments?.getString("workspaceId").orEmpty()
+    composable<AppRoutes.Memory> { entry ->
+        val route = entry.toRoute<AppRoutes.Memory>()
         MemoryScreen(
-            workspaceId = workspaceId,
+            workspaceId = route.workspaceId,
             onBack = { navController.popBackStack() },
         )
     }
 
-    composable(
-        route = AppRoutes.KNOWLEDGE,
-        arguments = listOf(navArgument("workspaceId") { type = NavType.StringType }),
-    ) { entry ->
-        val workspaceId = entry.arguments?.getString("workspaceId").orEmpty()
+    composable<AppRoutes.Knowledge> { entry ->
+        val route = entry.toRoute<AppRoutes.Knowledge>()
         KnowledgeScreen(
-            workspaceId = workspaceId,
+            workspaceId = route.workspaceId,
             onBack = { navController.popBackStack() },
         )
     }
 
-    composable(AppRoutes.WORKSPACES) {
+    composable<AppRoutes.Workspaces> {
         WorkspaceManagementScreen(onBack = { navController.popBackStack() })
     }
 
-    composable(AppRoutes.PROVIDERS) {
+    composable<AppRoutes.Providers> {
         ProviderManagementScreen(onBack = { navController.popBackStack() })
     }
 
-    composable(
-        route = AppRoutes.CONVERSATION,
-        arguments = listOf(
-            navArgument("sessionId") {
-                type = NavType.StringType
-                nullable = true
-                defaultValue = null
-            }
-        ),
-    ) { entry ->
-        val sessionId = entry.arguments?.getString("sessionId")
+    composable<AppRoutes.Conversation> { entry ->
+        val route = entry.toRoute<AppRoutes.Conversation>()
         ChatScreen(
-            sessionId = sessionId,
+            sessionId = route.sessionId,
             onBack = { navController.popBackStack() },
             onReconnect = { navController.navigateToConnect() },
             onManageWorkspaces = { navController.navigateToWorkspaces() },
