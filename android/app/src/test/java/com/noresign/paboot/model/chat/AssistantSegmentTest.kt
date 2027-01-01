@@ -12,6 +12,7 @@ class AssistantSegmentTest {
         is AssistantSegment.Thinking -> "thinking"
         is AssistantSegment.ToolGroup -> "tools"
         is AssistantSegment.Question -> "question"
+        is AssistantSegment.Notice -> "notice"
     }
 
     @Test

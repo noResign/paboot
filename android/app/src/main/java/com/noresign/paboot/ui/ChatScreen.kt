@@ -51,6 +51,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -104,7 +105,7 @@ import com.noresign.paboot.data.local.SettingsStore
 import com.noresign.paboot.notify.NotificationPermission
 import com.noresign.paboot.notify.RunNotifications
 import com.noresign.paboot.notify.ChatVisibility
-import com.noresign.paboot.viewmodel.SessionPermissionsUiState
+import com.noresign.paboot.viewmodel.chat.SessionConfigController
 import com.noresign.paboot.ui.chat.InputBar
 import com.noresign.paboot.ui.chat.MentionCandidate
 import com.noresign.paboot.ui.chat.MentionOverlayBar
@@ -132,59 +133,78 @@ fun ChatScreen(
     viewModel: ChatViewModel = viewModel(),
 ) {
     val messages by viewModel.messages.collectAsStateWithLifecycle()
-    val attachments by viewModel.attachments.collectAsStateWithLifecycle()
-    val streaming by viewModel.streaming.collectAsStateWithLifecycle()
+    val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()
+    val historyState by viewModel.historyState.collectAsStateWithLifecycle()
+    val mediaState by viewModel.media.state.collectAsStateWithLifecycle()
+    val permissionState by viewModel.permissions.state.collectAsStateWithLifecycle()
+    val agentsState by viewModel.agents.state.collectAsStateWithLifecycle()
+    val configState by viewModel.config.state.collectAsStateWithLifecycle()
+    val quickPromptState by viewModel.quickPrompts.state.collectAsStateWithLifecycle()
+    val forwardState by viewModel.forward.state.collectAsStateWithLifecycle()
+    val overviewState by viewModel.overview.state.collectAsStateWithLifecycle()
+
     val scope = rememberCoroutineScope()
-    val historyLoading by viewModel.historyLoading.collectAsStateWithLifecycle()
-    val hasMoreHistory by viewModel.hasMoreHistory.collectAsStateWithLifecycle()
-    val loadingMoreHistory by viewModel.loadingMoreHistory.collectAsStateWithLifecycle()
-    val loadMoreError by viewModel.loadMoreError.collectAsStateWithLifecycle()
-    val prependEvent by viewModel.prependEvent.collectAsStateWithLifecycle()
-    val permission by viewModel.permission.collectAsStateWithLifecycle()
-    val error by viewModel.error.collectAsStateWithLifecycle()
-    val title by viewModel.sessionTitle.collectAsStateWithLifecycle()
-    val runtime by viewModel.sessionRuntime.collectAsStateWithLifecycle()
-    val directAgentId by viewModel.directAgentId.collectAsStateWithLifecycle()
-    val directAgentName by viewModel.directAgentName.collectAsStateWithLifecycle()
+    val streaming = sessionState.streaming
+    val reconnecting = sessionState.reconnecting
+    val error = sessionState.error
+    val title = sessionState.title
+    val directAgentId = sessionState.directAgentId
+    val directAgentName = sessionState.directAgentName
     val isDirectBot = directAgentId != null
-    val quickPrompts by viewModel.quickPrompts.collectAsStateWithLifecycle()
-    val quickPromptsSupported by viewModel.quickPromptsSupported.collectAsStateWithLifecycle()
-    val quickPromptSaving by viewModel.quickPromptSaving.collectAsStateWithLifecycle()
-    val quickPromptError by viewModel.quickPromptError.collectAsStateWithLifecycle()
-    val forwardTargets by viewModel.forwardTargets.collectAsStateWithLifecycle()
-    val forwardTargetsLoading by viewModel.forwardTargetsLoading.collectAsStateWithLifecycle()
-    val forwardSubmitting by viewModel.forwardSubmitting.collectAsStateWithLifecycle()
-    val forwardError by viewModel.forwardError.collectAsStateWithLifecycle()
-    val deletingSession by viewModel.deletingSession.collectAsStateWithLifecycle()
-    val contextUsage by viewModel.contextUsage.collectAsStateWithLifecycle()
-    val permissionSubmitting by viewModel.permissionSubmitting.collectAsStateWithLifecycle()
-    val permissionInputError by viewModel.permissionInputError.collectAsStateWithLifecycle()
-    val sessionAgents by viewModel.sessionAgents.collectAsStateWithLifecycle()
-    val roomCapacity by viewModel.roomCapacity.collectAsStateWithLifecycle()
-    val agentsSupported by viewModel.agentsSupported.collectAsStateWithLifecycle()
-    val workspaceAgents by viewModel.workspaceAgents.collectAsStateWithLifecycle()
-    val agentError by viewModel.agentError.collectAsStateWithLifecycle()
-    var chatTab by remember { mutableStateOf(ChatTab.Conversation) }
-    val sessionPermissions by viewModel.sessionPermissions.collectAsStateWithLifecycle()
-    val sessionPermissionMode by viewModel.sessionPermissionMode.collectAsStateWithLifecycle()
-    val sessionMemoryMode by viewModel.sessionMemoryMode.collectAsStateWithLifecycle()
-    val bypassAllowed by viewModel.bypassAllowed.collectAsStateWithLifecycle()
-    val reconnecting by viewModel.reconnecting.collectAsStateWithLifecycle()
-    val activeSessionId by viewModel.activeSessionId.collectAsStateWithLifecycle()
-    val sessionModel by viewModel.sessionModel.collectAsStateWithLifecycle()
-    val sessionModelParameters by viewModel.sessionModelParameters.collectAsStateWithLifecycle()
-    val models by viewModel.models.collectAsStateWithLifecycle()
-    val modelsLoading by viewModel.modelsLoading.collectAsStateWithLifecycle()
-    val modelsError by viewModel.modelsError.collectAsStateWithLifecycle()
-    val quota by viewModel.quota.collectAsStateWithLifecycle()
-    val transcribing by viewModel.transcribing.collectAsStateWithLifecycle()
-    val voiceError by viewModel.voiceError.collectAsStateWithLifecycle()
-    val overviewItems by viewModel.overviewItems.collectAsStateWithLifecycle()
-    val overviewLoading by viewModel.overviewLoading.collectAsStateWithLifecycle()
-    val overviewSaving by viewModel.overviewSaving.collectAsStateWithLifecycle()
-    val overviewOrganizing by viewModel.overviewOrganizing.collectAsStateWithLifecycle()
-    val overviewError by viewModel.overviewError.collectAsStateWithLifecycle()
+    val deletingSession = sessionState.deletingSession
+    val contextUsage = sessionState.contextUsage
+    val activeSessionId = sessionState.activeSessionId
     val currentSessionId = activeSessionId ?: sessionId
+
+    val historyLoading = historyState.loading
+    val hasMoreHistory = historyState.hasMore
+    val loadingMoreHistory = historyState.loadingMore
+    val loadMoreError = historyState.loadMoreError
+    val prependEvent = historyState.prependEvent
+
+    val attachments = mediaState.attachments
+    val transcribing = mediaState.transcribing
+    val voiceError = mediaState.voiceError
+
+    val permission = permissionState.current
+    val permissionSubmitting = permissionState.submitting
+    val permissionInputError = permissionState.inputError
+
+    val sessionAgents = agentsState.sessionAgents
+    val roomCapacity = agentsState.roomCapacity
+    val agentsSupported = agentsState.supported
+    val workspaceAgents = agentsState.workspaceAgents
+    val agentError = agentsState.error
+
+    val runtime = configState.runtime
+    val sessionPermissions = configState.permissions
+    val sessionPermissionMode = configState.permissionMode
+    val sessionMemoryMode = configState.memoryMode
+    val bypassAllowed = configState.bypassAllowed
+    val sessionModel = configState.model
+    val sessionModelParameters = configState.modelParameters
+    val models = configState.models
+    val modelsLoading = configState.modelsLoading
+    val modelsError = configState.modelsError
+    val quota = configState.quota
+
+    val quickPrompts = quickPromptState.prompts
+    val quickPromptsSupported = quickPromptState.supported
+    val quickPromptSaving = quickPromptState.saving
+    val quickPromptError = quickPromptState.error
+
+    val forwardTargets = forwardState.targets
+    val forwardTargetsLoading = forwardState.loading
+    val forwardSubmitting = forwardState.submitting
+    val forwardError = forwardState.error
+
+    val overviewItems = overviewState.items
+    val overviewLoading = overviewState.loading
+    val overviewSaving = overviewState.saving
+    val overviewOrganizing = overviewState.organizing
+    val overviewError = overviewState.error
+
+    var chatTab by remember { mutableStateOf(ChatTab.Conversation) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -226,7 +246,7 @@ fun ChatScreen(
     }
 
     LaunchedEffect(runtime) {
-        if (!runtime.isNullOrBlank()) viewModel.loadModels()
+        if (!runtime.isNullOrBlank()) viewModel.config.loadModels()
     }
 
     // Resolve the actual active model (falling back to the runtime's default
@@ -288,7 +308,7 @@ fun ChatScreen(
         uris.take(8).forEach { uri ->
             scope.launch {
                 ChatImagePrep.prepare(context, uri)
-                    .onSuccess { viewModel.attachImage(it.bytes, it.contentType, uri) }
+                    .onSuccess { viewModel.media.attachImage(it.bytes, it.contentType, uri) }
                     .onFailure {
                         Toast.makeText(
                             context,
@@ -336,7 +356,7 @@ fun ChatScreen(
             if (audio == null) {
                 Toast.makeText(context, "没有识别到语音，请再说一次", Toast.LENGTH_SHORT).show()
             } else {
-                viewModel.transcribe(audio.wav)
+                viewModel.media.transcribe(audio.wav)
             }
         }
     }
@@ -386,14 +406,14 @@ fun ChatScreen(
     }
 
     LaunchedEffect(Unit) {
-        viewModel.transcripts.collect { text ->
+        viewModel.media.transcripts.collect { text ->
             input = appendVoiceTranscript(input, text)
         }
     }
     LaunchedEffect(voiceError) {
         voiceError?.let {
             Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
-            viewModel.consumeVoiceError()
+            viewModel.media.consumeVoiceError()
         }
     }
 
@@ -472,7 +492,7 @@ fun ChatScreen(
                                     text = { Text("会话概览") },
                                     onClick = {
                                         showSessionMenu = false
-                                        viewModel.loadSessionOverview(currentSessionId, silent = false)
+                                        viewModel.overview.load(currentSessionId, silent = false)
                                         showOverviewSheet = true
                                     },
                                 )
@@ -509,7 +529,7 @@ fun ChatScreen(
                                         showSessionMenu = false
                                         // 切到助手 tab；顺手刷新候选池，用户可能刚在
                                         // 别处建过新 agent，别让他看到过期的列表。
-                                        viewModel.refreshWorkspaceAgents()
+                                        viewModel.agents.refreshWorkspaceAgents()
                                         chatTab = ChatTab.Assistants
                                     },
                                 )
@@ -520,7 +540,7 @@ fun ChatScreen(
                                     text = { Text("快捷输入") },
                                     onClick = {
                                         showSessionMenu = false
-                                        viewModel.loadQuickPrompts()
+                                        viewModel.quickPrompts.load()
                                         showQuickPromptsSheet = true
                                     },
                                 )
@@ -553,7 +573,7 @@ fun ChatScreen(
                                         },
                                         onClick = {
                                             showSessionMenu = false
-                                            viewModel.updateSessionPermissionMode(mode)
+                                            viewModel.config.updatePermissionMode(mode)
                                         },
                                     )
                                 }
@@ -574,7 +594,7 @@ fun ChatScreen(
                                     },
                                     onClick = {
                                         showSessionMenu = false
-                                        viewModel.updateSessionMemoryMode(mode)
+                                        viewModel.config.updateMemoryMode(mode)
                                     },
                                 )
                             }
@@ -583,7 +603,7 @@ fun ChatScreen(
                                 text = { Text("模型：$modelDisplayLabel") },
                                 onClick = {
                                     showSessionMenu = false
-                                    viewModel.loadModels()
+                                    viewModel.config.loadModels()
                                     showModels = true
                                 },
                             )
@@ -601,7 +621,7 @@ fun ChatScreen(
                                 enabled = activeSessionId != null,
                                 onClick = {
                                     showSessionMenu = false
-                                    viewModel.openSessionPermissions()
+                                    viewModel.config.openPermissions()
                                 },
                             )
                         }
@@ -695,7 +715,7 @@ fun ChatScreen(
                             prompts = quickPrompts,
                             onPick = { applyQuickPromptText(it.content) },
                             onManage = {
-                                viewModel.loadQuickPrompts()
+                                viewModel.quickPrompts.load()
                                 showQuickPromptsSheet = true
                             },
                         )
@@ -734,7 +754,7 @@ fun ChatScreen(
                                         ),
                                     )
                                 },
-                                onRemoveAttachment = viewModel::removeAttachment,
+                                onRemoveAttachment = viewModel.media::removeAttachment,
                                 onInputChange = { input = it },
                                 onSend = {
                                     scrollToBottomNonce += 1
@@ -765,9 +785,9 @@ fun ChatScreen(
                 agents = sessionAgents,
                 workspaceAgents = workspaceAgents,
                 capacity = roomCapacity,
-                onResetContext = viewModel::resetAgentContext,
-                onAddAgent = viewModel::addSessionAgent,
-                onRemoveAgent = viewModel::removeSessionAgent,
+                onResetContext = viewModel.agents::resetAgentContext,
+                onAddAgent = viewModel.agents::addSessionAgent,
+                onRemoveAgent = viewModel.agents::removeSessionAgent,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = innerPadding.calculateTopPadding()),
@@ -779,7 +799,7 @@ fun ChatScreen(
             onAnswer = viewModel::answerQuestion,
             onForward = if (currentSessionId != null) {
                 { speaker, text ->
-                    viewModel.loadForwardTargets()
+                    viewModel.forward.loadTargets()
                     forwardDraft = speaker to text
                 }
             } else {
@@ -848,16 +868,16 @@ fun ChatScreen(
 
     // 会话里已有助手时，提前把工作区候选拉好：面板打开时才不会空一下。
     LaunchedEffect(currentSessionId, agentsSupported) {
-        if (currentSessionId != null && agentsSupported) viewModel.refreshWorkspaceAgents()
+        if (currentSessionId != null && agentsSupported) viewModel.agents.refreshWorkspaceAgents()
     }
 
     agentError?.let { message ->
         AlertDialog(
-            onDismissRequest = viewModel::clearAgentError,
+            onDismissRequest = viewModel.agents::clearError,
             title = { Text("Bot 操作失败") },
             text = { Text(message) },
             confirmButton = {
-                TextButton(onClick = viewModel::clearAgentError) { Text("知道了") }
+                TextButton(onClick = viewModel.agents::clearError) { Text("知道了") }
             },
         )
     }
@@ -878,7 +898,7 @@ fun ChatScreen(
                     onClick = {
                         val targetId = directAgentId
                         confirmDirectReset = false
-                        if (targetId != null) viewModel.resetAgentContext(targetId)
+                        if (targetId != null) viewModel.agents.resetAgentContext(targetId)
                     },
                 ) { Text("清空上下文", color = MaterialTheme.colorScheme.error) }
             },
@@ -936,12 +956,12 @@ fun ChatScreen(
                 SettingsStore.setQuickPromptBarVisible(quickPromptScopeKey, visible)
             },
             onPick = { applyQuickPromptText(it.content) },
-            onCreate = viewModel::createQuickPrompt,
-            onUpdate = viewModel::updateQuickPrompt,
-            onDelete = viewModel::deleteQuickPrompt,
-            onClearError = viewModel::clearQuickPromptError,
+            onCreate = viewModel.quickPrompts::create,
+            onUpdate = viewModel.quickPrompts::update,
+            onDelete = viewModel.quickPrompts::delete,
+            onClearError = viewModel.quickPrompts::clearError,
             onDismiss = {
-                viewModel.clearQuickPromptError()
+                viewModel.quickPrompts.clearError()
                 showQuickPromptsSheet = false
             },
         )
@@ -955,13 +975,13 @@ fun ChatScreen(
             loadingTargets = forwardTargetsLoading,
             submitting = forwardSubmitting,
             error = forwardError,
-            onClearError = viewModel::clearForwardError,
+            onClearError = viewModel.forward::clearError,
             onDismiss = {
-                viewModel.clearForwardError()
+                viewModel.forward.clearError()
                 forwardDraft = null
             },
             onSend = { target, note, editedConclusion, jump ->
-                viewModel.forwardToSession(target, note, editedConclusion) { sent ->
+                viewModel.forward.forward(target, note, editedConclusion) { sent ->
                     forwardDraft = null
                     if (jump) {
                         onOpenSession(sent.id)
@@ -982,12 +1002,12 @@ fun ChatScreen(
             runtime = runtime,
             submitting = permissionSubmitting,
             inputError = permissionInputError,
-            onDecide = viewModel::decidePermission,
+            onDecide = viewModel.permissions::decide,
         )
     }
 
     sessionPermissions?.let { state ->
-        ModalBottomSheet(onDismissRequest = viewModel::closeSessionPermissions) {
+        ModalBottomSheet(onDismissRequest = viewModel.config::closePermissions) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -997,12 +1017,12 @@ fun ChatScreen(
                 Text("会话权限", style = MaterialTheme.typography.titleLarge)
                 Spacer(modifier = Modifier.height(12.dp))
                 when (state) {
-                    is SessionPermissionsUiState.Loading -> CircularProgressIndicator()
-                    is SessionPermissionsUiState.Error -> {
+                    is SessionConfigController.PermissionsState.Loading -> CircularProgressIndicator()
+                    is SessionConfigController.PermissionsState.Error -> {
                         Text(state.message, color = MaterialTheme.colorScheme.error)
-                        TextButton(onClick = viewModel::closeSessionPermissions) { Text("关闭") }
+                        TextButton(onClick = viewModel.config::closePermissions) { Text("关闭") }
                     }
-                    is SessionPermissionsUiState.Ready -> {
+                    is SessionConfigController.PermissionsState.Ready -> {
                         val effectiveMode = if (isDirectReadOnlyBot) {
                             "readOnly"
                         } else {
@@ -1013,7 +1033,7 @@ fun ChatScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable(enabled = !isDirectReadOnlyBot) {
-                                        viewModel.updateSessionPermissionMode(mode)
+                                        viewModel.config.updatePermissionMode(mode)
                                     }
                                     .padding(vertical = 6.dp),
                                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
@@ -1023,7 +1043,7 @@ fun ChatScreen(
                                     enabled = !isDirectReadOnlyBot,
                                     onClick = {
                                         if (!isDirectReadOnlyBot) {
-                                            viewModel.updateSessionPermissionMode(mode)
+                                            viewModel.config.updatePermissionMode(mode)
                                         }
                                     },
                                 )
@@ -1063,12 +1083,12 @@ fun ChatScreen(
                                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                                 ) {
                                     Text(toolLabel(grant.toolName), modifier = Modifier.weight(1f))
-                                    TextButton(onClick = { viewModel.revokePermissionGrant(grant.toolName) }) {
+                                    TextButton(onClick = { viewModel.config.revokePermissionGrant(grant.toolName) }) {
                                         Text("撤销")
                                     }
                                 }
                             }
-                            TextButton(onClick = viewModel::revokeAllPermissionGrants) { Text("全部撤销") }
+                            TextButton(onClick = viewModel.config::revokeAllPermissionGrants) { Text("全部撤销") }
                         }
                         Text(
                             "权限模式只对后续 Run 生效。撤销授权会重新询问后续请求，但不会撤回已批准的操作；Codex 权限扩展可持续到当前轮结束，需要立即收回时请停止运行。",
@@ -1119,7 +1139,7 @@ fun ChatScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.error,
                         )
-                        TextButton(onClick = { viewModel.loadModels() }) { Text("重试") }
+                        TextButton(onClick = { viewModel.config.loadModels() }) { Text("重试") }
                     }
                     if (models.isEmpty()) {
                         Text(
@@ -1162,7 +1182,7 @@ fun ChatScreen(
                                     ).joinToString("  "),
                                     description = option.id,
                                     selected = isSelected,
-                                    onClick = { viewModel.selectSessionModel(option.id) },
+                                    onClick = { viewModel.config.selectModel(option.id) },
                                 )
                             }
                         }
@@ -1184,7 +1204,7 @@ fun ChatScreen(
                                 ).joinToString("  "),
                                 description = option.id,
                                 selected = isSelected,
-                                onClick = { viewModel.selectSessionModel(option.id) },
+                                onClick = { viewModel.config.selectModel(option.id) },
                             )
                         }
                     }
@@ -1203,7 +1223,7 @@ fun ChatScreen(
                                 description = null,
                                 selected = current == value.id,
                                 onClick = {
-                                    viewModel.selectSessionModelAndParameter(
+                                    viewModel.config.selectModelAndParameter(
                                         activeModelOption.id,
                                         parameter.id,
                                         value.id,
@@ -1222,7 +1242,7 @@ fun ChatScreen(
                         if (sessionModel != null) {
                             TextButton(
                                 onClick = {
-                                    viewModel.selectSessionModel(null)
+                                    viewModel.config.selectModel(null)
                                     showModels = false
                                 },
                             ) { Text("恢复 Runtime 默认") }
@@ -1255,12 +1275,12 @@ fun ChatScreen(
             organizing = overviewOrganizing,
             organizeEnabled = !streaming && sessionPermissionMode != "readOnly",
             error = overviewError,
-            onDismissError = { viewModel.clearOverviewError() },
-            onAdd = { viewModel.addOverviewItem(it) },
-            onUpdate = { id, content -> viewModel.updateOverviewItem(id, content) },
-            onDelete = { viewModel.deleteOverviewItem(it) },
+            onDismissError = { viewModel.overview.clearError() },
+            onAdd = { viewModel.overview.add(it) },
+            onUpdate = { id, content -> viewModel.overview.update(id, content) },
+            onDelete = { viewModel.overview.delete(it) },
             onOrganize = {
-                viewModel.organizeOverview {
+                viewModel.overview.organize {
                     Toast.makeText(context, "已让当前会话 Bot 整理概览", Toast.LENGTH_SHORT).show()
                 }
             },
