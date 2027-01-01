@@ -1,7 +1,7 @@
 package com.noresign.paboot.viewmodel
 
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.noresign.paboot.base.BaseViewModel
 import com.noresign.paboot.data.SavedConnection
 import com.noresign.paboot.data.WorkspaceSelection
 import com.noresign.paboot.data.local.SettingsStore
@@ -26,7 +26,7 @@ class ConnectViewModel(
     private val repository: ConnectRepository = ConnectRepository(),
     private val workspaceRepository: WorkspaceRepository = WorkspaceRepository(),
     private val settings: SettingsStore = SettingsStore,
-) : BaseViewModel() {
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow<ConnectUiState>(ConnectUiState.Idle)
     val uiState = _uiState.asStateFlow()

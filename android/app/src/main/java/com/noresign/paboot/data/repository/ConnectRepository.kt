@@ -1,11 +1,14 @@
 package com.noresign.paboot.data.repository
 
-import com.noresign.paboot.network.daemon.PabootClient
 import com.noresign.paboot.model.connect.ConnectResponse
+import com.noresign.paboot.network.daemon.PabootApi
+import com.noresign.paboot.network.daemon.PabootClient
 import com.noresign.paboot.network.http.NetworkResult
 import com.noresign.paboot.network.http.safeApiCall
 
-class ConnectRepository {
+class ConnectRepository(
+    private val apiFactory: (baseUrl: String, token: String) -> PabootApi = PabootClient::create,
+) {
 
     /**
      * Verifies a daemon connection end-to-end:
@@ -17,7 +20,7 @@ class ConnectRepository {
      */
     suspend fun testConnection(baseUrl: String, token: String): NetworkResult<ConnectResponse> {
         val api = try {
-            PabootClient.create(baseUrl, token)
+            apiFactory(baseUrl, token)
         } catch (e: IllegalArgumentException) {
             return NetworkResult.Error(-2, "地址格式不正确：${e.message}")
         }
