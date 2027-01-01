@@ -73,7 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.noresign.paboot.BuildConfig
 import com.noresign.paboot.data.local.SettingsStore
 import com.noresign.paboot.data.update.AppUpdater
@@ -104,8 +104,8 @@ fun SettingsScreen(
     onManageProviders: () -> Unit,
     onManageMcpSkills: (String?) -> Unit,
     bottomOverlayPadding: Dp = 0.dp,
-    viewModel: SettingsViewModel = viewModel(),
-    updateViewModel: UpdateViewModel = viewModel(),
+    viewModel: SettingsViewModel = hiltViewModel(),
+    updateViewModel: UpdateViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val updateState by updateViewModel.uiState.collectAsStateWithLifecycle()

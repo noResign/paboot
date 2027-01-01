@@ -1,5 +1,8 @@
 package com.noresign.paboot.viewmodel
 
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+
 import android.app.Application
 import android.content.pm.PackageInfo
 import android.util.Log
@@ -35,7 +38,10 @@ sealed interface UpdateUiState {
     data class Error(val message: String) : UpdateUiState
 }
 
-class UpdateViewModel(application: Application) : AndroidViewModel(application) {
+@HiltViewModel
+class UpdateViewModel @Inject constructor(
+    application: Application,
+) : AndroidViewModel(application) {
 
     private val updater = AppUpdater.updater
 

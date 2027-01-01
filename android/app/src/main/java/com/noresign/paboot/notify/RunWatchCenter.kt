@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.SystemClock
 import com.noresign.paboot.data.local.SettingsStore
 import com.noresign.paboot.data.repository.ChatRepository
+import com.noresign.paboot.data.repository.DaemonApiProvider
+import com.noresign.paboot.network.daemon.PabootStream
 import com.noresign.paboot.util.ReconnectPolicy
 import com.noresign.paboot.network.daemon.ChatStreamEvent
 import com.noresign.paboot.network.daemon.dto.NormalizedEvent
@@ -49,7 +51,7 @@ object RunWatchCenter {
     /** 已提醒过的审批 id：重连回放 / 进程重启后会重复收到同一个请求。 */
     private val notifiedPermissions = ConcurrentHashMap.newKeySet<String>()
 
-    private val repository = ChatRepository()
+    private val repository = ChatRepository(DaemonApiProvider.default, PabootStream.default)
 
     private var appContext: Context? = null
 

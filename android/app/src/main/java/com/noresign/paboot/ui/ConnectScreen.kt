@@ -53,7 +53,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.noresign.paboot.data.SavedConnection
 import com.noresign.paboot.ui.theme.Brand
 import com.noresign.paboot.ui.theme.BrandGlyph
@@ -77,7 +77,7 @@ import kotlin.math.roundToInt
 @Composable
 fun ConnectScreen(
     onConnectSuccess: (String) -> Unit = {},
-    viewModel: ConnectViewModel = viewModel()
+    viewModel: ConnectViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val baseUrl by viewModel.baseUrl.collectAsStateWithLifecycle()

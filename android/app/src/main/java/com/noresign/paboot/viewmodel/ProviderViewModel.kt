@@ -1,5 +1,8 @@
 package com.noresign.paboot.viewmodel
 
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.noresign.paboot.data.repository.MetaRepository
@@ -51,10 +54,11 @@ data class ProviderUiState(
 }
 
 /** Provider CRUD/test state for the settings screen. */
-class ProviderViewModel(
-    private val repository: ProviderRepository = ProviderRepository(),
-    private val workspaceRepository: WorkspaceRepository = WorkspaceRepository(),
-    private val metaRepository: MetaRepository = MetaRepository(),
+@HiltViewModel
+class ProviderViewModel @Inject constructor(
+    private val repository: ProviderRepository,
+    private val workspaceRepository: WorkspaceRepository,
+    private val metaRepository: MetaRepository,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(ProviderUiState())
     val uiState = _uiState.asStateFlow()

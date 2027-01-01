@@ -61,7 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.noresign.paboot.network.daemon.dto.SpaceTemplateDto
 import com.noresign.paboot.network.daemon.dto.WorkspaceDto
 import com.noresign.paboot.ui.identity.permissionModeLabel
@@ -72,7 +72,7 @@ import com.noresign.paboot.viewmodel.SettingsViewModel
 @Composable
 fun WorkspaceManagementScreen(
     onBack: () -> Unit,
-    viewModel: SettingsViewModel = viewModel(),
+    viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val selectedWorkspaceId by viewModel.selectedWorkspaceId.collectAsStateWithLifecycle()

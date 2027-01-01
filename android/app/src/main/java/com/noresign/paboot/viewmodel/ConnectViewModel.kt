@@ -1,5 +1,8 @@
 package com.noresign.paboot.viewmodel
 
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.noresign.paboot.data.SavedConnection
@@ -22,10 +25,11 @@ sealed class ConnectUiState {
     data class Error(val message: String) : ConnectUiState()
 }
 
-class ConnectViewModel(
-    private val repository: ConnectRepository = ConnectRepository(),
-    private val workspaceRepository: WorkspaceRepository = WorkspaceRepository(),
-    private val settings: SettingsStore = SettingsStore,
+@HiltViewModel
+class ConnectViewModel @Inject constructor(
+    private val repository: ConnectRepository,
+    private val workspaceRepository: WorkspaceRepository,
+    private val settings: SettingsStore,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<ConnectUiState>(ConnectUiState.Idle)

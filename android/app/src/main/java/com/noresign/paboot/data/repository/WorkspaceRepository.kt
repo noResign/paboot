@@ -13,9 +13,12 @@ import com.noresign.paboot.network.daemon.dto.WorkspaceDirsRequest
 import com.noresign.paboot.network.daemon.dto.WorkspaceDto
 import com.noresign.paboot.network.daemon.dto.WorkspaceInstructionsDto
 import com.noresign.paboot.network.http.NetworkResult
+import javax.inject.Inject
+import javax.inject.Singleton
 
-class WorkspaceRepository(
-    private val apiProvider: DaemonApiProvider = DaemonApiProvider.default,
+@Singleton
+class WorkspaceRepository @Inject constructor(
+    private val apiProvider: DaemonApiProvider,
 ) {
 
     suspend fun listWorkspaces(): NetworkResult<List<WorkspaceDto>> =

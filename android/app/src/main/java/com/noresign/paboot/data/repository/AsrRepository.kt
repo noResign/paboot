@@ -6,11 +6,14 @@ import com.noresign.paboot.network.asr.AsrTranscriptionDto
 import com.noresign.paboot.network.asr.DeepSeekAsrClient
 import com.noresign.paboot.network.http.NetworkResult
 import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 
 /** 语音识别：客户端直连 DeepSeek，key 来自设置页（见 [SecretStore]）。 */
-class AsrRepository(
-    private val secrets: SecretStore = SecretStore,
+@Singleton
+class AsrRepository @Inject constructor(
+    private val secrets: SecretStore,
 ) {
 
     suspend fun transcribe(wav: ByteArray): NetworkResult<AsrTranscriptionDto> {

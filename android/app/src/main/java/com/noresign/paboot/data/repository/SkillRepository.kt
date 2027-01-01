@@ -6,6 +6,8 @@ import com.noresign.paboot.network.daemon.dto.SkillDto
 import com.noresign.paboot.network.daemon.dto.SkillRuntimesRequest
 import com.noresign.paboot.network.daemon.dto.UpsertSkillRequest
 import com.noresign.paboot.network.http.NetworkResult
+import javax.inject.Inject
+import javax.inject.Singleton
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 
@@ -14,8 +16,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
  *
  * [workspaceId] 为空 = 全局用户技能；非空 = 该工作区 `.paboot/skills`。
  */
-class SkillRepository(
-    private val apiProvider: DaemonApiProvider = DaemonApiProvider.default,
+@Singleton
+class SkillRepository @Inject constructor(
+    private val apiProvider: DaemonApiProvider,
 ) {
 
     suspend fun list(workspaceId: String?): NetworkResult<List<SkillDto>> = apiProvider.callApiMap(

@@ -7,9 +7,12 @@ import com.noresign.paboot.network.daemon.dto.SessionPermissionsResponse
 import com.noresign.paboot.network.daemon.dto.UpdateSessionModelRequest
 import com.noresign.paboot.network.daemon.dto.UpdateSessionPermissionsRequest
 import com.noresign.paboot.network.http.NetworkResult
+import javax.inject.Inject
+import javax.inject.Singleton
 
-class SessionRepository(
-    private val apiProvider: DaemonApiProvider = DaemonApiProvider.default,
+@Singleton
+class SessionRepository @Inject constructor(
+    private val apiProvider: DaemonApiProvider,
 ) {
 
     suspend fun listSessions(workspaceId: String? = null): NetworkResult<List<SessionDto>> =

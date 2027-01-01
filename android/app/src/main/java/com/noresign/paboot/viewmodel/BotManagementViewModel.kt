@@ -1,5 +1,8 @@
 package com.noresign.paboot.viewmodel
 
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.noresign.paboot.data.WorkspaceSelection
@@ -26,10 +29,11 @@ sealed class BotManagementUiState {
     data class Error(val message: String) : BotManagementUiState()
 }
 
-class BotManagementViewModel(
-    private val agentRepository: AgentRepository = AgentRepository(),
-    private val workspaceRepository: WorkspaceRepository = WorkspaceRepository(),
-    private val metaRepository: MetaRepository = MetaRepository(),
+@HiltViewModel
+class BotManagementViewModel @Inject constructor(
+    private val agentRepository: AgentRepository,
+    private val workspaceRepository: WorkspaceRepository,
+    private val metaRepository: MetaRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<BotManagementUiState>(BotManagementUiState.Loading)

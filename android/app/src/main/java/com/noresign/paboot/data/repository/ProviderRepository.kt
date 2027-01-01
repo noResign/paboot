@@ -3,10 +3,13 @@ package com.noresign.paboot.data.repository
 import com.noresign.paboot.network.daemon.dto.ProviderDto
 import com.noresign.paboot.network.daemon.dto.ProviderTestResponse
 import com.noresign.paboot.network.http.NetworkResult
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.serialization.json.JsonObject
 
-class ProviderRepository(
-    private val apiProvider: DaemonApiProvider = DaemonApiProvider.default,
+@Singleton
+class ProviderRepository @Inject constructor(
+    private val apiProvider: DaemonApiProvider,
 ) {
 
     suspend fun list(): NetworkResult<List<ProviderDto>> =

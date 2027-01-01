@@ -2,11 +2,14 @@ package com.noresign.paboot.data.repository
 
 import com.noresign.paboot.network.daemon.dto.AttachmentDto
 import com.noresign.paboot.network.http.NetworkResult
+import javax.inject.Inject
+import javax.inject.Singleton
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 
-class AttachmentRepository(
-    private val apiProvider: DaemonApiProvider = DaemonApiProvider.default,
+@Singleton
+class AttachmentRepository @Inject constructor(
+    private val apiProvider: DaemonApiProvider,
 ) {
 
     suspend fun upload(bytes: ByteArray, contentType: String): NetworkResult<AttachmentDto> =

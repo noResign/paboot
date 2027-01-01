@@ -8,10 +8,13 @@ import com.noresign.paboot.network.daemon.dto.MemoryStatusDto
 import com.noresign.paboot.network.daemon.dto.UpdateMemoryItemRequest
 import com.noresign.paboot.network.daemon.dto.WorkspaceMemoryDto
 import com.noresign.paboot.network.http.NetworkResult
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /** Memory v2：记忆列表、L1 核心画像预览、L3 会话足迹，以及编辑确认 / 忘记。工作区开关留在桌面端。 */
-class MemoryRepository(
-    private val apiProvider: DaemonApiProvider = DaemonApiProvider.default,
+@Singleton
+class MemoryRepository @Inject constructor(
+    private val apiProvider: DaemonApiProvider,
 ) {
 
     suspend fun list(workspaceId: String): NetworkResult<List<MemoryItemDto>> =

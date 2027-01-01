@@ -25,7 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.noresign.paboot.ui.identity.permissionModeLabel
 import com.noresign.paboot.ui.identity.permissionModeOptions
 import com.noresign.paboot.data.NewSessionConfig
@@ -37,7 +37,7 @@ import com.noresign.paboot.viewmodel.NewSessionViewModel
 fun NewSessionSheet(
     onDismiss: () -> Unit,
     onCreate: (NewSessionConfig) -> Unit,
-    viewModel: NewSessionViewModel = viewModel(),
+    viewModel: NewSessionViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val selectedAgent by viewModel.selectedAgent.collectAsStateWithLifecycle()

@@ -5,10 +5,13 @@ import com.noresign.paboot.network.daemon.dto.AgentsResponse
 import com.noresign.paboot.network.daemon.dto.HealthResponse
 import com.noresign.paboot.network.daemon.dto.RuntimeQuotaResponse
 import com.noresign.paboot.network.http.NetworkResult
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /** Daemon 元数据（agents / 模型目录 / 版本）。 */
-class MetaRepository(
-    private val apiProvider: DaemonApiProvider = DaemonApiProvider.default,
+@Singleton
+class MetaRepository @Inject constructor(
+    private val apiProvider: DaemonApiProvider,
 ) {
 
     suspend fun agents(): NetworkResult<AgentsResponse> =

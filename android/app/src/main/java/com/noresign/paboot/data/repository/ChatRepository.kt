@@ -21,13 +21,16 @@ import com.noresign.paboot.network.daemon.dto.SessionOverviewResponse
 import com.noresign.paboot.network.daemon.dto.TurnDispatchDto
 import com.noresign.paboot.network.daemon.dto.UpdateSessionOverviewItemRequest
 import com.noresign.paboot.network.http.NetworkResult
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.JsonElement
 
-class ChatRepository(
-    private val apiProvider: DaemonApiProvider = DaemonApiProvider.default,
-    private val stream: PabootStream = PabootStream.default,
+@Singleton
+class ChatRepository @Inject constructor(
+    private val apiProvider: DaemonApiProvider,
+    private val stream: PabootStream,
 ) {
 
     fun runStream(runId: String, after: Long? = null): Flow<ChatStreamEvent> {

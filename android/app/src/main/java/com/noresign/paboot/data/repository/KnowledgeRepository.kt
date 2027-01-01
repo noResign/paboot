@@ -4,10 +4,13 @@ import com.noresign.paboot.network.daemon.dto.KnowledgeDocDetailDto
 import com.noresign.paboot.network.daemon.dto.KnowledgeDocDto
 import com.noresign.paboot.network.daemon.dto.KnowledgeVerifyRequest
 import com.noresign.paboot.network.http.NetworkResult
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /** K0 知识文档：自动收录，移动端只做人工核验标记。 */
-class KnowledgeRepository(
-    private val apiProvider: DaemonApiProvider = DaemonApiProvider.default,
+@Singleton
+class KnowledgeRepository @Inject constructor(
+    private val apiProvider: DaemonApiProvider,
 ) {
 
     suspend fun list(

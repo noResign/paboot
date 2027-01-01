@@ -57,7 +57,7 @@ import com.noresign.paboot.ui.identity.permissionModeLabel
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.noresign.paboot.data.WorkspaceSelection
 import com.noresign.paboot.model.task.TaskDraft
 import com.noresign.paboot.network.daemon.dto.RunDto
@@ -86,7 +86,7 @@ private val PRESETS = linkedMapOf(
 fun TasksScreen(
     onOpenSession: (String) -> Unit,
     bottomOverlayPadding: Dp = 0.dp,
-    viewModel: ScheduledTasksViewModel = viewModel(),
+    viewModel: ScheduledTasksViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val detail by viewModel.detail.collectAsStateWithLifecycle()
@@ -819,7 +819,7 @@ fun SessionTasksSheet(
     sessionId: String,
     onDismiss: () -> Unit,
     onManage: () -> Unit,
-    viewModel: SessionTasksViewModel = viewModel(),
+    viewModel: SessionTasksViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(sessionId) { viewModel.load(sessionId) }

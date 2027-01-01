@@ -5,6 +5,8 @@ import com.noresign.paboot.network.daemon.dto.AgentProfileDto
 import com.noresign.paboot.network.daemon.dto.AgentProfileRequest
 import com.noresign.paboot.network.daemon.dto.SessionAgentsResponse
 import com.noresign.paboot.network.http.NetworkResult
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -17,8 +19,9 @@ import kotlinx.serialization.json.JsonPrimitive
  * 端点是新的（`/api/agent-profiles`），老 daemon 上会 404 —— 调用方据此把 agent 相关
  * 入口藏起来，而不是当成错误弹给用户。
  */
-class AgentRepository(
-    private val apiProvider: DaemonApiProvider = DaemonApiProvider.default,
+@Singleton
+class AgentRepository @Inject constructor(
+    private val apiProvider: DaemonApiProvider,
 ) {
 
     suspend fun listByWorkspace(

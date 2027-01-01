@@ -98,7 +98,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.noresign.paboot.ui.theme.LocalSemanticColors
 import com.noresign.paboot.data.local.SecretStore
 import com.noresign.paboot.data.local.SettingsStore
@@ -130,7 +130,7 @@ fun ChatScreen(
     onManageProviders: () -> Unit,
     onManageMcpSkills: (String?) -> Unit,
     onOpenSession: (String) -> Unit,
-    viewModel: ChatViewModel = viewModel(),
+    viewModel: ChatViewModel = hiltViewModel(),
 ) {
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()

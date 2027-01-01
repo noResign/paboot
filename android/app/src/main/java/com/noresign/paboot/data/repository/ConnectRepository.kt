@@ -5,10 +5,16 @@ import com.noresign.paboot.network.daemon.PabootApi
 import com.noresign.paboot.network.daemon.PabootClient
 import com.noresign.paboot.network.http.NetworkResult
 import com.noresign.paboot.network.http.safeApiCall
+import javax.inject.Inject
+import javax.inject.Singleton
 
-class ConnectRepository(
-    private val apiFactory: (baseUrl: String, token: String) -> PabootApi = PabootClient::create,
+@Singleton
+class ConnectRepository internal constructor(
+    private val apiFactory: (baseUrl: String, token: String) -> PabootApi,
 ) {
+
+    @Inject
+    constructor() : this(PabootClient::create)
 
     /**
      * Verifies a daemon connection end-to-end:

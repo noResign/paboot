@@ -1,5 +1,8 @@
 package com.noresign.paboot.viewmodel
 
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.noresign.paboot.data.repository.ScheduledTaskRepository
@@ -17,8 +20,9 @@ data class SessionTasksUiState(
 )
 
 /** Read-only list of the scheduled tasks attached to one session. */
-class SessionTasksViewModel(
-    private val repository: ScheduledTaskRepository = ScheduledTaskRepository(),
+@HiltViewModel
+class SessionTasksViewModel @Inject constructor(
+    private val repository: ScheduledTaskRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SessionTasksUiState())

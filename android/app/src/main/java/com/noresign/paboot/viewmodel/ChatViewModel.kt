@@ -3,14 +3,6 @@ package com.noresign.paboot.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.noresign.paboot.data.PendingNewSession
-import com.noresign.paboot.data.repository.AgentRepository
-import com.noresign.paboot.data.repository.AsrRepository
-import com.noresign.paboot.data.repository.AttachmentRepository
-import com.noresign.paboot.data.repository.ChatRepository
-import com.noresign.paboot.data.repository.MetaRepository
-import com.noresign.paboot.data.repository.QuickPromptRepository
-import com.noresign.paboot.data.repository.SessionRepository
-import com.noresign.paboot.data.repository.WorkspaceRepository
 import com.noresign.paboot.model.chat.ChatHistoryReconstructor
 import com.noresign.paboot.model.chat.ChatMessageReducer
 import com.noresign.paboot.model.chat.ChatUiMessage
@@ -29,6 +21,7 @@ import com.noresign.paboot.network.http.NetworkResult
 import com.noresign.paboot.notify.ChatVisibility
 import com.noresign.paboot.notify.RunWatchCenter
 import com.noresign.paboot.util.friendlyError
+import com.noresign.paboot.viewmodel.chat.ChatDependencies
 import com.noresign.paboot.viewmodel.chat.ChatMediaController
 import com.noresign.paboot.viewmodel.chat.ForwardSessionController
 import com.noresign.paboot.viewmodel.chat.PermissionQueueController
@@ -36,7 +29,9 @@ import com.noresign.paboot.viewmodel.chat.QuickPromptController
 import com.noresign.paboot.viewmodel.chat.RoomAgentsController
 import com.noresign.paboot.viewmodel.chat.SessionConfigController
 import com.noresign.paboot.viewmodel.chat.SessionOverviewController
+import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
+import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,16 +43,13 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
-class ChatViewModel(
-    private val repository: ChatRepository = ChatRepository(),
-    agentRepository: AgentRepository = AgentRepository(),
-    private val sessionRepository: SessionRepository = SessionRepository(),
-    quickPromptRepository: QuickPromptRepository = QuickPromptRepository(),
-    metaRepository: MetaRepository = MetaRepository(),
-    workspaceRepository: WorkspaceRepository = WorkspaceRepository(),
-    attachmentRepository: AttachmentRepository = AttachmentRepository(),
-    asrRepository: AsrRepository = AsrRepository(),
+@HiltViewModel
+class ChatViewModel @Inject constructor(
+    deps: ChatDependencies,
 ) : ViewModel() {
+
+    private val repository = deps.chatRepository
+    private val sessionRepository = deps.sessionRepository
 
     /** 会话主状态（顶栏元数据、流式状态、上下文占用与全局错误）。 */
     data class SessionState(
@@ -155,7 +147,7 @@ class ChatViewModel(
 
     val quickPrompts = QuickPromptController(
         scope = viewModelScope,
-        repository = quickPromptRepository,
+        repository = deps.quickPromptRepository,
         currentScope = {
             val directId = _sessionState.value.directAgentId
             val sid = sessionId
@@ -177,9 +169,9 @@ class ChatViewModel(
 
     val agents = RoomAgentsController(
         scope = viewModelScope,
-        agentRepository = agentRepository,
+        agentRepository = deps.agentRepository,
         chatRepository = repository,
-        workspaceRepository = workspaceRepository,
+        workspaceRepository = deps.workspaceRepository,
         currentSessionId = { sessionId },
         initialWorkspaceId = { initialWorkspaceId },
         onContextReset = { agentId ->
@@ -197,8 +189,8 @@ class ChatViewModel(
         scope = viewModelScope,
         sessionRepository = sessionRepository,
         chatRepository = repository,
-        metaRepository = metaRepository,
-        workspaceRepository = workspaceRepository,
+        metaRepository = deps.metaRepository,
+        workspaceRepository = deps.workspaceRepository,
         currentSessionId = { sessionId },
         onError = { msg -> _sessionState.update { it.copy(error = msg) } },
     )
@@ -211,8 +203,8 @@ class ChatViewModel(
 
     val media = ChatMediaController(
         scope = viewModelScope,
-        attachmentRepository = attachmentRepository,
-        asrRepository = asrRepository,
+        attachmentRepository = deps.attachmentRepository,
+        asrRepository = deps.asrRepository,
     )
 
     fun load(sessionId: String?) {

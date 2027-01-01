@@ -9,7 +9,9 @@ import androidx.compose.runtime.getValue
 import com.noresign.paboot.navigation.AppNavHost
 import com.noresign.paboot.notify.PendingDeepLink
 import com.noresign.paboot.ui.theme.PabootTheme
+import dagger.hilt.android.AndroidEntryPoint
 
+@AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {

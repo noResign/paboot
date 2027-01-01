@@ -92,7 +92,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.noresign.paboot.data.PendingNewSession
 import com.noresign.paboot.data.WorkspaceSelection
 import com.noresign.paboot.network.daemon.dto.SessionDto
@@ -115,7 +115,7 @@ fun SessionListScreen(
     onReconnect: () -> Unit,
     onOpenWorkspaceOverview: (String) -> Unit,
     bottomOverlayPadding: Dp = 0.dp,
-    viewModel: SessionListViewModel = viewModel(),
+    viewModel: SessionListViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()

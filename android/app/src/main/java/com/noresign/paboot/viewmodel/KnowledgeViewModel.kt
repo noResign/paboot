@@ -1,5 +1,8 @@
 package com.noresign.paboot.viewmodel
 
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.noresign.paboot.data.repository.KnowledgeRepository
@@ -28,9 +31,10 @@ sealed class KnowledgeListUiState {
  * K0 knowledge for mobile: list / detail + repo CLAUDE.md/AGENTS.md overview.
  * Editing stays on desktop so the phone never becomes a half-featured editor.
  */
-class KnowledgeViewModel(
-    private val repository: KnowledgeRepository = KnowledgeRepository(),
-    private val workspaceRepository: WorkspaceRepository = WorkspaceRepository(),
+@HiltViewModel
+class KnowledgeViewModel @Inject constructor(
+    private val repository: KnowledgeRepository,
+    private val workspaceRepository: WorkspaceRepository,
 ) : ViewModel() {
 
     private val _listState = MutableStateFlow<KnowledgeListUiState>(KnowledgeListUiState.Loading)

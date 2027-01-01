@@ -1,5 +1,8 @@
 package com.noresign.paboot.viewmodel
 
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.noresign.paboot.data.repository.McpServerRepository
@@ -37,9 +40,10 @@ data class McpSkillUiState(
 )
 
 /** MCP server 与技能的增删改查。写操作只有 operator token 能做。 */
-class McpSkillViewModel(
-    private val mcpRepository: McpServerRepository = McpServerRepository(),
-    private val skillRepository: SkillRepository = SkillRepository(),
+@HiltViewModel
+class McpSkillViewModel @Inject constructor(
+    private val mcpRepository: McpServerRepository,
+    private val skillRepository: SkillRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(McpSkillUiState())

@@ -34,7 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.noresign.paboot.network.daemon.dto.KnowledgeDocDetailDto
 import com.noresign.paboot.network.daemon.dto.KnowledgeDocDto
 import com.noresign.paboot.ui.theme.CodeBody
@@ -107,7 +107,7 @@ private fun groupByDirectory(documents: List<KnowledgeDocDto>): List<KnowledgeDi
 fun KnowledgeScreen(
     workspaceId: String,
     onBack: () -> Unit,
-    viewModel: KnowledgeViewModel = viewModel(),
+    viewModel: KnowledgeViewModel = hiltViewModel(),
 ) {
     val listState by viewModel.listState.collectAsStateWithLifecycle()
     val detail by viewModel.detail.collectAsStateWithLifecycle()

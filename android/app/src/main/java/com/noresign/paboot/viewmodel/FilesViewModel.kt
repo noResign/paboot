@@ -1,5 +1,8 @@
 package com.noresign.paboot.viewmodel
 
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.noresign.paboot.data.MediaKind
@@ -64,9 +67,10 @@ sealed class MediaUiState {
     data class Error(val path: String, val message: String) : MediaUiState()
 }
 
-class FilesViewModel(
-    private val repository: ChangesRepository = ChangesRepository(),
-    private val workspaceRepository: WorkspaceRepository = WorkspaceRepository(),
+@HiltViewModel
+class FilesViewModel @Inject constructor(
+    private val repository: ChangesRepository,
+    private val workspaceRepository: WorkspaceRepository,
 ) : ViewModel() {
 
     private val _mode = MutableStateFlow(FilesMode.Changes)

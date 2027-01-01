@@ -5,10 +5,13 @@ import com.noresign.paboot.network.daemon.dto.McpServerDto
 import com.noresign.paboot.network.daemon.dto.McpServerRequest
 import com.noresign.paboot.network.daemon.dto.McpServerTestResponse
 import com.noresign.paboot.network.http.NetworkResult
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /** 用户自定义 MCP server（stdio / 远程 HTTP / SSE）。仅 operator token 可写。 */
-class McpServerRepository(
-    private val apiProvider: DaemonApiProvider = DaemonApiProvider.default,
+@Singleton
+class McpServerRepository @Inject constructor(
+    private val apiProvider: DaemonApiProvider,
 ) {
 
     suspend fun list(): NetworkResult<List<McpServerDto>> =

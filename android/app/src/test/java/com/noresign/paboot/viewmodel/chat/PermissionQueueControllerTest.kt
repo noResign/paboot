@@ -2,6 +2,7 @@ package com.noresign.paboot.viewmodel.chat
 
 import com.noresign.paboot.data.repository.ChatRepository
 import com.noresign.paboot.data.repository.DaemonApiProvider
+import com.noresign.paboot.network.daemon.PabootStream
 import com.noresign.paboot.network.daemon.dto.NormalizedEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -18,7 +19,7 @@ class PermissionQueueControllerTest {
         }
         return PermissionQueueController(
             scope = CoroutineScope(SupervisorJob()),
-            repository = ChatRepository(apiProvider = noOpProvider),
+            repository = ChatRepository(apiProvider = noOpProvider, stream = PabootStream.default),
             onError = {},
         )
     }

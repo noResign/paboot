@@ -9,7 +9,9 @@ import com.noresign.paboot.notify.ChatVisibility
 import com.noresign.paboot.notify.NotificationChannels
 import com.noresign.paboot.notify.RunWatchCenter
 import com.tencent.mmkv.MMKV
+import dagger.hilt.android.HiltAndroidApp
 
+@HiltAndroidApp
 class AppApplication : Application() {
 
     override fun onCreate() {

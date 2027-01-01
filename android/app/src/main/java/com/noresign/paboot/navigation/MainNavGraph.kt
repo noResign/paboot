@@ -4,7 +4,7 @@ import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.compose.runtime.remember
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.noresign.paboot.ui.BotManagementScreen
@@ -72,7 +72,7 @@ fun NavGraphBuilder.mainNavGraph(navController: NavController) {
         // Reuse the main tab's VM so the overview reads the same workspace list
         // and session counts without a second network round trip.
         val mainEntry = remember(entry) { navController.getBackStackEntry(AppRoutes.MAIN) }
-        val sessionViewModel: SessionListViewModel = viewModel(viewModelStoreOwner = mainEntry)
+        val sessionViewModel: SessionListViewModel = hiltViewModel(mainEntry)
         WorkspaceOverviewScreen(
             workspaceId = workspaceId,
             viewModel = sessionViewModel,

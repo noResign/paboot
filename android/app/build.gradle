@@ -3,6 +3,8 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.hilt.android)
 }
 
 def keystorePropertiesFile = rootProject.file("keystore.properties")
@@ -153,6 +155,9 @@ dependencies {
     implementation platform(libs.androidx.compose.bom)
 
     implementation libs.androidx.navigation.compose
+    implementation libs.hilt.android
+    ksp libs.hilt.android.compiler
+    implementation libs.androidx.hilt.navigation.compose
     implementation libs.mmkv
     implementation libs.markdown.renderer.m3
 

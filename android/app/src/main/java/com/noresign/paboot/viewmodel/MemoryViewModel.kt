@@ -1,5 +1,8 @@
 package com.noresign.paboot.viewmodel
 
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.noresign.paboot.data.repository.MemoryRepository
@@ -30,8 +33,9 @@ sealed class MemoryUiState {
 }
 
 /** Memory v2：L1 画像预览、L2 记忆浏览 / 编辑确认 / 忘记、L3 会话足迹。 */
-class MemoryViewModel(
-    private val repository: MemoryRepository = MemoryRepository(),
+@HiltViewModel
+class MemoryViewModel @Inject constructor(
+    private val repository: MemoryRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<MemoryUiState>(MemoryUiState.Loading)

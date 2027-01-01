@@ -2,6 +2,8 @@ package com.noresign.paboot.data.repository
 
 import com.noresign.paboot.network.daemon.dto.TodoDto
 import com.noresign.paboot.network.http.NetworkResult
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -12,8 +14,9 @@ import kotlinx.serialization.json.putJsonArray
  * Global todos are one shared list across every workspace; there is no
  * workspace scope on reads. Origin workspace is only an attribute of an item.
  */
-class TodoRepository(
-    private val apiProvider: DaemonApiProvider = DaemonApiProvider.default,
+@Singleton
+class TodoRepository @Inject constructor(
+    private val apiProvider: DaemonApiProvider,
 ) {
 
     suspend fun list(status: String? = "all"): NetworkResult<List<TodoDto>> =

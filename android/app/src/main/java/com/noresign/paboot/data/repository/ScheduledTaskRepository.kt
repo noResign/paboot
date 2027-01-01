@@ -5,6 +5,8 @@ import com.noresign.paboot.network.daemon.dto.ScheduledTaskDetailResponse
 import com.noresign.paboot.network.daemon.dto.ScheduledTaskDto
 import com.noresign.paboot.network.daemon.dto.TaskConfigSessionResponse
 import com.noresign.paboot.network.http.NetworkResult
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -12,8 +14,9 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
-class ScheduledTaskRepository(
-    private val apiProvider: DaemonApiProvider = DaemonApiProvider.default,
+@Singleton
+class ScheduledTaskRepository @Inject constructor(
+    private val apiProvider: DaemonApiProvider,
 ) {
 
     suspend fun list(

@@ -1,5 +1,8 @@
 package com.noresign.paboot.viewmodel
 
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.noresign.paboot.data.WorkspaceSelection
@@ -20,9 +23,10 @@ sealed class TodosUiState {
 }
 
 /** Global todos: one shared list, independent of the selected workspace. */
-class TodosViewModel(
-    private val repository: TodoRepository = TodoRepository(),
-    private val workspaceRepository: WorkspaceRepository = WorkspaceRepository(),
+@HiltViewModel
+class TodosViewModel @Inject constructor(
+    private val repository: TodoRepository,
+    private val workspaceRepository: WorkspaceRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<TodosUiState>(TodosUiState.Loading)

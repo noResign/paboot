@@ -4,10 +4,13 @@ import com.noresign.paboot.network.daemon.dto.CreateQuickPromptRequest
 import com.noresign.paboot.network.daemon.dto.QuickPromptDto
 import com.noresign.paboot.network.daemon.dto.UpdateQuickPromptRequest
 import com.noresign.paboot.network.http.NetworkResult
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /** 会话或 Bot 绑定的快捷输入短语仓库。 */
-class QuickPromptRepository(
-    private val apiProvider: DaemonApiProvider = DaemonApiProvider.default,
+@Singleton
+class QuickPromptRepository @Inject constructor(
+    private val apiProvider: DaemonApiProvider,
 ) {
 
     suspend fun list(scopeType: String, scopeId: String): NetworkResult<List<QuickPromptDto>> =

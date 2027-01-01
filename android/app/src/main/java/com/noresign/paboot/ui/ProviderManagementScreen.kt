@@ -59,7 +59,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.noresign.paboot.data.local.SecretStore
 import com.noresign.paboot.model.chat.quotaRemainingPercent
 import com.noresign.paboot.model.chat.quotaUnavailableLabel
@@ -76,7 +76,7 @@ import com.noresign.paboot.viewmodel.ProviderViewModel
 @Composable
 fun ProviderManagementScreen(
     onBack: () -> Unit,
-    viewModel: ProviderViewModel = viewModel(),
+    viewModel: ProviderViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var editorTarget by remember { mutableStateOf<ProviderDto?>(null) }

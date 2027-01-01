@@ -66,7 +66,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.noresign.paboot.network.daemon.dto.TodoDto
 import com.noresign.paboot.ui.component.PullToRefreshContainer
 import com.noresign.paboot.viewmodel.TodosUiState
@@ -104,7 +104,7 @@ private fun isOverdue(todo: TodoDto): Boolean {
 fun TodosSection(
     bottomOverlayPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
-    viewModel: TodosViewModel = viewModel(),
+    viewModel: TodosViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val workspaceNames by viewModel.workspaceNames.collectAsStateWithLifecycle()

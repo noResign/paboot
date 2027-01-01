@@ -83,7 +83,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.mikepenz.markdown.compose.LocalOrderedListHandler
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
@@ -109,7 +109,7 @@ import com.noresign.paboot.viewmodel.FilesViewModel
 @Composable
 fun FilesScreen(
     bottomOverlayPadding: Dp = 0.dp,
-    viewModel: FilesViewModel = viewModel(),
+    viewModel: FilesViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val mode by viewModel.mode.collectAsStateWithLifecycle()

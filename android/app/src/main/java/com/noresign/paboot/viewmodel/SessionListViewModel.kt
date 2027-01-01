@@ -1,5 +1,8 @@
 package com.noresign.paboot.viewmodel
 
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.noresign.paboot.data.WorkspaceSelection
@@ -27,10 +30,11 @@ sealed class SessionListUiState {
     data class Error(val message: String) : SessionListUiState()
 }
 
-class SessionListViewModel(
-    private val repository: SessionRepository = SessionRepository(),
-    private val workspaceRepository: WorkspaceRepository = WorkspaceRepository(),
-    private val agentRepository: AgentRepository = AgentRepository(),
+@HiltViewModel
+class SessionListViewModel @Inject constructor(
+    private val repository: SessionRepository,
+    private val workspaceRepository: WorkspaceRepository,
+    private val agentRepository: AgentRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<SessionListUiState>(SessionListUiState.Loading)

@@ -6,10 +6,13 @@ import com.noresign.paboot.network.daemon.dto.DiffResponse
 import com.noresign.paboot.network.daemon.dto.FileContentDto
 import com.noresign.paboot.network.daemon.dto.FilesResponse
 import com.noresign.paboot.network.http.NetworkResult
+import javax.inject.Inject
+import javax.inject.Singleton
 import okhttp3.OkHttpClient
 
-class ChangesRepository(
-    private val apiProvider: DaemonApiProvider = DaemonApiProvider.default,
+@Singleton
+class ChangesRepository @Inject constructor(
+    private val apiProvider: DaemonApiProvider,
 ) {
 
     suspend fun changes(workspaceId: String?, root: String? = null): NetworkResult<ChangesResponse> =

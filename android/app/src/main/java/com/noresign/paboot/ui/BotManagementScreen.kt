@@ -65,7 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.noresign.paboot.network.daemon.dto.AgentDto
 import com.noresign.paboot.network.daemon.dto.AgentProfileDetailDto
 import com.noresign.paboot.network.daemon.dto.AgentProfileDto
@@ -82,7 +82,7 @@ private val RETENTION_PRESETS = listOf(null to "永久保留", 3 to "3 天", 7 t
 fun BotManagementScreen(
     initialWorkspaceId: String?,
     onBack: () -> Unit,
-    viewModel: BotManagementViewModel = viewModel(),
+    viewModel: BotManagementViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(initialWorkspaceId) {
         viewModel.init(initialWorkspaceId)

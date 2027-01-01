@@ -1,5 +1,8 @@
 package com.noresign.paboot.viewmodel
 
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.noresign.paboot.data.WorkspaceSelection
@@ -21,9 +24,10 @@ sealed class TasksUiState {
     data class Error(val message: String) : TasksUiState()
 }
 
-class ScheduledTasksViewModel(
-    private val repository: ScheduledTaskRepository = ScheduledTaskRepository(),
-    private val sessionRepository: SessionRepository = SessionRepository(),
+@HiltViewModel
+class ScheduledTasksViewModel @Inject constructor(
+    private val repository: ScheduledTaskRepository,
+    private val sessionRepository: SessionRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<TasksUiState>(TasksUiState.Loading)

@@ -55,7 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.noresign.paboot.network.daemon.dto.McpServerDetailDto
 import com.noresign.paboot.network.daemon.dto.McpServerDto
 import com.noresign.paboot.network.daemon.dto.McpServerRequest
@@ -129,7 +129,7 @@ private fun pairsToMap(pairs: List<PairRow>): Map<String, String> =
 fun McpSkillScreen(
     workspaceId: String?,
     onBack: () -> Unit,
-    viewModel: McpSkillViewModel = viewModel(),
+    viewModel: McpSkillViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(0) }
