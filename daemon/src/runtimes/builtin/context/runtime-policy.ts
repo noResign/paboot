@@ -35,9 +35,10 @@ export function builtinGlobalPromptSections(replyStyle: string | null = null): P
       template: [
         '## Execution discipline',
         '- Act directly: invoke tools without writing filler narration ("Let me check...", "Next I will...") before tool calls. Only speak to the user when answering, asking a necessary clarifying question, or reporting a concrete blocker.',
+        '- Verify rather than speculate: when a claim, failure, or runtime state can be observed directly with tools, inspect or reproduce it instead of guessing from code alone. Keep investigating until the root cause or result is confirmed; concise reply style trims prose, never investigation or verification.',
         '- Batch independent read-only calls (`Read`, `Grep`, `Glob`) in the same turn so they execute in parallel.',
-        '- Prefer dedicated tools (`Read`, `Grep`, `Glob`, `Edit`, `Write`) over `Bash` (`cat`, `grep`, `find`, `sed`). Use `Edit` with `edits` to make multiple changes in one file in a single call.',
-        '- Read relevant context before editing, and run minimal targeted verification (typecheck/tests) after code changes when applicable.',
+        '- Use dedicated tools (`Read`, `Grep`, `Glob`, `Edit`, `Write`) for file inspection and edits instead of shell equivalents (`cat`, `grep`, `find`, `sed`), and use `Bash` when you need to run commands, observe live runtime/environment state, reproduce behavior, or verify outcomes. Use `Edit` with `edits` for multiple changes in one file.',
+        '- Read relevant context before editing, and run minimal targeted verification (typecheck/tests/commands) after changes when applicable.',
         '- Use `TodoWrite` only for genuine multi-step tasks (3+ steps); skip it for simple questions or single edits.',
       ].join('\n'),
     },

@@ -382,4 +382,115 @@ describe('OpenAI-compatible provider', () => {
     expect(bodies[2]).toMatchObject({ enable_thinking: true });
     expect(second.some((chunk) => chunk.type === 'text_delta')).toBe(true);
   });
+
+  it('replays reasoning_content only for assistant messages in the active tool-use turn', () => {
+    const body = buildOpenAIBody({
+      ...request(),
+      messages: [
+        { role: 'user', content: 'first question' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: 'old turn thought' },
+            { type: 'text', text: 'first answer' },
+          ],
+        },
+        { role: 'user', content: 'debug agy error' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: 'reproduce with bash first' },
+            { type: 'tool_use', id: 'call_1', name: 'Bash', input: { command: 'agy -p' } },
+          ],
+        },
+        {
+          role: 'user',
+          content: [{ type: 'tool_result', toolUseId: 'call_1', content: 'location not eligible' }],
+        },
+      ],
+    });
+
+    const wire = body['messages'] as Array<Record<string, unknown>>;
+    expect(wire[2]).toEqual({ role: 'assistant', content: 'first answer' });
+    expect(wire[2]).not.toHaveProperty('reasoning_content');
+    expect(wire[4]).toEqual({
+      role: 'assistant',
+      content: null,
+      reasoning_content: 'reproduce with bash first',
+      tool_calls: [
+        {
+          id: 'call_1',
+          type: 'function',
+          function: { name: 'Bash', arguments: '{"command":"agy -p"}' },
+        },
+      ],
+    });
+  });
+
+  it('retries without reasoning_content when a strict gateway rejects it and caches the fallback', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const baseUrl = await listen((req, res) => {
+      let raw = '';
+      req.setEncoding('utf8');
+      req.on('data', (chunk) => (raw += chunk));
+      req.on('end', () => {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        bodies.push(parsed);
+        const hasReasoningContent = (parsed['messages'] as Array<Record<string, unknown>>).some(
+          (msg) => msg['reasoning_content'] !== undefined,
+        );
+        if (hasReasoningContent) {
+          res.writeHead(400, { 'content-type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              error: { message: "Unknown field 'reasoning_content' in messages[2]" },
+            }),
+          );
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        for (const frame of openAIFrames) res.write(frame);
+        res.end();
+      });
+    });
+
+    const provider = new OpenAIProvider({ id: 'strict-gateway', baseUrl, apiKey: 'sk-test' });
+    const reqWithThinking: LlmRequest = {
+      ...request(),
+      model: 'strict-model',
+      messages: [
+        { role: 'user', content: 'check' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: 'step 1 plan' },
+            { type: 'tool_use', id: 'call_1', name: 'Read', input: { file_path: 'a.ts' } },
+          ],
+        },
+        {
+          role: 'user',
+          content: [{ type: 'tool_result', toolUseId: 'call_1', content: 'ok' }],
+        },
+      ],
+    };
+
+    const first = await collect(provider.stream(reqWithThinking));
+    expect(bodies).toHaveLength(2);
+    expect((bodies[0]!['messages'] as Array<Record<string, unknown>>)[2]).toHaveProperty(
+      'reasoning_content',
+      'step 1 plan',
+    );
+    expect((bodies[1]!['messages'] as Array<Record<string, unknown>>)[2]).not.toHaveProperty(
+      'reasoning_content',
+    );
+    expect(first.some((chunk) => chunk.type === 'text_delta')).toBe(true);
+
+    // Subsequent call skips reasoning_content immediately without a 400 round trip.
+    const second = await collect(provider.stream(reqWithThinking));
+    expect(bodies).toHaveLength(3);
+    expect((bodies[2]!['messages'] as Array<Record<string, unknown>>)[2]).not.toHaveProperty(
+      'reasoning_content',
+    );
+    expect(second.some((chunk) => chunk.type === 'text_delta')).toBe(true);
+  });
 });

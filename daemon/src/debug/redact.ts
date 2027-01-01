@@ -59,7 +59,11 @@ function redactBlock(block: LlmContentBlock, text: (value: string) => string): L
     case 'text':
       return { type: 'text', text: text(block.text) };
     case 'thinking':
-      return { type: 'thinking', thinking: text(block.thinking), signature: block.signature };
+      return {
+        type: 'thinking',
+        thinking: text(block.thinking),
+        ...(block.signature === undefined ? {} : { signature: block.signature }),
+      };
     case 'image':
       // Base64 is by far the largest part of a request; the debug view only
       // needs to know an image was present and how large it was.

@@ -289,7 +289,7 @@ function hasUnsignedAssistantToolUseInCurrentTurn(messages: readonly LlmMessage[
       if (!hasToolUse) continue;
       const first = msg.content[0];
       const startsWithSignedThinking =
-        first?.type === 'thinking' && first.signature.length > 0;
+        first?.type === 'thinking' && Boolean(first.signature);
       if (!startsWithSignedThinking) return true;
     }
   }
@@ -396,7 +396,7 @@ function renderAnthropicMessage(
     return { role: message.role, content: message.content };
   }
   const blocks = includeThinking
-    ? message.content
+    ? message.content.filter((block) => block.type !== 'thinking' || Boolean(block.signature))
     : message.content.filter((block) => block.type !== 'thinking');
   // Deliberate downgrade: an aborted assistant turn containing only a thinking
   // block has no visible content left once thinking is stripped, and Anthropic
@@ -413,7 +413,7 @@ function renderAnthropicBlock(block: LlmContentBlock): Record<string, unknown> {
     case 'text':
       return { type: 'text', text: block.text };
     case 'thinking':
-      return { type: 'thinking', thinking: block.thinking, signature: block.signature };
+      return { type: 'thinking', thinking: block.thinking, signature: block.signature ?? '' };
     case 'image':
       return {
         type: 'image',

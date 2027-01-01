@@ -140,6 +140,13 @@ export async function renderTranscriptMessages(
   };
 
   const projected = projectActiveMessages(messages);
+  let lastUserIndex = -1;
+  for (let index = projected.length - 1; index >= 0; index -= 1) {
+    if (projected[index]!.role === 'user') {
+      lastUserIndex = index;
+      break;
+    }
+  }
   for (let index = 0; index < projected.length; index += 1) {
     const message = projected[index]!;
     if (message.role === 'tool') {
@@ -153,7 +160,8 @@ export async function renderTranscriptMessages(
       continue;
     }
 
-    const content = await renderAssistantBlocks(message, options);
+    const inActiveTurn = index > lastUserIndex;
+    const content = await renderAssistantBlocks(message, options, inActiveTurn);
     if (content.length > 0) out.push({ role: 'assistant', content });
 
     // A crashed or cancelled run can leave assistant tool calls without a
@@ -212,6 +220,7 @@ async function renderUserBlocks(
 async function renderAssistantBlocks(
   message: NativeMessage,
   options: TranscriptRenderOptions,
+  inActiveTurn: boolean,
 ): Promise<LlmContentBlock[]> {
   const out: LlmContentBlock[] = [];
   for (const block of message.blocks) {
@@ -232,14 +241,20 @@ async function renderAssistantBlocks(
         out.push(resolved);
         break;
       }
-      case 'reasoning':
-        if (
-          block.signature &&
-          (!options.provider || !block.provider || block.provider === options.provider)
-        ) {
+      case 'reasoning': {
+        const sameProvider =
+          !options.provider || !block.provider || block.provider === options.provider;
+        if (!sameProvider) break;
+        if (block.signature) {
           out.push({ type: 'thinking', thinking: block.text, signature: block.signature });
+        } else if (inActiveTurn && block.text) {
+          // Unsigned reasoning (e.g. OpenAI-compatible `reasoning_content` from
+          // DeepSeek / Qwen) is only replayed across tool-use steps within the
+          // active user turn; Anthropic ignores unsigned thinking blocks.
+          out.push({ type: 'thinking', thinking: block.text });
         }
         break;
+      }
       case 'tool_result':
         // Tool results belong to role=tool.
         break;

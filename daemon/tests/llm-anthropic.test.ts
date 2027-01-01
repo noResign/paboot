@@ -510,4 +510,32 @@ describe('Anthropic provider', () => {
     expect(bodies).toHaveLength(5);
     expect(bodies[4]).not.toHaveProperty('thinking');
   });
+
+  it('strips unsigned thinking blocks even when forceThinking is enabled', () => {
+    const body = buildAnthropicBody(
+      {
+        ...request(),
+        messages: [
+          { role: 'user', content: 'check' },
+          {
+            role: 'assistant',
+            content: [
+              { type: 'thinking', thinking: 'unsigned reasoning' },
+              { type: 'tool_use', id: 'tu-1', name: 'Read', input: { file_path: 'a.ts' } },
+            ],
+          },
+          {
+            role: 'user',
+            content: [{ type: 'tool_result', toolUseId: 'tu-1', content: 'ok' }],
+          },
+        ],
+      },
+      { forceThinking: true },
+    );
+
+    const assistant = (body['messages'] as Array<{ content: unknown[] }>)[1]!;
+    expect(assistant.content).toEqual([
+      { type: 'tool_use', id: 'tu-1', name: 'Read', input: { file_path: 'a.ts' } },
+    ]);
+  });
 });

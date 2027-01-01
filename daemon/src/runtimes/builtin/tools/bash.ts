@@ -138,7 +138,7 @@ export function createBashTool(options: BashToolOptions = {}): ToolImplementatio
     title: 'Bash',
     description: options.readOnly
       ? 'Run a read-only shell command in the session working directory. Only inspection commands are accepted (ls, cat, grep, git status/log/diff, …); anything that could modify files, the repo or the environment is rejected. Uses /bin/sh on POSIX and cmd.exe on Windows. Returns stdout, stderr and the exit code.'
-      : 'Run a shell command in the session working directory. Uses /bin/sh on POSIX and cmd.exe on Windows (Git Bash only when configured). Returns stdout, stderr and the exit code.',
+      : 'Run a shell command in the session working directory to execute CLIs, builds, tests, git, or inspect live system/environment state and verify behavior. Uses /bin/sh on POSIX and cmd.exe on Windows (Git Bash only when configured). Returns stdout, stderr and the exit code.',
     inputSchema: {
       type: 'object',
       properties: {

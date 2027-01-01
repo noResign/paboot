@@ -495,4 +495,54 @@ describe('transcript request projection', () => {
       ],
     });
   });
+
+  it('replays unsigned reasoning only for the same provider within the active tool-use turn', async () => {
+    const messages = [
+      message(1, 'user', [{ type: 'text', text: 'first turn' }], { kind: 'user' }),
+      message(
+        2,
+        'assistant',
+        [
+          { type: 'reasoning', text: 'old thought', provider: 'deepseek' },
+          { type: 'text', text: 'first answer' },
+        ],
+        { kind: 'model', provider: 'deepseek', model: 'deepseek-flash' },
+      ),
+      message(3, 'user', [{ type: 'text', text: 'second turn' }], { kind: 'user' }),
+      message(
+        4,
+        'assistant',
+        [
+          { type: 'reasoning', text: 'step 1 plan', provider: 'deepseek' },
+          { type: 'tool_call', id: 'call-1', name: 'Bash', arguments: '{"command":"agy -p"}' },
+        ],
+        { kind: 'model', provider: 'deepseek', model: 'deepseek-flash' },
+      ),
+      message(
+        5,
+        'tool',
+        [{ type: 'tool_result', toolUseId: 'call-1', content: 'location not eligible', isError: true }],
+        { kind: 'tool', callId: 'call-1' },
+      ),
+    ];
+
+    const sameProvider = await renderTranscriptMessages(messages, { provider: 'deepseek' });
+    expect(sameProvider[1]).toEqual({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'first answer' }],
+    });
+    expect(sameProvider[3]).toEqual({
+      role: 'assistant',
+      content: [
+        { type: 'thinking', thinking: 'step 1 plan' },
+        { type: 'tool_use', id: 'call-1', name: 'Bash', input: { command: 'agy -p' } },
+      ],
+    });
+
+    const switchedProvider = await renderTranscriptMessages(messages, { provider: 'openai' });
+    expect(switchedProvider[3]).toEqual({
+      role: 'assistant',
+      content: [{ type: 'tool_use', id: 'call-1', name: 'Bash', input: { command: 'agy -p' } }],
+    });
+  });
 });

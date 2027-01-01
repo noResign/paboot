@@ -68,7 +68,7 @@ Builtin 将系统侧信息分为 **System Prompt（策略通道）** 与 **Runti
 |---|---|---|
 | `global.safety` | `head` | 身份定位、事实诚实约束（禁止编造工具结果与输出） |
 | `global.approval` | `head` | 权限边界说明、项目指令不可覆盖系统安全规则 |
-| `global.execution` | `head` | 编码执行纪律：直接静默调工具不写过程旁白、并行发起独立只读查询、专用工具优先于 Bash、改前读改后验、仅复杂多步任务用 `TodoWrite` |
+| `global.execution` | `head` | 通用工程执行纪律：直接静默调工具不写过程旁白、实证优先于推测（可观测/可复现时不靠纯读代码猜测，`brief` 风格只精简表达不省略调查验证）、并行发起独立只读查询、文件读写搜索用专用工具而运行态观测/执行/验证用 `Bash`、改前读改后验、仅复杂多步任务用 `TodoWrite` |
 | `agent.role` | `head` | Bot 自身人设指令（`## 你的角色`，仅当 Bot 配置了 `instructions`） |
 | `global.reply-style` | **`tail`** | 平台回复风格（`off` 时省略），置于全部静态文档之后 |
 
@@ -110,7 +110,9 @@ Builtin 将系统侧信息分为 **System Prompt（策略通道）** 与 **Runti
 ### 3.2 Thinking 签名跨步续传与默认输出上限
 
 - **Anthropic Extended Thinking**：`llm/anthropic.ts` 解析 `signature_delta` 按 `content_block` 的 `index` 产出带索引的 `reasoning_signature` chunk，`stream.ts` 按块独立配对并写入 `native_messages`（支持单步多个 `thinking` 块而不拼接签名）。
-- **同 Provider 安全回放与降级剥离**：`transcript/render.ts` 仅在存在 `signature` 且当前 `provider` 匹配时将其渲染为 `{ type: 'thinking', thinking, signature }`，确保工具调用第 2 步起仍可保持 extended thinking；当 `allowThinking = false`（老的无签名历史记录降级，或 400 fallback 重试）时，`buildAnthropicBody` 会同步剥离历史消息中的 `thinking` 块，避免降级重试再次触发 400。
+- **同 Provider 安全回放与降级剥离**：
+  - **Anthropic**：`transcript/render.ts` 在存在 `signature` 且当前 `provider` 匹配时将其渲染为 `{ type: 'thinking', thinking, signature }`，确保工具调用第 2 步起仍可保持 extended thinking；当 `allowThinking = false`（老的无签名历史记录降级，或 400 fallback 重试）时，`buildAnthropicBody` 同步剥离无签名或历史 `thinking` 块，避免降级重试再次触发 400。
+  - **OpenAI 兼容思考模型（如 DeepSeek Flash / Reasoner、Qwen）**：无签名的 `reasoning_content` 仅在**当前活跃 user turn 的多步工具循环内**（同 `provider`）回放为 `assistant.reasoning_content`，跨新 user turn 自动清空；若严格网关返回 400/422 拒绝 `reasoning_content`，`OpenAIProvider` 自动剥离重试并按 `(baseUrl::model)` 缓存降级。
 - **推理强度与默认 `max_tokens`**：`modelParameters.reasoningEffort` 透传到 Anthropic `thinking.budget_tokens`（`low: 2048` / `medium: 8192` / `high: 16384` / `xhigh: 32768`）或 OpenAI `reasoning_effort`，网关不支持时自动降级重试。目录未配置 `maxOutput` 时，默认 `max_tokens` 为 `16_384`（避免带推理模型轻易被 4096 截断）。
 
 ### 3.3 Token 密度校准

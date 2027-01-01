@@ -41,6 +41,8 @@ const ENABLE_THINKING_REQUIRED_RE =
   /enable_thinking[\s\S]*(?:restricted\s+to|must\s+be|only\s+supports?|requires?)\s*['"`]?true\b/i;
 /** Remember `(baseUrl::model)` pairs that required `enable_thinking: true`. */
 const enableThinkingCache = new Set<string>();
+/** Remember `(baseUrl::model)` pairs whose gateway rejects `reasoning_content` on assistant messages. */
+const rejectReasoningContentCache = new Set<string>();
 
 interface PendingToolCall {
   index: number;
@@ -84,43 +86,64 @@ export class OpenAIProvider implements LlmProvider {
       maxTokensField: 'max_tokens' | 'max_completion_tokens',
       includeReasoningEffort: boolean,
       enableThinking: boolean,
-    ): Promise<Response> =>
-      requestSse(
-        url,
-        {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            accept: 'text/event-stream',
-            authorization: `Bearer ${this.options.apiKey}`,
+      includeReasoningContent: boolean,
+    ) => {
+      const payload = buildOpenAIBody(request, {
+        includeStreamUsage,
+        maxTokensField,
+        includeReasoningEffort,
+        enableThinking,
+        includeReasoningContent,
+      });
+      const sentReasoningContent =
+        Array.isArray(payload['messages']) &&
+        payload['messages'].some(
+          (msg) =>
+            typeof msg === 'object' &&
+            msg !== null &&
+            (msg as Record<string, unknown>)['reasoning_content'] !== undefined,
+        );
+      return {
+        sentReasoningContent,
+        promise: requestSse(
+          url,
+          {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              accept: 'text/event-stream',
+              authorization: `Bearer ${this.options.apiKey}`,
+            },
+            body: JSON.stringify(payload),
           },
-          body: JSON.stringify(
-            buildOpenAIBody(request, {
-              includeStreamUsage,
-              maxTokensField,
-              includeReasoningEffort,
-              enableThinking,
-            }),
-          ),
-        },
-        {
-          signal: request.signal,
-          connectTimeoutMs: this.options.connectTimeoutMs,
-          idleTimeoutMs: this.options.idleTimeoutMs,
-          fetch: this.options.fetch,
-        },
-      );
+          {
+            signal: request.signal,
+            connectTimeoutMs: this.options.connectTimeoutMs,
+            idleTimeoutMs: this.options.idleTimeoutMs,
+            fetch: this.options.fetch,
+          },
+        ),
+      };
+    };
 
     // Newer OpenAI models reject `max_tokens`; older compatible gateways reject
-    // `max_completion_tokens` or `reasoning_effort`, while thinking-only models
-    // (e.g. Qwen3-thinking / QwQ on DashScope) require `enable_thinking: true`.
-    // Adapt and retry before any token is generated when a 400/422 names the field.
+    // `max_completion_tokens`, `reasoning_effort`, or `reasoning_content`, while
+    // thinking-only models (e.g. Qwen3-thinking / QwQ on DashScope) require
+    // `enable_thinking: true`. Adapt and retry before any token is generated
+    // when a 400/422 names the field.
     let activeMaxTokensField: 'max_tokens' | 'max_completion_tokens' =
       this.options.maxTokensField ?? 'max_completion_tokens';
     let includeReasoningEffort = Boolean(request.reasoningEffort);
     let enableThinking = enableThinkingCache.has(cacheKey);
-    let response = await send(activeMaxTokensField, includeReasoningEffort, enableThinking);
-    for (let attempt = 0; attempt < 3 && !response.ok; attempt += 1) {
+    let includeReasoningContent = !rejectReasoningContentCache.has(cacheKey);
+    let current = send(
+      activeMaxTokensField,
+      includeReasoningEffort,
+      enableThinking,
+      includeReasoningContent,
+    );
+    let response = await current.promise;
+    for (let attempt = 0; attempt < 4 && !response.ok; attempt += 1) {
       const body = await response.text().catch(() => '');
       const status = response.status;
       if (
@@ -129,7 +152,8 @@ export class OpenAIProvider implements LlmProvider {
         /max_completion_tokens/i.test(body)
       ) {
         activeMaxTokensField = 'max_tokens';
-        response = await send(activeMaxTokensField, includeReasoningEffort, enableThinking);
+        current = send(activeMaxTokensField, includeReasoningEffort, enableThinking, includeReasoningContent);
+        response = await current.promise;
         continue;
       }
       if (
@@ -138,7 +162,20 @@ export class OpenAIProvider implements LlmProvider {
         /reasoning_effort/i.test(body)
       ) {
         includeReasoningEffort = false;
-        response = await send(activeMaxTokensField, includeReasoningEffort, enableThinking);
+        current = send(activeMaxTokensField, includeReasoningEffort, enableThinking, includeReasoningContent);
+        response = await current.promise;
+        continue;
+      }
+      if (
+        (status === 400 || status === 422) &&
+        includeReasoningContent &&
+        current.sentReasoningContent &&
+        /reasoning_content/i.test(body)
+      ) {
+        includeReasoningContent = false;
+        rejectReasoningContentCache.add(cacheKey);
+        current = send(activeMaxTokensField, includeReasoningEffort, enableThinking, includeReasoningContent);
+        response = await current.promise;
         continue;
       }
       if (
@@ -148,7 +185,8 @@ export class OpenAIProvider implements LlmProvider {
       ) {
         enableThinking = true;
         enableThinkingCache.add(cacheKey);
-        response = await send(activeMaxTokensField, includeReasoningEffort, enableThinking);
+        current = send(activeMaxTokensField, includeReasoningEffort, enableThinking, includeReasoningContent);
+        response = await current.promise;
         continue;
       }
       if (
@@ -159,7 +197,8 @@ export class OpenAIProvider implements LlmProvider {
       ) {
         enableThinking = false;
         enableThinkingCache.delete(cacheKey);
-        response = await send(activeMaxTokensField, includeReasoningEffort, enableThinking);
+        current = send(activeMaxTokensField, includeReasoningEffort, enableThinking, includeReasoningContent);
+        response = await current.promise;
         continue;
       }
       throw errorFromResponse(response, body);
@@ -296,14 +335,22 @@ export function buildOpenAIBody(
     maxTokensField?: 'max_tokens' | 'max_completion_tokens';
     includeReasoningEffort?: boolean;
     enableThinking?: boolean;
+    includeReasoningContent?: boolean;
   } = {},
 ): Record<string, unknown> {
   const messages: Record<string, unknown>[] = [];
   if (request.system.trim()) {
     messages.push({ role: 'system', content: request.system });
   }
-  for (const message of request.messages) {
-    messages.push(...renderOpenAIMessages(message));
+  // OpenAI-compatible thinking models (e.g. DeepSeek V3.2 / Flash / Reasoner)
+  // require assistant `reasoning_content` to be echoed back across tool-call
+  // steps within the same user turn, and cleared once a new user turn starts.
+  const activeTurnStart = findActiveTurnStart(request.messages);
+  for (let index = 0; index < request.messages.length; index += 1) {
+    const message = request.messages[index]!;
+    const includeReasoning =
+      options.includeReasoningContent !== false && index > activeTurnStart;
+    messages.push(...renderOpenAIMessages(message, includeReasoning));
   }
 
   const body: Record<string, unknown> = {
@@ -337,7 +384,23 @@ export function buildOpenAIBody(
   return body;
 }
 
-function renderOpenAIMessages(message: LlmMessage): Record<string, unknown>[] {
+function findActiveTurnStart(messages: readonly LlmMessage[]): number {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const msg = messages[index]!;
+    if (msg.role !== 'user') continue;
+    const isToolResultOnly =
+      Array.isArray(msg.content) &&
+      msg.content.length > 0 &&
+      msg.content.every((block) => block.type === 'tool_result');
+    if (!isToolResultOnly) return index;
+  }
+  return -1;
+}
+
+function renderOpenAIMessages(
+  message: LlmMessage,
+  includeReasoningContent = false,
+): Record<string, unknown>[] {
   if (typeof message.content === 'string') {
     return [{ role: message.role, content: message.content }];
   }
@@ -346,6 +409,12 @@ function renderOpenAIMessages(message: LlmMessage): Record<string, unknown>[] {
       .filter((block): block is Extract<LlmContentBlock, { type: 'text' }> => block.type === 'text')
       .map((block) => block.text)
       .join('');
+    const reasoning = includeReasoningContent
+      ? message.content
+          .filter((block): block is Extract<LlmContentBlock, { type: 'thinking' }> => block.type === 'thinking')
+          .map((block) => block.thinking)
+          .join('')
+      : '';
     const toolCalls = message.content
       .filter((block): block is Extract<LlmContentBlock, { type: 'tool_use' }> => block.type === 'tool_use')
       .map((block) => ({
@@ -357,6 +426,7 @@ function renderOpenAIMessages(message: LlmMessage): Record<string, unknown>[] {
       {
         role: 'assistant',
         content: text || null,
+        ...(reasoning ? { reasoning_content: reasoning } : {}),
         ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
       },
     ];

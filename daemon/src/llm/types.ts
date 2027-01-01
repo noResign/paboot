@@ -58,7 +58,7 @@ export interface LlmImageBlock {
  */
 export type LlmContentBlock =
   | { type: 'text'; text: string }
-  | { type: 'thinking'; thinking: string; signature: string }
+  | { type: 'thinking'; thinking: string; signature?: string }
   | LlmImageBlock
   | { type: 'tool_use'; id: string; name: string; input: unknown }
   | {
