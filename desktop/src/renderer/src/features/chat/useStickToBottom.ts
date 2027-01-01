@@ -6,6 +6,8 @@ interface Options {
   resetKey?: string | null;
   /** Called whenever the container updates, so the caller can add its own deps. */
   signature: string;
+  /** Incremented when older messages are prepended at the top; suppresses auto-scroll-to-bottom. */
+  prependNonce?: number;
 }
 
 export interface StickToBottom {
@@ -28,10 +30,11 @@ const JUMP_HIDE_MS = 3000;
  * (message count + the last message's text length); a full deep-compare on
  * every token would defeat the point.
  */
-export function useStickToBottom({ resetKey, signature }: Options): StickToBottom {
+export function useStickToBottom({ resetKey, signature, prependNonce = 0 }: Options): StickToBottom {
   const ref = useRef<HTMLDivElement | null>(null);
   const following = useRef(true);
   const lastScrollTop = useRef(0);
+  const lastPrependNonce = useRef(prependNonce);
   const [showJump, setShowJump] = useState(false);
   const hideTimer = useRef<number | null>(null);
 
@@ -78,6 +81,7 @@ export function useStickToBottom({ resetKey, signature }: Options): StickToBotto
   // Opening a different session starts fresh at the bottom.
   useEffect(() => {
     following.current = true;
+    lastPrependNonce.current = prependNonce;
     setShowJump(false);
     clearHideTimer();
     cancelScheduledScroll();
@@ -117,9 +121,15 @@ export function useStickToBottom({ resetKey, signature }: Options): StickToBotto
       if (content) observer.observe(content);
       observedContentRef.current = content;
     }
+    if (prependNonce !== lastPrependNonce.current) {
+      lastPrependNonce.current = prependNonce;
+      following.current = false;
+      cancelScheduledScroll();
+      return;
+    }
     if (!following.current) return;
     scheduleScrollToBottom();
-  }, [signature, scheduleScrollToBottom]);
+  }, [signature, prependNonce, scheduleScrollToBottom, cancelScheduledScroll]);
 
   const onScroll = useCallback(() => {
     const element = ref.current;

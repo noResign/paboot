@@ -83,11 +83,13 @@
 | `GET /api/attachments/:id` | operator | 取图片字节；agent token 拒绝 |
 | `GET /api/runs` | 是 | 当前运行中的 run 列表（`?workspaceId=` 过滤） |
 | `POST /api/runs/:id/cancel` | 是 | 取消运行 |
-| `GET /api/runs/:id/events` | 是 | 一次性回放 run 事件，`?after=<seq>` 续传游标 |
+| `GET /api/runs/:id/events` | 是 | 一次性回放单个 run 事件，`?after=<seq>` 续传游标 |
+| `POST /api/runs/events/batch` | 是 | 批量回放多个 run 事件（body `{runIds: string[]}`，单次最多 50 个，跳过 `thinking_delta`），返回 `{eventsByRunId}`，避免分页加载产生 N+1 往返 |
 | `GET /api/runs/:id/stream` | 是 | SSE：先回放 `?after=<seq>` 后的事件，再续传直播（重连订阅） |
 | `GET /api/sessions` | 是 | 会话列表（`?workspaceId=` 过滤；含 `running`/`runningRunId`、`waitingPermissionCount`（该会话正在等待用户处理的审批数，旧 daemon 缺省按 0）与可选 `parentSessionId`，由空间管家派发的子会话带 `parentSessionId` 供客户端独立折叠展示） |
 | `GET /api/sessions/:id/events` | 是 | SSE：会话级提示流。首帧 `state`（含 `runningRunId`）后推 `run_started` / `run_finished` / `session_updated`（标题变化）/ `panel_updated`（内阁状态）/ `members_changed`（名册变化）。不持久化，重连以 `state` 为准 |
-| `GET /api/sessions/:id` | 是 | 会话（含 `waitingPermissionCount`）+ `roomSeq`（当前房间最大事件序号，客户端据此对齐续传游标）+ 消息 + 运行 |
+| `GET /api/sessions/:id` | 是 | 会话（含 `waitingPermissionCount`）+ `roomSeq`（当前房间最大事件序号，客户端据此对齐续传游标）+ 消息 + 运行 + `hasMore` / `nextBeforeSeq`；支持可选 `?limit=1..200` 按 `committed_seq` 取最新一页并尽力对齐完整 `turn_id` 边界（单次最多向前扩展 20 条；始终保留全部运行中 run），不传 `limit` 时返回全量 |
+| `GET /api/sessions/:id/messages` | 是 | 聊天消息页向上翻页（`?beforeSeq=<seq>&limit=20`），按 `committed_seq` 向前返回 `{messages, runs, hasMore, nextBeforeSeq}`，尽力对齐完整 `turn_id` 边界（最多向前扩展 20 条）且保证每个 run 至多归属一页 |
 | `PATCH /api/sessions/:id` | 是 | 重命名（body `{title}`） |
 | `POST /api/sessions/:id/clear-history` | 是 | 原地清空会话历史与全部成员上下文（保留会话外壳、单调序号水位、房间成员与权限授权）；事务内同步清空 `messages` / `runs` / `events` / `turns` / `agent_threads` / `native_threads`，后台不可恢复地删除对应 runtime 原生会话与历史附件。会话有运行中任务时返回 409 `run_in_progress`。返回 `ClearSessionHistoryResponse`（`{ok, id, prunedMessages, prunedRuns}`） |
 | `DELETE /api/sessions/:id` | 是 | 删除会话（先取消进行中的 run，事务级联删消息 / run / 事件 / 授权 / 房间成员与 turn / 定时任务 / 内阁 / peer 映射 / 快捷输入，再删附件；后台删除各 runtime 自身的会话记录，见 [runtimes.md](runtimes.md)；不动磁盘工作目录） |

@@ -136,6 +136,10 @@ fun ChatScreen(
     val streaming by viewModel.streaming.collectAsState()
     val scope = rememberCoroutineScope()
     val historyLoading by viewModel.historyLoading.collectAsState()
+    val hasMoreHistory by viewModel.hasMoreHistory.collectAsState()
+    val loadingMoreHistory by viewModel.loadingMoreHistory.collectAsState()
+    val loadMoreError by viewModel.loadMoreError.collectAsState()
+    val prependEvent by viewModel.prependEvent.collectAsState()
     val permission by viewModel.permission.collectAsState()
     val error by viewModel.error.collectAsState()
     val title by viewModel.sessionTitle.collectAsState()
@@ -196,6 +200,7 @@ fun ChatScreen(
     // Hoisted so switching Files/Tasks/Settings and back does not reset the
     // transcript scroll and flash the first message before re-attaching to the bottom.
     val messageListState = rememberLazyListState()
+    var scrollToBottomNonce by remember { mutableStateOf(0) }
     val tabStateHolder = rememberSaveableStateHolder()
     var showModels by remember { mutableStateOf(false) }
     var showSessionMenu by remember { mutableStateOf(false) }
@@ -732,6 +737,7 @@ fun ChatScreen(
                                 onRemoveAttachment = viewModel::removeAttachment,
                                 onInputChange = { input = it },
                                 onSend = {
+                                    scrollToBottomNonce += 1
                                     viewModel.send(input.text)
                                     input = TextFieldValue("")
                                 },
@@ -785,6 +791,12 @@ fun ChatScreen(
                 else emptyMap<String, String>()
             },
             defaultSpeakerName = directAgentName,
+            hasMoreHistory = hasMoreHistory,
+            loadingMoreHistory = loadingMoreHistory,
+            loadMoreError = loadMoreError,
+            prependEvent = prependEvent,
+            scrollToBottomNonce = scrollToBottomNonce,
+            onLoadMoreHistory = viewModel::loadMoreHistory,
             bottomOverlayPadding = innerPadding.calculateBottomPadding(),
             listState = messageListState,
             modifier = Modifier

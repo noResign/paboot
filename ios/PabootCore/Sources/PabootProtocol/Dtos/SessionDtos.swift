@@ -182,6 +182,10 @@ public struct SessionDetailResponse: Decodable, Equatable, Sendable {
     public let roomSeq: Int64?
     public let messages: [MessageDto]
     public let runs: [RunDto]
+    /// Nil on older daemons that do not support message pagination.
+    public let hasMore: Bool?
+    /// `committed_seq` cursor for loading older pages via `GET /api/sessions/:id/messages`.
+    public let nextBeforeSeq: Int64?
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -189,10 +193,32 @@ public struct SessionDetailResponse: Decodable, Equatable, Sendable {
         roomSeq = try container.decodeIfPresent(Int64.self, forKey: .roomSeq)
         messages = try container.decodeIfPresent([MessageDto].self, forKey: .messages) ?? []
         runs = try container.decodeIfPresent([RunDto].self, forKey: .runs) ?? []
+        hasMore = try container.decodeIfPresent(Bool.self, forKey: .hasMore)
+        nextBeforeSeq = try container.decodeIfPresent(Int64.self, forKey: .nextBeforeSeq)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case session, roomSeq, messages, runs
+        case session, roomSeq, messages, runs, hasMore, nextBeforeSeq
+    }
+}
+
+/// `GET /api/sessions/:id/messages?beforeSeq=&limit=` paginated older history response.
+public struct SessionMessagesPageResponse: Decodable, Equatable, Sendable {
+    public let messages: [MessageDto]
+    public let runs: [RunDto]
+    public let hasMore: Bool
+    public let nextBeforeSeq: Int64?
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        messages = try container.decodeIfPresent([MessageDto].self, forKey: .messages) ?? []
+        runs = try container.decodeIfPresent([RunDto].self, forKey: .runs) ?? []
+        hasMore = try container.decodeIfPresent(Bool.self, forKey: .hasMore) ?? false
+        nextBeforeSeq = try container.decodeIfPresent(Int64.self, forKey: .nextBeforeSeq)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case messages, runs, hasMore, nextBeforeSeq
     }
 }
 

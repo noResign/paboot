@@ -501,8 +501,13 @@ export function ChatView({
   }, [chat?.key, isDirectBot]);
 
   // Hooks must run before the early return below.
+  const loadMoreHistory = useChat((s) => s.loadMoreHistory);
+  const handleLoadMoreHistory = useCallback(() => {
+    void loadMoreHistory();
+  }, [loadMoreHistory]);
   const { ref: scrollRef, showJump, jumpToBottom, onScroll } = useStickToBottom({
     resetKey: chat?.key ?? null,
+    prependNonce: chat?.prependNonce ?? 0,
     signature: transcriptSignature(chat?.messages ?? [], {
       pendingAnswers: chat?.pendingAnswers,
       displayQueue: chat?.displayQueue,
@@ -723,6 +728,11 @@ export function ChatView({
             turnSending={chat.turnSending}
             hasSession={Boolean(chat.sessionId)}
             jumpTarget={jumpTarget}
+            hasMoreHistory={chat.hasMoreHistory}
+            loadingMoreHistory={chat.loadingMoreHistory}
+            loadMoreError={chat.loadMoreError}
+            prependNonce={chat.prependNonce}
+            onLoadMoreHistory={handleLoadMoreHistory}
             onCancelTask={handleCancelTask}
             onQuote={handleQuote}
             onForward={readOnly ? undefined : handleForward}

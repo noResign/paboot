@@ -4,6 +4,12 @@ import type { AppendNativeCompactionInput, AppendNativeMessageInput, CreateNativ
 import type { Db } from '../db.js';
 import type { MessageRow } from '../rows/index.js';
 import { DbRepo } from './base.js';
+import {
+  queryRunsForSessionPage,
+  querySessionMessagesWindow,
+  type SessionMessagesWindow,
+  type SessionPageRunsResult,
+} from './message-queries.js';
 
 const NATIVE_MESSAGE_COLUMNS = `
   id, thread_id AS threadId, seq, role, blocks, source, source_kind AS sourceKind,
@@ -402,6 +408,21 @@ export class MessageRepo extends DbRepo {
     return this.db
       .prepare(`SELECT * FROM messages WHERE session_id = ? ORDER BY id ASC`)
       .all(sessionId) as unknown as MessageRow[];
+  }
+
+  listSessionMessagesWindow(
+    sessionId: string,
+    options: { limit: number; beforeSeq?: number },
+  ): SessionMessagesWindow {
+    return querySessionMessagesWindow(this.db, sessionId, options);
+  }
+
+  listRunsForSessionPage(
+    sessionId: string,
+    page: SessionMessagesWindow,
+    options: { includeActive: boolean },
+  ): SessionPageRunsResult {
+    return queryRunsForSessionPage(this.db, sessionId, page, options);
   }
 
   /** Count non-system messages per session in one query. */

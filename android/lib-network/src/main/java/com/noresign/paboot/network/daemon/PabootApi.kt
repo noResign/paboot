@@ -20,6 +20,8 @@ import com.noresign.paboot.network.daemon.dto.SessionOverviewItemMutationRespons
 import com.noresign.paboot.network.daemon.dto.SessionOverviewResponse
 import com.noresign.paboot.network.daemon.dto.UpdateSessionOverviewItemRequest
 import com.noresign.paboot.network.daemon.dto.DirectoriesResponse
+import com.noresign.paboot.network.daemon.dto.BatchRunEventsRequest
+import com.noresign.paboot.network.daemon.dto.BatchRunEventsResponse
 import com.noresign.paboot.network.daemon.dto.EventsResponse
 import com.noresign.paboot.network.daemon.dto.FileContentDto
 import com.noresign.paboot.network.daemon.dto.FilesResponse
@@ -63,6 +65,7 @@ import com.noresign.paboot.network.daemon.dto.ScheduledTaskDetailResponse
 import com.noresign.paboot.network.daemon.dto.ScheduledTaskResponse
 import com.noresign.paboot.network.daemon.dto.ScheduledTasksResponse
 import com.noresign.paboot.network.daemon.dto.SessionDetailResponse
+import com.noresign.paboot.network.daemon.dto.SessionMessagesPageResponse
 import com.noresign.paboot.network.daemon.dto.SessionPermissionsResponse
 import com.noresign.paboot.network.daemon.dto.SessionResponse
 import com.noresign.paboot.network.daemon.dto.SessionsResponse
@@ -121,7 +124,17 @@ interface PabootApi {
     suspend fun createSession(@Body body: CreateSessionRequest): CreateSessionResponse
 
     @GET("api/sessions/{id}")
-    suspend fun session(@Path("id") id: String): SessionDetailResponse
+    suspend fun session(
+        @Path("id") id: String,
+        @Query("limit") limit: Int? = null,
+    ): SessionDetailResponse
+
+    @GET("api/sessions/{id}/messages")
+    suspend fun sessionMessages(
+        @Path("id") id: String,
+        @Query("beforeSeq") beforeSeq: Long? = null,
+        @Query("limit") limit: Int? = null,
+    ): SessionMessagesPageResponse
 
     @POST("api/sessions/{id}/turns")
     suspend fun createTurn(
@@ -362,6 +375,9 @@ interface PabootApi {
 
     @GET("api/runs/{id}/events")
     suspend fun runEvents(@Path("id") id: String, @Query("after") after: Long? = null): EventsResponse
+
+    @POST("api/runs/events/batch")
+    suspend fun runEventsBatch(@Body body: BatchRunEventsRequest): BatchRunEventsResponse
 
     @POST("api/permissions/{id}/decision")
     suspend fun decidePermission(

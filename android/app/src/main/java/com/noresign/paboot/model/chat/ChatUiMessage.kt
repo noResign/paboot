@@ -1,7 +1,12 @@
 package com.noresign.paboot.model.chat
 
-/** 聊天页里一条可渲染的消息（用户 / 助手）。 */
+import java.util.UUID
+
+/** 聊天页里一条可渲染的消息（用户 / 助手 / 分割线）。 */
 sealed interface ChatUiMessage {
+    /** 列表渲染用稳定唯一标识，避免头部翻页插入时索引位移导致 Compose 重建已有项状态。 */
+    val id: String
+
     /** [at] is the send time (epoch ms); 0 when an old history has none. */
     data class User(
         val text: String,
@@ -11,6 +16,7 @@ sealed interface ChatUiMessage {
         val runId: String? = null,
         val commandId: String? = null,
         val serverMessageId: Long? = null,
+        override val id: String = serverMessageId?.let { "server-u-$it" } ?: "u-${UUID.randomUUID()}",
     ) : ChatUiMessage
 
     data class Assistant(
@@ -26,14 +32,16 @@ sealed interface ChatUiMessage {
          * （时间线是唯一事实，切开会打断因果）。
          */
         val agentId: String? = null,
-        /** 显示用的名字；由会话成员列表解析，避免每条消息带一份。 */
+        /** 显示用的名字；由会话成员列表解析，避免每条消息各带一份。 */
         val agentName: String? = null,
         /** 本轮 run 产出的任务步骤清单（来自 TodoWrite / plan 更新）。 */
         val todos: List<TodoItem> = emptyList(),
+        override val id: String = runId?.let { "a-$it" } ?: "a-${UUID.randomUUID()}",
     ) : ChatUiMessage
 
     /** 会话内系统分割线（例如「上下文已清空」）。 */
     data class Divider(
         val text: String,
+        override val id: String = "sys-${UUID.randomUUID()}",
     ) : ChatUiMessage
 }

@@ -3,6 +3,7 @@
 
 import type { CreateTurnResponse } from './agents.js';
 import type { ProductPermissionMode } from './common.js';
+import type { RunDto } from './runs.js';
 import type { WorkspaceTemplateMetaDto } from './spaces.js';
 
 export interface SessionDto {
@@ -91,6 +92,14 @@ export interface ClearSessionHistoryResponse {
   id: string;
   prunedMessages: number;
   prunedRuns: number;
+}
+
+/** `GET /api/sessions/:id/messages?beforeSeq=&limit=` — older history page for chat pagination. */
+export interface SessionMessagesPageResponse {
+  messages: unknown[];
+  runs: RunDto[];
+  hasMore: boolean;
+  nextBeforeSeq: number | null;
 }
 
 export interface WorkspaceDto {

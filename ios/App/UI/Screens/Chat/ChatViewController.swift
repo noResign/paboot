@@ -21,6 +21,9 @@ final class ChatViewController: UIViewController {
     private let providerHintBanner = UIButton(type: .system)
     private let loadingOverlay = UIView()
     private let loadingSpinner = UIActivityIndicatorView(style: .medium)
+    private let historyHeaderView = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 40))
+    private let historyHeaderSpinner = UIActivityIndicatorView(style: .medium)
+    private let historyHeaderButton = UIButton(type: .system)
     private let jumpButton = UIButton(type: .system)
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
@@ -35,6 +38,7 @@ final class ChatViewController: UIViewController {
     private var messagesByID: [String: ChatUiMessage] = [:]
     private var lastMessageIDs: [String] = []
     private var hasRenderedOnce = false
+    private var lastHistoryPrependNonce = 0
     private var isFollowingBottom = true
     private var isUpdatingBottomInset = false
     private var isScrollingToBottom = false
@@ -341,6 +345,7 @@ final class ChatViewController: UIViewController {
             forCellReuseIdentifier: ContextResetDividerCell.reuseIdentifier
         )
         tableView.delegate = self
+        configureHistoryHeader()
 
         view.addSubview(tableView)
         NSLayoutConstraint.activate([
@@ -348,6 +353,58 @@ final class ChatViewController: UIViewController {
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
+    }
+
+    private func configureHistoryHeader() {
+        historyHeaderView.backgroundColor = .clear
+
+        historyHeaderSpinner.hidesWhenStopped = true
+        historyHeaderButton.titleLabel?.font = Typography.caption
+        historyHeaderButton.addTarget(self, action: #selector(loadMoreHistoryTapped), for: .touchUpInside)
+
+        let stack = UIStackView(arrangedSubviews: [historyHeaderSpinner, historyHeaderButton])
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = Spacing.xs
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        historyHeaderView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: historyHeaderView.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: historyHeaderView.centerYAnchor),
+        ])
+    }
+
+    @objc private func loadMoreHistoryTapped() {
+        viewModel.loadMoreHistory()
+    }
+
+    private func updateHistoryHeader(_ state: ChatViewModel.State) {
+        let shouldShow = state.hasMoreHistory || state.loadingMoreHistory || state.loadMoreError != nil
+        if shouldShow {
+            if state.loadingMoreHistory {
+                historyHeaderSpinner.startAnimating()
+                historyHeaderButton.setTitle("正在加载更早消息…", for: .normal)
+                historyHeaderButton.setTitleColor(Theme.Colors.textSecondary, for: .normal)
+                historyHeaderButton.isEnabled = false
+            } else if let error = state.loadMoreError {
+                historyHeaderSpinner.stopAnimating()
+                historyHeaderButton.setTitle("\(error)，点击重试", for: .normal)
+                historyHeaderButton.setTitleColor(Theme.Colors.error, for: .normal)
+                historyHeaderButton.isEnabled = true
+            } else {
+                historyHeaderSpinner.stopAnimating()
+                historyHeaderButton.setTitle("加载更早消息", for: .normal)
+                historyHeaderButton.setTitleColor(Theme.Colors.textSecondary, for: .normal)
+                historyHeaderButton.isEnabled = true
+            }
+            if tableView.tableHeaderView !== historyHeaderView {
+                historyHeaderView.frame = CGRect(x: 0, y: 0, width: max(tableView.bounds.width, 1), height: 40)
+                tableView.tableHeaderView = historyHeaderView
+            }
+        } else if tableView.tableHeaderView != nil {
+            historyHeaderSpinner.stopAnimating()
+            tableView.tableHeaderView = nil
+        }
     }
 
     private func configureBottomStack() {
@@ -673,6 +730,21 @@ final class ChatViewController: UIViewController {
             lastPresentedError = nil
         }
 
+        let didPrepend = state.historyPrependNonce != lastHistoryPrependNonce
+        var prependAnchorID: String?
+        var prependAnchorOffset: CGFloat = 0
+        if didPrepend {
+            lastHistoryPrependNonce = state.historyPrependNonce
+            if let topIndexPath = tableView.indexPathsForVisibleRows?.first,
+               let id = dataSource.itemIdentifier(for: topIndexPath) {
+                prependAnchorID = id
+                prependAnchorOffset = tableView.rectForRow(at: topIndexPath).minY - tableView.contentOffset.y
+            }
+            isFollowingBottom = false
+        }
+
+        updateHistoryHeader(state)
+
         messagesByID = Dictionary(
             state.messages.map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
@@ -684,10 +756,30 @@ final class ChatViewController: UIViewController {
             var snapshot = NSDiffableDataSourceSnapshot<String, String>()
             snapshot.appendSections(["messages"])
             snapshot.appendItems(ids, toSection: "messages")
-            dataSource.apply(snapshot, animatingDifferences: hasRenderedOnce) { [weak self] in
-                guard let self, self.canAutoScroll else { return }
-                self.scrollToBottom()
-                self.alignToBottomAfterLayoutSettles()
+            if didPrepend {
+                isScrollingToBottom = true
+                UIView.performWithoutAnimation {
+                    dataSource.apply(snapshot, animatingDifferences: false)
+                    tableView.layoutIfNeeded()
+                    if let anchorID = prependAnchorID,
+                       let newIndexPath = dataSource.indexPath(for: anchorID) {
+                        tableView.scrollToRow(at: newIndexPath, at: .top, animated: false)
+                        tableView.layoutIfNeeded()
+                        let targetY = tableView.rectForRow(at: newIndexPath).minY - prependAnchorOffset
+                        let minOffset = -tableView.adjustedContentInset.top
+                        tableView.setContentOffset(
+                            CGPoint(x: tableView.contentOffset.x, y: max(minOffset, targetY)),
+                            animated: false
+                        )
+                    }
+                }
+                isScrollingToBottom = false
+            } else {
+                dataSource.apply(snapshot, animatingDifferences: hasRenderedOnce) { [weak self] in
+                    guard let self, self.canAutoScroll else { return }
+                    self.scrollToBottom()
+                    self.alignToBottomAfterLayoutSettles()
+                }
             }
             hasRenderedOnce = true
         } else if let last = ids.last {
@@ -1379,6 +1471,14 @@ extension ChatViewController: UITableViewDelegate {
             - tableView.bounds.height
         isFollowingBottom = distance < 80
         jumpButton.isHidden = isFollowingBottom || lastMessageIDs.isEmpty
+
+        let topOffset = tableView.contentOffset.y + tableView.adjustedContentInset.top
+        if topOffset <= 120,
+           viewModel.state.hasMoreHistory,
+           !viewModel.state.loadingMoreHistory,
+           viewModel.state.loadMoreError == nil {
+            viewModel.loadMoreHistory()
+        }
     }
 }
 

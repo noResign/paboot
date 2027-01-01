@@ -1,6 +1,8 @@
 // Transport contract types: runs.
 // Re-exported through `types/api.ts`; keep existing imports on that path.
 
+import type { SseFrame } from './events.js';
+
 export interface RunDto {
   id: string;
   sessionId: string;
@@ -39,6 +41,15 @@ export interface RunDto {
   turnId?: string | null;
   /** Command tasks: aggregated stdout/stderr (tail-capped) for the detail view. */
   output?: string | null;
+}
+
+/** `POST /api/runs/events/batch` — one-shot replay of multiple runs in one round trip. */
+export interface BatchRunEventsRequest {
+  runIds: string[];
+}
+
+export interface BatchRunEventsResponse {
+  eventsByRunId: Record<string, SseFrame[]>;
 }
 
 /** ---- deploy ---- */

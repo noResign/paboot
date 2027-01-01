@@ -98,6 +98,10 @@ const turnsInFlight = new Set<string>();
 const DISPLAY_GAP_MS = 300;
 const displayTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
+/** Default message page size for initial session load and upward pagination. */
+export const CHAT_HISTORY_PAGE_SIZE = 20;
+const BATCH_RUN_EVENTS_CHUNK = 50;
+
 /** `Omit` over a union collapses its discriminant, so distribute it by hand. */
 type WithoutStreamId<T> = T extends unknown ? Omit<T, 'streamId'> : never;
 type StreamRequest = WithoutStreamId<StreamSpec>;
@@ -124,6 +128,8 @@ interface ChatStore {
   activeKey: string | null;
 
   openSession(connectionId: string, sessionId: string): Promise<void>;
+  /** Fetch the next older page of messages and prepend it into the chat transcript. */
+  loadMoreHistory(key?: string): Promise<void>;
   /** Rename in place: the rail and the open header read different stores. */
   patchTitle(connectionId: string, sessionId: string, title: string): void;
   startNew(connectionId: string, options: NewSessionOptions): void;
@@ -211,7 +217,7 @@ export const useChat = create<ChatStore>((set, get) => ({
       },
     }));
 
-    const detail = await api.session(sessionId);
+    const detail = await api.session(sessionId, { limit: CHAT_HISTORY_PAGE_SIZE });
     // A click during that round trip made this call stale: bail before it can
     // write anything, and — the part that actually leaks — before it attaches a
     // stream for a session that is no longer open.
@@ -227,8 +233,12 @@ export const useChat = create<ChatStore>((set, get) => ({
       return;
     }
 
-    const { session, runs, messages, roomSeq } = detail.data;
-    const rebuilt = await rebuildHistory(runs, messages);
+    const { session, runs, messages, roomSeq, hasMore, nextBeforeSeq } = detail.data;
+    const isPaginated = typeof hasMore === 'boolean';
+    const rebuilt = await rebuildHistory(runs, messages, {
+      fetchAllRuns: isPaginated,
+      suppressSyntheticTurnUsers: Boolean(hasMore),
+    });
     const effectiveRoomCursor =
       typeof roomSeq === 'number' && roomSeq > 0
         ? Math.max(rebuilt.roomCursor ?? 0, roomSeq)
@@ -263,6 +273,12 @@ export const useChat = create<ChatStore>((set, get) => ({
         // replay; carry them so re-opening a session does not hide the popup.
         permissions: hydratePermissions(rebuilt.pendingPermissions),
         historyLoading: false,
+        hasMoreHistory: Boolean(hasMore),
+        nextBeforeSeq: nextBeforeSeq ?? null,
+        loadingMoreHistory: false,
+        loadMoreError: null,
+        prependNonce: 0,
+        loadedOlderPages: false,
       })),
     }));
 
@@ -277,6 +293,114 @@ export const useChat = create<ChatStore>((set, get) => ({
     if (seq === openSeq) {
       await startSessionWatch(set, key, connectionId, sessionId);
     }
+  },
+
+  async loadMoreHistory(targetKey) {
+    const key = targetKey ?? get().activeKey;
+    if (!key) return;
+    const chat = get().byKey[key];
+    if (
+      !chat?.sessionId ||
+      !chat.hasMoreHistory ||
+      chat.nextBeforeSeq === null ||
+      chat.loadingMoreHistory ||
+      chat.historyLoading
+    ) {
+      return;
+    }
+    const sessionId = chat.sessionId;
+    const beforeSeq = chat.nextBeforeSeq;
+    set((state) => ({
+      byKey: patch(state, key, (current) => ({
+        ...current,
+        loadingMoreHistory: true,
+        loadMoreError: null,
+      })),
+    }));
+
+    const res = await api.sessionMessages(sessionId, {
+      beforeSeq,
+      limit: CHAT_HISTORY_PAGE_SIZE,
+    });
+    const afterFetch = get().byKey[key];
+    if (!afterFetch || afterFetch.sessionId !== sessionId || afterFetch.nextBeforeSeq !== beforeSeq) {
+      return;
+    }
+    if (!res.ok) {
+      set((state) => ({
+        byKey: patch(state, key, (current) => ({
+          ...current,
+          loadingMoreHistory: false,
+          loadMoreError: `加载更早消息失败（HTTP ${res.status}）`,
+        })),
+      }));
+      return;
+    }
+
+    const rebuilt = await rebuildHistory(res.data.runs, res.data.messages, {
+      fetchAllRuns: true,
+      suppressSyntheticTurnUsers: Boolean(res.data.hasMore),
+    });
+    const latest = get().byKey[key];
+    if (!latest || latest.sessionId !== sessionId || latest.nextBeforeSeq !== beforeSeq) {
+      return;
+    }
+
+    const prependedRealUserTurns = new Set<string>();
+    for (const msg of rebuilt.messages) {
+      if (msg.kind === 'user' && typeof msg.serverMessageId === 'number' && msg.turnId) {
+        prependedRealUserTurns.add(msg.turnId);
+      }
+    }
+    // Drop any synthetic (non-durable) user bubble that belongs to a turn whose
+    // real user message just arrived in this older page.
+    const cleanedCurrent =
+      prependedRealUserTurns.size === 0
+        ? latest.messages
+        : latest.messages.filter(
+            (msg) =>
+              !(
+                msg.kind === 'user' &&
+                msg.serverMessageId === undefined &&
+                msg.turnId != null &&
+                prependedRealUserTurns.has(msg.turnId)
+              ),
+          );
+
+    const existingUserServerIds = new Set<number>();
+    const existingAssistantRunIds = new Set<string>();
+    for (const msg of cleanedCurrent) {
+      if (msg.kind === 'user' && typeof msg.serverMessageId === 'number') {
+        existingUserServerIds.add(msg.serverMessageId);
+      } else if (msg.kind === 'assistant' && msg.runId) {
+        existingAssistantRunIds.add(msg.runId);
+      }
+    }
+    const dedupedMessages = rebuilt.messages.filter((msg) => {
+      if (msg.kind === 'user' && typeof msg.serverMessageId === 'number') {
+        return !existingUserServerIds.has(msg.serverMessageId);
+      }
+      if (msg.kind === 'assistant' && msg.runId) {
+        return !existingAssistantRunIds.has(msg.runId);
+      }
+      return true;
+    });
+    const existingRunIds = new Set(latest.runs.map((run) => run.id));
+    const dedupedRuns = res.data.runs.filter((run) => !existingRunIds.has(run.id));
+
+    set((state) => ({
+      byKey: patch(state, key, (current) => ({
+        ...current,
+        messages: [...dedupedMessages, ...cleanedCurrent],
+        runs: [...dedupedRuns, ...current.runs],
+        hasMoreHistory: Boolean(res.data.hasMore),
+        nextBeforeSeq: res.data.nextBeforeSeq ?? null,
+        loadingMoreHistory: false,
+        loadMoreError: null,
+        prependNonce: current.prependNonce + 1,
+        loadedOlderPages: true,
+      })),
+    }));
   },
 
   patchTitle(connectionId, sessionId, title) {
@@ -1120,11 +1244,16 @@ export const useChat = create<ChatStore>((set, get) => ({
       if (chat.sessionId) {
         const sessionId = chat.sessionId;
         const expectedChat = chat;
-        void api.session(sessionId).then((detail) => {
+        void api.session(sessionId, { limit: CHAT_HISTORY_PAGE_SIZE }).then((detail) => {
           // A reopened/reset chat may now occupy the same key. Its newer
           // metadata must not be replaced by this older request.
           if (!detail.ok || get().byKey[key] !== expectedChat) return;
-          set((state) => ({ byKey: patch(state, key, (current) => ({ ...current, runs: detail.data.runs })) }));
+          set((state) => ({
+            byKey: patch(state, key, (current) => ({
+              ...current,
+              runs: mergeRunsById(current.runs, detail.data.runs),
+            })),
+          }));
         });
       }
     }
@@ -1608,15 +1737,89 @@ interface RebuiltHistory {
   pendingPermissions: PendingPermission[];
 }
 
+async function fetchRunEventsMap(targetRuns: readonly RunDto[]): Promise<Map<string, SseFrame[]>> {
+  const result = new Map<string, SseFrame[]>();
+  if (targetRuns.length === 0) return result;
+  const ids = [...new Set(targetRuns.map((run) => run.id))];
+
+  if (typeof api.runEventsBatch === 'function') {
+    let batchWorked = true;
+    for (let i = 0; i < ids.length; i += BATCH_RUN_EVENTS_CHUNK) {
+      const chunk = ids.slice(i, i + BATCH_RUN_EVENTS_CHUNK);
+      const res = await api.runEventsBatch(chunk);
+      if (!res || !res.ok) {
+        batchWorked = false;
+        break;
+      }
+      for (const id of chunk) {
+        result.set(id, res.data.eventsByRunId[id] ?? []);
+      }
+    }
+    if (batchWorked) return result;
+    result.clear();
+  }
+
+  const fetched = await mapLimit(ids, 8, async (runId) => ({
+    runId,
+    response: await api.runEvents(runId),
+  }));
+  for (const item of fetched) {
+    if (item.response?.ok) {
+      result.set(item.runId, item.response.data.events);
+    }
+  }
+  return result;
+}
+
+function mergeRunsById(existing: readonly RunDto[], incoming: readonly RunDto[]): RunDto[] {
+  const byId = new Map<string, RunDto>();
+  for (const run of existing) byId.set(run.id, run);
+  for (const run of incoming) byId.set(run.id, run);
+  return [...byId.values()].sort((a, b) => a.startedAt - b.startedAt);
+}
+
+/**
+ * Merge a freshly synced newest page onto the tail of an already-paginated list.
+ * Returns `null` when there is no overlap (meaning >1 page arrived while offline),
+ * so the caller resets to the fresh tail page instead of leaving a silent gap.
+ */
+function mergeTailPageMessages(
+  existing: readonly ChatMessage[],
+  tail: readonly ChatMessage[],
+): ChatMessage[] | null {
+  if (tail.length === 0) return [...existing];
+  const tailUserServerIds = new Set<number>();
+  const tailAssistantRunIds = new Set<string>();
+  for (const msg of tail) {
+    if (msg.kind === 'user' && typeof msg.serverMessageId === 'number') {
+      tailUserServerIds.add(msg.serverMessageId);
+    } else if (msg.kind === 'assistant' && msg.runId) {
+      tailAssistantRunIds.add(msg.runId);
+    }
+  }
+  const overlapIdx = existing.findIndex((msg) => {
+    if (msg.kind === 'user' && typeof msg.serverMessageId === 'number') {
+      return tailUserServerIds.has(msg.serverMessageId);
+    }
+    if (msg.kind === 'assistant' && msg.runId) {
+      return tailAssistantRunIds.has(msg.runId);
+    }
+    return false;
+  });
+  if (overlapIdx < 0) return null;
+  return [...existing.slice(0, overlapIdx), ...tail];
+}
+
 /**
  * Rebuild a transcript from runs and their per-run event replays, rather than
  * from the aggregated `messages` (which has no tool cards, thinking or usage).
- * Replays are independent, so they are fetched with a small concurrency limit
- * and assembled in run order.
+ * Replays are fetched in one batch call when supported (falling back to bounded
+ * concurrent per-run fetches on older daemons) and assembled in run order.
  */
 async function rebuildHistory(
   inputRuns: RunDto[],
   rawMessages: unknown[],
+  options: { fetchAllRuns?: boolean; suppressSyntheticTurnUsers?: boolean } = {},
 ): Promise<RebuiltHistory> {
   // The live room appends answers in commit order, not run-start order. Sort by
   // the assistant message's committed_seq so a reload does not move a slow
@@ -1627,38 +1830,43 @@ async function rebuildHistory(
     const bc = b.answerCommittedSeq ?? Number.POSITIVE_INFINITY;
     return ac !== bc ? ac - bc : a.startedAt - b.startedAt;
   });
-  // Only fetch full run-event traces for active runs, the newest window of
-  // settled runs, and up to a small cap of older failed/cancelled runs that
-  // never committed an assistant row (so partial cancelled text and errors are
-  // preserved). Older settled turns render directly from durable `messages`.
+  // For paginated windows, fetch replay traces for every run in the page so
+  // older pages keep full tool cards. For legacy unpaginated daemons, cap to
+  // active runs, the newest window of settled runs, and up to 5 uncommitted
+  // failed/cancelled runs.
   const HISTORY_TRACE_WINDOW = 25;
   const UNCOMMITTED_TRACE_EXTRA = 5;
   const traceCutoff = Math.max(0, runs.length - HISTORY_TRACE_WINDOW);
   const extraTraceIndices = new Set<number>();
-  for (let i = traceCutoff - 1; i >= 0 && extraTraceIndices.size < UNCOMMITTED_TRACE_EXTRA; i -= 1) {
-    const run = runs[i]!;
-    if (
-      run.answerCommittedSeq == null &&
-      (run.status === 'failed' || run.status === 'cancelled')
-    ) {
-      extraTraceIndices.add(i);
+  if (!options.fetchAllRuns) {
+    for (let i = traceCutoff - 1; i >= 0 && extraTraceIndices.size < UNCOMMITTED_TRACE_EXTRA; i -= 1) {
+      const run = runs[i]!;
+      if (
+        run.answerCommittedSeq == null &&
+        (run.status === 'failed' || run.status === 'cancelled')
+      ) {
+        extraTraceIndices.add(i);
+      }
     }
   }
-  const fetched = await mapLimit(runs, 8, async (run, index) =>
-    run.status === 'running' || index >= traceCutoff || extraTraceIndices.has(index)
-      ? await api.runEvents(run.id)
-      : null,
-  );
+  const runsToFetch = options.fetchAllRuns
+    ? runs
+    : runs.filter(
+        (run, index) =>
+          run.status === 'running' || index >= traceCutoff || extraTraceIndices.has(index),
+      );
+  const eventsByRunId = await fetchRunEventsMap(runsToFetch);
   let roomCursor: number | null = null;
   // Approvals are not transcript (`buildAssistantFromEvents` drops them), but a
   // still-pending one is live state the run is blocked on. Re-opening a session
   // resumes the room *after* these events, so without carrying them here the
   // request would vanish from the UI while the daemon keeps waiting on it.
   const pendingPermissions = new Map<string, PendingPermission>();
-  for (const [index, response] of fetched.entries()) {
-    if (!response?.ok) continue;
-    const runActive = runs[index]?.status === 'running';
-    for (const frame of response.data.events) {
+  for (const run of runsToFetch) {
+    const frames = eventsByRunId.get(run.id);
+    if (!frames) continue;
+    const runActive = run.status === 'running';
+    for (const frame of frames) {
       if (typeof frame.roomSeq === 'number') {
         roomCursor = Math.max(roomCursor ?? 0, frame.roomSeq);
       }
@@ -1703,22 +1911,21 @@ async function rebuildHistory(
     .sort((a, b) => (a.committed_seq ?? 0) - (b.committed_seq ?? 0));
 
   const derivedByRunId = new Map<string, Extract<ChatMessage, { kind: 'assistant' }>>();
-  runs.forEach((run, index) => {
-    const response = fetched[index];
+  runs.forEach((run) => {
+    const frames = eventsByRunId.get(run.id);
     const active = run.status === 'running';
-    if (!response && !active) return;
+    if (!frames && !active) return;
     const fallback = {
       ...newAssistant(nextId('a')),
       done: !active,
       runId: run.id,
       agentId: run.agentId ?? null,
     };
-    const rebuilt =
-      response?.ok
-        ? buildAssistantFromEvents(response.data.events, () => nextId('a'), {
-            finalize: !active,
-          })
-        : null;
+    const rebuilt = frames
+      ? buildAssistantFromEvents(frames, () => nextId('a'), {
+          finalize: !active,
+        })
+      : null;
     const assistant = {
       ...(rebuilt?.assistant ?? fallback),
       runId: run.id,
@@ -1926,11 +2133,13 @@ async function rebuildHistory(
   // Non-turn runs (`/api/chat`, scheduled, peer) have no committed_seq on
   // `messages`, and incomplete room snapshots may also omit rows; restore them
   // in chronological position without reordering committed rows.
+  // When older pages exist (`suppressSyntheticTurnUsers`), never fabricate a
+  // synthetic user bubble for a `turnId` whose real user row lives in an older page.
   for (const run of runs) {
     const turnId = run.turnId ?? null;
     const items: ChatMessage[] = [];
     if (turnId) {
-      if (!renderedTurns.has(turnId)) {
+      if (!renderedTurns.has(turnId) && !options.suppressSyntheticTurnUsers) {
         items.push({
           kind: 'user',
           id: nextId('u'),
@@ -2261,7 +2470,7 @@ async function syncSessionFromDaemon(set: SetState, get: GetState, key: string):
   // cards the user is watching (a room does the same for all its runs).
   if (!before?.sessionId || before.streamId || before.roomStreamId) return;
   const sessionId = before.sessionId;
-  const detail = await api.session(sessionId);
+  const detail = await api.session(sessionId, { limit: CHAT_HISTORY_PAGE_SIZE });
   const current = get().byKey[key];
   if (
     !detail.ok ||
@@ -2273,8 +2482,12 @@ async function syncSessionFromDaemon(set: SetState, get: GetState, key: string):
     return;
   }
 
-  const { session, runs, messages, roomSeq } = detail.data;
-  const rebuilt = await rebuildHistory(runs, messages);
+  const { session, runs, messages, roomSeq, hasMore, nextBeforeSeq } = detail.data;
+  const isPaginated = typeof hasMore === 'boolean';
+  const rebuilt = await rebuildHistory(runs, messages, {
+    fetchAllRuns: isPaginated,
+    suppressSyntheticTurnUsers: Boolean(hasMore),
+  });
   const effectiveRoomCursor =
     typeof roomSeq === 'number' && roomSeq > 0
       ? Math.max(rebuilt.roomCursor ?? 0, roomSeq)
@@ -2283,29 +2496,40 @@ async function syncSessionFromDaemon(set: SetState, get: GetState, key: string):
   if (!latest || latest.sessionId !== sessionId || latest.streamId || latest.roomStreamId) return;
 
   set((state) => ({
-    byKey: patch(state, key, (chat) => ({
-      ...chat,
-      title: session.title,
-      workspaceId: session.workspaceId ?? null,
-      lastActiveAt: session.lastActiveAt,
-      cwd: session.cwd,
-      runtime: session.runtime,
-      permissionMode: session.permissionMode,
-      purpose: session.purpose ?? null,
-      directAgentId: session.directAgentId ?? null,
-      directAgentName: session.directAgentName ?? null,
-      runId: session.runningRunId,
-      messages: rebuilt.messages,
-      pendingAnswers: rebuilt.pendingAnswers,
-      runs,
-      todos: rebuilt.todos,
-      contextUsage: rebuilt.contextUsage,
-      roomCursor: effectiveRoomCursor,
-      permissions: hydratePermissions(rebuilt.pendingPermissions),
-      displayQueue: [],
-      turnSending: false,
-      dispatchedTasks: [],
-    })),
+    byKey: patch(state, key, (chat) => {
+      const mergedMessages = chat.loadedOlderPages
+        ? mergeTailPageMessages(chat.messages, rebuilt.messages)
+        : null;
+      const keepOlder = mergedMessages !== null;
+      return {
+        ...chat,
+        title: session.title,
+        workspaceId: session.workspaceId ?? null,
+        lastActiveAt: session.lastActiveAt,
+        cwd: session.cwd,
+        runtime: session.runtime,
+        permissionMode: session.permissionMode,
+        purpose: session.purpose ?? null,
+        directAgentId: session.directAgentId ?? null,
+        directAgentName: session.directAgentName ?? null,
+        runId: session.runningRunId,
+        messages: keepOlder ? mergedMessages : rebuilt.messages,
+        pendingAnswers: rebuilt.pendingAnswers,
+        runs: keepOlder ? mergeRunsById(chat.runs, runs) : runs,
+        hasMoreHistory: keepOlder ? chat.hasMoreHistory : Boolean(hasMore),
+        nextBeforeSeq: keepOlder ? chat.nextBeforeSeq : (nextBeforeSeq ?? null),
+        loadedOlderPages: keepOlder,
+        loadingMoreHistory: false,
+        loadMoreError: null,
+        todos: rebuilt.todos,
+        contextUsage: rebuilt.contextUsage,
+        roomCursor: effectiveRoomCursor,
+        permissions: hydratePermissions(rebuilt.pendingPermissions),
+        displayQueue: [],
+        turnSending: false,
+        dispatchedTasks: [],
+      };
+    }),
   }));
   const running = runs.find((run) => run.id === session.runningRunId);
   if (session.running && session.runningRunId && !running?.turnId) {

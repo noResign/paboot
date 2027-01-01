@@ -112,6 +112,36 @@ export function registerRunRoutes(app: Express, ctx: AppContext): void {
     res.json({ ok: true, id });
   });
 
+  // Batch one-shot replay for multiple runs in a single round trip (used by
+  // paginated chat history loads to avoid N+1 HTTP requests per page).
+  app.post('/api/runs/events/batch', (req, res) => {
+    const body = (req.body ?? {}) as { runIds?: unknown };
+    if (
+      !Array.isArray(body.runIds) ||
+      body.runIds.some((id) => typeof id !== 'string' || id.trim().length === 0)
+    ) {
+      res.status(400).json({ error: 'runIds must be an array of non-empty strings', code: 'bad_request' });
+      return;
+    }
+    const unique = [...new Set(body.runIds.map((id) => (id as string).trim()))];
+    if (unique.length > 50) {
+      res.status(400).json({ error: 'runIds cannot exceed 50 items per request', code: 'bad_request' });
+      return;
+    }
+    const grouped = ctx.db.runs.listReplayEventsByRunIds(unique);
+    const eventsByRunId: Record<string, SseFrame[]> = {};
+    for (const runId of unique) {
+      const rows = grouped.get(runId) ?? [];
+      eventsByRunId[runId] = rows.map((row) => ({
+        runId: row.run_id,
+        seq: row.seq,
+        ...(row.room_seq !== null && row.room_seq !== undefined ? { roomSeq: row.room_seq } : {}),
+        event: JSON.parse(row.payload) as NormalizedEvent,
+      }));
+    }
+    res.json({ eventsByRunId });
+  });
+
   // One-shot replay of a run's persisted events, in the same `SseFrame` shape
   // as the live stream. `after` is the resume cursor (the last `seq` the client
   // has seen); only events with `seq > after` are returned. Lets a client

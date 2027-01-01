@@ -54,6 +54,19 @@ data class SessionDetailResponse(
     val roomSeq: Long? = null,
     val messages: List<MessageDto> = emptyList(),
     val runs: List<RunDto> = emptyList(),
+    /** 旧 daemon 不发时为 null（按已全部加载处理）。 */
+    val hasMore: Boolean? = null,
+    /** 向上翻页的 `committed_seq` 游标。 */
+    val nextBeforeSeq: Long? = null,
+)
+
+/** `GET /api/sessions/:id/messages?beforeSeq=&limit=` 历史消息分页响应。 */
+@Serializable
+data class SessionMessagesPageResponse(
+    val messages: List<MessageDto> = emptyList(),
+    val runs: List<RunDto> = emptyList(),
+    val hasMore: Boolean = false,
+    val nextBeforeSeq: Long? = null,
 )
 
 /** 消息（`GET /api/sessions/:id` 返回，后端字段为 snake_case）。 */

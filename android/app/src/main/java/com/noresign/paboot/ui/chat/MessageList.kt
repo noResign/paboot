@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.lerp
@@ -49,9 +51,11 @@ import androidx.compose.ui.draw.clip
 import com.noresign.paboot.model.chat.BubbleItem
 import com.noresign.paboot.model.chat.ChatUiMessage
 import com.noresign.paboot.model.chat.ContentBlock
+import com.noresign.paboot.model.chat.HistoryPrependEvent
 import com.noresign.paboot.model.chat.splitAssistantTrace
 import com.noresign.paboot.util.formatMessageTime
 import com.noresign.paboot.ui.identity.agentColor
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 @Composable
@@ -66,6 +70,12 @@ internal fun MessageList(
     agentNames: Map<String, String> = emptyMap(),
     /** 1:1 会话里的默认发言人名，用于转发弹窗标题显示「来自「xxx」的结论」。 */
     defaultSpeakerName: String? = null,
+    hasMoreHistory: Boolean = false,
+    loadingMoreHistory: Boolean = false,
+    loadMoreError: String? = null,
+    prependEvent: HistoryPrependEvent = HistoryPrependEvent(),
+    scrollToBottomNonce: Int = 0,
+    onLoadMoreHistory: (() -> Unit)? = null,
     bottomOverlayPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
     /**
@@ -76,13 +86,30 @@ internal fun MessageList(
     listState: LazyListState = rememberLazyListState(),
 ) {
     val scope = rememberCoroutineScope()
+    val hasHeader = hasMoreHistory || loadingMoreHistory || loadMoreError != null
+    val headerOffset = if (hasHeader) 1 else 0
     // 末尾占位 item 的 index，用来「滚到底」（滚到它 = 最后一条消息底部贴屏幕底）
-    val bottomIndex = messages.size
+    val bottomIndex = headerOffset + messages.size
 
     // 跟随状态：true = 在底部跟随，false = 用户上滑离开底部后停止
     var followBottom by remember { mutableStateOf(true) }
     // 是否显示「回到底部」按钮（用户离开底部后显示）
     var showJumpToBottom by remember { mutableStateOf(false) }
+    // 首次进入滚到底之前不触发顶部自动加载，避免未定位时误拉第二页
+    var initialScrollDone by remember { mutableStateOf(false) }
+    var handledPrependNonce by remember { mutableStateOf(prependEvent.nonce) }
+    var prevHasHeader by remember { mutableStateOf(hasHeader) }
+
+    // 本端主动发消息时强制回底并恢复跟随（避免正在看旧页时发消息不吸底）
+    LaunchedEffect(scrollToBottomNonce) {
+        if (scrollToBottomNonce > 0) {
+            followBottom = true
+            showJumpToBottom = false
+            if (messages.isNotEmpty()) {
+                listState.scrollToItem(bottomIndex)
+            }
+        }
+    }
 
     // 只在用户拖动结束（DragInteraction.Stop）时更新状态；跟随动画不产生 DragInteraction。
     // 用 canScrollForward 精确判断在不在最底；差几像素没到底时，靠「回到底部」按钮兜底。
@@ -96,13 +123,56 @@ internal fun MessageList(
         }
     }
 
-    // 新消息（user + assistant 一起追加）→ 跳到底并恢复跟随
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.scrollToItem(bottomIndex)
-            followBottom = true
-            showJumpToBottom = false
+    // 区分尾部新消息（滚到底）与顶部插入老消息（按 addedCount + headerDelta 锚定原位置）
+    LaunchedEffect(messages.size, prependEvent.nonce) {
+        val didPrepend = prependEvent.nonce != handledPrependNonce
+        val headerDelta = (if (hasHeader) 1 else 0) - (if (prevHasHeader) 1 else 0)
+        prevHasHeader = hasHeader
+        if (didPrepend) {
+            handledPrependNonce = prependEvent.nonce
+            if (prependEvent.addedCount > 0) {
+                val targetIndex = (
+                    listState.firstVisibleItemIndex + prependEvent.addedCount + headerDelta
+                    ).coerceIn(0, bottomIndex)
+                listState.scrollToItem(targetIndex, listState.firstVisibleItemScrollOffset)
+            }
+            followBottom = false
+            showJumpToBottom = listState.canScrollForward
+        } else if (messages.isNotEmpty()) {
+            if (!initialScrollDone || followBottom) {
+                listState.scrollToItem(bottomIndex)
+                followBottom = true
+                showJumpToBottom = false
+                initialScrollDone = true
+            } else {
+                showJumpToBottom = listState.canScrollForward
+            }
+        } else {
+            initialScrollDone = false
         }
+    }
+
+    // 滑近顶部自动触发加载更早一页历史消息
+    LaunchedEffect(
+        listState,
+        hasMoreHistory,
+        loadingMoreHistory,
+        loadMoreError,
+        headerOffset,
+        initialScrollDone,
+        onLoadMoreHistory,
+    ) {
+        if (!initialScrollDone || !hasMoreHistory || loadingMoreHistory || loadMoreError != null || onLoadMoreHistory == null) {
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            listState.firstVisibleItemIndex <= headerOffset + 1 &&
+                (!followBottom || listState.isScrollInProgress)
+        }
+            .distinctUntilChanged()
+            .collect { nearTop ->
+                if (nearTop) onLoadMoreHistory()
+            }
     }
 
     // 流式内容增长 → 跟随状态下直接贴底，避免高频 delta 反复取消/重启滚动动画造成卡顿
@@ -151,11 +221,20 @@ internal fun MessageList(
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (hasHeader) {
+                    item(key = "history-header") {
+                        HistoryPageHeader(
+                            loading = loadingMoreHistory,
+                            error = loadMoreError,
+                            onLoadMore = onLoadMoreHistory,
+                        )
+                    }
+                }
                 items(
-                    count = messages.size,
-                    key = { index -> index },
-                ) { index ->
-                    when (val message = messages[index]) {
+                    items = messages,
+                    key = { it.id },
+                ) { message ->
+                    when (message) {
                         is ChatUiMessage.User -> UserBubble(message)
                         is ChatUiMessage.Assistant -> AssistantBlock(
                             message = message,
@@ -366,4 +445,50 @@ private fun NoticeLine(text: String) {
             .fillMaxWidth()
             .padding(vertical = 4.dp),
     )
+}
+
+@Composable
+private fun HistoryPageHeader(
+    loading: Boolean,
+    error: String?,
+    onLoadMore: (() -> Unit)?,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            loading -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                Text(
+                    text = "正在加载更早消息…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            error != null -> Text(
+                text = "$error，点击重试",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = onLoadMore != null) { onLoadMore?.invoke() }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+            else -> Text(
+                text = "加载更早消息",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = onLoadMore != null) { onLoadMore?.invoke() }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+    }
 }

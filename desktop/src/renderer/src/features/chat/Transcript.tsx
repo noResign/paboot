@@ -51,6 +51,11 @@ export function Transcript({
   hasSession = true,
   onCancelTask,
   jumpTarget = null,
+  hasMoreHistory = false,
+  loadingMoreHistory = false,
+  loadMoreError = null,
+  prependNonce = 0,
+  onLoadMoreHistory,
 }: {
   messages: ChatMessage[];
   scrollRef: React.RefObject<HTMLDivElement | null>;
@@ -88,18 +93,60 @@ export function Transcript({
   onCancelTask?(taskId: string): void;
   /** Scroll to a specific navigation anchor (user message or cabinet round), expanding history first if needed. */
   jumpTarget?: { navId: string; messageId: string; nonce: number } | null;
+  /** True when the daemon has older committed pages before `messages[0]`. */
+  hasMoreHistory?: boolean;
+  /** True while an older page is being fetched from the daemon. */
+  loadingMoreHistory?: boolean;
+  /** Transient error while loading older history; shows a retry affordance. */
+  loadMoreError?: string | null;
+  /** Increments on each daemon prepend so newly loaded history is immediately visible and anchored. */
+  prependNonce?: number;
+  /** Trigger fetching the previous server history page. */
+  onLoadMoreHistory?(): void;
 }) {
   const [limit, setLimit] = useState(VISIBLE);
-  const shown = messages.length > limit ? messages.slice(messages.length - limit) : messages;
+  const lastPrependNonceRef = useRef(prependNonce);
+  const effectiveLimit =
+    prependNonce !== lastPrependNonceRef.current ? Math.max(limit, messages.length) : limit;
+  const shown =
+    messages.length > effectiveLimit
+      ? messages.slice(messages.length - effectiveLimit)
+      : messages;
   const hidden = messages.length - shown.length;
 
   // Reveal more as the user reaches the top. Prepending shifts everything
   // down, so the row the reader is looking at has to be pinned back to where it
   // was — otherwise loading history yanks the text out from under them.
-  const anchor = useRef<{ id: string; top: number } | null>(null);
+  const anchor = useRef<{ id: string; top: number; kind: 'local' | 'server' } | null>(null);
   const handledJumpNonceRef = useRef<number>(0);
 
+  const captureTopAnchor = (kind: 'local' | 'server'): void => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const base = scroller.getBoundingClientRect().top;
+    for (const row of scroller.querySelectorAll<HTMLElement>('[data-msg-id]')) {
+      const top = row.getBoundingClientRect().top - base;
+      if (top >= 0) {
+        anchor.current = { id: row.dataset['msgId'] ?? '', top, kind };
+        return;
+      }
+    }
+    const first = scroller.querySelector<HTMLElement>('[data-msg-id]');
+    if (first) {
+      anchor.current = {
+        id: first.dataset['msgId'] ?? '',
+        top: first.getBoundingClientRect().top - base,
+        kind,
+      };
+    }
+  };
+
   useLayoutEffect(() => {
+    const didServerPrepend = prependNonce !== lastPrependNonceRef.current;
+    if (didServerPrepend) {
+      lastPrependNonceRef.current = prependNonce;
+      setLimit((value) => Math.max(value, messages.length));
+    }
     const scroller = scrollRef.current;
     if (!scroller) return;
 
@@ -131,34 +178,40 @@ export function Transcript({
 
     const pinned = anchor.current;
     if (!pinned) return;
+    if (pinned.kind === 'server') {
+      if (!didServerPrepend) {
+        if (!loadingMoreHistory) anchor.current = null;
+        return;
+      }
+    }
     anchor.current = null;
     const row = scroller.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(pinned.id)}"]`);
     if (!row) return;
     const offset = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     scroller.scrollTop += offset - pinned.top;
-  }, [limit, jumpTarget, messages, scrollRef]);
+  }, [limit, jumpTarget, messages, prependNonce, loadingMoreHistory, scrollRef]);
 
   useEffect(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
-    const capture = (): void => {
-      const base = scroller.getBoundingClientRect().top;
-      for (const row of scroller.querySelectorAll<HTMLElement>('[data-msg-id]')) {
-        const top = row.getBoundingClientRect().top - base;
-        if (top >= 0) {
-          anchor.current = { id: row.dataset['msgId'] ?? '', top };
-          return;
-        }
-      }
-    };
     const onScroll = (): void => {
-      if (scroller.scrollTop > REVEAL_AT_PX || hidden === 0) return;
-      capture();
-      setLimit((value) => value + PAGE);
+      if (loadingMoreHistory && anchor.current?.kind === 'server') {
+        captureTopAnchor('server');
+      }
+      if (scroller.scrollTop > REVEAL_AT_PX) return;
+      if (hidden > 0) {
+        captureTopAnchor('local');
+        setLimit((value) => value + PAGE);
+        return;
+      }
+      if (hasMoreHistory && !loadingMoreHistory && !loadMoreError && onLoadMoreHistory) {
+        captureTopAnchor('server');
+        onLoadMoreHistory();
+      }
     };
     scroller.addEventListener('scroll', onScroll);
     return () => scroller.removeEventListener('scroll', onScroll);
-  }, [scrollRef, hidden]);
+  }, [scrollRef, hidden, hasMoreHistory, loadingMoreHistory, loadMoreError, onLoadMoreHistory]);
 
   // A question card is answerable only while it answers the latest user turn.
   const { lastUserIndex, lastUserTurnId } = useMemo(() => {
@@ -222,11 +275,41 @@ export function Transcript({
 
   return (
     <div className="transcript">
-      {hidden > 0 && (
-        <button className="btn ghost load-earlier" onClick={() => setLimit((value) => value + PAGE)}>
+      {hidden > 0 ? (
+        <button
+          className="btn ghost load-earlier"
+          onClick={() => {
+            captureTopAnchor('local');
+            setLimit((value) => value + PAGE);
+          }}
+        >
           显示更早的 {hidden} 条
         </button>
-      )}
+      ) : loadingMoreHistory ? (
+        <div className="btn ghost load-earlier" aria-live="polite">
+          正在加载更早消息…
+        </div>
+      ) : loadMoreError && onLoadMoreHistory ? (
+        <button
+          className="btn ghost load-earlier"
+          onClick={() => {
+            captureTopAnchor('server');
+            onLoadMoreHistory();
+          }}
+        >
+          {loadMoreError}，点击重试
+        </button>
+      ) : hasMoreHistory && onLoadMoreHistory ? (
+        <button
+          className="btn ghost load-earlier"
+          onClick={() => {
+            captureTopAnchor('server');
+            onLoadMoreHistory();
+          }}
+        >
+          加载更早消息
+        </button>
+      ) : null}
       {shown.map((message, index) => {
         const runId = message.kind === 'assistant' ? (message.runId ?? null) : null;
         const run = runId ? runById.get(runId) : undefined;

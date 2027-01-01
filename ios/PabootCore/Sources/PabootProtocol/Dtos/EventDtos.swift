@@ -288,6 +288,29 @@ public struct EventsResponse: Decodable, Equatable, Sendable {
     }
 }
 
+/// `POST /api/runs/events/batch` request body.
+public struct BatchRunEventsRequest: Encodable, Equatable, Sendable {
+    public let runIds: [String]
+
+    public init(runIds: [String]) {
+        self.runIds = runIds
+    }
+}
+
+/// `POST /api/runs/events/batch` response body.
+public struct BatchRunEventsResponse: Decodable, Equatable, Sendable {
+    public let eventsByRunId: [String: [SSEFrame]]
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        eventsByRunId = try container.decodeIfPresent([String: [SSEFrame]].self, forKey: .eventsByRunId) ?? [:]
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case eventsByRunId
+    }
+}
+
 /// `POST /api/attachments` — immutable image metadata.
 public struct AttachmentDto: Decodable, Equatable, Sendable {
     public let id: String

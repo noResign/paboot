@@ -866,8 +866,32 @@ public final class PabootAPI {
         return try await get("api/sessions", query: query, authenticated: true, as: SessionsResponse.self)
     }
 
-    public func session(id: String) async throws -> SessionDetailResponse {
-        try await get("api/sessions/\(id)", authenticated: true, as: SessionDetailResponse.self)
+    public func session(id: String, limit: Int? = nil) async throws -> SessionDetailResponse {
+        var query: [URLQueryItem] = []
+        if let limit {
+            query.append(URLQueryItem(name: "limit", value: String(limit)))
+        }
+        return try await get("api/sessions/\(id)", query: query, authenticated: true, as: SessionDetailResponse.self)
+    }
+
+    public func sessionMessages(
+        id: String,
+        beforeSeq: Int64? = nil,
+        limit: Int? = nil
+    ) async throws -> SessionMessagesPageResponse {
+        var query: [URLQueryItem] = []
+        if let beforeSeq {
+            query.append(URLQueryItem(name: "beforeSeq", value: String(beforeSeq)))
+        }
+        if let limit {
+            query.append(URLQueryItem(name: "limit", value: String(limit)))
+        }
+        return try await get(
+            "api/sessions/\(id)/messages",
+            query: query,
+            authenticated: true,
+            as: SessionMessagesPageResponse.self
+        )
     }
 
     public func createSession(_ body: CreateSessionRequest) async throws -> CreateSessionResponse {
@@ -1031,6 +1055,16 @@ public final class PabootAPI {
             query.append(URLQueryItem(name: "after", value: String(after)))
         }
         return try await get("api/runs/\(id)/events", query: query, authenticated: true, as: EventsResponse.self)
+    }
+
+    public func runEventsBatch(runIds: [String]) async throws -> BatchRunEventsResponse {
+        try await request(
+            "POST",
+            path: "api/runs/events/batch",
+            body: try encode(BatchRunEventsRequest(runIds: runIds)),
+            authenticated: true,
+            as: BatchRunEventsResponse.self
+        )
     }
 
     public func cancelRun(id: String) async throws -> OkResponse {

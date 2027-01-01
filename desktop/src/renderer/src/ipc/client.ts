@@ -395,8 +395,18 @@ export const api = {
   // the request leaves (e.g. the user switched hosts mid-send).
   createSession: (body: CreateSessionRequest, connectionId?: string) =>
     request<CreateSessionResponse>({ method: 'POST', path: ROUTES.sessions, body }, connectionId),
-  session: (id: string) =>
-    request<SessionDetailResponse>({ method: 'GET', path: ROUTES.session(id) }),
+  session: (id: string, options?: { limit?: number }) =>
+    request<SessionDetailResponse>({
+      method: 'GET',
+      path: ROUTES.session(id),
+      query: options?.limit !== undefined ? { limit: options.limit } : undefined,
+    }),
+  sessionMessages: (id: string, options: { beforeSeq?: number; limit?: number } = {}) =>
+    request<import('../../../shared/contract').SessionMessagesPageResponse>({
+      method: 'GET',
+      path: ROUTES.sessionMessages(id),
+      query: { beforeSeq: options.beforeSeq, limit: options.limit },
+    }),
 
   // Agent profiles（会话里的「助手」）。老 daemon 上这些端点 404 —— 调用方据此把
   // 入口藏起来，而不是当成错误弹给用户。
@@ -686,6 +696,12 @@ export const api = {
       method: 'GET',
       path: ROUTES.runEvents(runId),
       query: { after },
+    }),
+  runEventsBatch: (runIds: string[]) =>
+    request<import('../../../shared/contract').BatchRunEventsResponse>({
+      method: 'POST',
+      path: ROUTES.runEventsBatch,
+      body: { runIds },
     }),
   decidePermission: (
     permissionId: string,

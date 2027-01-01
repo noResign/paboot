@@ -5,6 +5,8 @@ import com.noresign.paboot.data.local.SettingsStore
 import com.noresign.paboot.network.daemon.PabootStream
 import com.noresign.paboot.network.daemon.ChatStreamEvent
 import com.noresign.paboot.network.daemon.SessionWatchEvent
+import com.noresign.paboot.network.daemon.dto.BatchRunEventsRequest
+import com.noresign.paboot.network.daemon.dto.BatchRunEventsResponse
 import com.noresign.paboot.network.daemon.dto.CreateSessionOverviewItemRequest
 import com.noresign.paboot.network.daemon.dto.CreateSessionRequest
 import com.noresign.paboot.network.daemon.dto.CreateSessionResponse
@@ -20,6 +22,7 @@ import com.noresign.paboot.network.daemon.dto.UpdateSessionOverviewItemRequest
 import com.noresign.paboot.network.http.NetworkResult
 import com.noresign.paboot.network.http.safeApiCall
 import com.noresign.paboot.network.daemon.dto.SessionDetailResponse
+import com.noresign.paboot.network.daemon.dto.SessionMessagesPageResponse
 import com.noresign.paboot.network.daemon.dto.TurnDispatchDto
 import kotlinx.serialization.json.JsonElement
 import kotlinx.coroutines.flow.Flow
@@ -72,14 +75,28 @@ class ChatRepository(
         return stream.sessionEvents(url, token, sessionId)
     }
 
-    suspend fun sessionDetail(id: String): NetworkResult<SessionDetailResponse> {
+    suspend fun sessionDetail(id: String, limit: Int? = null): NetworkResult<SessionDetailResponse> {
         val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
-        return safeApiCall { api.session(id) }
+        return safeApiCall { api.session(id, limit) }
+    }
+
+    suspend fun sessionMessages(
+        id: String,
+        beforeSeq: Long? = null,
+        limit: Int? = null,
+    ): NetworkResult<SessionMessagesPageResponse> {
+        val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
+        return safeApiCall { api.sessionMessages(id, beforeSeq, limit) }
     }
 
     suspend fun runEvents(runId: String, after: Long? = null): NetworkResult<EventsResponse> {
         val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
         return safeApiCall { api.runEvents(runId, after) }
+    }
+
+    suspend fun runEventsBatch(runIds: List<String>): NetworkResult<BatchRunEventsResponse> {
+        val api = api() ?: return NetworkResult.Error(-2, "未配置连接")
+        return safeApiCall { api.runEventsBatch(BatchRunEventsRequest(runIds)) }
     }
 
     /**

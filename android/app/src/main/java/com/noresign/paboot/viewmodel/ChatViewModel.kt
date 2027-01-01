@@ -38,6 +38,7 @@ import com.noresign.paboot.model.chat.AttachmentDraft
 import com.noresign.paboot.model.chat.ChatUiMessage
 import com.noresign.paboot.model.chat.ContentBlock
 import com.noresign.paboot.model.chat.ContextUsage
+import com.noresign.paboot.model.chat.HistoryPrependEvent
 import com.noresign.paboot.model.chat.TodoItem
 import com.noresign.paboot.model.chat.UsageInfo
 import com.noresign.paboot.model.chat.parseTodos
@@ -113,6 +114,25 @@ class ChatViewModel(
     /** 进入会话后重建历史期间为 true：界面据此显示加载指示，而不是空白消息区。 */
     private val _historyLoading = MutableStateFlow(false)
     val historyLoading = _historyLoading.asStateFlow()
+
+    /** 服务端还有更早的已提交历史页可向上翻页加载。 */
+    private val _hasMoreHistory = MutableStateFlow(false)
+    val hasMoreHistory = _hasMoreHistory.asStateFlow()
+
+    /** 正在向上拉取更早的历史消息页。 */
+    private val _loadingMoreHistory = MutableStateFlow(false)
+    val loadingMoreHistory = _loadingMoreHistory.asStateFlow()
+
+    /** 向上翻页失败时的轻量错误文案（顶部重试入口用）。 */
+    private val _loadMoreError = MutableStateFlow<String?>(null)
+    val loadMoreError = _loadMoreError.asStateFlow()
+
+    /** 每次旧消息成功插入顶部时递增，供列表保持当前阅读锚点。 */
+    private val _prependEvent = MutableStateFlow(HistoryPrependEvent())
+    val prependEvent = _prependEvent.asStateFlow()
+
+    private var nextBeforeSeq: Long? = null
+    private var loadedOlderPages = false
 
     private val _runId = MutableStateFlow<String?>(null)
     val runId = _runId.asStateFlow()
@@ -382,8 +402,13 @@ class ChatViewModel(
         }
         viewModelScope.launch {
             _historyLoading.value = true
+            _hasMoreHistory.value = false
+            _loadingMoreHistory.value = false
+            _loadMoreError.value = null
+            nextBeforeSeq = null
+            loadedOlderPages = false
             try {
-                when (val r = repository.sessionDetail(sessionId)) {
+                when (val r = repository.sessionDetail(sessionId, limit = CHAT_HISTORY_PAGE_SIZE)) {
                     is NetworkResult.Success -> {
                         val session = r.data.session
                         val directId = session.directAgentId
@@ -408,11 +433,20 @@ class ChatViewModel(
                         sessionWorkspaceId = session.workspaceId
                         lastActiveAt = session.lastActiveAt
                         knownRunIds = r.data.runs.map { it.id }.toSet()
-                        val rebuilt = reconstructHistory(r.data.runs, r.data.messages)
+                        val hasMoreFlag = r.data.hasMore == true
+                        val nextSeq = r.data.nextBeforeSeq
+                        val rebuilt = reconstructHistory(
+                            inputRuns = r.data.runs,
+                            rawMessages = r.data.messages,
+                            suppressSyntheticTurnUsers = hasMoreFlag,
+                            updateSessionMeta = true,
+                        )
                         // 两者均为房间事件序号（events.room_seq / sessions.room_seq_floor），取较大值防清理后重放。
                         val detailSeq = r.data.roomSeq
                         val mergedCursor = maxOf(rebuilt.roomCursor ?: 0L, detailSeq ?: 0L)
                         roomCursor = mergedCursor.takeIf { it > 0L }
+                        _hasMoreHistory.value = hasMoreFlag
+                        nextBeforeSeq = nextSeq
                         _messages.value = rebuilt.messages
                         _streaming.value = rebuilt.messages.any { it is ChatUiMessage.Assistant && !it.done }
                         openRoomStream(sessionId, after = roomCursor)
@@ -427,6 +461,94 @@ class ChatViewModel(
             } finally {
                 // 出错也要复位，否则指示器会一直转。
                 _historyLoading.value = false
+            }
+        }
+    }
+
+    /** 向上翻页加载更早一页历史消息，并保持当前阅读位置不跳底。 */
+    fun loadMoreHistory() {
+        val sid = sessionId ?: return
+        val cursor = nextBeforeSeq ?: return
+        if (!_hasMoreHistory.value || _loadingMoreHistory.value || _historyLoading.value) return
+        _loadingMoreHistory.value = true
+        _loadMoreError.value = null
+        viewModelScope.launch {
+            try {
+                when (val r = repository.sessionMessages(sid, beforeSeq = cursor, limit = CHAT_HISTORY_PAGE_SIZE)) {
+                    is NetworkResult.Success -> {
+                        if (sessionId != sid || nextBeforeSeq != cursor) return@launch
+                        val nextHasMore = r.data.hasMore
+                        val nextCursor = r.data.nextBeforeSeq
+                        val rebuilt = reconstructHistory(
+                            inputRuns = r.data.runs,
+                            rawMessages = r.data.messages,
+                            suppressSyntheticTurnUsers = nextHasMore,
+                            updateSessionMeta = false,
+                        )
+                        if (sessionId != sid || nextBeforeSeq != cursor) return@launch
+                        val prependedRealUserTurns = rebuilt.messages
+                            .filterIsInstance<ChatUiMessage.User>()
+                            .mapNotNull { msg -> if (msg.serverMessageId != null) msg.turnId else null }
+                            .toSet()
+                        val current = if (prependedRealUserTurns.isEmpty()) {
+                            _messages.value
+                        } else {
+                            _messages.value.filterNot { msg ->
+                                msg is ChatUiMessage.User &&
+                                    msg.serverMessageId == null &&
+                                    msg.turnId != null &&
+                                    msg.turnId in prependedRealUserTurns
+                            }
+                        }
+                        val existingIds = current.map { it.id }.toSet()
+                        val existingServerIds = current
+                            .filterIsInstance<ChatUiMessage.User>()
+                            .mapNotNull { it.serverMessageId }
+                            .toSet()
+                        val existingRunIds = current
+                            .filterIsInstance<ChatUiMessage.Assistant>()
+                            .mapNotNull { it.runId }
+                            .toSet()
+                        val deduped = rebuilt.messages.filter { msg ->
+                            if (msg.id in existingIds) return@filter false
+                            when (msg) {
+                                is ChatUiMessage.User -> {
+                                    val mid = msg.serverMessageId
+                                    mid == null || mid !in existingServerIds
+                                }
+                                is ChatUiMessage.Assistant -> {
+                                    val rid = msg.runId
+                                    rid == null || rid !in existingRunIds
+                                }
+                                is ChatUiMessage.Divider -> true
+                            }
+                        }
+                        knownRunIds = knownRunIds + r.data.runs.map { it.id }
+                        _hasMoreHistory.value = nextHasMore
+                        nextBeforeSeq = nextCursor
+                        loadedOlderPages = true
+                        if (deduped.isNotEmpty() || current.size != _messages.value.size) {
+                            _messages.value = deduped + current
+                            if (deduped.isNotEmpty()) {
+                                _prependEvent.update { prev ->
+                                    HistoryPrependEvent(
+                                        nonce = prev.nonce + 1L,
+                                        addedCount = deduped.size,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    is NetworkResult.Error -> {
+                        if (sessionId == sid && nextBeforeSeq == cursor) {
+                            _loadMoreError.value = friendlyError(r)
+                        }
+                    }
+                }
+            } finally {
+                if (sessionId == sid) {
+                    _loadingMoreHistory.value = false
+                }
             }
         }
     }
@@ -552,7 +674,7 @@ class ChatViewModel(
     private fun syncSessionFromDaemon(sid: String) {
         viewModelScope.launch {
             if (sessionId != sid || roomStreamJob?.isActive == true || _streaming.value) return@launch
-            when (val r = repository.sessionDetail(sid)) {
+            when (val r = repository.sessionDetail(sid, limit = CHAT_HISTORY_PAGE_SIZE)) {
                 is NetworkResult.Success -> {
                     if (sessionId != sid || roomStreamJob?.isActive == true || _streaming.value) return@launch
                     val session = r.data.session
@@ -575,19 +697,79 @@ class ChatViewModel(
                     sessionPurpose = session.purpose
                     sessionWorkspaceId = session.workspaceId
                     lastActiveAt = session.lastActiveAt
-                    knownRunIds = r.data.runs.map { it.id }.toSet()
-                    val rebuilt = reconstructHistory(r.data.runs, r.data.messages)
+                    knownRunIds = knownRunIds + r.data.runs.map { it.id }
+                    val hasMoreFlag = r.data.hasMore == true
+                    val nextSeq = r.data.nextBeforeSeq
+                    val rebuilt = reconstructHistory(
+                        inputRuns = r.data.runs,
+                        rawMessages = r.data.messages,
+                        suppressSyntheticTurnUsers = hasMoreFlag,
+                        updateSessionMeta = true,
+                    )
                     // 两者均为房间事件序号（events.room_seq / sessions.room_seq_floor），取较大值防清理后重放。
                     val detailSeq = r.data.roomSeq
                     val mergedCursor = maxOf(rebuilt.roomCursor ?: 0L, detailSeq ?: 0L)
                     roomCursor = mergedCursor.takeIf { it > 0L }
-                    _messages.value = rebuilt.messages
-                    _streaming.value = rebuilt.messages.any { it is ChatUiMessage.Assistant && !it.done }
+                    val merged = if (loadedOlderPages) {
+                        mergeTailPageMessages(_messages.value, rebuilt.messages)
+                    } else {
+                        null
+                    }
+                    if (merged != null) {
+                        _messages.value = merged
+                    } else {
+                        _hasMoreHistory.value = hasMoreFlag
+                        nextBeforeSeq = nextSeq
+                        loadedOlderPages = false
+                        _loadingMoreHistory.value = false
+                        _loadMoreError.value = null
+                        _messages.value = rebuilt.messages
+                    }
+                    _streaming.value = _messages.value.any { it is ChatUiMessage.Assistant && !it.done }
                     openRoomStream(sid, after = roomCursor)
                 }
                 is NetworkResult.Error -> Unit
             }
         }
+    }
+
+    /**
+     * 把最新一页合并到已翻页列表尾部；若离线期间新增超过一页导致无重叠，返回 null，
+     * 由调用方改用最新页并重置游标，避免中间出现静默消息断档。
+     */
+    private fun mergeTailPageMessages(
+        existing: List<ChatUiMessage>,
+        tail: List<ChatUiMessage>,
+    ): List<ChatUiMessage>? {
+        if (tail.isEmpty()) return existing
+        val tailIds = tail.map { it.id }.toSet()
+        val tailUserServerIds = tail.filterIsInstance<ChatUiMessage.User>().mapNotNull { it.serverMessageId }.toSet()
+        val tailRunIds = tail.filterIsInstance<ChatUiMessage.Assistant>().mapNotNull { it.runId }.toSet()
+        val overlapIdx = existing.indexOfFirst { msg ->
+            msg.id in tailIds ||
+                (msg is ChatUiMessage.User && msg.serverMessageId != null && msg.serverMessageId in tailUserServerIds) ||
+                (msg is ChatUiMessage.Assistant && msg.runId != null && msg.runId in tailRunIds)
+        }
+        if (overlapIdx < 0) return null
+        val prefix = existing.subList(0, overlapIdx)
+        return prefix.filterNot { it.id in tailIds } + tail
+    }
+
+    private suspend fun fetchRunEventsMap(targetRuns: List<RunDto>): Map<String, List<SseFrame>> {
+        if (targetRuns.isEmpty()) return emptyMap()
+        val uniqueIds = targetRuns.map { it.id }.distinct()
+        val batchResult = LinkedHashMap<String, List<SseFrame>>(uniqueIds.size)
+        for (chunk in uniqueIds.chunked(BATCH_RUN_EVENTS_CHUNK)) {
+            when (val res = repository.runEventsBatch(chunk)) {
+                is NetworkResult.Success -> {
+                    for (id in chunk) {
+                        batchResult[id] = res.data.eventsByRunId[id].orEmpty()
+                    }
+                }
+                is NetworkResult.Error -> Unit
+            }
+        }
+        return batchResult
     }
 
     private data class RebuiltHistory(
@@ -607,26 +789,35 @@ class ChatViewModel(
     private suspend fun reconstructHistory(
         inputRuns: List<RunDto>,
         rawMessages: List<MessageDto>,
+        suppressSyntheticTurnUsers: Boolean = false,
+        updateSessionMeta: Boolean = true,
     ): RebuiltHistory {
         val runs = inputRuns.sortedWith(
             compareBy<RunDto>({ it.answerCommittedSeq ?: Long.MAX_VALUE }, { it.startedAt }),
         )
+        val eventsByRunId = fetchRunEventsMap(runs)
+
         var latestTodos = emptyList<TodoItem>()
         var cursor: Long? = null
         val derivedByRunId = mutableMapOf<String, ChatUiMessage.Assistant>()
         for (run in runs) {
             val active = run.status == "running"
-            val ev = repository.runEvents(run.id)
-            val assistant = when (ev) {
-                is NetworkResult.Success -> {
-                    for (frame in ev.data.events) {
-                        val rs = frame.roomSeq
-                        if (rs != null) cursor = maxOf(cursor ?: 0L, rs)
-                    }
-                    buildAssistantFromEvents(ev.data.events, finalize = !active) { latestTodos = it }
-                        .copy(runId = run.id, agentId = run.agentId)
+            val frames = eventsByRunId[run.id]
+            if (frames == null && !active) continue
+            val assistant = if (frames != null) {
+                for (frame in frames) {
+                    val rs = frame.roomSeq
+                    if (rs != null) cursor = maxOf(cursor ?: 0L, rs)
                 }
-                is NetworkResult.Error -> ChatUiMessage.Assistant(
+                buildAssistantFromEvents(
+                    events = frames,
+                    finalize = !active,
+                    trackContextUsage = updateSessionMeta,
+                ) { latestTodos = it }
+                    .copy(id = "a-${run.id}", runId = run.id, agentId = run.agentId)
+            } else {
+                ChatUiMessage.Assistant(
+                    id = "a-${run.id}",
                     done = !active,
                     runId = run.id,
                     agentId = run.agentId,
@@ -705,7 +896,15 @@ class ChatViewModel(
 
         committedRows.forEachIndexed { idx, row ->
             if (row.role == "system" && row.content == CONTEXT_RESET_MARKER) {
-                timeline += TimelineEntry(row.createdAt, listOf(ChatUiMessage.Divider("上下文已清空")))
+                timeline += TimelineEntry(
+                    row.createdAt,
+                    listOf(
+                        ChatUiMessage.Divider(
+                            text = "上下文已清空",
+                            id = if (row.id > 0) "sys-${row.id}" else "sys-${UUID.randomUUID()}",
+                        ),
+                    ),
+                )
             } else if (row.role == "user") {
                 val candidate = row.turnId?.let { runByTurn[it] } ?: runs
                     .filter { r ->
@@ -748,6 +947,7 @@ class ChatViewModel(
                         blocks = listOf(ContentBlock.Text(row.content)),
                         done = true,
                         agentId = row.agentId,
+                        id = if (row.id > 0) "m-${row.id}" else "m-${UUID.randomUUID()}",
                     )
                 }
                 val tid = run?.turnId ?: row.turnId
@@ -759,11 +959,13 @@ class ChatViewModel(
         }
 
         // 兼容非 turn run（`/api/chat` / 定时任务 / peer）与不完整快照。
+        // 当存在更早分页（suppressSyntheticTurnUsers）时，不凭 turn run 补造用户提问，
+        // 避免与旧页中的真实用户消息重复。
         for (run in runs) {
             val tid = run.turnId
             val items = mutableListOf<ChatUiMessage>()
             if (tid != null) {
-                if (renderedTurns.add(tid)) {
+                if (!suppressSyntheticTurnUsers && renderedTurns.add(tid)) {
                     items += ChatUiMessage.User(
                         text = run.prompt,
                         at = run.startedAt,
@@ -812,13 +1014,16 @@ class ChatViewModel(
                 }
             }
         }
-        _todos.value = latestTodos
+        if (updateSessionMeta) {
+            _todos.value = latestTodos
+        }
         return RebuiltHistory(messages = list, roomCursor = cursor)
     }
 
     private fun buildAssistantFromEvents(
         events: List<SseFrame>,
         finalize: Boolean = true,
+        trackContextUsage: Boolean = true,
         onTodos: (List<TodoItem>) -> Unit = {},
     ): ChatUiMessage.Assistant {
         var a = ChatUiMessage.Assistant()
@@ -832,7 +1037,7 @@ class ChatViewModel(
                 a = a.copy(todos = parsed)
                 continue
             }
-            trackContext(e)
+            if (trackContextUsage) trackContext(e)
             a = updateAssistant(a, e)
         }
         return if (finalize) finalizeAssistant(a) else a
@@ -1771,7 +1976,7 @@ class ChatViewModel(
      */
     fun refreshWorkspaceAgents() {
         viewModelScope.launch {
-            val id = sessionId?.let { repository.sessionDetail(it) }
+            val id = sessionId?.let { repository.sessionDetail(it, limit = 1) }
                 ?.let { if (it is NetworkResult.Success) it.data.session.workspaceId else null }
                 ?: initialWorkspaceId
                 ?: (workspaceRepository.config() as? NetworkResult.Success)?.data?.defaultWorkspaceId
@@ -2191,5 +2396,8 @@ class ChatViewModel(
         const val CONTEXT_RESET_MARKER = "context_reset"
         /** 高频 text_delta 批量合帧窗口（ms），平衡流式跟手度与 Compose 重组开销。 */
         const val DELTA_FLUSH_MS = 48L
+        /** 首屏与向上翻页每次拉取的消息条数（与 Desktop / iOS 一致）。 */
+        const val CHAT_HISTORY_PAGE_SIZE = 20
+        const val BATCH_RUN_EVENTS_CHUNK = 50
     }
 }

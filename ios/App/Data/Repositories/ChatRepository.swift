@@ -24,8 +24,10 @@ extension ChatRepositoryError: LocalizedError {
 /// Everything the chat screen needs from the daemon.
 protocol ChatRepositoryProtocol {
     func config() async throws -> ConfigResponse
-    func sessionDetail(id: String) async throws -> SessionDetailResponse
+    func sessionDetail(id: String, limit: Int?) async throws -> SessionDetailResponse
+    func sessionMessages(id: String, beforeSeq: Int64?, limit: Int?) async throws -> SessionMessagesPageResponse
     func runEvents(runId: String, after: Int64?) async throws -> [SSEFrame]
+    func runEventsBatch(runIds: [String]) async throws -> [String: [SSEFrame]]
     func isRunActive(runId: String) async -> Bool?
     func runStream(runId: String, after: Int64?) -> AsyncThrowingStream<SSEFrame, Error>
     func roomStream(sessionId: String, after: Int64?) -> AsyncThrowingStream<SSEFrame, Error>
@@ -65,10 +67,23 @@ final class ChatRepository: ChatRepositoryProtocol, RunWatchingRepository {
         }
     }
 
-    func sessionDetail(id: String) async throws -> SessionDetailResponse {
+    func sessionDetail(id: String, limit: Int? = nil) async throws -> SessionDetailResponse {
         let client = try clientOrThrow()
         do {
-            return try await client.api.session(id: id)
+            return try await client.api.session(id: id, limit: limit)
+        } catch {
+            throw map(error)
+        }
+    }
+
+    func sessionMessages(
+        id: String,
+        beforeSeq: Int64? = nil,
+        limit: Int? = nil
+    ) async throws -> SessionMessagesPageResponse {
+        let client = try clientOrThrow()
+        do {
+            return try await client.api.sessionMessages(id: id, beforeSeq: beforeSeq, limit: limit)
         } catch {
             throw map(error)
         }
@@ -127,6 +142,15 @@ final class ChatRepository: ChatRepositoryProtocol, RunWatchingRepository {
         let client = try clientOrThrow()
         do {
             return try await client.api.runEvents(id: runId, after: after).events
+        } catch {
+            throw map(error)
+        }
+    }
+
+    func runEventsBatch(runIds: [String]) async throws -> [String: [SSEFrame]] {
+        let client = try clientOrThrow()
+        do {
+            return try await client.api.runEventsBatch(runIds: runIds).eventsByRunId
         } catch {
             throw map(error)
         }

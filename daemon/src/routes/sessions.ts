@@ -429,14 +429,45 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
       res.status(404).json({ error: 'session not found', code: 'session_not_found' });
       return;
     }
+    const rawLimit = req.query.limit;
+    let limit: number | null = null;
+    if (rawLimit !== undefined && rawLimit !== '') {
+      const parsed = Number(rawLimit);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 200) {
+        res.status(400).json({ error: 'limit must be an integer between 1 and 200', code: 'bad_request' });
+        return;
+      }
+      limit = parsed;
+    }
     const running = runningRunIdsBySession(ctx);
-    const messages = ctx.db.messages.listMessages(s.id);
-    const taskByRun = ctx.db.turns.taskIdByRunForSession(s.id);
-    const committedByTask = new Map(
-      messages
-        .filter((row) => row.role === 'assistant' && row.task_id && row.committed_seq !== null)
-        .map((row) => [row.task_id!, row.committed_seq!] as const),
-    );
+
+    let messages;
+    let runsToReturn;
+    let taskByRun: Map<string, string>;
+    let committedByTask: Map<string, number>;
+    let hasMore = false;
+    let nextBeforeSeq: number | null = null;
+
+    if (limit !== null) {
+      const page = ctx.db.messages.listSessionMessagesWindow(s.id, { limit });
+      const selected = ctx.db.messages.listRunsForSessionPage(s.id, page, { includeActive: true });
+      messages = page.messages;
+      runsToReturn = selected.runs;
+      taskByRun = selected.taskByRun;
+      committedByTask = selected.committedByTask;
+      hasMore = page.hasMore;
+      nextBeforeSeq = page.nextBeforeSeq;
+    } else {
+      messages = ctx.db.messages.listMessages(s.id);
+      runsToReturn = ctx.db.runs.listRuns(s.id);
+      taskByRun = ctx.db.turns.taskIdByRunForSession(s.id);
+      committedByTask = new Map(
+        messages
+          .filter((row) => row.role === 'assistant' && row.task_id && row.committed_seq !== null)
+          .map((row) => [row.task_id!, row.committed_seq!] as const),
+      );
+    }
+
     res.json({
       session: sessionDto(
         ctx,
@@ -447,12 +478,62 @@ export function registerSessionRoutes(app: Express, ctx: AppContext): void {
       ),
       roomSeq: ctx.db.sessions.maxRoomSeq(s.id),
       messages,
-      runs: ctx.db.runs.listRuns(s.id).map((r) => {
+      hasMore,
+      nextBeforeSeq,
+      runs: runsToReturn.map((r) => {
         const effectiveTaskId = r.task_id ?? taskByRun.get(r.id) ?? null;
         return {
           ...runDto(r, s.workspace_id),
           taskId: effectiveTaskId,
           answerCommittedSeq: effectiveTaskId ? (committedByTask.get(effectiveTaskId) ?? null) : null,
+        };
+      }),
+    });
+  });
+
+  /** Paginated older chat messages before a `committed_seq` cursor, best-effort aligned to turn boundaries. */
+  app.get('/api/sessions/:id/messages', (req, res) => {
+    const s = visibleSession(ctx, req.params.id);
+    if (!s) {
+      res.status(404).json({ error: 'session not found', code: 'session_not_found' });
+      return;
+    }
+    const rawLimit = req.query.limit;
+    let limit = 20;
+    if (rawLimit !== undefined && rawLimit !== '') {
+      const parsed = Number(rawLimit);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 200) {
+        res.status(400).json({ error: 'limit must be an integer between 1 and 200', code: 'bad_request' });
+        return;
+      }
+      limit = parsed;
+    }
+    const rawBeforeSeq = req.query.beforeSeq;
+    let beforeSeq: number | undefined;
+    if (rawBeforeSeq !== undefined && rawBeforeSeq !== '') {
+      const parsed = Number(rawBeforeSeq);
+      if (!Number.isInteger(parsed) || parsed < 1) {
+        res.status(400).json({ error: 'beforeSeq must be a positive integer', code: 'bad_request' });
+        return;
+      }
+      beforeSeq = parsed;
+    }
+    const page = ctx.db.messages.listSessionMessagesWindow(s.id, { limit, beforeSeq });
+    const selected = ctx.db.messages.listRunsForSessionPage(s.id, page, {
+      includeActive: beforeSeq === undefined,
+    });
+    res.json({
+      messages: page.messages,
+      hasMore: page.hasMore,
+      nextBeforeSeq: page.nextBeforeSeq,
+      runs: selected.runs.map((r) => {
+        const effectiveTaskId = r.task_id ?? selected.taskByRun.get(r.id) ?? null;
+        return {
+          ...runDto(r, s.workspace_id),
+          taskId: effectiveTaskId,
+          answerCommittedSeq: effectiveTaskId
+            ? (selected.committedByTask.get(effectiveTaskId) ?? null)
+            : null,
         };
       }),
     });

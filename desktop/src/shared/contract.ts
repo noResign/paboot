@@ -150,4 +150,8 @@ export interface SessionDetailResponse {
   roomSeq?: number;
   messages: unknown[];
   runs: RunDto[];
+  /** True when older committed messages exist before this window (omitted by older daemons). */
+  hasMore?: boolean;
+  /** `committed_seq` cursor for loading the previous page via `GET /api/sessions/:id/messages`. */
+  nextBeforeSeq?: number | null;
 }

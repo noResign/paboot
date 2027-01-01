@@ -154,6 +154,18 @@ data class EventsResponse(
     val events: List<SseFrame> = emptyList(),
 )
 
+/** `POST /api/runs/events/batch` 批量回放请求。 */
+@Serializable
+data class BatchRunEventsRequest(
+    val runIds: List<String>,
+)
+
+/** `POST /api/runs/events/batch` 批量回放响应。 */
+@Serializable
+data class BatchRunEventsResponse(
+    val eventsByRunId: Map<String, List<SseFrame>> = emptyMap(),
+)
+
 /** `POST /api/permissions/:id/decision` 请求体。 */
 @Serializable
 data class PermissionDecisionRequest(

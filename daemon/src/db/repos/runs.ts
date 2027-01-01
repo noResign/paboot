@@ -543,6 +543,29 @@ export class RunRepo extends DbRepo {
   }
 
   /**
+   * Batch replay events for multiple runs in a single SQLite query, excluding
+   * legacy `thinking_delta` rows. Returns a map keyed by `run_id` in `seq ASC` order.
+   */
+  listReplayEventsByRunIds(runIds: readonly string[]): Map<string, EventRow[]> {
+    const unique = [...new Set(runIds.filter((id) => id.length > 0))];
+    const grouped = new Map<string, EventRow[]>();
+    if (unique.length === 0) return grouped;
+    for (const id of unique) grouped.set(id, []);
+    const placeholders = unique.map(() => '?').join(', ');
+    const rows = this.db
+      .prepare(
+        `SELECT id, run_id, seq, type, payload, created_at, session_id, room_seq FROM events
+         WHERE run_id IN (${placeholders}) AND type != 'thinking_delta'
+         ORDER BY run_id ASC, seq ASC`,
+      )
+      .all(...unique) as unknown as EventRow[];
+    for (const row of rows) {
+      grouped.get(row.run_id)?.push(row);
+    }
+    return grouped;
+  }
+
+  /**
    * Persist a permission's final state on the events that announced it.
    *
    * Replay uses these rows to decide what still needs a human: a

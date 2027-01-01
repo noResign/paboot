@@ -201,6 +201,18 @@ export interface ChatSessionState {
   phase: ChatPhase;
   error: string | null;
   historyLoading: boolean;
+  /** True when the daemon holds older messages before the currently loaded slice. */
+  hasMoreHistory: boolean;
+  /** `committed_seq` cursor for loading the next older page. */
+  nextBeforeSeq: number | null;
+  /** True while an older history page is being fetched. */
+  loadingMoreHistory: boolean;
+  /** Transient error shown in the top history-load bar; cleared on retry. */
+  loadMoreError: string | null;
+  /** Increments on each successful prepend so the scroll container can keep its anchor. */
+  prependNonce: number;
+  /** True once the user has loaded at least one older history page in this session. */
+  loadedOlderPages: boolean;
   /** Session-level occupancy; reset on session switch, never on reconnect. */
   contextUsage: ContextUsage | null;
   todos: TodoItem[];
@@ -251,6 +263,12 @@ export function emptyChat(key: string, connectionId: string): ChatSessionState {
     phase: 'idle',
     error: null,
     historyLoading: false,
+    hasMoreHistory: false,
+    nextBeforeSeq: null,
+    loadingMoreHistory: false,
+    loadMoreError: null,
+    prependNonce: 0,
+    loadedOlderPages: false,
     contextUsage: null,
     todos: [],
     permissions: emptyPermissions(),

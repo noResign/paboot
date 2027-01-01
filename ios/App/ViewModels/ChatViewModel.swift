@@ -13,6 +13,10 @@ final class ChatViewModel {
         var streaming = false
         var reconnecting = false
         var loadingHistory = false
+        var hasMoreHistory = false
+        var loadingMoreHistory = false
+        var loadMoreError: String?
+        var historyPrependNonce = 0
         var permission: PendingPermission?
         var submittingPermissionId: String?
         var permissionError: String?
@@ -81,6 +85,9 @@ final class ChatViewModel {
     private var turnSending = false
     private var sessionPurpose: String?
     private var historyTask: Task<Void, Never>?
+    private var loadMoreTask: Task<Void, Never>?
+    private var nextBeforeSeq: Int64?
+    private var loadedOlderPages = false
     /// Session watch (`/api/sessions/:id/events`); independent of the room stream.
     private var sessionWatchTask: Task<Void, Never>?
     /// Server recency, to notice runs finished while disconnected.
@@ -257,12 +264,30 @@ final class ChatViewModel {
 
     // MARK: - History
 
-    private func loadHistory(sessionId: String, startWatch: Bool = true) async {
-        state.loadingHistory = true
-        defer { state.loadingHistory = false }
+    private func loadHistory(
+        sessionId: String,
+        startWatch: Bool = true,
+        preserveOlderPages: Bool = false
+    ) async {
+        let keepOlder = preserveOlderPages && loadedOlderPages
+        if !keepOlder {
+            loadMoreTask?.cancel()
+            loadMoreTask = nil
+            state.loadingHistory = true
+            state.hasMoreHistory = false
+            state.loadingMoreHistory = false
+            state.loadMoreError = nil
+            nextBeforeSeq = nil
+            loadedOlderPages = false
+        }
+        defer {
+            if !keepOlder {
+                state.loadingHistory = false
+            }
+        }
 
         do {
-            let detail = try await repository.sessionDetail(id: sessionId)
+            let detail = try await repository.sessionDetail(id: sessionId, limit: Self.chatHistoryPageSize)
             guard !Task.isCancelled else { return }
             let session = detail.session
 
@@ -287,7 +312,11 @@ final class ChatViewModel {
             state.modelParameters = session.modelParameters ?? [:]
             sessionPurpose = session.purpose
             lastActiveAt = session.lastActiveAt
-            knownRunIds = Set(detail.runs.map(\.id))
+            if keepOlder {
+                knownRunIds.formUnion(detail.runs.map(\.id))
+            } else {
+                knownRunIds = Set(detail.runs.map(\.id))
+            }
             loadModels()
             // Await the roster: speaker labels are resolved while messages are
             // built, so a fire-and-forget fetch would leave them all unnamed.
@@ -296,17 +325,32 @@ final class ChatViewModel {
             loadQuickPrompts()
             loadSessionOverview(silent: true)
 
-            let rebuilt = await reconstructHistory(runs: detail.runs, rawMessages: detail.messages)
+            let hasMoreFlag = detail.hasMore == true
+            let rebuilt = await reconstructHistory(
+                runs: detail.runs,
+                rawMessages: detail.messages,
+                suppressSyntheticTurnUsers: hasMoreFlag
+            )
             guard !Task.isCancelled else { return }
 
             // Both `rebuilt.roomCursor` and `detail.roomSeq` are room event sequence numbers
             // (`events.room_seq` / `sessions.room_seq_floor`); taking max prevents replay after pruning.
             let mergedCursor = max(rebuilt.roomCursor ?? 0, detail.roomSeq ?? 0)
             roomCursor = mergedCursor > 0 ? mergedCursor : nil
-            state.messages = rebuilt.messages
+            let mergedMessages = keepOlder
+                ? mergeTailPageMessages(existing: state.messages, tail: rebuilt.messages)
+                : nil
+            if let mergedMessages {
+                state.messages = mergedMessages
+            } else {
+                state.hasMoreHistory = hasMoreFlag
+                nextBeforeSeq = detail.nextBeforeSeq
+                loadedOlderPages = false
+                state.messages = rebuilt.messages
+            }
             state.todos = rebuilt.todos
             state.contextUsage = rebuilt.contextUsage
-            state.streaming = rebuilt.messages.contains { $0.role == .assistant && !$0.done }
+            state.streaming = state.messages.contains { $0.role == .assistant && !$0.done }
 
             openRoomStream(sessionId: session.id, after: roomCursor)
             if startWatch {
@@ -316,6 +360,130 @@ final class ChatViewModel {
             guard !Task.isCancelled else { return }
             handleLoadError(error)
         }
+    }
+
+    /// Merges the freshly synced latest page onto the tail of an already-paginated
+    /// transcript; returns `nil` when there is no overlap (>1 page arrived offline)
+    /// so the caller resets to the fresh window instead of creating a silent gap.
+    private func mergeTailPageMessages(
+        existing: [ChatUiMessage],
+        tail: [ChatUiMessage]
+    ) -> [ChatUiMessage]? {
+        guard !tail.isEmpty else { return existing }
+        let tailIDs = Set(tail.map(\.id))
+        let tailUserServerIDs = Set(tail.compactMap { $0.role == .user ? $0.serverMessageId : nil })
+        let tailRunIDs = Set(tail.compactMap { $0.role == .assistant ? $0.runId : nil })
+        guard let overlapIdx = existing.firstIndex(where: { msg in
+            if tailIDs.contains(msg.id) { return true }
+            if msg.role == .user, let mid = msg.serverMessageId, tailUserServerIDs.contains(mid) {
+                return true
+            }
+            if msg.role == .assistant, let rid = msg.runId, tailRunIDs.contains(rid) {
+                return true
+            }
+            return false
+        }) else {
+            return nil
+        }
+        let prefix = Array(existing[..<overlapIdx])
+        return prefix.filter { !tailIDs.contains($0.id) } + tail
+    }
+
+    /// 向上翻页加载更早一页历史消息，保持顶部锚点与现有会话实时状态不变。
+    func loadMoreHistory() {
+        guard let sid = sessionId,
+              let cursor = nextBeforeSeq,
+              state.hasMoreHistory,
+              !state.loadingMoreHistory,
+              !state.loadingHistory else {
+            return
+        }
+        state.loadingMoreHistory = true
+        state.loadMoreError = nil
+        loadMoreTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.sessionId == sid {
+                    self.state.loadingMoreHistory = false
+                }
+            }
+            do {
+                let page = try await self.repository.sessionMessages(
+                    id: sid,
+                    beforeSeq: cursor,
+                    limit: Self.chatHistoryPageSize
+                )
+                guard !Task.isCancelled, self.sessionId == sid, self.nextBeforeSeq == cursor else { return }
+                let rebuilt = await self.reconstructHistory(
+                    runs: page.runs,
+                    rawMessages: page.messages,
+                    suppressSyntheticTurnUsers: page.hasMore
+                )
+                guard !Task.isCancelled, self.sessionId == sid, self.nextBeforeSeq == cursor else { return }
+
+                let prependedRealUserTurns = Set(
+                    rebuilt.messages.compactMap { msg in
+                        (msg.role == .user && msg.serverMessageId != nil) ? msg.turnId : nil
+                    }
+                )
+                let current = prependedRealUserTurns.isEmpty
+                    ? self.state.messages
+                    : self.state.messages.filter { msg in
+                        !(msg.role == .user
+                            && msg.serverMessageId == nil
+                            && msg.turnId.map { prependedRealUserTurns.contains($0) } == true)
+                    }
+                let existingIDs = Set(current.map(\.id))
+                let existingServerIDs = Set(current.compactMap { $0.role == .user ? $0.serverMessageId : nil })
+                let existingRunIDs = Set(current.compactMap { $0.role == .assistant ? $0.runId : nil })
+                let deduped = rebuilt.messages.filter { msg in
+                    if existingIDs.contains(msg.id) { return false }
+                    if msg.role == .user, let mid = msg.serverMessageId, existingServerIDs.contains(mid) {
+                        return false
+                    }
+                    if msg.role == .assistant, let rid = msg.runId, existingRunIDs.contains(rid) {
+                        return false
+                    }
+                    return true
+                }
+                self.knownRunIds.formUnion(page.runs.map(\.id))
+                self.state.hasMoreHistory = page.hasMore
+                self.nextBeforeSeq = page.nextBeforeSeq
+                self.loadedOlderPages = true
+                if !deduped.isEmpty || current.count != self.state.messages.count {
+                    self.state.messages = deduped + current
+                    if !deduped.isEmpty {
+                        self.state.historyPrependNonce += 1
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled, self.sessionId == sid, self.nextBeforeSeq == cursor else { return }
+                self.state.loadMoreError = (error as? LocalizedError)?.errorDescription ?? "加载更早消息失败"
+            }
+        }
+    }
+
+    private func fetchRunEventsMap(targetRuns: [RunDto]) async -> [String: [SSEFrame]] {
+        guard !targetRuns.isEmpty else { return [:] }
+        var uniqueIds: [String] = []
+        var seen = Set<String>()
+        for run in targetRuns where seen.insert(run.id).inserted {
+            uniqueIds.append(run.id)
+        }
+
+        var batchResult: [String: [SSEFrame]] = [:]
+        var start = 0
+        while start < uniqueIds.count {
+            let end = min(start + Self.batchRunEventsChunk, uniqueIds.count)
+            let chunk = Array(uniqueIds[start..<end])
+            start = end
+            if let byRun = try? await repository.runEventsBatch(runIds: chunk) {
+                for id in chunk {
+                    batchResult[id] = byRun[id] ?? []
+                }
+            }
+        }
+        return batchResult
     }
 
     private struct RebuiltHistory {
@@ -330,13 +498,17 @@ final class ChatViewModel {
     /// failed/empty room runs in turn order, and legacy run-less rows.
     private func reconstructHistory(
         runs inputRuns: [RunDto],
-        rawMessages: [MessageDto]
+        rawMessages: [MessageDto],
+        suppressSyntheticTurnUsers: Bool = false
     ) async -> RebuiltHistory {
         let runs = inputRuns.sorted { a, b in
             let ac = a.answerCommittedSeq ?? Int64.max
             let bc = b.answerCommittedSeq ?? Int64.max
             return ac != bc ? ac < bc : a.startedAt < b.startedAt
         }
+
+        let eventsByRunId = await fetchRunEventsMap(targetRuns: runs)
+        if Task.isCancelled { return RebuiltHistory(messages: [], todos: [], contextUsage: nil, roomCursor: nil) }
 
         var todos: [TodoItem] = []
         var context: ContextUsage?
@@ -345,13 +517,8 @@ final class ChatViewModel {
 
         for run in runs {
             let active = run.status == "running"
-            let frames = (try? await repository.runEvents(runId: run.id, after: nil)) ?? []
-            if Task.isCancelled { return RebuiltHistory(messages: [], todos: [], contextUsage: nil, roomCursor: nil) }
-            for frame in frames {
-                if let rs = frame.roomSeq {
-                    cursor = max(cursor ?? 0, rs)
-                }
-            }
+            let frames = eventsByRunId[run.id]
+            if frames == nil && !active { continue }
             var assistant = ChatUiMessage(
                 id: "a-\(run.id)",
                 role: .assistant,
@@ -360,17 +527,24 @@ final class ChatViewModel {
                 agentId: run.agentId,
                 agentName: nameFor(run.agentId)
             )
-            for event in ChatEventReducer.coalesced(frames.map(\.event)) {
-                if case .permissionRequest = event { continue }
-                if case .userMessage = event { continue }
-                if case .toolUse(let tool) = event, tool.name == "TodoWrite" {
-                    let parsed = parseTodos(tool.input)
-                    if !parsed.isEmpty { todos = parsed }
+            if let frames {
+                for frame in frames {
+                    if let rs = frame.roomSeq {
+                        cursor = max(cursor ?? 0, rs)
+                    }
                 }
-                if case .usage(let usage) = event, let tokens = usage.contextTokens {
-                    context = ContextUsage(tokens: tokens, window: usage.contextWindow)
+                for event in ChatEventReducer.coalesced(frames.map(\.event)) {
+                    if case .permissionRequest = event { continue }
+                    if case .userMessage = event { continue }
+                    if case .toolUse(let tool) = event, tool.name == "TodoWrite" {
+                        let parsed = parseTodos(tool.input)
+                        if !parsed.isEmpty { todos = parsed }
+                    }
+                    if case .usage(let usage) = event, let tokens = usage.contextTokens {
+                        context = ContextUsage(tokens: tokens, window: usage.contextWindow)
+                    }
+                    ChatEventReducer.apply(event, to: &assistant)
                 }
-                ChatEventReducer.apply(event, to: &assistant)
             }
             if !active {
                 ChatEventReducer.finalize(&assistant)
@@ -527,10 +701,12 @@ final class ChatViewModel {
             }
         }
 
+        // When older pages exist (`suppressSyntheticTurnUsers`), never fabricate
+        // a synthetic user bubble for a `turnId` whose real user row sits in an older page.
         for run in runs {
             var items: [ChatUiMessage] = []
             if let tid = run.turnId {
-                if renderedTurns.insert(tid).inserted {
+                if !suppressSyntheticTurnUsers, renderedTurns.insert(tid).inserted {
                     items.append(
                         ChatUiMessage(
                             id: "u-\(run.id)",
@@ -1076,6 +1252,8 @@ final class ChatViewModel {
     func detach() {
         historyTask?.cancel()
         historyTask = nil
+        loadMoreTask?.cancel()
+        loadMoreTask = nil
         sessionWatchTask?.cancel()
         sessionWatchTask = nil
         closeRoomStream()
@@ -1129,7 +1307,7 @@ final class ChatViewModel {
             let stale = lastActiveAt == nil || session.lastActiveAt > (lastActiveAt ?? 0)
             if session.runningRunId != nil || stale {
                 Task { [weak self] in
-                    await self?.loadHistory(sessionId: sid, startWatch: false)
+                    await self?.loadHistory(sessionId: sid, startWatch: false, preserveOlderPages: true)
                 }
             }
         case .sessionUpdated(let eventSessionId, let title):
@@ -1148,7 +1326,7 @@ final class ChatViewModel {
             guard eventSessionId == sid, !state.loadingHistory else { return }
             if roomStreamTask == nil {
                 Task { [weak self] in
-                    await self?.loadHistory(sessionId: sid, startWatch: false)
+                    await self?.loadHistory(sessionId: sid, startWatch: false, preserveOlderPages: true)
                 }
             }
         case .panelUpdated:
@@ -1561,7 +1739,7 @@ final class ChatViewModel {
         Task {
             var workspaceId = self.workspaceId
             if workspaceId == nil, let id = state.sessionId,
-               let detail = try? await repository.sessionDetail(id: id) {
+               let detail = try? await repository.sessionDetail(id: id, limit: 1) {
                 workspaceId = detail.session.workspaceId
             }
             if workspaceId == nil {
@@ -1946,6 +2124,8 @@ final class ChatViewModel {
     }
 
     private static let contextResetMarker = "context_reset"
+    private static let chatHistoryPageSize = 20
+    private static let batchRunEventsChunk = 50
 
     // MARK: - Streaming
 }

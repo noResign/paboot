@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../ipc/client', () => ({
   api: {
     session: vi.fn(),
+    sessionMessages: vi.fn(),
     createSession: vi.fn(),
     updateSessionModel: vi.fn(),
     sendTurn: vi.fn(),
@@ -10,6 +11,7 @@ vi.mock('../ipc/client', () => ({
     cancelTask: vi.fn(),
     decidePermission: vi.fn(),
     runEvents: vi.fn(),
+    runEventsBatch: vi.fn(),
   },
   connectionApi: { streamStart: vi.fn(), streamCancel: vi.fn() },
 }));
@@ -149,7 +151,7 @@ describe('model selection before the session exists', () => {
           id: 's-new',
           runtime: 'builtin',
           workspaceId: 'w',
-          permissionMode: 'auto',
+          permissionMode: 'auto' as const,
           model: 'p:m',
           modelParameters: { reasoningEffort: 'high' },
           cwd: '/w',
@@ -180,7 +182,7 @@ describe('model selection before the session exists', () => {
       expect.objectContaining({
         workspaceId: 'w',
         runtime: 'builtin',
-        permissionMode: 'auto',
+        permissionMode: 'auto' as const,
         model: 'p:m',
         modelParameters: { reasoningEffort: 'high' },
         title: 'hi',
@@ -221,7 +223,7 @@ describe('model selection before the session exists', () => {
           id: 's-new',
           runtime: 'builtin',
           workspaceId: 'w',
-          permissionMode: 'auto',
+          permissionMode: 'auto' as const,
           model: null,
           modelParameters: null,
           cwd: '/w',
@@ -399,7 +401,7 @@ describe('host switch while a send is in flight', () => {
           id: 's-new',
           runtime: 'builtin',
           workspaceId: 'w',
-          permissionMode: 'auto',
+          permissionMode: 'auto' as const,
           model: null,
           modelParameters: null,
           cwd: '/w',
@@ -443,7 +445,7 @@ describe('finished run metadata', () => {
     vi.mocked(api.session).mockResolvedValue({ ok: true, status: 200, data: { runs: [run] } } as never);
     useChat.getState().applyStreamEvent({ streamId: 'stream', kind: 'done', outcome: 'finished', httpCode: null, apiCode: null, message: null });
     await vi.waitFor(() => expect(useChat.getState().byKey[key]!.runs).toEqual([run]));
-    expect(api.session).toHaveBeenCalledWith('s');
+    expect(api.session).toHaveBeenCalledWith('s', { limit: 20 });
     expect(useChat.getState().byKey[key]!.messages).toEqual([{ kind: 'user', id: 'u', text: 'hello', runId: 'r' }]);
     expect(useChat.getState().byKey[key]!.phase).toBe('idle');
   });
@@ -1882,7 +1884,7 @@ describe('re-opening a session with a pending approval', () => {
           title: '切换中的会话',
           runtime: 'codex',
           cwd: '/w',
-          permissionMode: 'auto',
+          permissionMode: 'auto' as const,
           running: false,
           runningRunId: null,
         },
@@ -1967,7 +1969,7 @@ describe('re-opening a session with a pending approval', () => {
           title: '移动端会话',
           runtime: 'codex',
           cwd: '/w',
-          permissionMode: 'auto',
+          permissionMode: 'auto' as const,
           running: false,
           runningRunId: null,
         },
@@ -2032,7 +2034,7 @@ describe('re-opening a session with a pending approval', () => {
           title: '顺序测试',
           runtime: 'codex',
           cwd: '/w',
-          permissionMode: 'auto',
+          permissionMode: 'auto' as const,
           running: false,
           runningRunId: null,
         },
@@ -2105,7 +2107,7 @@ describe('re-opening a session with a pending approval', () => {
           title: '历史会话',
           runtime: 'claude',
           cwd: '/w',
-          permissionMode: 'auto',
+          permissionMode: 'auto' as const,
           running: false,
           runningRunId: null,
         },
@@ -2167,7 +2169,7 @@ describe('re-opening a session with a pending approval', () => {
           title: '审阅远程代理方案',
           runtime: 'codex',
           cwd: '/w',
-          permissionMode: 'auto',
+          permissionMode: 'auto' as const,
           running: true,
           runningRunId: 'run-1',
         },
@@ -2235,7 +2237,7 @@ describe('re-opening a session with a pending approval', () => {
           title: 't',
           runtime: 'codex',
           cwd: '/w',
-          permissionMode: 'auto',
+          permissionMode: 'auto' as const,
           running: false,
           runningRunId: null,
         },
@@ -2281,7 +2283,7 @@ describe('re-opening a session with a pending approval', () => {
           title: '审阅',
           runtime: 'claude',
           cwd: '/w',
-          permissionMode: 'auto',
+          permissionMode: 'auto' as const,
           running: false,
           runningRunId: null,
           directAgentId: 'bot-1',
@@ -2349,7 +2351,7 @@ describe('re-opening a session with a pending approval', () => {
           title: '长会话',
           runtime: 'claude',
           cwd: '/w',
-          permissionMode: 'auto',
+          permissionMode: 'auto' as const,
           running: false,
           runningRunId: null,
         },
@@ -2380,5 +2382,332 @@ describe('re-opening a session with a pending approval', () => {
     expect(oldAssistant?.kind === 'assistant' ? oldAssistant.blocks : []).toEqual([
       expect.objectContaining({ kind: 'text', text: '取消前的半截输出' }),
     ]);
+  });
+});
+
+describe('chat history pagination & batch run events', () => {
+  it('loads the initial 20-message page via runEventsBatch and prepends older pages without duplicating runs', async () => {
+    vi.mocked(api.session).mockResolvedValue({
+      ok: true,
+      data: {
+        session: {
+          id: 's-page',
+          runtime: 'builtin',
+          workspaceId: 'ws-1',
+          permissionMode: 'auto' as const,
+          model: null,
+          modelParameters: null,
+          cwd: '/tmp',
+          title: 'paged',
+          createdAt: 1,
+          lastActiveAt: 2,
+          running: false,
+          runningRunId: null,
+        },
+        roomSeq: 50,
+        hasMore: true,
+        nextBeforeSeq: 11,
+        messages: [
+          { id: 11, role: 'user', content: 'q2', created_at: 20, committed_seq: 11, turn_id: 't2', task_id: null, agent_id: null },
+          { id: 12, role: 'assistant', content: 'a2', created_at: 21, committed_seq: 12, turn_id: 't2', task_id: 'task-2', agent_id: 'bot-1' },
+        ],
+        runs: [
+          {
+            id: 'run-2',
+            sessionId: 's-page',
+            workspaceId: 'ws-1',
+            runtime: 'builtin',
+            model: null,
+            modelParameters: null,
+            status: 'completed',
+            prompt: 'q2',
+            attachmentIds: [],
+            startedAt: 20,
+            endedAt: 21,
+            exitCode: 0,
+            error: null,
+            taskId: 'task-2',
+            turnId: 't2',
+            agentId: 'bot-1',
+            answerCommittedSeq: 12,
+          },
+        ],
+      },
+    } as never);
+    vi.mocked(api.runEventsBatch).mockResolvedValueOnce({
+      ok: true,
+      data: {
+        eventsByRunId: {
+          'run-2': [
+            { runId: 'run-2', seq: 1, roomSeq: 50, event: { type: 'text_delta', text: 'a2 rich' } },
+          ],
+        },
+      },
+    } as never);
+    vi.mocked(connectionApi.streamStart).mockResolvedValue({ ok: true } as never);
+
+    await useChat.getState().openSession('host', 's-page');
+    const chatAfterOpen = useChat.getState().byKey['host::s-page']!;
+    expect(api.session).toHaveBeenCalledWith('s-page', { limit: 20 });
+    expect(api.runEventsBatch).toHaveBeenCalledWith(['run-2']);
+    expect(chatAfterOpen.hasMoreHistory).toBe(true);
+    expect(chatAfterOpen.nextBeforeSeq).toBe(11);
+    expect(chatAfterOpen.messages).toHaveLength(2);
+
+    vi.mocked(api.sessionMessages).mockResolvedValueOnce({
+      ok: true,
+      data: {
+        hasMore: false,
+        nextBeforeSeq: null,
+        messages: [
+          { id: 1, role: 'user', content: 'q1', created_at: 10, committed_seq: 1, turn_id: 't1', task_id: null, agent_id: null },
+          { id: 2, role: 'assistant', content: 'a1', created_at: 11, committed_seq: 2, turn_id: 't1', task_id: 'task-1', agent_id: 'bot-1' },
+        ],
+        runs: [
+          {
+            id: 'run-1',
+            sessionId: 's-page',
+            workspaceId: 'ws-1',
+            runtime: 'builtin',
+            model: null,
+            modelParameters: null,
+            status: 'completed',
+            prompt: 'q1',
+            attachmentIds: [],
+            startedAt: 10,
+            endedAt: 11,
+            exitCode: 0,
+            error: null,
+            taskId: 'task-1',
+            turnId: 't1',
+            agentId: 'bot-1',
+            answerCommittedSeq: 2,
+          },
+        ],
+      },
+    } as never);
+    vi.mocked(api.runEventsBatch).mockResolvedValueOnce({
+      ok: true,
+      data: {
+        eventsByRunId: {
+          'run-1': [
+            { runId: 'run-1', seq: 1, roomSeq: 10, event: { type: 'text_delta', text: 'a1 rich' } },
+          ],
+        },
+      },
+    } as never);
+
+    await useChat.getState().loadMoreHistory('host::s-page');
+    const chatAfterPage = useChat.getState().byKey['host::s-page']!;
+    expect(api.sessionMessages).toHaveBeenCalledWith('s-page', { beforeSeq: 11, limit: 20 });
+    expect(chatAfterPage.hasMoreHistory).toBe(false);
+    expect(chatAfterPage.nextBeforeSeq).toBeNull();
+    expect(chatAfterPage.prependNonce).toBe(1);
+    expect(
+      chatAfterPage.messages.map((m) =>
+        m.kind === 'user' ? m.text : m.kind === 'assistant' ? m.runId : m.label,
+      ),
+    ).toEqual([
+      'q1',
+      'run-1',
+      'q2',
+      'run-2',
+    ]);
+    expect(chatAfterPage.runs.map((r) => r.id)).toEqual(['run-1', 'run-2']);
+  });
+
+  it('does not fabricate a duplicate user bubble for a cross-page active run and preserves loaded older pages on sync', async () => {
+    const baseSession = {
+      id: 's-cross',
+      runtime: 'builtin',
+      workspaceId: 'ws-1',
+      permissionMode: 'auto' as const,
+      model: null,
+      modelParameters: null,
+      cwd: '/tmp',
+      title: 'cross-page',
+      createdAt: 1,
+      lastActiveAt: 2,
+      running: false,
+      runningRunId: null,
+    };
+    // Page 1 has turn-2 + a still-running run from older turn-1 (whose user message lives on Page 2).
+    vi.mocked(api.session).mockResolvedValueOnce({
+      ok: true,
+      data: {
+        session: baseSession,
+        roomSeq: 30,
+        hasMore: true,
+        nextBeforeSeq: 10,
+        messages: [
+          { id: 10, role: 'user', content: 'q2', created_at: 20, committed_seq: 10, turn_id: 't2', task_id: null, agent_id: null },
+          { id: 11, role: 'assistant', content: 'a2', created_at: 21, committed_seq: 11, turn_id: 't2', task_id: 'task-2', agent_id: 'bot-a' },
+        ],
+        runs: [
+          {
+            id: 'run-1-slow',
+            sessionId: 's-cross',
+            workspaceId: 'ws-1',
+            runtime: 'builtin',
+            model: null,
+            modelParameters: null,
+            status: 'running',
+            prompt: 'q1',
+            attachmentIds: [],
+            startedAt: 10,
+            endedAt: null,
+            exitCode: null,
+            error: null,
+            taskId: 'task-1-slow',
+            turnId: 't1',
+            agentId: 'bot-b',
+            answerCommittedSeq: null,
+          },
+          {
+            id: 'run-2',
+            sessionId: 's-cross',
+            workspaceId: 'ws-1',
+            runtime: 'builtin',
+            model: null,
+            modelParameters: null,
+            status: 'completed',
+            prompt: 'q2',
+            attachmentIds: [],
+            startedAt: 20,
+            endedAt: 21,
+            exitCode: 0,
+            error: null,
+            taskId: 'task-2',
+            turnId: 't2',
+            agentId: 'bot-a',
+            answerCommittedSeq: 11,
+          },
+        ],
+      },
+    } as never);
+    vi.mocked(api.runEventsBatch).mockResolvedValueOnce({
+      ok: true,
+      data: {
+        eventsByRunId: {
+          'run-1-slow': [{ runId: 'run-1-slow', seq: 1, roomSeq: 30, event: { type: 'text_delta', text: 'working...' } }],
+          'run-2': [{ runId: 'run-2', seq: 1, roomSeq: 25, event: { type: 'text_delta', text: 'a2' } }],
+        },
+      },
+    } as never);
+    vi.mocked(connectionApi.streamStart).mockResolvedValue({ ok: true } as never);
+
+    await useChat.getState().openSession('host', 's-cross');
+    const afterOpen = useChat.getState().byKey['host::s-cross']!;
+    // Must NOT have fabricated a synthetic user message for `t1`.
+    expect(afterOpen.messages.filter((m) => m.kind === 'user').map((m) => m.text)).toEqual(['q2']);
+    expect(afterOpen.pendingAnswers.map((p) => p.runId)).toEqual(['run-1-slow']);
+
+    // Load Page 2 containing the real `q1` user message.
+    vi.mocked(api.sessionMessages).mockResolvedValueOnce({
+      ok: true,
+      data: {
+        hasMore: true,
+        nextBeforeSeq: 1,
+        messages: [
+          { id: 1, role: 'user', content: 'q1', created_at: 10, committed_seq: 1, turn_id: 't1', task_id: null, agent_id: null },
+        ],
+        runs: [],
+      },
+    } as never);
+    await useChat.getState().loadMoreHistory('host::s-cross');
+    const afterLoadMore = useChat.getState().byKey['host::s-cross']!;
+    expect(afterLoadMore.messages.filter((m) => m.kind === 'user').map((m) => m.text)).toEqual(['q1', 'q2']);
+    expect(afterLoadMore.loadedOlderPages).toBe(true);
+    expect(afterLoadMore.nextBeforeSeq).toBe(1);
+
+    // Trigger session sync via session watch `run_finished` (with a new turn-3 in the latest page).
+    const sessionStreamId = afterLoadMore.sessionStreamId!;
+    vi.mocked(api.session).mockResolvedValueOnce({
+      ok: true,
+      data: {
+        session: { ...baseSession, lastActiveAt: 40 },
+        roomSeq: 40,
+        hasMore: true,
+        nextBeforeSeq: 10,
+        messages: [
+          { id: 10, role: 'user', content: 'q2', created_at: 20, committed_seq: 10, turn_id: 't2', task_id: null, agent_id: null },
+          { id: 11, role: 'assistant', content: 'a2', created_at: 21, committed_seq: 11, turn_id: 't2', task_id: 'task-2', agent_id: 'bot-a' },
+          { id: 12, role: 'user', content: 'q3', created_at: 35, committed_seq: 12, turn_id: 't3', task_id: null, agent_id: null },
+          { id: 13, role: 'assistant', content: 'a3', created_at: 36, committed_seq: 13, turn_id: 't3', task_id: 'task-3', agent_id: 'bot-a' },
+        ],
+        runs: [
+          {
+            id: 'run-2',
+            sessionId: 's-cross',
+            workspaceId: 'ws-1',
+            runtime: 'builtin',
+            model: null,
+            modelParameters: null,
+            status: 'completed',
+            prompt: 'q2',
+            attachmentIds: [],
+            startedAt: 20,
+            endedAt: 21,
+            exitCode: 0,
+            error: null,
+            taskId: 'task-2',
+            turnId: 't2',
+            agentId: 'bot-a',
+            answerCommittedSeq: 11,
+          },
+          {
+            id: 'run-3',
+            sessionId: 's-cross',
+            workspaceId: 'ws-1',
+            runtime: 'builtin',
+            model: null,
+            modelParameters: null,
+            status: 'completed',
+            prompt: 'q3',
+            attachmentIds: [],
+            startedAt: 35,
+            endedAt: 36,
+            exitCode: 0,
+            error: null,
+            taskId: 'task-3',
+            turnId: 't3',
+            agentId: 'bot-a',
+            answerCommittedSeq: 13,
+          },
+        ],
+      },
+    } as never);
+    vi.mocked(api.runEventsBatch).mockResolvedValueOnce({
+      ok: true,
+      data: {
+        eventsByRunId: {
+          'run-2': [{ runId: 'run-2', seq: 1, roomSeq: 25, event: { type: 'text_delta', text: 'a2' } }],
+          'run-3': [{ runId: 'run-3', seq: 1, roomSeq: 40, event: { type: 'text_delta', text: 'a3' } }],
+        },
+      },
+    } as never);
+
+    useChat.getState().applyStreamEvent({
+      streamId: sessionStreamId,
+      kind: 'session',
+      event: {
+        type: 'state',
+        session: { ...baseSession, lastActiveAt: 40 },
+      },
+    });
+
+    await vi.waitFor(() => {
+      const synced = useChat.getState().byKey['host::s-cross']!;
+      expect(synced.messages.filter((m) => m.kind === 'user').map((m) => m.text)).toEqual([
+        'q1',
+        'q2',
+        'q3',
+      ]);
+    });
+    const synced = useChat.getState().byKey['host::s-cross']!;
+    // Must preserve the older cursor (`1`), NOT reset it to `10`!
+    expect(synced.hasMoreHistory).toBe(true);
+    expect(synced.nextBeforeSeq).toBe(1);
+    expect(synced.loadedOlderPages).toBe(true);
   });
 });
