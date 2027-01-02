@@ -4,8 +4,18 @@ import UIKit
 
 /// File tab: git changes by default, plus a one-level-at-a-time browser.
 final class FilesViewController: UIViewController {
-    private lazy var viewModel = FilesViewModel()
+    private let viewModel: FilesViewModel
     private var cancellables = Set<AnyCancellable>()
+
+    init(viewModel: FilesViewModel? = nil) {
+        self.viewModel = viewModel ?? FilesViewModel()
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
     private let segmentedControl = UISegmentedControl(items: ["改动", "全部文件"])
     private let rootBar = FileRootBarView()

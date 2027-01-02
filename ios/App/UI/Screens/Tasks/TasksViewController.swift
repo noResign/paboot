@@ -753,6 +753,7 @@ final class TaskEditorViewController: UIViewController {
 
     private func presentTargetPicker() {
         let picker = TargetSessionPickerViewController(
+            viewModel: viewModel,
             workspaceId: task.workspaceId,
             selectedSessionId: targetMode == "existing" ? targetSessionId : nil,
             newSelected: targetMode == "new"
@@ -892,6 +893,7 @@ final class TaskEditorViewController: UIViewController {
 /// Picks the session a scheduled AI task runs in. Selecting "new session"
 /// unbinds the task so the next fire creates one.
 private final class TargetSessionPickerViewController: UITableViewController {
+    private let viewModel: ScheduledTasksViewModel
     private let workspaceId: String
     private let selectedSessionId: String?
     private let newSelected: Bool
@@ -899,7 +901,13 @@ private final class TargetSessionPickerViewController: UITableViewController {
     private var loading = true
     var onSelect: ((String, SessionDto?) -> Void)?
 
-    init(workspaceId: String, selectedSessionId: String?, newSelected: Bool) {
+    init(
+        viewModel: ScheduledTasksViewModel,
+        workspaceId: String,
+        selectedSessionId: String?,
+        newSelected: Bool
+    ) {
+        self.viewModel = viewModel
         self.workspaceId = workspaceId
         self.selectedSessionId = selectedSessionId
         self.newSelected = newSelected
@@ -920,10 +928,9 @@ private final class TargetSessionPickerViewController: UITableViewController {
         )
         Task { [weak self] in
             guard let self else { return }
-            let sessions = (try? await SessionRepository().loadSessions(workspaceId: workspaceId)) ?? []
+            let sessions = await self.viewModel.loadTargetSessions(workspaceId: self.workspaceId)
             guard !Task.isCancelled else { return }
-            // The reusable task-authoring chat is not a meaningful target.
-            self.sessions = sessions.filter { $0.purpose == nil }
+            self.sessions = sessions
             self.loading = false
             self.tableView.reloadData()
         }

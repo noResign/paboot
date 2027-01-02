@@ -8,17 +8,20 @@ import UIKit
 final class AppRouter {
     static let shared = AppRouter()
 
+    let container: AppContainer
     private weak var window: UIWindow?
 
-    private init() {}
+    init(container: AppContainer? = nil) {
+        self.container = container ?? .shared
+    }
 
     func start(in window: UIWindow) {
         self.window = window
         // Cold start with a saved connection enters the main tabs directly, matching
         // Android's gate. An expired token is not caught here — the session list shows
         // the error and offers「重新连接」.
-        if let recent = ConnectionStore.shared.savedConnections.first,
-           DaemonSession.shared.activate(recent) != nil {
+        if let recent = container.connectionStore.savedConnections.first,
+           container.daemonSession.activate(recent, store: container.connectionStore) != nil {
             showMain(animated: false)
             return
         }
@@ -26,13 +29,13 @@ final class AppRouter {
     }
 
     func showConnect(animated: Bool = true) {
-        RunNotifications.shared.resetConnection()
-        DaemonSession.shared.deactivate()
+        container.runNotifications.resetConnection()
+        container.daemonSession.deactivate()
 
-        let viewModel = ConnectViewModel()
+        let viewModel = container.makeConnectViewModel()
         let connect = ConnectViewController(viewModel: viewModel)
-        viewModel.onConnected = { _ in
-            AppRouter.shared.showMain()
+        viewModel.onConnected = { [weak self] _ in
+            self?.showMain()
         }
 
         let navigation = UINavigationController(rootViewController: connect)
@@ -43,8 +46,8 @@ final class AppRouter {
     }
 
     func showMain(animated: Bool = true) {
-        setRoot(MainTabBarController(), animated: animated)
-        RunNotifications.shared.connectionActivated()
+        setRoot(container.makeMainTabBarController(), animated: animated)
+        container.runNotifications.connectionActivated()
     }
 
     func isViewingSession(_ id: String) -> Bool {
@@ -55,17 +58,19 @@ final class AppRouter {
     }
 
     func openSession(id: String, connectionId: String) {
-        guard DaemonSession.shared.connection?.id == connectionId,
+        guard container.daemonSession.connection?.id == connectionId,
               let tabs = window?.rootViewController as? MainTabBarController else { return }
-        let open = { [weak tabs] in
-            guard let tabs, DaemonSession.shared.connection?.id == connectionId,
+        let open = { [weak self, weak tabs] in
+            guard let self, let tabs,
+                  self.container.daemonSession.connection?.id == connectionId,
                   let navigation = tabs.viewControllers?.first as? UINavigationController else { return }
             tabs.selectedIndex = 0
-            RunNotifications.shared.clearSession(id)
+            self.container.runNotifications.clearSession(id)
             if let chat = navigation.topViewController as? ChatViewController,
                chat.sessionIdentifier == id { return }
             navigation.popToRootViewController(animated: false)
-            navigation.pushViewController(ChatViewController(viewModel: ChatViewModel(sessionId: id)), animated: true)
+            let chat = ChatViewController(viewModel: self.container.makeChatViewModel(sessionId: id))
+            navigation.pushViewController(chat, animated: true)
         }
         if tabs.presentedViewController != nil || tabs.selectedViewController?.presentedViewController != nil {
             tabs.dismiss(animated: true, completion: open)

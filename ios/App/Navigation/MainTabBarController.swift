@@ -158,7 +158,7 @@ final class MainTabBarController: UIViewController, UINavigationControllerDelega
         }
     }
 
-    private static func makeNavigation(root: UIViewController) -> UINavigationController {
+    static func makeNavigation(root: UIViewController) -> UINavigationController {
         let navigation = UINavigationController(rootViewController: root)
         navigation.navigationBar.standardAppearance = Theme.navigationBarAppearance()
         navigation.navigationBar.scrollEdgeAppearance = Theme.navigationBarAppearance()

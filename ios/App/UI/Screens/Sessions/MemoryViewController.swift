@@ -138,10 +138,10 @@ private func groupedMemory(_ items: [MemoryItemDto], query: String, sourceFilter
 
 /// Memory v2: L1 Core Profile preview, L3 recent session episodes, grouped L2 items + detail page.
 final class MemoryViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate {
-    private let repository = MemoryRepository()
-    private let workspaceId: String
-    private let workspaceName: String
-    private let family: String
+    private let viewModel: MemoryViewModel
+    private var workspaceId: String { viewModel.workspaceId }
+    private var workspaceName: String { viewModel.workspaceName }
+    private var family: String { viewModel.family }
 
     private let statusLabel = UILabel()
     private let searchBar = UISearchBar()
@@ -169,10 +169,12 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
     private var hasLoaded = false
     private var loadGeneration = 0
 
-    init(workspaceId: String, workspaceName: String, family: String = "life") {
-        self.workspaceId = workspaceId
-        self.workspaceName = workspaceName
-        self.family = family
+    init(workspaceId: String, workspaceName: String, family: String = "life", viewModel: MemoryViewModel? = nil) {
+        self.viewModel = viewModel ?? MemoryViewModel(
+            workspaceId: workspaceId,
+            workspaceName: workspaceName,
+            family: family
+        )
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -280,7 +282,7 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
             spinner.startAnimating()
         }
         Task {
-            if let currentSettings = try? await repository.settings(workspaceId: workspaceId) {
+            if let currentSettings = await viewModel.loadSettings() {
                 guard generation == loadGeneration else { return }
                 settings = currentSettings
                 if !currentSettings.enabled {
@@ -297,7 +299,7 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
             }
 
             do {
-                let rows = try await repository.list(workspaceId: workspaceId)
+                let rows = try await viewModel.loadItems()
                 guard generation == loadGeneration else { return }
                 hasLoaded = true
                 spinner.stopAnimating()
@@ -311,7 +313,7 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
             }
 
             do {
-                let currentStatus = try await repository.status(workspaceId: workspaceId)
+                let currentStatus = try await viewModel.loadStatus()
                 guard generation == loadGeneration else { return }
                 status = currentStatus
                 statusUnavailable = false
@@ -322,12 +324,12 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
                 updateStatusLabel()
             }
 
-            if let currentSettings = try? await repository.settings(workspaceId: workspaceId) {
+            if let currentSettings = await viewModel.loadSettings() {
                 guard generation == loadGeneration else { return }
                 settings = currentSettings
                 updateStatusLabel()
             }
-            if let currentBots = try? await repository.localBots(workspaceId: workspaceId) {
+            if let currentBots = await viewModel.loadLocalBots() {
                 guard generation == loadGeneration else { return }
                 bots = currentBots
                 if let selectedId = briefAgentId, !currentBots.contains(where: { $0.id == selectedId }) {
@@ -337,15 +339,12 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
             let targetBriefAgentId = briefAgentId
             briefGeneration += 1
             let currentBriefGeneration = briefGeneration
-            if let currentBrief = try? await repository.brief(
-                workspaceId: workspaceId,
-                agentId: targetBriefAgentId
-            ) {
+            if let currentBrief = await viewModel.loadBrief(agentId: targetBriefAgentId) {
                 guard generation == loadGeneration && currentBriefGeneration == briefGeneration else { return }
                 brief = currentBrief
                 rebuildGroups()
             }
-            if let currentEpisodes = try? await repository.episodes(workspaceId: workspaceId) {
+            if let currentEpisodes = await viewModel.loadEpisodes() {
                 guard generation == loadGeneration else { return }
                 episodes = Array(currentEpisodes.prefix(6))
                 rebuildGroups()
@@ -450,10 +449,7 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
             tableView.reloadSections(IndexSet(integer: section), with: .none)
         }
         Task {
-            let nextBrief = try? await repository.brief(
-                workspaceId: workspaceId,
-                agentId: agentId
-            )
+            let nextBrief = await viewModel.loadBrief(agentId: agentId)
             guard generation == briefGeneration else { return }
             if let nextBrief {
                 brief = nextBrief
@@ -649,9 +645,7 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
         let item = groups[groupIndex(for: indexPath.section)].items[indexPath.row]
         let detail = MemoryDetailViewController(
             item: item,
-            repository: repository,
-            workspaceId: workspaceId,
-            workspaceName: workspaceName,
+            viewModel: viewModel,
             // 关闭记忆后仍可查看与忘记；编辑这类写入由服务端拒绝，这里同步置灰。
             writesEnabled: settings?.enabled != false
         ) { [weak self] in
@@ -670,9 +664,9 @@ final class MemoryViewController: UIViewController, UITableViewDataSource, UITab
 
 /// Detail page: full content, topicKey/keywords, metrics, source quotes, and edit/forget actions.
 private final class MemoryDetailViewController: UIViewController {
-    private let repository: MemoryRepository
-    private let workspaceId: String
-    private let workspaceName: String
+    private let viewModel: MemoryViewModel
+    private var workspaceId: String { viewModel.workspaceId }
+    private var workspaceName: String { viewModel.workspaceName }
     /// False when the workspace's memory switch is off: the daemon refuses writes.
     private let writesEnabled: Bool
     private var item: MemoryItemDto
@@ -683,16 +677,12 @@ private final class MemoryDetailViewController: UIViewController {
 
     init(
         item: MemoryItemDto,
-        repository: MemoryRepository,
-        workspaceId: String,
-        workspaceName: String,
+        viewModel: MemoryViewModel,
         writesEnabled: Bool,
         onChanged: @escaping () -> Void
     ) {
         self.item = item
-        self.repository = repository
-        self.workspaceId = workspaceId
-        self.workspaceName = workspaceName
+        self.viewModel = viewModel
         self.writesEnabled = writesEnabled
         self.onChanged = onChanged
         super.init(nibName: nil, bundle: nil)
@@ -865,8 +855,7 @@ private final class MemoryDetailViewController: UIViewController {
                 .filter { !$0.isEmpty }
             Task { @MainActor in
                 do {
-                    self.item = try await self.repository.update(
-                        workspaceId: self.workspaceId,
+                    self.item = try await self.viewModel.updateItem(
                         id: self.item.id,
                         content: content,
                         keywords: keywords
@@ -892,7 +881,7 @@ private final class MemoryDetailViewController: UIViewController {
             guard let self else { return }
             Task { @MainActor in
                 do {
-                    try await self.repository.forget(workspaceId: self.workspaceId, id: self.item.id)
+                    try await self.viewModel.forgetItem(id: self.item.id)
                     self.onChanged()
                     self.navigationController?.popViewController(animated: true)
                 } catch {

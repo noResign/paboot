@@ -90,10 +90,7 @@ private func buildKnowledgeSections(
 
 /// K0 knowledge directory browser (read-only on mobile; editing stays on desktop).
 final class KnowledgeListViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
-    private let repository = KnowledgeRepository()
-    private let workspaceRepository = WorkspaceRepository()
-    private let workspaceId: String
-    private let workspaceName: String
+    private let viewModel: KnowledgeListViewModel
 
     private let searchBar = UISearchBar()
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
@@ -106,9 +103,8 @@ final class KnowledgeListViewController: UIViewController, UITableViewDataSource
     private var hasLoaded = false
     private var loadGeneration = 0
 
-    init(workspaceId: String, workspaceName: String) {
-        self.workspaceId = workspaceId
-        self.workspaceName = workspaceName
+    init(workspaceId: String, workspaceName: String, viewModel: KnowledgeListViewModel? = nil) {
+        self.viewModel = viewModel ?? KnowledgeListViewModel(workspaceId: workspaceId, workspaceName: workspaceName)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -184,17 +180,7 @@ final class KnowledgeListViewController: UIViewController, UITableViewDataSource
         }
         Task {
             do {
-                async let docsTask = repository.list(
-                    workspaceId: workspaceId,
-                    status: nil,
-                    verified: nil,
-                    query: activeQuery.isEmpty ? nil : activeQuery
-                )
-                async let instructionsTask: WorkspaceInstructionsDto? = try? await workspaceRepository.instructions(
-                    workspaceId: workspaceId
-                )
-                let docs = try await docsTask
-                let instructions = await instructionsTask
+                let (docs, instructions) = try await viewModel.load(query: activeQuery)
                 guard generation == loadGeneration else { return }
                 hasLoaded = true
                 let nextSections = buildKnowledgeSections(
@@ -273,7 +259,7 @@ final class KnowledgeListViewController: UIViewController, UITableViewDataSource
         tableView.deselectRow(at: indexPath, animated: true)
         switch sections[indexPath.section].items[indexPath.row] {
         case .doc(let doc):
-            let detail = KnowledgeDetailViewController(workspaceId: workspaceId, documentId: doc.id)
+            let detail = KnowledgeDetailViewController(viewModel: viewModel.makeDetailViewModel(documentId: doc.id))
             navigationController?.pushViewController(detail, animated: true)
         case .repoInstructions(let inst):
             let source = inst.source ?? "CLAUDE.md"
@@ -302,28 +288,24 @@ extension KnowledgeListViewController: UISearchBarDelegate {
 
 /// Read-only Markdown body viewer for a knowledge document on iOS.
 final class KnowledgeDetailViewController: UIViewController {
-    private let repository = KnowledgeRepository()
-    private let workspaceId: String?
-    private let documentId: String?
-    private let preloaded: (title: String, path: String, body: String)?
+    private let viewModel: KnowledgeDetailViewModel
 
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private var detail: KnowledgeDocDetailDto?
 
-    init(workspaceId: String, documentId: String) {
-        self.workspaceId = workspaceId
-        self.documentId = documentId
-        self.preloaded = nil
+    init(viewModel: KnowledgeDetailViewModel) {
+        self.viewModel = viewModel
         super.init(nibName: nil, bundle: nil)
     }
 
-    init(title: String, path: String, body: String) {
-        self.workspaceId = nil
-        self.documentId = nil
-        self.preloaded = (title: title, path: path, body: body)
-        super.init(nibName: nil, bundle: nil)
+    convenience init(workspaceId: String, documentId: String) {
+        self.init(viewModel: KnowledgeDetailViewModel(workspaceId: workspaceId, documentId: documentId))
+    }
+
+    convenience init(title: String, path: String, body: String) {
+        self.init(viewModel: KnowledgeDetailViewModel(title: title, path: path, body: body))
     }
 
     @available(*, unavailable)
@@ -380,15 +362,14 @@ final class KnowledgeDetailViewController: UIViewController {
     }
 
     private func load() {
-        if preloaded != nil {
+        if viewModel.preloaded != nil {
             rebuild()
             return
         }
-        guard let workspaceId, let documentId else { return }
         spinner.startAnimating()
         Task {
             do {
-                detail = try await repository.detail(workspaceId: workspaceId, id: documentId)
+                detail = try await viewModel.loadDetail()
                 rebuild()
             } catch {
                 presentError(error)
@@ -402,7 +383,7 @@ final class KnowledgeDetailViewController: UIViewController {
         let docTitle: String
         let docPath: String
         let docBody: String
-        if let preloaded {
+        if let preloaded = viewModel.preloaded {
             docTitle = preloaded.title
             docPath = preloaded.path
             docBody = preloaded.body

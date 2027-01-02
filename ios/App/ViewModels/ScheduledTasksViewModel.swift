@@ -35,16 +35,25 @@ final class ScheduledTasksViewModel {
     @Published private(set) var state = State()
 
     private let repository: ScheduledTaskRepository
+    private let sessionRepository: SessionRepository
     /// When set, only this session's tasks are loaded (opened from a chat).
     private let sessionFilterId: String?
     private var loadGeneration = 0
 
     init(
         repository: ScheduledTaskRepository = ScheduledTaskRepository(),
+        sessionRepository: SessionRepository = SessionRepository(),
         sessionFilterId: String? = nil
     ) {
         self.repository = repository
+        self.sessionRepository = sessionRepository
         self.sessionFilterId = sessionFilterId
+    }
+
+    func loadTargetSessions(workspaceId: String) async -> [SessionDto] {
+        let sessions = (try? await sessionRepository.loadSessions(workspaceId: workspaceId)) ?? []
+        // The reusable task-authoring chat is not a meaningful target.
+        return sessions.filter { $0.purpose == nil }
     }
 
     func load(showLoading: Bool) async {

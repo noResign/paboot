@@ -1,11 +1,14 @@
-import PabootClient
+import Combine
 import PabootProtocol
 import UIKit
 
 /// Sheet for starting a new conversation. The daemon creates the session on the first
-/// `/api/chat` request, so this only chooses workspace / runtime / permission mode.
+/// turn request, so this only chooses workspace / runtime / permission mode.
 final class NewSessionViewController: UIViewController {
     var onStart: ((WorkspaceDto, AgentDto, String) -> Void)?
+
+    private let viewModel: NewSessionViewModel
+    private var cancellables = Set<AnyCancellable>()
 
     private let workspaceButton = UIButton(type: .system)
     private let workspaceHintLabel = UILabel()
@@ -15,11 +18,17 @@ final class NewSessionViewController: UIViewController {
     private let errorLabel = UILabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
 
-    private var agents: [AgentDto] = []
-    private var selectedWorkspace: WorkspaceDto?
-    private var selectedAgent: AgentDto?
-    private var bypassAllowed = true
-    private var permissionOptions = PermissionModeOptions.options(runtime: nil)
+    private var renderedPermissionModes: [String] = []
+
+    init(viewModel: NewSessionViewModel? = nil) {
+        self.viewModel = viewModel ?? NewSessionViewModel()
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -35,7 +44,8 @@ final class NewSessionViewController: UIViewController {
 
         configureViews()
         configureLayout()
-        load()
+        bind()
+        viewModel.load()
     }
 
     private func configureViews() {
@@ -54,7 +64,6 @@ final class NewSessionViewController: UIViewController {
         workspaceHintLabel.numberOfLines = 0
         workspaceHintLabel.isHidden = true
 
-        rebuildPermissionControl(selected: "auto")
         permissionControl.addTarget(self, action: #selector(permissionChanged), for: .valueChanged)
 
         startButton.setTitle("开始会话", for: .normal)
@@ -119,6 +128,61 @@ final class NewSessionViewController: UIViewController {
         ])
     }
 
+    private func bind() {
+        viewModel.$state
+            .receive(on: RunLoop.main)
+            .sink { [weak self] state in
+                self?.render(state)
+            }
+            .store(in: &cancellables)
+    }
+
+    private func render(_ state: NewSessionViewModel.State) {
+        if state.isLoading {
+            spinner.startAnimating()
+        } else {
+            spinner.stopAnimating()
+        }
+
+        errorLabel.text = state.error
+        errorLabel.isHidden = state.error == nil
+
+        if let workspace = state.selectedWorkspace {
+            workspaceButton.setTitle(workspace.displayName, for: .normal)
+            workspaceButton.setTitleColor(Theme.Colors.textPrimary, for: .normal)
+            if let visiblePath = workspace.displayPath {
+                workspaceHintLabel.text = "主目录：\(visiblePath)。其他目录会自动作为附加目录。"
+                workspaceHintLabel.isHidden = false
+            } else {
+                workspaceHintLabel.isHidden = true
+            }
+        }
+
+        if let agent = state.selectedAgent {
+            let identity = RuntimeIdentity.resolve(id: agent.id, fallbackName: agent.name)
+            agentButton.setTitle(identity.displayName, for: .normal)
+            agentButton.setTitleColor(Theme.Colors.textPrimary, for: .normal)
+        }
+        agentButton.menu = makeAgentMenu(agents: state.agents, selected: state.selectedAgent)
+
+        let modes = state.permissionOptions.map(\.mode)
+        if modes != renderedPermissionModes {
+            renderedPermissionModes = modes
+            permissionControl.removeAllSegments()
+            for (index, option) in state.permissionOptions.enumerated() {
+                permissionControl.insertSegment(withTitle: option.title, at: index, animated: false)
+            }
+        }
+        if let index = state.permissionOptions.firstIndex(where: { $0.mode == state.selectedPermissionMode }) {
+            permissionControl.selectedSegmentIndex = index
+        } else {
+            permissionControl.selectedSegmentIndex = UISegmentedControl.noSegment
+        }
+
+        startButton.isEnabled = state.selectedWorkspace != nil && state.selectedAgent != nil
+        startButton.alpha = startButton.isEnabled ? 1 : 0.5
+    }
+
     private func fieldLabel(_ text: String) -> UILabel {
         let label = UILabel()
         label.text = text
@@ -144,98 +208,14 @@ final class NewSessionViewController: UIViewController {
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: Layout.minTouchTarget).isActive = true
     }
 
-    private func load() {
-        spinner.startAnimating()
-        errorLabel.isHidden = true
-
-        Task {
-            defer { spinner.stopAnimating() }
-
-            do {
-                guard let client = DaemonSession.shared.client else {
-                    throw NewSessionLoadError.notConnected
-                }
-
-                async let workspacesRequest = client.api.workspaces()
-                async let agentsRequest = client.api.agents()
-                async let configRequest = client.api.config()
-
-                let workspaces = try await workspacesRequest.workspaces
-                let agents = try await agentsRequest.agents
-                let config = try await configRequest
-
-                // Only runtimes this machine can start; builtin leads.
-                let available = agents.filter { $0.available }
-                let builtin = available.filter { $0.id == "builtin" }
-                let rest = available.filter { $0.id != "builtin" }
-                self.agents = builtin + rest
-
-                selectedWorkspace = workspaces.first(where: {
-                    $0.id == WorkspaceSelection.shared.selectedId
-                }) ?? workspaces.first(where: { $0.isDefault }) ?? workspaces.first
-                // Workspace default wins, then the first available agent.
-                if let preferred = selectedWorkspace?.defaultRuntime {
-                    selectedAgent = agents.first(where: { $0.id == preferred && $0.available })
-                }
-                if selectedAgent == nil {
-                    selectedAgent = agents.first(where: { $0.available })
-                }
-
-                bypassAllowed = config.bypassAllowed
-                let requested = selectedWorkspace?.defaultPermissionMode ?? config.defaultPermissionMode
-                rebuildPermissionControl(
-                    selected: PermissionModeOptions.clamp(requested, bypassAllowed: bypassAllowed)
-                )
-
-                updateButtons()
-            } catch let error as NewSessionLoadError {
-                errorLabel.text = error.errorDescription
-                errorLabel.isHidden = false
-            } catch {
-                errorLabel.text = (error as? LocalizedError)?.errorDescription
-                    ?? error.localizedDescription
-                errorLabel.isHidden = false
-            }
-        }
-    }
-
-    private func updateButtons() {
-        if let workspace = selectedWorkspace {
-            workspaceButton.setTitle(workspace.displayName, for: .normal)
-            workspaceButton.setTitleColor(Theme.Colors.textPrimary, for: .normal)
-            if let visiblePath = workspace.displayPath {
-                workspaceHintLabel.text = "主目录：\(visiblePath)。其他目录会自动作为附加目录。"
-                workspaceHintLabel.isHidden = false
-            } else {
-                workspaceHintLabel.isHidden = true
-            }
-        }
-
-        if let agent = selectedAgent {
-            let identity = RuntimeIdentity.resolve(id: agent.id, fallbackName: agent.name)
-            agentButton.setTitle(identity.displayName, for: .normal)
-            agentButton.setTitleColor(Theme.Colors.textPrimary, for: .normal)
-        }
-        agentButton.menu = makeAgentMenu()
-
-        startButton.isEnabled = selectedWorkspace != nil && selectedAgent != nil
-        startButton.alpha = startButton.isEnabled ? 1 : 0.5
-    }
-
-    private func makeAgentMenu() -> UIMenu {
+    private func makeAgentMenu(agents: [AgentDto], selected: AgentDto?) -> UIMenu {
         let actions = agents.map { agent in
             let identity = RuntimeIdentity.resolve(id: agent.id, fallbackName: agent.name)
             return UIAction(
                 title: identity.displayName,
-                state: agent.id == selectedAgent?.id ? .on : .off
+                state: agent.id == selected?.id ? .on : .off
             ) { [weak self] _ in
-                guard let self else { return }
-                let current = self.currentPermissionMode
-                self.selectedAgent = agent
-                self.rebuildPermissionControl(
-                    selected: PermissionModeOptions.clamp(current, bypassAllowed: self.bypassAllowed)
-                )
-                self.updateButtons()
+                self?.viewModel.selectAgent(agent)
             }
         }
         return UIMenu(
@@ -247,31 +227,7 @@ final class NewSessionViewController: UIViewController {
     }
 
     @objc private func permissionChanged() {
-        updateButtons()
-    }
-
-    private var currentPermissionMode: String {
-        let index = permissionControl.selectedSegmentIndex
-        guard index >= 0, index < permissionOptions.count else { return "auto" }
-        return permissionOptions[index].mode
-    }
-
-    private func rebuildPermissionControl(selected: String) {
-        let options = PermissionModeOptions.options(
-            runtime: selectedAgent?.id,
-            bypassAllowed: bypassAllowed
-        )
-        permissionOptions = options
-        permissionControl.removeAllSegments()
-        for (index, option) in options.enumerated() {
-            permissionControl.insertSegment(withTitle: option.title, at: index, animated: false)
-        }
-        let mode = options.contains(where: { $0.mode == selected }) ? selected : "auto"
-        if let index = options.firstIndex(where: { $0.mode == mode }) {
-            permissionControl.selectedSegmentIndex = index
-        } else {
-            permissionControl.selectedSegmentIndex = UISegmentedControl.noSegment
-        }
+        viewModel.selectPermissionMode(at: permissionControl.selectedSegmentIndex)
     }
 
     @objc private func cancel() {
@@ -279,20 +235,8 @@ final class NewSessionViewController: UIViewController {
     }
 
     private func start() {
-        guard let workspace = selectedWorkspace, let agent = selectedAgent else { return }
-        onStart?(workspace, agent, currentPermissionMode)
-    }
-}
-
-private enum NewSessionLoadError: Error {
-    case notConnected
-}
-
-extension NewSessionLoadError: LocalizedError {
-    var errorDescription: String? {
-        switch self {
-        case .notConnected:
-            return "当前没有连接，请先连接 daemon"
-        }
+        let state = viewModel.state
+        guard let workspace = state.selectedWorkspace, let agent = state.selectedAgent else { return }
+        onStart?(workspace, agent, state.selectedPermissionMode)
     }
 }

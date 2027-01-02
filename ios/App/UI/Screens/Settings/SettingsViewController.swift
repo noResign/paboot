@@ -5,8 +5,18 @@ import UserNotifications
 
 /// Settings tab: 4 grouped cards (连接 / 工作区与能力 / 偏好 / 关于).
 final class SettingsViewController: UIViewController {
-    private lazy var viewModel = SettingsViewModel()
+    private let viewModel: SettingsViewModel
     private var cancellables = Set<AnyCancellable>()
+
+    init(viewModel: SettingsViewModel? = nil) {
+        self.viewModel = viewModel ?? SettingsViewModel()
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
