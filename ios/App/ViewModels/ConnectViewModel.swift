@@ -20,18 +20,19 @@ final class ConnectViewModel {
     private let repository: ConnectRepository
     private let store: ConnectionStore
 
-    init(repository: ConnectRepository = ConnectRepository(), store: ConnectionStore = .shared) {
+    init(repository: ConnectRepository = ConnectRepository(), store: ConnectionStore? = nil) {
+        let resolvedStore = store ?? .shared
         self.repository = repository
-        self.store = store
+        self.store = resolvedStore
 
-        let recent = store.savedConnections.first
+        let recent = resolvedStore.savedConnections.first
         state = State(
             address: recent?.baseUrl ?? "",
-            token: recent.flatMap { store.token(for: $0) } ?? "",
+            token: recent.flatMap { resolvedStore.token(for: $0) } ?? "",
             name: recent?.name ?? "",
             isConnecting: false,
             error: nil,
-            saved: store.savedConnections
+            saved: resolvedStore.savedConnections
         )
     }
 

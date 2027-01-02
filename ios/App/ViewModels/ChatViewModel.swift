@@ -126,6 +126,13 @@ final class ChatViewModel {
         state.title = title ?? (sessionId == nil ? "新会话" : "会话")
     }
 
+    deinit {
+        historyTask?.cancel()
+        loadMoreTask?.cancel()
+        sessionWatchTask?.cancel()
+        roomStreamTask?.cancel()
+    }
+
     var modelLabel: String {
         let activeOption: ModelOptionDto?
         if let model = state.model, !model.isEmpty {
@@ -1051,17 +1058,19 @@ final class ChatViewModel {
         roomStreamTask?.cancel()
         roomStreamGeneration += 1
         let generation = roomStreamGeneration
+        let repository = self.repository
 
         roomStreamTask = Task { [weak self] in
             var attempt = 0
             var cursor = after
             while !Task.isCancelled {
-                guard let self, self.sessionId == sessionId, self.roomStreamGeneration == generation else { return }
+                guard self?.sessionId == sessionId, self?.roomStreamGeneration == generation else { return }
                 var reached = false
                 var fatal = false
                 do {
-                    for try await frame in self.repository.roomStream(sessionId: sessionId, after: cursor) {
-                        if Task.isCancelled || self.roomStreamGeneration != generation { return }
+                    for try await frame in repository.roomStream(sessionId: sessionId, after: cursor) {
+                        if Task.isCancelled { return }
+                        guard let self, self.roomStreamGeneration == generation else { return }
                         reached = true
                         if self.state.reconnecting { self.state.reconnecting = false }
                         if let rs = frame.roomSeq {
@@ -1071,21 +1080,23 @@ final class ChatViewModel {
                         self.handleRoomFrame(sessionId: sessionId, frame: frame)
                     }
                 } catch {
-                    if Task.isCancelled || self.roomStreamGeneration != generation { return }
+                    if Task.isCancelled || self?.roomStreamGeneration != generation { return }
                     if let pabootError = error as? PabootError,
                        case .http(let status, _) = pabootError,
                        status == 401 || status == 403 || status == 404 {
                         fatal = true
                     }
                 }
-                guard !Task.isCancelled, !fatal, self.sessionId == sessionId, self.roomStreamGeneration == generation else {
+                guard !Task.isCancelled, !fatal,
+                      self?.sessionId == sessionId, self?.roomStreamGeneration == generation else {
                     break
                 }
                 attempt = reached ? 0 : attempt + 1
-                if self.state.streaming { self.state.reconnecting = true }
+                if self?.state.streaming == true { self?.state.reconnecting = true }
                 let seconds = min(10, 1 << min(attempt, 4))
                 try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
-                cursor = self.roomCursor ?? cursor
+                guard self != nil else { return }
+                cursor = self?.roomCursor ?? cursor
             }
             if let self, self.roomStreamGeneration == generation {
                 self.roomStreamTask = nil
@@ -1268,15 +1279,17 @@ final class ChatViewModel {
     /// never needs a cursor.
     private func startSessionWatch(sessionId: String) {
         sessionWatchTask?.cancel()
+        let repository = self.repository
         sessionWatchTask = Task { [weak self] in
             var attempt = 0
             while !Task.isCancelled {
-                guard let self, self.sessionId == sessionId else { return }
+                guard self?.sessionId == sessionId else { return }
                 var reached = false
                 var fatal = false
                 do {
-                    for try await event in self.repository.sessionEvents(sessionId: sessionId) {
+                    for try await event in repository.sessionEvents(sessionId: sessionId) {
                         if Task.isCancelled { return }
+                        guard let self, self.sessionId == sessionId else { return }
                         reached = true
                         self.applySessionEvent(event)
                     }
@@ -1288,7 +1301,7 @@ final class ChatViewModel {
                         fatal = true
                     }
                 }
-                guard !Task.isCancelled, !fatal, self.sessionId == sessionId else { return }
+                guard !Task.isCancelled, !fatal, self?.sessionId == sessionId else { return }
                 attempt = reached ? 0 : attempt + 1
                 let seconds = min(10, 1 << min(attempt, 4))
                 try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)

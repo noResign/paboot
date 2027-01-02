@@ -32,5 +32,10 @@ public final class PabootClient {
         self.api = PabootAPI(location: location)
         self.stream = PabootStream(location: location)
     }
+
+    /// Cancels active SSE streams and releases owned transport sessions.
+    public func invalidate() {
+        stream.invalidate()
+    }
 }
 #endif

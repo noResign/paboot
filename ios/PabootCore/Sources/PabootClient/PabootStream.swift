@@ -17,6 +17,11 @@ public final class PabootStream {
         self.sse = sse
     }
 
+    /// Closes active streams and releases the underlying SSE session.
+    public func invalidate() {
+        sse.invalidate()
+    }
+
     public func runStream(runId: String, after: Int64? = nil) -> AsyncThrowingStream<SSEFrame, Error> {
         var query: [URLQueryItem] = []
         if let after {

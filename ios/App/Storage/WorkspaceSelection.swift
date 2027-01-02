@@ -3,6 +3,7 @@ import Foundation
 /// The workspace selected for the session/file screens. Client-side only; never written back
 /// to the daemon. Persisted so the same workspace is selected after relaunch, and validated
 /// against `/api/workspaces` on every load (the daemon may have been changed or replaced).
+@MainActor
 final class WorkspaceSelection {
     static let shared = WorkspaceSelection()
 

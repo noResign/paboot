@@ -573,7 +573,7 @@ final class TaskEditorViewController: UIViewController {
     private var preset: String
     private var selectedDays: Set<Int>
 
-    private let timeFormatter: DateFormatter = {
+    private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "HH:mm"
@@ -595,11 +595,8 @@ final class TaskEditorViewController: UIViewController {
             ?? task.sessionId
             ?? "首次触发时新建会话"
 
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "HH:mm"
         let text = presetDto?.time ?? "09:00"
-        if let parsed = formatter.date(from: text) {
+        if let parsed = Self.timeFormatter.date(from: text) {
             let parts = Calendar.current.dateComponents([.hour, .minute], from: parsed)
             var today = Calendar.current.dateComponents([.year, .month, .day], from: Date())
             today.hour = parts.hour
@@ -859,7 +856,7 @@ final class TaskEditorViewController: UIViewController {
             sessionId: targetSessionId,
             runtime: task.runtime,
             preset: preset,
-            time: timeFormatter.string(from: timePicker.date),
+            time: Self.timeFormatter.string(from: timePicker.date),
             days: selectedDays.sorted(),
             every: Int(everyField.text ?? "") ?? 6
         )

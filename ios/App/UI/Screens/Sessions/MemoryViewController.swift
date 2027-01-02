@@ -41,9 +41,7 @@ private func memoryAuthorityLabel(_ item: MemoryItemDto) -> String {
 
 private func memoryDateLabel(_ timestamp: Int64?) -> String {
     guard let timestamp, timestamp > 0 else { return "—" }
-    let formatter = DateFormatter()
-    formatter.dateFormat = "yyyy-MM-dd"
-    return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(timestamp) / 1000))
+    return Formatters.yearMonthDay(fromMilliseconds: timestamp)
 }
 
 private struct MemorySourceOption: Equatable {

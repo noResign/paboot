@@ -10,7 +10,12 @@ final class ChatViewController: UIViewController {
     private let viewModel: ChatViewModel
     var sessionIdentifier: String? { viewModel.state.sessionId }
     private var cancellables = Set<AnyCancellable>()
-    private var attachmentImageCache: [String: UIImage] = [:]
+    private let attachmentImageCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 64
+        cache.totalCostLimit = 50 * 1024 * 1024
+        return cache
+    }()
 
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let bottomBar = ChatBottomBar()
@@ -133,14 +138,21 @@ final class ChatViewController: UIViewController {
         isUpdatingBottomInset = false
     }
 
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // Tear down only once the pop/dismiss actually completed; a cancelled interactive
+        // swipe-back fires viewWillDisappear with isMovingFromParent == true.
         if isMovingFromParent || isBeingDismissed {
             if isRecordingVoice { endVoice(cancelled: true) }
             voiceTask?.cancel()
             voiceTask = nil
             viewModel.detach()
         }
+    }
+
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        attachmentImageCache.removeAllObjects()
     }
 
     // MARK: - Voice input
@@ -615,19 +627,34 @@ final class ChatViewController: UIViewController {
                         completion(nil)
                         return
                     }
-                    if let cached = self.attachmentImageCache[id] {
+                    let cacheKey = id as NSString
+                    if let cached = self.attachmentImageCache.object(forKey: cacheKey) {
                         completion(cached)
                         return
                     }
-                    Task {
-                        guard
-                            let data = await self.viewModel.attachmentData(id: id),
-                            let image = UIImage(data: data)
-                        else {
+                    Task { [weak self] in
+                        guard let self, let data = await self.viewModel.attachmentData(id: id) else {
                             completion(nil)
                             return
                         }
-                        self.attachmentImageCache[id] = image
+                        let decoded = await Task.detached(priority: .userInitiated) { () -> (UIImage, Int)? in
+                            guard let image = UIImage(data: data) else { return nil }
+                            let prepared = image.preparingForDisplay() ?? image
+                            let cost: Int
+                            if let cgImage = prepared.cgImage {
+                                cost = cgImage.bytesPerRow * cgImage.height
+                            } else {
+                                cost = Int(
+                                    prepared.size.width * prepared.size.height * prepared.scale * prepared.scale * 4
+                                )
+                            }
+                            return (prepared, max(cost, 1))
+                        }.value
+                        guard let (image, cost) = decoded else {
+                            completion(nil)
+                            return
+                        }
+                        self.attachmentImageCache.setObject(image, forKey: cacheKey, cost: cost)
                         completion(image)
                     }
                 }

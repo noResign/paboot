@@ -7,6 +7,7 @@ import PabootProtocol
 /// - at most 5 recent connections, newest first;
 /// - the same daemon reached through a different address is one entry (`serverId` dedupe);
 /// - older daemons without `serverId` fall back to deduping by base URL.
+@MainActor
 final class ConnectionStore {
     static let shared = ConnectionStore()
 

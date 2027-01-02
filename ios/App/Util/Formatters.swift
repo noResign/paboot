@@ -31,6 +31,33 @@ enum Formatters {
         return formatter
     }()
 
+    private static let isoDate: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    private static let monthDayClock: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = "MM-dd HH:mm"
+        return formatter
+    }()
+
+    /// `yyyy-MM-dd` in local time for epoch milliseconds.
+    static func yearMonthDay(fromMilliseconds milliseconds: Int64) -> String {
+        guard milliseconds > 0 else { return "—" }
+        return isoDate.string(from: Date(timeIntervalSince1970: TimeInterval(milliseconds) / 1000))
+    }
+
+    /// `MM-dd HH:mm` in local time for epoch milliseconds.
+    static func monthDayTime(fromMilliseconds milliseconds: Int64) -> String {
+        monthDayClock.string(from: Date(timeIntervalSince1970: TimeInterval(milliseconds) / 1000))
+    }
+
     /// Sent-at stamp for a user message: clock today, a date prefix before that.
     /// Unlike `relativeTime`, it answers "几点发的" once a transcript spans days.
     static func messageTime(fromMilliseconds milliseconds: Int64) -> String {

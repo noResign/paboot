@@ -33,6 +33,8 @@ public final class HTTPClient {
                 throw PabootError.http(status: http.statusCode, error: apiError)
             }
             return (data, http)
+        } catch is CancellationError {
+            throw PabootError.cancelled
         } catch let error as PabootError {
             throw error
         } catch let error as URLError where error.code == .cancelled {

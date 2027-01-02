@@ -251,9 +251,7 @@ private func todoPriorityLabel(_ value: String) -> String {
 }
 
 private func todoDueLabel(_ ms: Int64) -> String {
-    let formatter = DateFormatter()
-    formatter.dateFormat = "MM-dd HH:mm"
-    return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
+    Formatters.monthDayTime(fromMilliseconds: ms)
 }
 
 private func todoIsOverdue(_ todo: TodoDto) -> Bool {

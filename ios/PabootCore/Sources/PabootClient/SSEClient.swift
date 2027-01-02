@@ -8,10 +8,12 @@ import PabootProtocol
 /// the stream — it does **not** cancel the run on the daemon; use `POST /api/runs/:id/cancel`.
 public final class SSEClient {
     private let session: URLSession
+    private let ownsSession: Bool
 
     public init(session: URLSession? = nil) {
         if let session {
             self.session = session
+            self.ownsSession = false
             return
         }
         let configuration = URLSessionConfiguration.default
@@ -20,6 +22,19 @@ public final class SSEClient {
         configuration.timeoutIntervalForResource = 60 * 60 * 24 * 7
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         self.session = URLSession(configuration: configuration)
+        self.ownsSession = true
+    }
+
+    deinit {
+        if ownsSession {
+            session.finishTasksAndInvalidate()
+        }
+    }
+
+    /// Immediately cancels all active SSE connections and releases the owned `URLSession`.
+    public func invalidate() {
+        guard ownsSession else { return }
+        session.invalidateAndCancel()
     }
 
     public func stream(_ request: URLRequest) -> AsyncThrowingStream<SSEEvent, Error> {
