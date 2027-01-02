@@ -91,7 +91,6 @@ final class ChatQuestionCardView: ChatBlockView {
         answered = block.answered
 
         render()
-        notifyEnclosingTableHeightChanged(animated: false)
     }
 
     private var allAnswered: Bool {

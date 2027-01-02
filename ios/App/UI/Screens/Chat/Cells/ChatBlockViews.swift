@@ -4,6 +4,11 @@ import PabootProtocol
 import UIKit
 
 
+enum AssistantRenderItem {
+    case block(ContentBlock)
+    case tools([ToolUseBlock])
+}
+
 class ChatBlockView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -21,6 +26,8 @@ class ChatBlockView: UIView {
     }
 
     func update(block: ContentBlock, streaming: Bool) {}
+
+    func prepareForReuse() {}
 
     func applyCardBorder() {
         layer.borderColor = Theme.Colors.border.resolvedColor(with: traitCollection).cgColor
@@ -73,6 +80,12 @@ final class ChatTextBlockView: ChatBlockView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func prepareForReuse() {
+        pendingRender?.cancel()
+        pendingRender = nil
+        pendingText = nil
+    }
+
     override func update(block: ContentBlock, streaming: Bool) {
         guard case .text(let text) = block else { return }
         guard text != displayedText else {
@@ -87,17 +100,17 @@ final class ChatTextBlockView: ChatBlockView {
         guard streaming else {
             pendingRender?.cancel()
             pendingRender = nil
-            renderPendingText()
+            renderPendingText(notifyHeight: false)
             return
         }
 
         let elapsed = Date.timeIntervalSinceReferenceDate - lastRenderTime
         if elapsed >= Self.streamingInterval {
-            renderPendingText()
+            renderPendingText(notifyHeight: false)
             return
         }
         guard pendingRender == nil else { return }
-        let item = DispatchWorkItem { [weak self] in self?.renderPendingText() }
+        let item = DispatchWorkItem { [weak self] in self?.renderPendingText(notifyHeight: true) }
         pendingRender = item
         DispatchQueue.main.asyncAfter(
             deadline: .now() + (Self.streamingInterval - elapsed),
@@ -105,7 +118,7 @@ final class ChatTextBlockView: ChatBlockView {
         )
     }
 
-    private func renderPendingText() {
+    private func renderPendingText(notifyHeight: Bool) {
         pendingRender = nil
         guard let text = pendingText, text != displayedText else { return }
         pendingText = nil
@@ -116,9 +129,12 @@ final class ChatTextBlockView: ChatBlockView {
             stack.addArrangedSubview(documentView)
         }
         documentView.update(markdown: text)
-        // Re-query the row height, but never animate a streamed sample: that height
-        // animation on every tick is what makes the transcript shimmer.
-        notifyEnclosingTableHeightChanged(animated: false)
+        // Only notify the table when a deferred streaming sample fires outside
+        // `cellForRowAt` / `reconfigureItems`; synchronous cell configuration is
+        // already measured by UIKit without needing `beginUpdates`/`endUpdates`.
+        if notifyHeight {
+            notifyEnclosingTableHeightChanged(animated: false)
+        }
     }
 
     deinit {
@@ -168,6 +184,11 @@ final class ChatThinkingBlockView: ChatBlockView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func prepareForReuse() {
+        spinner.stopAnimating()
+        displayedActive = nil
+    }
+
     override func update(block: ContentBlock, streaming: Bool) {
         guard case .thinking(let block) = block else { return }
         guard block.active != displayedActive else { return }
@@ -178,8 +199,6 @@ final class ChatThinkingBlockView: ChatBlockView {
             spinner.stopAnimating()
         }
         updateHeader(active: block.active)
-        // Hiding the spinner changes the header height by a couple of points.
-        notifyEnclosingTableHeightChanged(animated: false)
     }
 
     private func updateHeader(active: Bool) {
@@ -218,7 +237,6 @@ final class ChatNoticeView: ChatBlockView {
         guard case .notice(let text) = block, text != displayedText else { return }
         displayedText = text
         label.text = text
-        notifyEnclosingTableHeightChanged(animated: false)
     }
 }
 

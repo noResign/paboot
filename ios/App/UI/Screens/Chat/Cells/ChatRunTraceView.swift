@@ -28,8 +28,10 @@ final class ChatRunTraceView: UIView {
 
     private var currentTraceKey: String?
     private var userExpanded: Bool?
+    var onToggleExpanded: ((Bool) -> Void)?
     private var lastTraceBlocks: [ContentBlock] = []
     private var lastTodos: [TodoItem] = []
+    private var renderedTodos: [TodoItem] = []
     private var lastLive = false
     private var itemViews: [ChatBlockView] = []
     private var itemKinds: [String] = []
@@ -175,6 +177,7 @@ final class ChatRunTraceView: UIView {
         userExpanded = nil
         lastTraceBlocks = []
         lastTodos = []
+        renderedTodos = []
         lastLive = false
         stepsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         treeStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -190,11 +193,14 @@ final class ChatRunTraceView: UIView {
         traceBlocks: [ContentBlock],
         allBlocks: [ContentBlock],
         todos: [TodoItem],
-        live: Bool
+        live: Bool,
+        expandedOverride: Bool? = nil
     ) {
         if currentTraceKey != traceKey {
             currentTraceKey = traceKey
-            userExpanded = nil
+            userExpanded = expandedOverride
+        } else if let expandedOverride {
+            userExpanded = expandedOverride
         }
         lastTraceBlocks = traceBlocks
         lastTodos = todos
@@ -221,7 +227,6 @@ final class ChatRunTraceView: UIView {
             stepsCountLabel.text = "\(done)/\(todos.count) 步"
             stepsCountLabel.textColor = allDone ? Theme.Colors.textSecondary : Theme.Colors.textPrimary
             stepsPill.isHidden = false
-            rebuildSteps(todos)
         }
 
         applyVisibility(notify: false)
@@ -240,6 +245,10 @@ final class ChatRunTraceView: UIView {
         stepsCard.isHidden = !showSteps
         treeContainer.isHidden = !showTree
 
+        if showSteps, renderedTodos != lastTodos {
+            rebuildSteps(lastTodos)
+            renderedTodos = lastTodos
+        }
         if showTree {
             syncTreeItems(lastTraceBlocks, streaming: lastLive)
         }
@@ -259,6 +268,9 @@ final class ChatRunTraceView: UIView {
             userExpanded = false
         } else {
             userExpanded = true
+        }
+        if let expanded = userExpanded {
+            onToggleExpanded?(expanded)
         }
         applyVisibility(notify: true)
     }

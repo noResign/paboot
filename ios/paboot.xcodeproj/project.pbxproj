@@ -53,6 +53,14 @@
 			);
 			sourceTree = "<group>";
 		};
+		AAAA00000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				AAAA00000000000000000013 /* paboot.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
 		AAAA00000000000000000005 /* Config */ = {
 			isa = PBXGroup;
 			children = (
@@ -62,14 +70,6 @@
 				AAAA00000000000000000023 /* Local.xcconfig.example */,
 			);
 			path = Config;
-			sourceTree = "<group>";
-		};
-		AAAA00000000000000000003 /* Products */ = {
-			isa = PBXGroup;
-			children = (
-				AAAA00000000000000000013 /* paboot.app */,
-			);
-			name = Products;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */

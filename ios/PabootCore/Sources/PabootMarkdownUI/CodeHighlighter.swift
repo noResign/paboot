@@ -27,12 +27,23 @@ public enum CodeHighlighter {
 
         let profile = LanguageProfile.forLanguage(language)
         let chars = Array(code)
+        // Precompute UTF-16 offsets in one O(n) pass so token highlighting stays O(1)
+        // per range instead of calling String.index(_:offsetBy:) (O(n)) per token.
+        var utf16Offsets = [Int]()
+        utf16Offsets.reserveCapacity(chars.count + 1)
+        var utf16Cursor = 0
+        utf16Offsets.append(0)
+        for ch in chars {
+            utf16Cursor += ch.utf16.count
+            utf16Offsets.append(utf16Cursor)
+        }
+        let lineCommentChars = profile.lineComments.map(Array.init)
+        let blockCommentChars = profile.blockComments.map { (start: Array($0.start), end: Array($0.end)) }
         var index = 0
 
         func nsRange(_ start: Int, _ end: Int) -> NSRange {
-            let lower = code.index(code.startIndex, offsetBy: start)
-            let upper = code.index(code.startIndex, offsetBy: end)
-            return NSRange(lower..<upper, in: code)
+            let loc = utf16Offsets[start]
+            return NSRange(location: loc, length: utf16Offsets[end] - loc)
         }
 
         func apply(_ color: UIColor, from start: Int, to end: Int) {
@@ -47,16 +58,14 @@ public enum CodeHighlighter {
         while index < chars.count {
             let character = chars[index]
 
-            if let marker = profile.lineComments.first(
-                where: { matches(chars, at: index, marker: $0) }
-            ) {
+            if lineCommentChars.contains(where: { matches(chars, at: index, marker: $0) }) {
                 let end = lineEnd(chars, from: index)
                 apply(commentColor, from: index, to: end)
                 index = end
                 continue
             }
 
-            if let block = profile.blockComments.first(
+            if let block = blockCommentChars.first(
                 where: { matches(chars, at: index, marker: $0.start) }
             ) {
                 let end = blockEnd(chars, from: index + block.start.count, marker: block.end)
@@ -111,13 +120,12 @@ public enum CodeHighlighter {
     private static func matches(
         _ chars: [Character],
         at index: Int,
-        marker: String
+        marker: [Character]
     ) -> Bool {
-        let markerChars = Array(marker)
-        guard !markerChars.isEmpty, index + markerChars.count <= chars.count else {
+        guard !marker.isEmpty, index + marker.count <= chars.count else {
             return false
         }
-        for offset in 0..<markerChars.count where chars[index + offset] != markerChars[offset] {
+        for offset in 0..<marker.count where chars[index + offset] != marker[offset] {
             return false
         }
         return true
@@ -134,13 +142,12 @@ public enum CodeHighlighter {
     private static func blockEnd(
         _ chars: [Character],
         from start: Int,
-        marker: String
+        marker: [Character]
     ) -> Int {
-        let markerChars = Array(marker)
         var index = start
         while index < chars.count {
             if matches(chars, at: index, marker: marker) {
-                return index + markerChars.count
+                return index + marker.count
             }
             index += 1
         }

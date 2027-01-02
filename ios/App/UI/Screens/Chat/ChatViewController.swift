@@ -1,5 +1,6 @@
 import AVFoundation
 import Combine
+import PabootMarkdownUI
 import PabootProtocol
 import PhotosUI
 import UIKit
@@ -40,8 +41,13 @@ final class ChatViewController: UIViewController {
     weak var voiceToastView: UIView?
 
     private var dataSource: UITableViewDiffableDataSource<String, String>!
-    private var messagesByID: [String: ChatUiMessage] = [:]
-    private var lastMessageIDs: [String] = []
+    private let markdownStyle = AppMarkdownStyle.transcript()
+    private var rowsByID: [String: ChatTranscriptRow] = [:]
+    private var lastRowIDs: [String] = []
+    private var lastRowFingerprints: [String: Int] = [:]
+    private var expandedTraceKeys: [String: Bool] = [:]
+    private var cachedRowHeights: [String: CGFloat] = [:]
+    private var cachedRowHeightWidth: CGFloat = 0
     private var hasRenderedOnce = false
     private var lastHistoryPrependNonce = 0
     private var isFollowingBottom = true
@@ -112,6 +118,10 @@ final class ChatViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if abs(tableView.bounds.width - cachedRowHeightWidth) > 0.5 {
+            cachedRowHeightWidth = tableView.bounds.width
+            cachedRowHeights.removeAll(keepingCapacity: true)
+        }
         guard bottomStack != nil, !isUpdatingBottomInset else { return }
         let overlap = max(0, tableView.frame.maxY - bottomStack.frame.minY)
         let inset = overlap + Spacing.md
@@ -190,12 +200,48 @@ final class ChatViewController: UIViewController {
             forCellReuseIdentifier: UserMessageCell.reuseIdentifier
         )
         tableView.register(
-            AssistantMessageCell.self,
-            forCellReuseIdentifier: AssistantMessageCell.reuseIdentifier
-        )
-        tableView.register(
             ContextResetDividerCell.self,
             forCellReuseIdentifier: ContextResetDividerCell.reuseIdentifier
+        )
+        tableView.register(
+            AssistantHeaderCell.self,
+            forCellReuseIdentifier: AssistantHeaderCell.reuseIdentifier
+        )
+        tableView.register(
+            MarkdownTextCell.self,
+            forCellReuseIdentifier: MarkdownTextCell.reuseIdentifier
+        )
+        tableView.register(
+            MarkdownCodeCell.self,
+            forCellReuseIdentifier: MarkdownCodeCell.reuseIdentifier
+        )
+        tableView.register(
+            MarkdownTableCell.self,
+            forCellReuseIdentifier: MarkdownTableCell.reuseIdentifier
+        )
+        tableView.register(
+            MarkdownRuleCell.self,
+            forCellReuseIdentifier: MarkdownRuleCell.reuseIdentifier
+        )
+        tableView.register(
+            AssistantThinkingCell.self,
+            forCellReuseIdentifier: AssistantThinkingCell.reuseIdentifier
+        )
+        tableView.register(
+            AssistantToolsCell.self,
+            forCellReuseIdentifier: AssistantToolsCell.reuseIdentifier
+        )
+        tableView.register(
+            AssistantQuestionCell.self,
+            forCellReuseIdentifier: AssistantQuestionCell.reuseIdentifier
+        )
+        tableView.register(
+            AssistantNoticeCell.self,
+            forCellReuseIdentifier: AssistantNoticeCell.reuseIdentifier
+        )
+        tableView.register(
+            AssistantFooterCell.self,
+            forCellReuseIdentifier: AssistantFooterCell.reuseIdentifier
         )
         tableView.delegate = self
         configureHistoryHeader()
@@ -449,12 +495,14 @@ final class ChatViewController: UIViewController {
         dataSource = UITableViewDiffableDataSource<String, String>(
             tableView: tableView
         ) { [weak self] tableView, indexPath, id in
-            guard let self, let message = self.messagesByID[id] else {
+            guard let self, let row = self.rowsByID[id] else {
                 return UITableViewCell()
             }
 
-            switch message.role {
-            case .user:
+            let contentWidth = max(tableView.bounds.width - Spacing.md * 2, 1)
+
+            switch row.kind {
+            case .user(let message):
                 let cell = tableView.dequeueReusableCell(
                     withIdentifier: UserMessageCell.reuseIdentifier,
                     for: indexPath
@@ -501,25 +549,127 @@ final class ChatViewController: UIViewController {
                 }
                 return cell
 
-            case .assistant:
+            case .divider(let text):
                 let cell = tableView.dequeueReusableCell(
-                    withIdentifier: AssistantMessageCell.reuseIdentifier,
+                    withIdentifier: ContextResetDividerCell.reuseIdentifier,
                     for: indexPath
-                ) as! AssistantMessageCell
-                let forwardText = message.blocks.compactMap { block -> String? in
-                    guard case .text(let t) = block else { return nil }
-                    let trimmed = t.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return trimmed.isEmpty ? nil : trimmed
-                }.joined(separator: "\n\n")
-                let forwardAction: (() -> Void)? = (self.viewModel.state.sessionId != nil && !forwardText.isEmpty) ? { [weak self] in
-                    guard let self else { return }
-                    let speaker = message.agentName ?? self.viewModel.roomAgents.state.directAgentName
-                    self.presentForwardSheet(speakerName: speaker, conclusion: forwardText)
-                } : nil
+                ) as! ContextResetDividerCell
+                cell.configure(text: text)
+                return cell
+
+            case .assistantHeader(
+                let traceKey,
+                let agentId,
+                let agentName,
+                let traceBlocks,
+                let allBlocks,
+                let todos,
+                let live
+            ):
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: AssistantHeaderCell.reuseIdentifier,
+                    for: indexPath
+                ) as! AssistantHeaderCell
                 cell.configure(
-                    message: message,
+                    traceKey: traceKey,
+                    agentId: agentId,
+                    agentName: agentName,
+                    traceBlocks: traceBlocks,
+                    allBlocks: allBlocks,
+                    todos: todos,
+                    live: live,
+                    expandedOverride: self.expandedTraceKeys[traceKey],
+                    topPadding: row.topPadding,
+                    bottomPadding: row.bottomPadding
+                ) { [weak self] expanded in
+                    self?.expandedTraceKeys[traceKey] = expanded
+                    self?.cachedRowHeights.removeValue(forKey: row.id)
+                }
+                return cell
+
+            case .markdownText(let attributed):
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: MarkdownTextCell.reuseIdentifier,
+                    for: indexPath
+                ) as! MarkdownTextCell
+                cell.configure(
+                    attributedText: attributed,
+                    topPadding: row.topPadding,
+                    bottomPadding: row.bottomPadding
+                )
+                return cell
+
+            case .markdownCode(_, _, let highlighted):
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: MarkdownCodeCell.reuseIdentifier,
+                    for: indexPath
+                ) as! MarkdownCodeCell
+                cell.configure(
+                    highlighted: highlighted,
+                    availableWidth: contentWidth,
+                    topPadding: row.topPadding,
+                    bottomPadding: row.bottomPadding
+                )
+                return cell
+
+            case .markdownTable(let headers, let rows, let columnWidths, let height):
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: MarkdownTableCell.reuseIdentifier,
+                    for: indexPath
+                ) as! MarkdownTableCell
+                cell.configure(
+                    headers: headers,
+                    rows: rows,
+                    columnWidths: columnWidths,
+                    height: height,
+                    topPadding: row.topPadding,
+                    bottomPadding: row.bottomPadding
+                )
+                return cell
+
+            case .markdownRule:
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: MarkdownRuleCell.reuseIdentifier,
+                    for: indexPath
+                ) as! MarkdownRuleCell
+                cell.configure(topPadding: row.topPadding, bottomPadding: row.bottomPadding)
+                return cell
+
+            case .assistantThinking(let block):
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: AssistantThinkingCell.reuseIdentifier,
+                    for: indexPath
+                ) as! AssistantThinkingCell
+                cell.configure(
+                    block: block,
+                    topPadding: row.topPadding,
+                    bottomPadding: row.bottomPadding
+                )
+                return cell
+
+            case .assistantTools(let tools):
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: AssistantToolsCell.reuseIdentifier,
+                    for: indexPath
+                ) as! AssistantToolsCell
+                cell.configure(
+                    tools: tools,
                     streaming: self.viewModel.state.streaming,
-                    onForward: forwardAction
+                    topPadding: row.topPadding,
+                    bottomPadding: row.bottomPadding
+                )
+                return cell
+
+            case .assistantQuestion(let block, let streaming):
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: AssistantQuestionCell.reuseIdentifier,
+                    for: indexPath
+                ) as! AssistantQuestionCell
+                cell.configure(
+                    block: block,
+                    streaming: streaming,
+                    topPadding: row.topPadding,
+                    bottomPadding: row.bottomPadding
                 ) { [weak self] toolUseId, text, answers in
                     guard let self else { return }
                     self.isFollowingBottom = true
@@ -532,16 +682,33 @@ final class ChatViewController: UIViewController {
                 }
                 return cell
 
-            case .divider:
+            case .assistantNotice(let text):
                 let cell = tableView.dequeueReusableCell(
-                    withIdentifier: ContextResetDividerCell.reuseIdentifier,
+                    withIdentifier: AssistantNoticeCell.reuseIdentifier,
                     for: indexPath
-                ) as! ContextResetDividerCell
-                cell.configure(text: message.text.isEmpty ? "上下文已清空" : message.text)
+                ) as! AssistantNoticeCell
+                cell.configure(text: text, topPadding: row.topPadding, bottomPadding: row.bottomPadding)
+                return cell
+
+            case .assistantFooter(let error, let canForward, let speaker, let forwardText):
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: AssistantFooterCell.reuseIdentifier,
+                    for: indexPath
+                ) as! AssistantFooterCell
+                let action: (() -> Void)? = canForward ? { [weak self] in
+                    self?.presentForwardSheet(speakerName: speaker, conclusion: forwardText)
+                } : nil
+                cell.configure(
+                    error: error,
+                    canForward: canForward,
+                    topPadding: row.topPadding,
+                    bottomPadding: row.bottomPadding,
+                    onForward: action
+                )
                 return cell
             }
         }
-        dataSource.defaultRowAnimation = .fade
+        dataSource.defaultRowAnimation = .none
     }
 
     private func bind() {
@@ -678,17 +845,43 @@ final class ChatViewController: UIViewController {
 
         updateHistoryHeader(state)
 
-        messagesByID = Dictionary(
-            state.messages.map { ($0.id, $0) },
+        let rows = ChatTranscriptRowBuilder.build(
+            messages: state.messages,
+            streaming: state.streaming,
+            hasSession: state.sessionId != nil,
+            directAgentName: viewModel.roomAgents.state.directAgentName,
+            style: markdownStyle
+        )
+
+        rowsByID = Dictionary(
+            rows.map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
 
-        let ids = state.messages.map(\.id)
-        if ids != lastMessageIDs {
-            lastMessageIDs = ids
+        let ids = rows.map(\.id)
+        let newFingerprints = Dictionary(
+            rows.map { ($0.id, $0.fingerprint) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        var changedExistingIDs: [String] = []
+        let previousIDSet = Set(lastRowIDs)
+        for row in rows where previousIDSet.contains(row.id) {
+            if lastRowFingerprints[row.id] != row.fingerprint {
+                changedExistingIDs.append(row.id)
+                cachedRowHeights.removeValue(forKey: row.id)
+            }
+        }
+
+        if ids != lastRowIDs {
+            lastRowIDs = ids
+            lastRowFingerprints = newFingerprints
             var snapshot = NSDiffableDataSourceSnapshot<String, String>()
             snapshot.appendSections(["messages"])
             snapshot.appendItems(ids, toSection: "messages")
+            if !changedExistingIDs.isEmpty {
+                snapshot.reconfigureItems(changedExistingIDs)
+            }
             if didPrepend {
                 isScrollingToBottom = true
                 UIView.performWithoutAnimation {
@@ -708,16 +901,17 @@ final class ChatViewController: UIViewController {
                 }
                 isScrollingToBottom = false
             } else {
-                dataSource.apply(snapshot, animatingDifferences: hasRenderedOnce) { [weak self] in
+                dataSource.apply(snapshot, animatingDifferences: false) { [weak self] in
                     guard let self, self.canAutoScroll else { return }
                     self.scrollToBottom()
                     self.alignToBottomAfterLayoutSettles()
                 }
             }
             hasRenderedOnce = true
-        } else if let last = ids.last {
+        } else if !changedExistingIDs.isEmpty {
+            lastRowFingerprints = newFingerprints
             var snapshot = dataSource.snapshot()
-            snapshot.reconfigureItems([last])
+            snapshot.reconfigureItems(changedExistingIDs)
             dataSource.apply(snapshot, animatingDifferences: false) { [weak self] in
                 guard let self, self.canAutoScroll else { return }
                 self.scrollToBottom()
@@ -761,14 +955,14 @@ final class ChatViewController: UIViewController {
     }
 
     private func scrollToBottom() {
-        guard !lastMessageIDs.isEmpty, !isScrollingToBottom else { return }
+        guard !lastRowIDs.isEmpty, !isScrollingToBottom else { return }
         isScrollingToBottom = true
         defer { isScrollingToBottom = false }
 
         tableView.layoutIfNeeded()
         guard abs(tableView.contentOffset.y - contentEnd()) > 0.5 else { return }
         // Resolve estimated row heights at the destination before aligning the end.
-        if let last = dataSource.indexPath(for: lastMessageIDs.last!) {
+        if let last = dataSource.indexPath(for: lastRowIDs.last!) {
             tableView.scrollToRow(at: last, at: .bottom, animated: false)
             tableView.layoutIfNeeded()
         }
@@ -792,12 +986,103 @@ final class ChatViewController: UIViewController {
 }
 
 extension ChatViewController: UITableViewDelegate {
+    func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
+        guard let id = dataSource.itemIdentifier(for: indexPath) else { return 64 }
+        if let cached = cachedRowHeights[id] {
+            return cached
+        }
+        guard let row = rowsByID[id] else { return 64 }
+        let contentWidth = max(tableView.bounds.width - Spacing.md * 2, 1)
+        let padding = row.topPadding + row.bottomPadding
+        let estimated: CGFloat
+
+        switch row.kind {
+        case .divider:
+            estimated = 36
+
+        case .user(let message):
+            let maxBubbleTextWidth = max(tableView.bounds.width - 56 - Spacing.md - 26, 80)
+            let rect = (message.text as NSString).boundingRect(
+                with: CGSize(width: maxBubbleTextWidth, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: Typography.body],
+                context: nil
+            )
+            let attachmentsHeight: CGFloat = message.attachmentIds.isEmpty ? 0 : 72
+            estimated = ceil(rect.height) + 46 + attachmentsHeight
+
+        case .assistantHeader(let traceKey, _, let agentName, _, _, let todos, let live):
+            var height = padding + 22
+            if agentName != nil { height += 20 }
+            let open = expandedTraceKeys[traceKey] ?? false
+            if open { height += 160 }
+            else if live && !todos.isEmpty { height += min(220, CGFloat(todos.count) * 26 + 24) }
+            estimated = height
+
+        case .markdownText(let attributed):
+            let rect = attributed.boundingRect(
+                with: CGSize(width: contentWidth, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                context: nil
+            )
+            estimated = ceil(rect.height) + padding
+
+        case .markdownCode(_, _, let highlighted):
+            estimated = MarkdownCodeBlockView.measureHeight(for: highlighted, containerWidth: contentWidth) + padding
+
+        case .markdownTable(_, _, _, let height):
+            estimated = max(height, 36) + padding
+
+        case .markdownRule:
+            estimated = 1 + max(row.topPadding, 6) + max(row.bottomPadding, 6)
+
+        case .assistantThinking:
+            estimated = 42 + padding
+
+        case .assistantTools:
+            estimated = 48 + padding
+
+        case .assistantQuestion:
+            estimated = 160 + padding
+
+        case .assistantNotice:
+            estimated = 28 + padding
+
+        case .assistantFooter(let error, let canForward, _, _):
+            var height = padding
+            if let error, !error.isEmpty { height += 24 }
+            if canForward { height += 28 }
+            estimated = max(height, 28)
+        }
+
+        if tableView.bounds.width > 0 {
+            cachedRowHeights[id] = estimated
+        }
+        return estimated
+    }
+
+    func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        guard let id = dataSource.itemIdentifier(for: indexPath) else { return }
+        let height = cell.bounds.height
+        if height > 0 {
+            cachedRowHeights[id] = height
+        }
+    }
+
+    func tableView(_ tableView: UITableView, didEndDisplaying cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        guard let id = dataSource.itemIdentifier(for: indexPath) else { return }
+        let height = cell.bounds.height
+        if height > 0 {
+            cachedRowHeights[id] = height
+        }
+    }
+
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
         guard scrollView === tableView else { return true }
         // A status-bar tap scrolls without dragging or decelerating; treat it as
         // a user scroll so the next layout or render does not snap back.
         isFollowingBottom = false
-        jumpButton.isHidden = lastMessageIDs.isEmpty
+        jumpButton.isHidden = lastRowIDs.isEmpty
         return true
     }
 
@@ -812,7 +1097,7 @@ extension ChatViewController: UITableViewDelegate {
             - tableView.contentOffset.y
             - tableView.bounds.height
         isFollowingBottom = distance < 80
-        jumpButton.isHidden = isFollowingBottom || lastMessageIDs.isEmpty
+        jumpButton.isHidden = isFollowingBottom || lastRowIDs.isEmpty
 
         let topOffset = tableView.contentOffset.y + tableView.adjustedContentInset.top
         if topOffset <= 120,
