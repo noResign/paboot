@@ -1,0 +1,23 @@
+// Shared build settings for the paboot iOS app target.
+// Copy Local.xcconfig.example -> Local.xcconfig to configure your local signing team.
+
+PRODUCT_NAME = $(TARGET_NAME)
+PRODUCT_BUNDLE_IDENTIFIER = com.noresign.paboot
+MARKETING_VERSION = 2.3.0
+CURRENT_PROJECT_VERSION = 2
+
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+TARGETED_DEVICE_FAMILY = 1,2
+SWIFT_VERSION = 5.0
+SWIFT_EMIT_LOC_STRINGS = YES
+
+GENERATE_INFOPLIST_FILE = NO
+INFOPLIST_FILE = App/Info.plist
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
+ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor
+
+CODE_SIGN_STYLE = Automatic
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks
+
+// Machine-local overrides (DEVELOPMENT_TEAM, custom bundle id, etc.). Ignored by git.
+#include? "Local.xcconfig"

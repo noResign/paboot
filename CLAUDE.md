@@ -51,7 +51,7 @@ paboot/
 ### Android / iOS
 
 - **Android 模块**：网络相关全部放 `:lib-network`（`com.noresign.paboot.network`：OkHttp / Retrofit / kotlinx-serialization / wire DTO / SSE / 错误包装），不引 `android.*` / UI / MMKV，内部分层单向 `sse/ → http/ → llm/ | daemon/`（见 `android/lib-network/README.md`）。`:app` 严格 MVVM（`data/repository` / `data/local` / `model` / `viewmodel` / `ui` / `navigation`），UI 不碰网络，持久化用 MMKV（`SettingsStore`）。跨 module DTO 属性先用局部变量接再判空。UI 的 runtime 身份做可配置映射；底部 Tab 固定为 **会话 / 文件 / 任务 / 设置**。
-- **iOS 结构**：`ios/App/`（UIKit：`UI/Screens`、`ViewModels`、`Data/Repositories`、`Navigation`、`Notifications`）+ `ios/PabootCore/`（`PabootProtocol` / `PabootClient` / `PabootMarkdownUI`，DTO 放 `PabootProtocol/Dtos/`）。新增源文件必须同步 `ios/paboot.xcodeproj/project.pbxproj`。
+- **iOS 结构**：`ios/App/`（UIKit：`Application/AppContainer`、`UI/Screens`、`ViewModels`、`Data/Repositories`、`Navigation`、`Notifications`）+ `ios/PabootCore/`（`PabootProtocol` / `PabootClient` / `PabootMarkdownUI`，DTO 放 `PabootProtocol/Dtos/`）。`ios/App/` 使用 Xcode 16 Build-able Folder（`PBXFileSystemSynchronizedRootGroup`）自动同步源码，构建配置位于 `ios/Config/*.xcconfig`（本机签名放 gitignore 的 `ios/Config/Local.xcconfig`）。
 
 ### Desktop
 

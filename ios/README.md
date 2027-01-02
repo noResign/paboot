@@ -48,12 +48,12 @@ iOS 客户端**连接、会话列表、聊天、文件与设置已实现**（202
 
 ## 快速开始
 
-需要 **Xcode 15+**（iOS 17 SDK）。首次打开 / 构建会解析 `swift-markdown` 依赖（GitHub），需要网络。
+需要 **Xcode 16+**（iOS 17 SDK，`App/` 使用 Xcode Build-able Folder 自动同步源码）。首次打开 / 构建会解析 `swift-markdown` 依赖（GitHub），需要网络。
 
 ```bash
 cd ios
-pod install              # 有 pod 依赖后必须；当前空 Podfile 可跳过
-open paboot.xcodeproj    # 或打开 pod install 生成的 paboot.xcworkspace
+cp Config/Local.xcconfig.example Config/Local.xcconfig   # 真机签名时填入自己的 DEVELOPMENT_TEAM（不入库）
+open paboot.xcodeproj
 ```
 
 命令行验证（不需要签名）：
@@ -97,7 +97,7 @@ xcodebuild -project paboot.xcodeproj -scheme paboot \
 
 | 事项 | 决定 |
 |---|---|
-| 依赖管理 | **CocoaPods** —— 对齐公司技术栈。`.xcworkspace` 构建、`Podfile.lock` 入库、`Pods/` 忽略；遇只支持 SPM 的库可在同一工程内并用 |
+| 依赖管理 | **Swift Package Manager** —— `PabootCore` 走本地 SwiftPM 包，依赖零 CocoaPods 冗余；构建配置收口在 `Config/*.xcconfig`，本机签名放 gitignore 的 `Config/Local.xcconfig` |
 | 本地存储 | `UserDefaults` 放普通设置，**Keychain 放 token**（敏感凭据不进 UserDefaults） |
 | 网络层 | 自研：`URLSession` + `async/await`，SSE 手写解析（纯逻辑、可单测，对齐 Android 侧 `lib-network`） |
 | UI 组织 | 纯代码 UIKit；导航用 `UITabBarController` + `UINavigationController`，浮层用 `UISheetPresentationController` |
