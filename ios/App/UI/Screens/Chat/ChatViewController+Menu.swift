@@ -15,25 +15,33 @@ extension ChatViewController {
                 ?? agentState.workspaceAgents.first(where: { $0.id == id })?.readOnly
                 ?? false
         } ?? false
-        let signature = [
+        let modelIds = configState.models.map(\.id).joined(separator: ",")
+        let modelParams = configState.modelParameters
+            .map { "\($0.key)=\($0.value)" }
+            .sorted()
+            .joined(separator: ",")
+        let quotaSummary = ChatViewModel.quotaSummary(for: configState.quota) ?? ""
+        let quotaSubtitle = ChatViewModel.quotaMenuSubtitle(for: configState.quota) ?? ""
+        let signatureParts: [String] = [
             configState.runtime,
             configState.permissionMode,
             configState.memoryMode,
-            configState.bypassAllowed ? "1" : "0",
-            isDirectReadOnlyBot ? "1" : "0",
+            String(configState.bypassAllowed),
+            String(isDirectReadOnlyBot),
             configState.model ?? "",
             state.sessionId ?? "",
             agentState.directAgentId ?? "",
-            state.streaming ? "1" : "0",
-            agentState.deletingSession ? "1" : "0",
-            quickPromptState.supported ? "1" : "0",
-            agentState.agentsSupported ? "1" : "0",
-            "\(agentState.sessionAgents.count)",
-            configState.models.map(\.id).joined(separator: ","),
-            configState.modelParameters.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: ","),
-            ChatViewModel.quotaSummary(for: configState.quota) ?? "",
-            ChatViewModel.quotaMenuSubtitle(for: configState.quota) ?? "",
-        ].joined(separator: "|")
+            String(state.streaming),
+            String(agentState.deletingSession),
+            String(quickPromptState.supported),
+            String(agentState.agentsSupported),
+            String(agentState.sessionAgents.count),
+            modelIds,
+            modelParams,
+            quotaSummary,
+            quotaSubtitle,
+        ]
+        let signature = signatureParts.joined(separator: "|")
 
         guard signature != menuSignature else { return }
         menuSignature = signature
