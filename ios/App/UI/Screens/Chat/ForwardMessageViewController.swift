@@ -186,7 +186,7 @@ final class ForwardMessageViewController: UIViewController {
     }
 
     private func bind() {
-        viewModel.$state
+        viewModel.forward.$state
             .sink { [weak self] state in
                 self?.render(state)
             }
@@ -197,17 +197,17 @@ final class ForwardMessageViewController: UIViewController {
         rebuildTargetList()
     }
 
-    private func render(_ state: ChatViewModel.State) {
-        allTargets = state.forwardTargets
-        if state.forwardTargetsLoading && allTargets.isEmpty {
+    private func render(_ state: ForwardSessionController.State) {
+        allTargets = state.targets
+        if state.loading && allTargets.isEmpty {
             loadingSpinner.startAnimating()
         } else {
             loadingSpinner.stopAnimating()
         }
         rebuildTargetList()
-        errorLabel.text = state.forwardError
-        errorLabel.isHidden = state.forwardError == nil || state.forwardError?.isEmpty == true
-        let enabled = selectedTarget() != nil && !state.forwardSubmitting
+        errorLabel.text = state.error
+        errorLabel.isHidden = state.error == nil || state.error?.isEmpty == true
+        let enabled = selectedTarget() != nil && !state.submitting
         sendButton.isEnabled = enabled
         sendAndJumpButton.isEnabled = enabled
     }
@@ -232,7 +232,7 @@ final class ForwardMessageViewController: UIViewController {
         }
         targetsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
-        if filtered.isEmpty && !viewModel.state.forwardTargetsLoading {
+        if filtered.isEmpty && !viewModel.forward.state.loading {
             emptyTargetsLabel.text = allTargets.isEmpty ? "当前工作区没有其他可转发的会话" : "没有匹配的会话"
             emptyTargetsLabel.isHidden = false
         } else {
@@ -241,7 +241,7 @@ final class ForwardMessageViewController: UIViewController {
                 targetsStack.addArrangedSubview(makeTargetRow(session))
             }
         }
-        let enabled = selectedTarget() != nil && !viewModel.state.forwardSubmitting
+        let enabled = selectedTarget() != nil && !viewModel.forward.state.submitting
         sendButton.isEnabled = enabled
         sendAndJumpButton.isEnabled = enabled
     }

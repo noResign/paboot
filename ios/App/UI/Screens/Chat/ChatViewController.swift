@@ -106,7 +106,7 @@ final class ChatViewController: UIViewController {
         super.viewDidAppear(animated)
         // Render after the pop/push animation. Doing it in viewWillAppear blocked
         // the navigation transition while the transcript relaid itself out.
-        render(viewModel.state)
+        renderAll()
         if let id = sessionIdentifier { RunNotifications.shared.clearSession(id) }
     }
 
@@ -158,7 +158,7 @@ final class ChatViewController: UIViewController {
     // MARK: - Voice input
 
     private func beginVoice() {
-        guard !isRecordingVoice, !viewModel.state.transcribing else { return }
+        guard !isRecordingVoice, !viewModel.media.state.transcribing else { return }
         guard AsrKeyStore.isConfigured else {
             presentAsrError(.notConfigured)
             return
@@ -672,7 +672,7 @@ final class ChatViewController: UIViewController {
                 }.joined(separator: "\n\n")
                 let forwardAction: (() -> Void)? = (self.viewModel.state.sessionId != nil && !forwardText.isEmpty) ? { [weak self] in
                     guard let self else { return }
-                    let speaker = message.agentName ?? self.viewModel.state.directAgentName
+                    let speaker = message.agentName ?? self.viewModel.roomAgents.state.directAgentName
                     self.presentForwardSheet(speakerName: speaker, conclusion: forwardText)
                 } : nil
                 cell.configure(
@@ -704,48 +704,113 @@ final class ChatViewController: UIViewController {
     }
 
     private func bind() {
+        // Transcript stream: throttled so rapid streaming deltas don't flood table layouts
+        // and never trigger unrelated UI rebuilds (menu, quick prompts, media, permissions).
         viewModel.$state
             .throttle(for: .milliseconds(60), scheduler: RunLoop.main, latest: true)
             .sink { [weak self] state in
                 self?.render(state)
             }
             .store(in: &cancellables)
+
+        viewModel.$state
+            .map { MenuLifecycleKey(sessionId: $0.sessionId, streaming: $0.streaming) }
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                self?.updateMenu()
+                self?.updateQuickPromptBar()
+            }
+            .store(in: &cancellables)
+
+        viewModel.media.$state
+            .sink { [weak self] mediaState in
+                self?.renderMedia(mediaState)
+            }
+            .store(in: &cancellables)
+
+        viewModel.permissions.$state
+            .sink { [weak self] permissionState in
+                self?.updatePermissionAlert(permissionState)
+            }
+            .store(in: &cancellables)
+
+        viewModel.config.$state
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.updateSubtitle(self.viewModel.state)
+                self.updateMenu()
+            }
+            .store(in: &cancellables)
+
+        viewModel.roomAgents.$state
+            .sink { [weak self] agentState in
+                self?.renderRoomAgents(agentState)
+            }
+            .store(in: &cancellables)
+
+        viewModel.quickPrompts.$state
+            .sink { [weak self] _ in
+                self?.updateQuickPromptBar()
+                self?.updateMenu()
+            }
+            .store(in: &cancellables)
+    }
+
+    private struct MenuLifecycleKey: Equatable {
+        let sessionId: String?
+        let streaming: Bool
     }
 
     // MARK: - Rendering
 
-    private func render(_ state: ChatViewModel.State) {
-        titleLabel.text = state.title
-        updateSubtitle(state)
-        inputBar.setStreaming(state.streaming)
+    private func renderAll() {
+        render(viewModel.state)
+        renderMedia(viewModel.media.state)
+        renderRoomAgents(viewModel.roomAgents.state)
+        updatePermissionAlert(viewModel.permissions.state)
+        updateQuickPromptBar()
+        updateMenu()
+    }
+
+    private func renderMedia(_ mediaState: ChatMediaController.State) {
+        inputBar.setAttachments(mediaState.attachments)
+        inputBar.setMicEnabled(!mediaState.transcribing)
+    }
+
+    private func renderRoomAgents(_ agentState: RoomAgentsController.State) {
         let mentionCandidates: [MentionCandidate]
-        if state.directAgentId != nil {
+        if agentState.directAgentId != nil {
             mentionCandidates = []
         } else {
-            let memberIds = Set(state.sessionAgents.map(\.id))
-            mentionCandidates = state.sessionAgents.map { MentionCandidate(id: $0.id, name: $0.name) }
-                + state.workspaceAgents
+            let memberIds = Set(agentState.sessionAgents.map(\.id))
+            mentionCandidates = agentState.sessionAgents.map { MentionCandidate(id: $0.id, name: $0.name) }
+                + agentState.workspaceAgents
                     .filter { $0.enabled && !memberIds.contains($0.id) }
                     .map { MentionCandidate(id: $0.id, name: $0.name) }
         }
         inputBar.setMentionAgents(mentionCandidates)
-        inputBar.setAttachments(state.attachments)
-        inputBar.setMicEnabled(!state.transcribing)
-        inputBar.isUserInteractionEnabled = !state.loadingHistory
-        inputBar.alpha = state.loadingHistory ? 0.6 : 1
-        reconnectBanner.isHidden = !state.reconnecting
-        let directWorkspaceAgent = state.directAgentId.flatMap { id in
-            state.workspaceAgents.first(where: { $0.id == id })
+
+        let directWorkspaceAgent = agentState.directAgentId.flatMap { id in
+            agentState.workspaceAgents.first(where: { $0.id == id })
         }
         let isSpaceManagerOffline =
             directWorkspaceAgent?.isSpaceManager == true
             && directWorkspaceAgent?.enabled == true
             && directWorkspaceAgent?.online == false
         providerHintBanner.isHidden = !isSpaceManagerOffline
-        updateQuickPromptBar(state)
-        updateMenu(state)
+
+        updateQuickPromptBar()
+        updateMenu()
+    }
+
+    private func render(_ state: ChatViewModel.State) {
+        titleLabel.text = state.title
+        updateSubtitle(state)
+        inputBar.setStreaming(state.streaming)
+        inputBar.isUserInteractionEnabled = !state.loadingHistory
+        inputBar.alpha = state.loadingHistory ? 0.6 : 1
+        reconnectBanner.isHidden = !state.reconnecting
         updateLoading(state)
-        updatePermissionAlert(state.permission)
 
         if let error = state.error {
             if view.window != nil {
@@ -824,7 +889,8 @@ final class ChatViewController: UIViewController {
 
     private func updateSubtitle(_ state: ChatViewModel.State) {
         var parts: [String] = []
-        if !state.runtime.isEmpty { parts.append(state.runtime) }
+        let runtime = viewModel.config.state.runtime
+        if !runtime.isEmpty { parts.append(runtime) }
         if let usage = state.contextUsage { parts.append(usage.display) }
 
         subtitleLabel.text = parts.joined(separator: " · ")
@@ -885,42 +951,47 @@ final class ChatViewController: UIViewController {
 
     // MARK: - Header menu
 
-    private func updateMenu(_ state: ChatViewModel.State) {
-        let isDirectReadOnlyBot = state.directAgentId.map { id in
-            state.sessionAgents.first(where: { $0.id == id })?.readOnly
-                ?? state.workspaceAgents.first(where: { $0.id == id })?.readOnly
+    private func updateMenu() {
+        let state = viewModel.state
+        let configState = viewModel.config.state
+        let agentState = viewModel.roomAgents.state
+        let quickPromptState = viewModel.quickPrompts.state
+
+        let isDirectReadOnlyBot = agentState.directAgentId.map { id in
+            agentState.sessionAgents.first(where: { $0.id == id })?.readOnly
+                ?? agentState.workspaceAgents.first(where: { $0.id == id })?.readOnly
                 ?? false
         } ?? false
         let signature = [
-            state.runtime,
-            state.permissionMode,
-            state.memoryMode,
-            state.bypassAllowed ? "1" : "0",
+            configState.runtime,
+            configState.permissionMode,
+            configState.memoryMode,
+            configState.bypassAllowed ? "1" : "0",
             isDirectReadOnlyBot ? "1" : "0",
-            state.model ?? "",
+            configState.model ?? "",
             state.sessionId ?? "",
-            state.directAgentId ?? "",
+            agentState.directAgentId ?? "",
             state.streaming ? "1" : "0",
-            state.deletingSession ? "1" : "0",
-            state.quickPromptsSupported ? "1" : "0",
-            state.agentsSupported ? "1" : "0",
-            "\(state.sessionAgents.count)",
-            state.models.map(\.id).joined(separator: ","),
-            state.modelParameters.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: ","),
-            ChatViewModel.quotaSummary(for: state.quota) ?? "",
-            ChatViewModel.quotaMenuSubtitle(for: state.quota) ?? "",
+            agentState.deletingSession ? "1" : "0",
+            quickPromptState.supported ? "1" : "0",
+            agentState.agentsSupported ? "1" : "0",
+            "\(agentState.sessionAgents.count)",
+            configState.models.map(\.id).joined(separator: ","),
+            configState.modelParameters.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: ","),
+            ChatViewModel.quotaSummary(for: configState.quota) ?? "",
+            ChatViewModel.quotaMenuSubtitle(for: configState.quota) ?? "",
         ].joined(separator: "|")
 
         guard signature != menuSignature else { return }
         menuSignature = signature
 
         let effectivePermissionMode = PermissionModeOptions.clamp(
-            state.permissionMode,
-            bypassAllowed: state.bypassAllowed
+            configState.permissionMode,
+            bypassAllowed: configState.bypassAllowed
         )
         let permissionOptions = PermissionModeOptions.options(
-            runtime: state.runtime,
-            bypassAllowed: state.bypassAllowed
+            runtime: configState.runtime,
+            bypassAllowed: configState.bypassAllowed
         )
 
         var permissionActions: [UIMenuElement] = []
@@ -948,7 +1019,7 @@ final class ChatViewController: UIViewController {
                 UIAction(
                     title: option.title,
                     attributes: attributes,
-                    state: state.memoryMode == option.mode ? .on : .off
+                    state: configState.memoryMode == option.mode ? .on : .off
                 ) { [weak self] _ in
                     self?.viewModel.setMemoryMode(option.mode)
                 }
@@ -956,21 +1027,21 @@ final class ChatViewController: UIViewController {
         }
         let memoryMenu = UIMenu(title: "本会话记忆", children: memoryActions)
 
-        let activeModelId = state.model
-            ?? state.models.first(where: { $0.isDefault })?.id
-            ?? state.models.first?.id
+        let activeModelId = configState.model
+            ?? configState.models.first(where: { $0.isDefault })?.id
+            ?? configState.models.first?.id
         var modelChildren: [UIMenuElement] = []
         // 订阅额度：只有订阅套餐才有这一行；API key 登录时菜单里不占位。
-        if let summary = ChatViewModel.quotaSummary(for: state.quota) {
+        if let summary = ChatViewModel.quotaSummary(for: configState.quota) {
             modelChildren.append(
                 UIAction(
                     title: summary,
-                    subtitle: ChatViewModel.quotaMenuSubtitle(for: state.quota),
+                    subtitle: ChatViewModel.quotaMenuSubtitle(for: configState.quota),
                     attributes: .disabled
                 ) { _ in }
             )
         }
-        if state.models.isEmpty {
+        if configState.models.isEmpty {
             modelChildren.append(
                 UIAction(title: "暂无可选模型", attributes: .disabled) { _ in }
             )
@@ -989,7 +1060,7 @@ final class ChatViewController: UIViewController {
                 }
                 let primary = nonEmptyParams[0]
                 let activeValueId = isSelectedModel
-                    ? (state.modelParameters[primary.id] ?? primary.defaultId)
+                    ? (configState.modelParameters[primary.id] ?? primary.defaultId)
                     : primary.defaultId
                 let effortSubtitle = activeValueId.flatMap { id -> String? in
                     let match = primary.values.first(where: { $0.id == id })
@@ -1002,7 +1073,7 @@ final class ChatViewController: UIViewController {
                         ? "Thinking effort"
                         : (parameter.label.isEmpty ? parameter.id : parameter.label)
                     let selectedParamId = isSelectedModel
-                        ? (state.modelParameters[parameter.id] ?? parameter.defaultId)
+                        ? (configState.modelParameters[parameter.id] ?? parameter.defaultId)
                         : nil
                     let actions = parameter.values.map { value in
                         UIAction(
@@ -1022,11 +1093,11 @@ final class ChatViewController: UIViewController {
                 )
             }
 
-            let providerNames = state.models.compactMap(ChatViewModel.providerLabel(for:))
+            let providerNames = configState.models.compactMap(ChatViewModel.providerLabel(for:))
             if Set(providerNames).count >= 2 {
                 var groupOrder: [String] = []
                 var buckets: [String: [ModelOptionDto]] = [:]
-                for model in state.models {
+                for model in configState.models {
                     let key = ChatViewModel.providerLabel(for: model) ?? "其他"
                     if buckets[key] == nil {
                         groupOrder.append(key)
@@ -1039,11 +1110,11 @@ final class ChatViewController: UIViewController {
                     modelChildren.append(UIMenu(title: key, options: .displayInline, children: items))
                 }
             } else {
-                for model in state.models {
+                for model in configState.models {
                     modelChildren.append(makeModelElement(model))
                 }
             }
-            if state.model != nil {
+            if configState.model != nil {
                 let resetModelAction = UIAction(title: "恢复 Runtime 默认") { [weak self] _ in
                     self?.viewModel.setModel(nil)
                 }
@@ -1084,7 +1155,7 @@ final class ChatViewController: UIViewController {
             }
             topSections.append(UIMenu(options: .displayInline, children: [overviewAction]))
         }
-        if let directId = state.directAgentId, state.sessionId != nil {
+        if let directId = agentState.directAgentId, state.sessionId != nil {
             let resetAttr: UIAction.Attributes = state.streaming ? .disabled : []
             let resetAction = UIAction(
                 title: "清空上下文",
@@ -1093,7 +1164,7 @@ final class ChatViewController: UIViewController {
                 self?.confirmDirectReset(agentId: directId)
             }
             var clearAttr: UIAction.Attributes = [.destructive]
-            if state.streaming || state.deletingSession {
+            if state.streaming || agentState.deletingSession {
                 clearAttr.insert(.disabled)
             }
             let clearAction = UIAction(
@@ -1103,15 +1174,15 @@ final class ChatViewController: UIViewController {
                 self?.confirmDirectClearHistory()
             }
             topSections.append(UIMenu(options: .displayInline, children: [resetAction, clearAction]))
-        } else if state.directAgentId == nil, state.agentsSupported, state.sessionId != nil {
+        } else if agentState.directAgentId == nil, agentState.agentsSupported, state.sessionId != nil {
             let assistantsAction = UIAction(
-                title: "Bots：\(state.sessionAgents.count) 个"
+                title: "Bots：\(agentState.sessionAgents.count) 个"
             ) { [weak self] _ in
                 self?.presentAssistants()
             }
             topSections.append(UIMenu(options: .displayInline, children: [assistantsAction]))
         }
-        if state.quickPromptsSupported, (state.sessionId != nil || state.directAgentId != nil) {
+        if quickPromptState.supported, (state.sessionId != nil || agentState.directAgentId != nil) {
             let quickPromptsAction = UIAction(title: "快捷输入") { [weak self] _ in
                 self?.presentQuickPrompts()
             }
@@ -1175,8 +1246,9 @@ final class ChatViewController: UIViewController {
         present(navigation, animated: true)
     }
 
-    private func updateQuickPromptBar(_ state: ChatViewModel.State) {
-        let isDirect = state.directAgentId != nil
+    private func updateQuickPromptBar() {
+        let isDirect = viewModel.roomAgents.state.directAgentId != nil
+        let quickPromptState = viewModel.quickPrompts.state
         let scopeKey = viewModel.quickPromptScopeKey
         if scopeKey != lastQuickPromptScopeKey {
             lastQuickPromptScopeKey = scopeKey
@@ -1184,22 +1256,23 @@ final class ChatViewController: UIViewController {
                 QuickPromptPreferences.isBarVisible(scopeKey: $0, defaultVisible: isDirect)
             } ?? isDirect
         }
-        let shouldShow = state.quickPromptsSupported
+        let shouldShow = quickPromptState.supported
             && scopeKey != nil
             && quickPromptBarVisible
-            && (!state.quickPrompts.isEmpty || isDirect)
+            && (!quickPromptState.prompts.isEmpty || isDirect)
         quickPromptBar.isHidden = !shouldShow
         if shouldShow {
-            quickPromptBar.configure(prompts: state.quickPrompts)
+            quickPromptBar.configure(prompts: quickPromptState.prompts)
         }
     }
 
     private func presentQuickPrompts() {
         guard let scopeKey = viewModel.quickPromptScopeKey else { return }
         viewModel.loadQuickPrompts()
-        let isDirect = viewModel.state.directAgentId != nil
-        let botName = viewModel.state.directAgentName?.isEmpty == false
-            ? viewModel.state.directAgentName!
+        let agentState = viewModel.roomAgents.state
+        let isDirect = agentState.directAgentId != nil
+        let botName = agentState.directAgentName?.isEmpty == false
+            ? agentState.directAgentName!
             : "当前 Bot"
         let desc = isDirect
             ? "绑定到「\(botName)」，清空聊天记录后仍会保留。"
@@ -1216,7 +1289,7 @@ final class ChatViewController: UIViewController {
             guard let self else { return }
             self.quickPromptBarVisible = visible
             QuickPromptPreferences.setBarVisible(visible, scopeKey: scopeKey)
-            self.updateQuickPromptBar(self.viewModel.state)
+            self.updateQuickPromptBar()
         }
         let navigation = UINavigationController(rootViewController: sheet)
         navigation.modalPresentationStyle = .pageSheet
@@ -1262,7 +1335,8 @@ final class ChatViewController: UIViewController {
     }
 
     private func confirmDirectReset(agentId: String) {
-        let botName = (viewModel.state.directAgentName?.isEmpty == false ? viewModel.state.directAgentName : nil) ?? "该 Bot"
+        let directName = viewModel.roomAgents.state.directAgentName
+        let botName = (directName?.isEmpty == false ? directName : nil) ?? "该 Bot"
         let alert = UIAlertController(
             title: "清空「\(botName)」的上下文？",
             message: "界面里的聊天记录会保留，但电脑端对应 runtime 的原生会话记录会被不可恢复地删除，下次发送消息将从全新上下文开始。",
@@ -1276,7 +1350,8 @@ final class ChatViewController: UIViewController {
     }
 
     private func confirmDirectClearHistory() {
-        let botName = (viewModel.state.directAgentName?.isEmpty == false ? viewModel.state.directAgentName : nil) ?? "该 Bot"
+        let directName = viewModel.roomAgents.state.directAgentName
+        let botName = (directName?.isEmpty == false ? directName : nil) ?? "该 Bot"
         let alert = UIAlertController(
             title: "清空与「\(botName)」的聊天记录？",
             message: "这会永久删除该 Bot 对话中的全部历史消息、附件以及电脑端对应的 runtime 原生会话记录，并从空白状态重新开始，且不可恢复。Bot 本身与快捷输入会保留。",
@@ -1304,18 +1379,19 @@ final class ChatViewController: UIViewController {
     }
 
     private func presentPermissionSettings() {
-        let state = viewModel.state
-        guard let sessionId = state.sessionId else { return }
-        let isDirectReadOnlyBot = state.directAgentId.map { id in
-            state.sessionAgents.first(where: { $0.id == id })?.readOnly
-                ?? state.workspaceAgents.first(where: { $0.id == id })?.readOnly
+        guard let sessionId = viewModel.state.sessionId else { return }
+        let configState = viewModel.config.state
+        let agentState = viewModel.roomAgents.state
+        let isDirectReadOnlyBot = agentState.directAgentId.map { id in
+            agentState.sessionAgents.first(where: { $0.id == id })?.readOnly
+                ?? agentState.workspaceAgents.first(where: { $0.id == id })?.readOnly
                 ?? false
         } ?? false
 
         let permissions = SessionPermissionsViewController(
             sessionId: sessionId,
-            runtime: state.runtime,
-            bypassAllowed: state.bypassAllowed,
+            runtime: configState.runtime,
+            bypassAllowed: configState.bypassAllowed,
             lockedReadOnly: isDirectReadOnlyBot
         )
         permissions.onModeChanged = { [weak self] mode in
@@ -1333,7 +1409,8 @@ final class ChatViewController: UIViewController {
 
     // MARK: - Permissions
 
-    private func updatePermissionAlert(_ permission: PendingPermission?) {
+    private func updatePermissionAlert(_ permissionState: PermissionQueueController.State) {
+        let permission = permissionState.permission
         guard !dismissingPermission else { return }
         if permission?.permissionId != presentedPermissionID, let existing = permissionAlert {
             permissionAlert = nil
@@ -1345,7 +1422,7 @@ final class ChatViewController: UIViewController {
                 existing.dismiss(animated: true) { [weak self] in
                     guard let self else { return }
                     self.dismissingPermission = false
-                    self.updatePermissionAlert(self.viewModel.state.permission)
+                    self.updatePermissionAlert(self.viewModel.permissions.state)
                 }
                 return
             }
@@ -1358,16 +1435,16 @@ final class ChatViewController: UIViewController {
             if let navigation = permissionAlert as? UINavigationController,
                let input = navigation.viewControllers.first as? UserInputViewController {
                 input.update(
-                    submitting: viewModel.state.submittingPermissionId == permission.permissionId,
-                    error: viewModel.state.permissionError
+                    submitting: permissionState.submittingPermissionId == permission.permissionId,
+                    error: permissionState.permissionError
                 )
             }
             return
         }
-        presentPermission(permission)
+        presentPermission(permission, state: permissionState)
     }
 
-    private func presentPermission(_ permission: PendingPermission) {
+    private func presentPermission(_ permission: PendingPermission, state permissionState: PermissionQueueController.State) {
         guard view.window != nil, presentedViewController == nil else { return }
         presentedPermissionID = permission.permissionId
 
@@ -1383,8 +1460,8 @@ final class ChatViewController: UIViewController {
             navigation.sheetPresentationController?.detents = [.large()]
             permissionAlert = navigation
             input.update(
-                submitting: viewModel.state.submittingPermissionId == permission.permissionId,
-                error: viewModel.state.permissionError
+                submitting: permissionState.submittingPermissionId == permission.permissionId,
+                error: permissionState.permissionError
             )
             present(navigation, animated: true)
             return
@@ -1452,7 +1529,7 @@ final class ChatViewController: UIViewController {
 
         // A failed decision leaves the permission pending; allow it to be presented again
         // once this error alert is dismissed.
-        if viewModel.state.permission != nil {
+        if viewModel.permissions.state.permission != nil {
             presentedPermissionID = nil
             permissionAlert = nil
         }
@@ -1464,12 +1541,12 @@ final class ChatViewController: UIViewController {
             })
             alert.addAction(UIAlertAction(title: "取消", style: .cancel) { [weak self] _ in
                 guard let self else { return }
-                self.render(self.viewModel.state)
+                self.renderAll()
             })
         } else {
             alert.addAction(UIAlertAction(title: "好", style: .default) { [weak self] _ in
                 guard let self else { return }
-                self.render(self.viewModel.state)
+                self.renderAll()
             })
         }
         present(alert, animated: true)

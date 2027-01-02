@@ -181,23 +181,23 @@ final class QuickPromptsViewController: UIViewController {
     }
 
     private func bind() {
-        viewModel.$state
+        viewModel.quickPrompts.$state
             .sink { [weak self] state in
                 self?.render(state)
             }
             .store(in: &cancellables)
     }
 
-    private func render(_ state: ChatViewModel.State) {
+    private func render(_ state: QuickPromptController.State) {
         listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for prompt in state.quickPrompts {
-            listStack.addArrangedSubview(makePromptRow(prompt, disabled: state.quickPromptSaving))
+        for prompt in state.prompts {
+            listStack.addArrangedSubview(makePromptRow(prompt, disabled: state.saving))
         }
-        errorLabel.text = state.quickPromptError
-        errorLabel.isHidden = state.quickPromptError == nil || state.quickPromptError?.isEmpty == true
-        saveButton.isEnabled = !state.quickPromptSaving
+        errorLabel.text = state.error
+        errorLabel.isHidden = state.error == nil || state.error?.isEmpty == true
+        saveButton.isEnabled = !state.saving
         var config = saveButton.configuration
-        config?.title = state.quickPromptSaving ? "保存中…" : (editingPromptId == nil ? "添加" : "保存")
+        config?.title = state.saving ? "保存中…" : (editingPromptId == nil ? "添加" : "保存")
         saveButton.configuration = config
     }
 

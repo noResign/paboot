@@ -77,7 +77,7 @@ final class SessionOverviewSheetViewController: UIViewController {
             addField.text = String(text.prefix(Self.maxChars))
         }
         let hasText = !(addField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        addButton.isEnabled = hasText && !viewModel.state.overviewSaving
+        addButton.isEnabled = hasText && !viewModel.overview.state.saving
     }
 
     private func configureLayout() {
@@ -174,20 +174,46 @@ final class SessionOverviewSheetViewController: UIViewController {
     }
 
     private func bind() {
-        viewModel.$state
+        viewModel.overview.$state
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] state in
-                self?.render(state)
+            .sink { [weak self] _ in
+                self?.render()
+            }
+            .store(in: &cancellables)
+
+        viewModel.$state
+            .map(\.streaming)
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.updateOrganizeButton()
+            }
+            .store(in: &cancellables)
+
+        viewModel.config.$state
+            .map(\.permissionMode)
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.updateOrganizeButton()
             }
             .store(in: &cancellables)
     }
 
-    private func render(_ state: ChatViewModel.State) {
-        title = "会话概览"
-        organizeBarButton.title = state.overviewOrganizing ? "整理中…" : "一键整理"
-        organizeBarButton.isEnabled = !state.overviewOrganizing && !state.streaming && state.permissionMode != "readOnly"
+    private func updateOrganizeButton() {
+        let overviewState = viewModel.overview.state
+        organizeBarButton.title = overviewState.organizing ? "整理中…" : "一键整理"
+        organizeBarButton.isEnabled = !overviewState.organizing
+            && !viewModel.state.streaming
+            && viewModel.config.state.permissionMode != "readOnly"
+    }
 
-        if let error = state.overviewError, !error.isEmpty {
+    private func render() {
+        let state = viewModel.overview.state
+        title = "会话概览"
+        updateOrganizeButton()
+
+        if let error = state.error, !error.isEmpty {
             errorBanner.text = error
             errorBanner.isHidden = false
         } else {
@@ -195,16 +221,16 @@ final class SessionOverviewSheetViewController: UIViewController {
         }
 
         let hasText = !(addField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        addField.isEnabled = !state.overviewSaving
-        addButton.isEnabled = hasText && !state.overviewSaving
+        addField.isEnabled = !state.saving
+        addButton.isEnabled = hasText && !state.saving
 
-        emptyLabel.isHidden = !state.overviewItems.isEmpty
+        emptyLabel.isHidden = !state.items.isEmpty
         for view in listStack.arrangedSubviews {
             listStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        for item in state.overviewItems {
-            listStack.addArrangedSubview(makeRow(for: item, saving: state.overviewSaving))
+        for item in state.items {
+            listStack.addArrangedSubview(makeRow(for: item, saving: state.saving))
         }
     }
 
@@ -238,7 +264,7 @@ final class SessionOverviewSheetViewController: UIViewController {
             cancelBtn.addAction(UIAction { [weak self] _ in
                 self?.editingItemId = nil
                 self?.editingDraft = ""
-                if let state = self?.viewModel.state { self?.render(state) }
+                self?.render()
             }, for: .touchUpInside)
 
             let saveBtn = UIButton(type: .system)
@@ -297,7 +323,7 @@ final class SessionOverviewSheetViewController: UIViewController {
         editBtn.addAction(UIAction { [weak self] _ in
             self?.editingItemId = item.id
             self?.editingDraft = item.content
-            if let state = self?.viewModel.state { self?.render(state) }
+            self?.render()
         }, for: .touchUpInside)
         editBtn.translatesAutoresizingMaskIntoConstraints = false
 

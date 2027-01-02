@@ -103,6 +103,15 @@
 		F80000000000000000000001 /* DaemonRepositoryError.swift in Sources */ = {isa = PBXBuildFile; fileRef = F80000000000000000000011 /* DaemonRepositoryError.swift */; };
 		F80000000000000000000002 /* DaemonRequestExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F80000000000000000000012 /* DaemonRequestExecutor.swift */; };
 		F80000000000000000000003 /* TodoRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F80000000000000000000013 /* TodoRepository.swift */; };
+		F90000000000000000000001 /* ChatHistoryReconstructor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F90000000000000000000011 /* ChatHistoryReconstructor.swift */; };
+		F90000000000000000000002 /* ChatMessageOperations.swift in Sources */ = {isa = PBXBuildFile; fileRef = F90000000000000000000012 /* ChatMessageOperations.swift */; };
+		F90000000000000000000003 /* ChatMediaController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F90000000000000000000013 /* ChatMediaController.swift */; };
+		F90000000000000000000004 /* PermissionQueueController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F90000000000000000000014 /* PermissionQueueController.swift */; };
+		F90000000000000000000005 /* SessionConfigController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F90000000000000000000015 /* SessionConfigController.swift */; };
+		F90000000000000000000006 /* RoomAgentsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F90000000000000000000016 /* RoomAgentsController.swift */; };
+		F90000000000000000000007 /* QuickPromptController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F90000000000000000000017 /* QuickPromptController.swift */; };
+		F90000000000000000000008 /* ForwardSessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F90000000000000000000018 /* ForwardSessionController.swift */; };
+		F90000000000000000000009 /* SessionOverviewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F90000000000000000000019 /* SessionOverviewController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -203,6 +212,15 @@
 		F80000000000000000000011 /* DaemonRepositoryError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaemonRepositoryError.swift; sourceTree = "<group>"; };
 		F80000000000000000000012 /* DaemonRequestExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaemonRequestExecutor.swift; sourceTree = "<group>"; };
 		F80000000000000000000013 /* TodoRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoRepository.swift; sourceTree = "<group>"; };
+		F90000000000000000000011 /* ChatHistoryReconstructor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatHistoryReconstructor.swift; sourceTree = "<group>"; };
+		F90000000000000000000012 /* ChatMessageOperations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMessageOperations.swift; sourceTree = "<group>"; };
+		F90000000000000000000013 /* ChatMediaController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMediaController.swift; sourceTree = "<group>"; };
+		F90000000000000000000014 /* PermissionQueueController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionQueueController.swift; sourceTree = "<group>"; };
+		F90000000000000000000015 /* SessionConfigController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionConfigController.swift; sourceTree = "<group>"; };
+		F90000000000000000000016 /* RoomAgentsController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomAgentsController.swift; sourceTree = "<group>"; };
+		F90000000000000000000017 /* QuickPromptController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickPromptController.swift; sourceTree = "<group>"; };
+		F90000000000000000000018 /* ForwardSessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForwardSessionController.swift; sourceTree = "<group>"; };
+		F90000000000000000000019 /* SessionOverviewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionOverviewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -431,8 +449,23 @@
 				F20000000000000000000012 /* ProviderViewModel.swift */,
 				F50000000000000000000013 /* McpSkillViewModel.swift */,
 				F60000000000000000000016 /* BotManagementViewModel.swift */,
+				F90000000000000000000020 /* Chat */,
 			);
 			path = ViewModels;
+			sourceTree = "<group>";
+		};
+		F90000000000000000000020 /* Chat */ = {
+			isa = PBXGroup;
+			children = (
+				F90000000000000000000013 /* ChatMediaController.swift */,
+				F90000000000000000000014 /* PermissionQueueController.swift */,
+				F90000000000000000000015 /* SessionConfigController.swift */,
+				F90000000000000000000016 /* RoomAgentsController.swift */,
+				F90000000000000000000017 /* QuickPromptController.swift */,
+				F90000000000000000000018 /* ForwardSessionController.swift */,
+				F90000000000000000000019 /* SessionOverviewController.swift */,
+			);
+			path = Chat;
 			sourceTree = "<group>";
 		};
 		AAAA00000000000000000044 /* Notifications */ = {
@@ -477,6 +510,8 @@
 			children = (
 				AAAA000000000000000000A0 /* ChatModels.swift */,
 				AAAA000000000000000000A1 /* ChatEventReducer.swift */,
+				F90000000000000000000011 /* ChatHistoryReconstructor.swift */,
+				F90000000000000000000012 /* ChatMessageOperations.swift */,
 			);
 			path = Chat;
 			sourceTree = "<group>";
@@ -689,6 +724,15 @@
 				F80000000000000000000001 /* DaemonRepositoryError.swift in Sources */,
 				F80000000000000000000002 /* DaemonRequestExecutor.swift in Sources */,
 				F80000000000000000000003 /* TodoRepository.swift in Sources */,
+				F90000000000000000000001 /* ChatHistoryReconstructor.swift in Sources */,
+				F90000000000000000000002 /* ChatMessageOperations.swift in Sources */,
+				F90000000000000000000003 /* ChatMediaController.swift in Sources */,
+				F90000000000000000000004 /* PermissionQueueController.swift in Sources */,
+				F90000000000000000000005 /* SessionConfigController.swift in Sources */,
+				F90000000000000000000006 /* RoomAgentsController.swift in Sources */,
+				F90000000000000000000007 /* QuickPromptController.swift in Sources */,
+				F90000000000000000000008 /* ForwardSessionController.swift in Sources */,
+				F90000000000000000000009 /* SessionOverviewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

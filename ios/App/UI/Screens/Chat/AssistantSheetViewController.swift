@@ -94,14 +94,13 @@ final class AssistantSheetViewController: UIViewController {
     }
 
     private func bind() {
-        viewModel.$state
+        viewModel.roomAgents.$state
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.render() }
+            .sink { [weak self] state in self?.render(state) }
             .store(in: &cancellables)
     }
 
-    private func render() {
-        let state = viewModel.state
+    private func render(_ state: RoomAgentsController.State) {
         let capacity = state.roomCapacity
         // 满员时不再让用户点进菜单再吃一个错误：直接置灰并说明原因。
         let roomFull = capacity.map { $0.max > 0 && $0.used >= $0.max } ?? false
