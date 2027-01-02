@@ -20,21 +20,14 @@ protocol SkillRepositoryProtocol {
 }
 
 final class SkillRepository: SkillRepositoryProtocol {
-    private let session: DaemonSession
+    private let executor: DaemonRequestExecutor
 
     init(session: DaemonSession = .shared) {
-        self.session = session
-    }
-
-    private func clientOrThrow() throws -> PabootClient {
-        guard let client = session.client else {
-            throw ChatRepositoryError.notConnected
-        }
-        return client
+        self.executor = DaemonRequestExecutor(session: session)
     }
 
     private func api() throws -> PabootAPI {
-        try clientOrThrow().api
+        try executor.api()
     }
 
     func list(workspaceId: String?) async throws -> [SkillDto] {

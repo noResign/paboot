@@ -86,8 +86,6 @@
 		F20000000000000000000001 /* ProviderRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000011 /* ProviderRepository.swift */; };
 		F20000000000000000000002 /* ProviderViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000012 /* ProviderViewModel.swift */; };
 		F20000000000000000000003 /* ProviderManagementViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000013 /* ProviderManagementViewController.swift */; };
-		F40000000000000000000001 /* AsrDtos.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000001 /* AsrDtos.swift */; };
-		F40000000000000000000002 /* DeepSeekAsrClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000002 /* DeepSeekAsrClient.swift */; };
 		F40000000000000000000003 /* AsrRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000003 /* AsrRepository.swift */; };
 		F40000000000000000000004 /* VoiceRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000004 /* VoiceRecorder.swift */; };
 		F40000000000000000000005 /* VoiceInputOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000005 /* VoiceInputOverlay.swift */; };
@@ -102,6 +100,9 @@
 		F60000000000000000000005 /* ForwardMessageViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000015 /* ForwardMessageViewController.swift */; };
 		F60000000000000000000006 /* BotManagementViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000016 /* BotManagementViewModel.swift */; };
 		F60000000000000000000007 /* BotManagementViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000017 /* BotManagementViewController.swift */; };
+		F80000000000000000000001 /* DaemonRepositoryError.swift in Sources */ = {isa = PBXBuildFile; fileRef = F80000000000000000000011 /* DaemonRepositoryError.swift */; };
+		F80000000000000000000002 /* DaemonRequestExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F80000000000000000000012 /* DaemonRequestExecutor.swift */; };
+		F80000000000000000000003 /* TodoRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F80000000000000000000013 /* TodoRepository.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -185,8 +186,6 @@
 		F20000000000000000000011 /* ProviderRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderRepository.swift; sourceTree = "<group>"; };
 		F20000000000000000000012 /* ProviderViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderViewModel.swift; sourceTree = "<group>"; };
 		F20000000000000000000013 /* ProviderManagementViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderManagementViewController.swift; sourceTree = "<group>"; };
-		F30000000000000000000001 /* AsrDtos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AsrDtos.swift; sourceTree = "<group>"; };
-		F30000000000000000000002 /* DeepSeekAsrClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepSeekAsrClient.swift; sourceTree = "<group>"; };
 		F30000000000000000000003 /* AsrRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AsrRepository.swift; sourceTree = "<group>"; };
 		F30000000000000000000004 /* VoiceRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceRecorder.swift; sourceTree = "<group>"; };
 		F30000000000000000000005 /* VoiceInputOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceInputOverlay.swift; sourceTree = "<group>"; };
@@ -201,6 +200,9 @@
 		F60000000000000000000015 /* ForwardMessageViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForwardMessageViewController.swift; sourceTree = "<group>"; };
 		F60000000000000000000016 /* BotManagementViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotManagementViewModel.swift; sourceTree = "<group>"; };
 		F60000000000000000000017 /* BotManagementViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotManagementViewController.swift; sourceTree = "<group>"; };
+		F80000000000000000000011 /* DaemonRepositoryError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaemonRepositoryError.swift; sourceTree = "<group>"; };
+		F80000000000000000000012 /* DaemonRequestExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaemonRequestExecutor.swift; sourceTree = "<group>"; };
+		F80000000000000000000013 /* TodoRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoRepository.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -388,13 +390,14 @@
 				C0000000000000000000002E /* MemoryRepository.swift */,
 				D00000000000000000000001 /* FilesRepository.swift */,
 				F20000000000000000000011 /* ProviderRepository.swift */,
-				F30000000000000000000001 /* AsrDtos.swift */,
-				F30000000000000000000002 /* DeepSeekAsrClient.swift */,
 				F30000000000000000000003 /* AsrRepository.swift */,
 				C00000000000000000000037 /* AgentRepository.swift */,
 				F50000000000000000000011 /* McpServerRepository.swift */,
 				F50000000000000000000012 /* SkillRepository.swift */,
 				F60000000000000000000011 /* QuickPromptRepository.swift */,
+				F80000000000000000000011 /* DaemonRepositoryError.swift */,
+				F80000000000000000000012 /* DaemonRequestExecutor.swift */,
+				F80000000000000000000013 /* TodoRepository.swift */,
 			);
 			path = Repositories;
 			sourceTree = "<group>";
@@ -669,8 +672,6 @@
 				F20000000000000000000001 /* ProviderRepository.swift in Sources */,
 				F20000000000000000000002 /* ProviderViewModel.swift in Sources */,
 				F20000000000000000000003 /* ProviderManagementViewController.swift in Sources */,
-				F40000000000000000000001 /* AsrDtos.swift in Sources */,
-				F40000000000000000000002 /* DeepSeekAsrClient.swift in Sources */,
 				F40000000000000000000003 /* AsrRepository.swift in Sources */,
 				F40000000000000000000004 /* VoiceRecorder.swift in Sources */,
 				F40000000000000000000005 /* VoiceInputOverlay.swift in Sources */,
@@ -685,6 +686,9 @@
 				F60000000000000000000005 /* ForwardMessageViewController.swift in Sources */,
 				F60000000000000000000006 /* BotManagementViewModel.swift in Sources */,
 				F60000000000000000000007 /* BotManagementViewController.swift in Sources */,
+				F80000000000000000000001 /* DaemonRepositoryError.swift in Sources */,
+				F80000000000000000000002 /* DaemonRequestExecutor.swift in Sources */,
+				F80000000000000000000003 /* TodoRepository.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

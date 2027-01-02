@@ -13,21 +13,14 @@ protocol McpServerRepositoryProtocol {
 }
 
 final class McpServerRepository: McpServerRepositoryProtocol {
-    private let session: DaemonSession
+    private let executor: DaemonRequestExecutor
 
     init(session: DaemonSession = .shared) {
-        self.session = session
-    }
-
-    private func clientOrThrow() throws -> PabootClient {
-        guard let client = session.client else {
-            throw ChatRepositoryError.notConnected
-        }
-        return client
+        self.executor = DaemonRequestExecutor(session: session)
     }
 
     private func api() throws -> PabootAPI {
-        try clientOrThrow().api
+        try executor.api()
     }
 
     func list() async throws -> [McpServerDto] {

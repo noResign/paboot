@@ -4,17 +4,14 @@ import PabootProtocol
 
 /// 会话或 Bot 绑定的快捷输入短语仓库。
 final class QuickPromptRepository {
-    private let session: DaemonSession
+    private let executor: DaemonRequestExecutor
 
     init(session: DaemonSession = .shared) {
-        self.session = session
+        self.executor = DaemonRequestExecutor(session: session)
     }
 
     private func api() throws -> PabootAPI {
-        guard let client = session.client else {
-            throw ChatRepositoryError.notConnected
-        }
-        return client.api
+        try executor.api()
     }
 
     func list(scopeType: String, scopeId: String) async throws -> [QuickPromptDto] {

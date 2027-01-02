@@ -794,10 +794,12 @@ final class ChatViewModel {
     }
 
     private func handleLoadError(_ error: Error) {
-        if let error = error as? ChatRepositoryError {
+        if let error = error as? DaemonRepositoryError {
             switch error {
             case .unauthorized, .notConnected:
                 state.requiresReconnect = true
+                state.error = error.errorDescription
+            case .unsupported:
                 state.error = error.errorDescription
             case .failed(let message):
                 state.error = message
@@ -1435,7 +1437,7 @@ final class ChatViewModel {
     }
 
     private func friendlyMessage(_ error: Error?, hasRun: Bool) -> String {
-        if let error = error as? ChatRepositoryError {
+        if let error = error as? DaemonRepositoryError {
             return error.errorDescription ?? error.localizedDescription
         }
         if let error = error as? PabootError {

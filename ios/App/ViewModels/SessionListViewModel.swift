@@ -217,10 +217,16 @@ final class SessionListViewModel {
     }
 
     private func handleLoadError(_ error: Error) {
-        if let error = error as? SessionRepositoryError {
+        if let error = error as? DaemonRepositoryError {
             switch error {
             case .unauthorized, .notConnected:
                 clearForReconnect(error)
+            case .unsupported:
+                if state.model.isEmpty {
+                    state.loadError = error.errorDescription
+                } else {
+                    state.actionError = error.errorDescription
+                }
             case .failed(let message):
                 if state.model.isEmpty {
                     state.loadError = message
@@ -238,10 +244,12 @@ final class SessionListViewModel {
     }
 
     private func handleActionError(_ error: Error) {
-        if let error = error as? SessionRepositoryError {
+        if let error = error as? DaemonRepositoryError {
             switch error {
             case .unauthorized, .notConnected:
                 clearForReconnect(error)
+            case .unsupported:
+                state.actionError = error.errorDescription
             case .failed(let message):
                 state.actionError = message
             }
@@ -250,7 +258,7 @@ final class SessionListViewModel {
         }
     }
 
-    private func clearForReconnect(_ error: SessionRepositoryError) {
+    private func clearForReconnect(_ error: DaemonRepositoryError) {
         state.workspaces = []
         state.selectedWorkspaceID = nil
         state.selectedWorkspacePath = nil

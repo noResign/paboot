@@ -78,7 +78,7 @@ final class ProviderViewModel {
                     do {
                         let quota = try await repository.quota(agentId: agent.id, refresh: forceRefresh)
                         entry = RuntimeQuotaEntry(loading: false, quota: quota)
-                    } catch ProviderRepositoryError.unsupported {
+                    } catch DaemonRepositoryError.unsupported {
                         entry = RuntimeQuotaEntry(loading: false, quota: nil, unsupportedByDaemon: true)
                     } catch {
                         entry = RuntimeQuotaEntry(loading: false, quota: nil, unsupportedByDaemon: false)

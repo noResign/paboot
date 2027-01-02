@@ -1,6 +1,8 @@
+#if canImport(Darwin)
 import Foundation
+import PabootProtocol
 
-enum AsrClientError: Error {
+public enum AsrClientError: Error {
     case transport(Error)
     case invalidResponse
     case http(status: Int, body: String)
@@ -8,10 +10,12 @@ enum AsrClientError: Error {
 
 /// Direct HTTPS client for DeepSeek ASR. The daemon is not involved; the key
 /// comes from the user's settings and is sent only to DeepSeek.
-struct DeepSeekAsrClient {
+public struct DeepSeekAsrClient {
     private static let endpoint = URL(string: "https://api.deepseek.com/v1/tools/asr")!
 
-    func transcribe(apiKey: String, wav: Data) async throws -> AsrTranscriptionDto {
+    public init() {}
+
+    public func transcribe(apiKey: String, wav: Data) async throws -> AsrTranscriptionDto {
         var request = URLRequest(url: Self.endpoint)
         request.httpMethod = "POST"
         request.timeoutInterval = 60
@@ -57,3 +61,4 @@ struct DeepSeekAsrClient {
         Data(string.utf8)
     }
 }
+#endif

@@ -1,4 +1,6 @@
 import Foundation
+import PabootClient
+import PabootProtocol
 
 enum AsrServiceError: LocalizedError {
     case notConfigured

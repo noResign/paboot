@@ -30,23 +30,14 @@ extension AgentRepositoryProtocol {
 }
 
 final class AgentRepository: AgentRepositoryProtocol {
-    private let session: DaemonSession
+    private let executor: DaemonRequestExecutor
 
     init(session: DaemonSession = .shared) {
-        self.session = session
-    }
-
-    /// Same shape as the other repositories: one client per call, and a typed
-    /// error when the daemon is not connected yet.
-    private func clientOrThrow() throws -> PabootClient {
-        guard let client = session.client else {
-            throw ChatRepositoryError.notConnected
-        }
-        return client
+        self.executor = DaemonRequestExecutor(session: session)
     }
 
     private func api() throws -> PabootAPI {
-        try clientOrThrow().api
+        try executor.api()
     }
 
     func listByWorkspace(workspaceId: String, includeDisabled: Bool = false) async throws -> [AgentProfileDto] {

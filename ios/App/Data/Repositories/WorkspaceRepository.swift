@@ -2,113 +2,62 @@ import Foundation
 import PabootClient
 import PabootProtocol
 
-enum WorkspaceRepositoryError: Error, Equatable {
-    case notConnected
-    case unauthorized
-    case failed(String)
-}
-
-extension WorkspaceRepositoryError: LocalizedError {
-    var errorDescription: String? {
-        switch self {
-        case .notConnected:
-            return "当前没有连接，请先连接 daemon"
-        case .unauthorized:
-            return "token 已失效，请重新连接 daemon"
-        case .failed(let message):
-            return message
-        }
-    }
-}
-
 /// Workspace, config and directory-browsing calls for the settings screens.
 final class WorkspaceRepository {
-    private let session: DaemonSession
+    private let executor: DaemonRequestExecutor
 
     init(session: DaemonSession = .shared) {
-        self.session = session
+        self.executor = DaemonRequestExecutor(session: session, apiErrorMessage: Self.friendlyMessage)
     }
 
     func health() async throws -> HealthDto {
-        let client = try clientOrThrow()
-        do {
-            return try await client.api.health()
-        } catch {
-            throw map(error)
-        }
+        try await executor.run { try await $0.api.health() }
     }
 
     func listWorkspaces() async throws -> [WorkspaceDto] {
-        let client = try clientOrThrow()
-        do {
-            return try await client.api.workspaces().workspaces
-        } catch {
-            throw map(error)
-        }
+        try await executor.run { try await $0.api.workspaces().workspaces }
     }
 
     func config() async throws -> ConfigResponse {
-        let client = try clientOrThrow()
-        do {
-            return try await client.api.config()
-        } catch {
-            throw map(error)
-        }
+        try await executor.run { try await $0.api.config() }
     }
 
     func updateConfig(defaultPermissionMode: String) async throws -> ConfigUpdateResponse {
-        let client = try clientOrThrow()
-        do {
-            return try await client.api.updateConfig(
+        try await executor.run {
+            try await $0.api.updateConfig(
                 UpdateConfigRequest(defaultPermissionMode: defaultPermissionMode)
             )
-        } catch {
-            throw map(error)
         }
     }
 
     func updateReplyStyle(_ replyStyle: ReplyStyleDto) async throws -> ConfigUpdateResponse {
-        let client = try clientOrThrow()
-        do {
-            return try await client.api.updateConfig(UpdateConfigRequest(replyStyle: replyStyle))
-        } catch {
-            throw map(error)
+        try await executor.run {
+            try await $0.api.updateConfig(UpdateConfigRequest(replyStyle: replyStyle))
         }
     }
 
     func updateDefaultModel(_ modelId: String?) async throws -> ConfigUpdateResponse {
-        let client = try clientOrThrow()
-        do {
+        try await executor.run {
             let trimmed = modelId?.trimmingCharacters(in: .whitespacesAndNewlines)
             let body = (trimmed == nil || trimmed?.isEmpty == true)
                 ? UpdateConfigRequest(clearDefaultModel: true)
                 : UpdateConfigRequest(defaultModel: trimmed)
-            return try await client.api.updateConfig(body)
-        } catch {
-            throw map(error)
+            return try await $0.api.updateConfig(body)
         }
     }
 
     func updateMemoryModel(_ modelId: String?) async throws -> ConfigUpdateResponse {
-        let client = try clientOrThrow()
-        do {
+        try await executor.run {
             let trimmed = modelId?.trimmingCharacters(in: .whitespacesAndNewlines)
             let body = (trimmed == nil || trimmed?.isEmpty == true)
                 ? UpdateConfigRequest(clearMemoryModel: true)
                 : UpdateConfigRequest(memoryModel: trimmed)
-            return try await client.api.updateConfig(body)
-        } catch {
-            throw map(error)
+            return try await $0.api.updateConfig(body)
         }
     }
 
     func listSpaceTemplates() async throws -> [SpaceTemplateDto] {
-        let client = try clientOrThrow()
-        do {
-            return try await client.api.spaceTemplates().templates
-        } catch {
-            throw map(error)
-        }
+        try await executor.run { try await $0.api.spaceTemplates().templates }
     }
 
     /// Creates a workspace. Returns the created workspace or an error message for the caller.
@@ -118,9 +67,8 @@ final class WorkspaceRepository {
         managedCwd: Bool = false,
         templateKey: String? = nil
     ) async throws -> WorkspaceDto {
-        let client = try clientOrThrow()
-        do {
-            let response = try await client.api.createWorkspace(
+        try await executor.run {
+            let response = try await $0.api.createWorkspace(
                 CreateWorkspaceRequest(
                     name: name?.isEmpty == true ? nil : name,
                     path: managedCwd ? nil : path,
@@ -129,41 +77,22 @@ final class WorkspaceRepository {
                 )
             )
             guard let workspace = response.workspace else {
-                throw WorkspaceRepositoryError.failed("daemon 未返回工作区信息")
+                throw DaemonRepositoryError.failed("daemon 未返回工作区信息")
             }
             return workspace
-        } catch let error as WorkspaceRepositoryError {
-            throw error
-        } catch {
-            throw map(error)
         }
     }
 
     func instructions(workspaceId: String) async throws -> WorkspaceInstructionsDto {
-        let client = try clientOrThrow()
-        do {
-            return try await client.api.workspaceInstructions(id: workspaceId)
-        } catch {
-            throw map(error)
-        }
+        try await executor.run { try await $0.api.workspaceInstructions(id: workspaceId) }
     }
 
     func applyWorkspaceTemplate(id: String, templateKey: String?) async throws {
-        let client = try clientOrThrow()
-        do {
-            _ = try await client.api.applyWorkspaceTemplate(id: id, templateKey: templateKey)
-        } catch {
-            throw map(error)
-        }
+        try await executor.run { _ = try await $0.api.applyWorkspaceTemplate(id: id, templateKey: templateKey) }
     }
 
     func resetWorkspaceTemplate(id: String, docs: Bool = true, bots: Bool = true) async throws {
-        let client = try clientOrThrow()
-        do {
-            _ = try await client.api.resetWorkspaceTemplate(id: id, docs: docs, bots: bots)
-        } catch {
-            throw map(error)
-        }
+        try await executor.run { _ = try await $0.api.resetWorkspaceTemplate(id: id, docs: docs, bots: bots) }
     }
 
     func updateWorkspace(
@@ -171,96 +100,41 @@ final class WorkspaceRepository {
         name: String? = nil,
         enabled: Bool? = nil
     ) async throws {
-        let client = try clientOrThrow()
-        do {
-            _ = try await client.api.updateWorkspace(
+        try await executor.run {
+            _ = try await $0.api.updateWorkspace(
                 id: id,
                 body: UpdateWorkspaceRequest(name: name, enabled: enabled)
             )
-        } catch {
-            throw map(error)
         }
     }
 
     func deleteWorkspace(id: String, cascade: Bool) async throws {
-        let client = try clientOrThrow()
-        do {
-            _ = try await client.api.deleteWorkspace(id: id, cascade: cascade)
-        } catch {
-            throw map(error)
-        }
+        try await executor.run { _ = try await $0.api.deleteWorkspace(id: id, cascade: cascade) }
     }
 
     func addDir(workspaceId: String, path: String) async throws {
-        let client = try clientOrThrow()
-        do {
-            _ = try await client.api.addWorkspaceDir(id: workspaceId, path: path)
-        } catch {
-            throw map(error)
-        }
+        try await executor.run { _ = try await $0.api.addWorkspaceDir(id: workspaceId, path: path) }
     }
 
     func removeDir(workspaceId: String, path: String) async throws {
-        let client = try clientOrThrow()
-        do {
-            _ = try await client.api.removeWorkspaceDir(id: workspaceId, path: path)
-        } catch {
-            throw map(error)
-        }
+        try await executor.run { _ = try await $0.api.removeWorkspaceDir(id: workspaceId, path: path) }
     }
 
     /// Returns the complete shortcut list after the change.
     func addShortcut(workspaceId: String, path: String) async throws -> [String] {
-        let client = try clientOrThrow()
-        do {
-            return try await client.api.addWorkspaceShortcut(id: workspaceId, path: path).shortcutDirs
-        } catch {
-            throw map(error)
-        }
+        try await executor.run { try await $0.api.addWorkspaceShortcut(id: workspaceId, path: path).shortcutDirs }
     }
 
     /// Returns the complete shortcut list after the change.
     func removeShortcut(workspaceId: String, path: String) async throws -> [String] {
-        let client = try clientOrThrow()
-        do {
-            return try await client.api.removeWorkspaceShortcut(id: workspaceId, path: path).shortcutDirs
-        } catch {
-            throw map(error)
-        }
+        try await executor.run { try await $0.api.removeWorkspaceShortcut(id: workspaceId, path: path).shortcutDirs }
     }
 
     func directories(path: String?, showHidden: Bool) async throws -> DirectoriesResponse {
-        let client = try clientOrThrow()
-        do {
-            return try await client.api.directories(path: path, showHidden: showHidden)
-        } catch {
-            throw map(error)
-        }
+        try await executor.run { try await $0.api.directories(path: path, showHidden: showHidden) }
     }
 
-    private func clientOrThrow() throws -> PabootClient {
-        guard let client = session.client else {
-            throw WorkspaceRepositoryError.notConnected
-        }
-        return client
-    }
-
-    private func map(_ error: Error) -> WorkspaceRepositoryError {
-        guard let error = error as? PabootError else {
-            return .failed(error.localizedDescription)
-        }
-
-        switch error {
-        case .http(let status, _) where status == 401 || status == 403:
-            return .unauthorized
-        case .http(let status, let apiError):
-            return .failed(friendlyMessage(apiError: apiError, status: status))
-        case .transport, .invalidResponse, .invalidURL, .decoding, .cancelled:
-            return .failed(error.localizedDescription)
-        }
-    }
-
-    private func friendlyMessage(apiError: ApiError?, status: Int) -> String {
+    private static func friendlyMessage(apiError: ApiError?, status: Int) -> String? {
         switch apiError?.code {
         case "workspace_exists":
             return "该目录已经是工作区"
@@ -289,7 +163,7 @@ final class WorkspaceRepository {
         case "bad_request":
             return apiError?.message ?? apiError?.error ?? "请求参数不正确"
         default:
-            return apiError?.message ?? apiError?.error ?? "HTTP \(status)"
+            return nil
         }
     }
 }
